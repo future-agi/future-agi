@@ -255,6 +255,25 @@ def _write_back(span: dict, view: dict) -> None:
         span["events"] = view["events"]
 
 
+def scrub_pii_in_span_views(views: list[dict], pii_settings: dict[str, bool]) -> None:
+    """Redact PII in place in the span views whose project enables PII redaction.
+
+    A view is a span in the shape the batch scrubber reads (see ``_flat_view``);
+    its ``project_name`` is its key in *pii_settings*. Applies the batch scrubber,
+    then scrubs the adapter attributes a span stored as sent keeps under the key
+    they were sent with (``_ADAPTER_CONTENT_KEY_PREFIXES``). Raises
+    ``PIIScrubError`` when a view of such a project cannot be scrubbed, and
+    ``ValueError`` when its resource attributes are not an object; the caller must
+    then store none of them.
+    """
+    if any(_unscannable(view, pii_settings) for view in views):
+        raise ValueError("resource.attributes must be an object")
+    scrub_pii_in_span_batch(views, pii_settings)
+    for view in views:
+        if pii_settings.get(view["project_name"], False):
+            _scrub_adapter_content(view)
+
+
 def _redaction_settings(
     span_dicts: list[dict], organization_id: UUID | str, workspace_id: UUID | str | None
 ) -> dict[str, bool]:
@@ -325,10 +344,9 @@ def scrub_pii_in_otel_spans(
             model = get_attribute(attributes, "model_name")
             if isinstance(model, str):
                 pricing_models[index] = model
-    scrub_pii_in_span_batch(views, pii_settings)
+    scrub_pii_in_span_views(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
-            _scrub_adapter_content(view)
             _scrub_event_values(view)
             _scrub_span_fields(span)
             _scrub_link_attributes(span)

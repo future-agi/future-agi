@@ -36,6 +36,8 @@ export function useLaunchForm(defaults: LaunchDefaults) {
       reply_latency_margin_pct: latencyMargin,
       cost_margin_pct: costMargin,
       ...(limit == null ? {} : { cost_limit_usd: limit }),
+      // On by default; the epoch's own header turns it off.
+      notify_me: true,
     },
     fields: {
       surfaces,

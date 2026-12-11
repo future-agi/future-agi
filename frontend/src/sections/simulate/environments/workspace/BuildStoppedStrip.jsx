@@ -18,6 +18,7 @@ import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs"
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { refusalText } from "./evals/refusalText";
+import BuildMissingInputForm from "./BuildMissingInputForm";
 import BuildPhaseTable from "./BuildPhaseTable";
 import {
   BUILD_STEP_TOTAL,
@@ -43,6 +44,50 @@ function logOf(kind, failure) {
     .join("\n");
 }
 
+function retryCopyFor(retryFrom, readsAgent) {
+  if (retryFrom === "world")
+    return { label: C.retry.world, tip: C.retryTip.world };
+  if (retryFrom === "scenarios")
+    return { label: C.retry.scenarios, tip: C.retryTip.scenarios };
+  if (retryFrom === "validation")
+    return { label: C.retry.validation, tip: C.retryTip.validation };
+  if (retryFrom === "checks")
+    return { label: C.retry.checks, tip: C.retryTip.checks };
+  return {
+    label: C.retry.start(readsAgent),
+    tip: C.retryTip.start(readsAgent),
+  };
+}
+
+function badgePropsFor(kind) {
+  if (kind === "needsInput") {
+    return {
+      status: "needs_input",
+      role: "warning",
+      label: C.needsInputBadge,
+    };
+  }
+  if (kind === "agentCode") {
+    return {
+      status: "failed",
+      role: "danger",
+      label: C.agentCodeBadge,
+    };
+  }
+  if (kind === "agentConfig") {
+    return {
+      status: "failed",
+      role: "warning",
+      label: C.agentConfigBadge,
+    };
+  }
+  return {
+    status: "stopped",
+    role: "neutral",
+    label: C.badge,
+  };
+}
+
 export default function BuildStoppedStrip({
   envId,
   status,
@@ -59,27 +104,41 @@ export default function BuildStoppedStrip({
   const { canEdit } = useSimulationAccess();
   const retry = useRetryBuild(envId);
   const kind = stopCase(status, step);
+  const isNeedsInput = kind === "needsInput" && Boolean(status?.input_request);
   const failure = status?.failure;
+  const failureSummary = status?.failure_summary || null;
   const retryFrom = status?.retry_from || null;
   const rawDetailText = logOf(kind, failure);
-  const hasDetails = Boolean(rawDetailText || buildLog);
+  const hasDetails = Boolean(!isNeedsInput && (rawDetailText || buildLog));
   const spent = spentLine(credits);
-  const onRetry = () =>
-    retry.mutate(undefined, {
+  const onRetry = (options = undefined) =>
+    retry.mutate(options, {
       onError: (error) =>
         enqueueSnackbar(refusalText(error, C.retryFailed), {
           variant: "error",
         }),
     });
-  const retryLabel =
-    retryFrom === "checks" ? C.retry.checks : C.retry.start(readsAgent);
-  const retryTip =
-    retryFrom === "checks" ? C.retryTip.checks : C.retryTip.start(readsAgent);
+  const { label: retryLabel, tip: retryTip } = retryCopyFor(
+    retryFrom,
+    readsAgent,
+  );
+  const badge = badgePropsFor(kind);
   const secondarySx = {
     color: "text.primary",
     borderColor: "divider",
     flexShrink: 0,
   };
+  const showCodeCallout = Boolean(
+    !isNeedsInput &&
+      failureSummary &&
+      (failureSummary.owner === "agent_code" ||
+        failureSummary.owner === "agent_config") &&
+      (failureSummary.message ||
+        failureSummary.evidence_excerpt ||
+        failureSummary.action_hint),
+  );
+  const hasMidPipelineResume = Boolean(retryFrom && retryFrom !== "start");
+
   return (
     <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
       <Box
@@ -101,10 +160,10 @@ export default function BuildStoppedStrip({
         >
           <Box sx={{ flexShrink: 0, alignSelf: "flex-start", pt: "1px" }}>
             <StatusBadge
-              status="stopped"
-              role="neutral"
+              status={badge.status}
+              role={badge.role}
               variant="badge"
-              label={C.badge}
+              label={badge.label}
             />
           </Box>
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -145,16 +204,36 @@ export default function BuildStoppedStrip({
               {C.checkConnection}
             </Button>
           )}
-          {retryFrom && (
+          {!isNeedsInput && hasMidPipelineResume && (
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
+              <span>
+                <Button
+                  size="small"
+                  variant={showCodeCallout ? "contained" : "outlined"}
+                  color="primary"
+                  disabled={!canEdit || retry.isPending}
+                  onClick={() => onRetry({ startOver: true })}
+                  sx={
+                    showCodeCallout
+                      ? { flexShrink: 0, whiteSpace: "nowrap" }
+                      : secondarySx
+                  }
+                >
+                  {C.startOver}
+                </Button>
+              </span>
+            </ViewerLock>
+          )}
+          {!isNeedsInput && retryFrom && (
             <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
               <Tooltip arrow title={canEdit ? retryTip : ""}>
                 <span>
                   <Button
                     size="small"
-                    variant="contained"
+                    variant={showCodeCallout ? "outlined" : "contained"}
                     color="primary"
                     disabled={!canEdit || retry.isPending}
-                    onClick={onRetry}
+                    onClick={() => onRetry()}
                     startIcon={
                       <Iconify icon="solar:refresh-linear" width={14} />
                     }
@@ -168,14 +247,72 @@ export default function BuildStoppedStrip({
           )}
         </Stack>
 
+        {showCodeCallout && (
+          <Box
+            data-testid="build-agent-code-issue"
+            sx={{
+              borderTop: "1px solid",
+              borderColor: "divider",
+              px: 2,
+              py: 1.25,
+              bgcolor: "surface.s3",
+            }}
+          >
+            <Stack spacing={0.75}>
+              {failureSummary.message && (
+                <Typography sx={{ typography: "s2", color: "text.primary" }}>
+                  {failureSummary.message}
+                </Typography>
+              )}
+              {failureSummary.evidence_excerpt && (
+                <Box
+                  component="pre"
+                  sx={{
+                    m: 0,
+                    p: 1.25,
+                    borderRadius: "6px",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                    color: "text.primary",
+                    fontFamily: "monospace",
+                    typography: "s3",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowX: "auto",
+                  }}
+                >
+                  {failureSummary.evidence_excerpt}
+                </Box>
+              )}
+              {failureSummary.action_hint && (
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  {failureSummary.action_hint}
+                </Typography>
+              )}
+            </Stack>
+          </Box>
+        )}
+
         <BuildPhaseTable
           rows={phaseRows(step, {
             stopped: true,
+            pausedForInput: isNeedsInput,
             kept: retryFrom === "checks",
+            retryFrom,
             readsAgent,
             counts,
           })}
         />
+
+        {isNeedsInput && (
+          <BuildMissingInputForm
+            envId={envId}
+            inputRequest={status.input_request}
+            resumeFrom={retryFrom}
+            canEdit={canEdit}
+          />
+        )}
 
         <Collapse in={open && hasDetails} unmountOnExit>
           <Box
@@ -188,6 +325,7 @@ export default function BuildStoppedStrip({
           >
             <LogExcerpt
               log={buildLog}
+              defaultOpen
               onViewAll={onOpenLogs}
               fallbackText={rawDetailText || null}
               fallbackHeading={C.logTitle(
@@ -206,8 +344,27 @@ export default function BuildStoppedStrip({
 BuildStoppedStrip.propTypes = {
   envId: PropTypes.string.isRequired,
   status: PropTypes.shape({
+    state: PropTypes.string,
     stage: PropTypes.string,
-    retry_from: PropTypes.oneOf(["start", "checks", null]),
+    retry_from: PropTypes.oneOf([
+      "start",
+      "world",
+      "scenarios",
+      "validation",
+      "checks",
+      null,
+    ]),
+    input_request: PropTypes.object,
+    checkpoint: PropTypes.object,
+    failure_summary: PropTypes.shape({
+      owner: PropTypes.string,
+      title: PropTypes.string,
+      message: PropTypes.string,
+      action_hint: PropTypes.string,
+      evidence_excerpt: PropTypes.string,
+      cause: PropTypes.string,
+      code: PropTypes.string,
+    }),
     failure: PropTypes.shape({
       domain: PropTypes.string,
       stage: PropTypes.string,

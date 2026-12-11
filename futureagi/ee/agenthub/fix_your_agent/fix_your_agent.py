@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
 from simulate.utils.llm import (
@@ -16,6 +17,8 @@ from tfc.utils.evaluation_denials import (
     NothingMeasured,
     raise_if_evaluation_denied,
 )
+
+from .direct_evaluator import ExecutionModelCallFailed
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -57,25 +60,36 @@ from simulate.models import SimulateEvalConfig
 
 
 def _stop_if_nothing_measured(results: list[EvaluationResult]) -> None:
-    """Stop for good when the baseline measured no row of the dataset.
+    """Stop when the baseline measured no row of the dataset.
 
-    The baseline runs on every row, so if each one was refused before
-    anything was sent, no prompt can be scored. A row refused on its own is
-    only left out; a trial pass is never stopped this way, as it may hold one
-    row or a sample.
+    The baseline runs on every row, so if none was measured, no prompt can be
+    scored. A row left out on its own is only left out; a trial pass is never
+    stopped this way, as it may hold one row or a sample.
+
+    If every row was refused before anything was sent, the run stops for
+    good: a retry would be refused the same way. If any row's model call
+    failed instead, the stop is that failure, which the activity retries.
     """
     if not results or any(result.measured for result in results):
         return
+    # A row without a code was refused as too large: only the direct
+    # evaluator's whole-row results carry one.
+    codes = [
+        result.metadata.get("not_measured_code") or INPUT_TOO_LARGE_NOT_SENT
+        for result in results
+    ]
+    code = MODEL_CALL_FAILED if MODEL_CALL_FAILED in codes else codes[0]
+    stopped = [row for row, own in zip(results, codes, strict=True) if own == code]
     reasons = [
         entry.get("reason")
-        for result in results
+        for result in stopped
         for entry in result.metadata.get("not_measured") or []
     ]
-    message = next((reason for reason in reasons if reason), results[0].reason)
-    raise NothingMeasured(
-        f"No row could be graded, so nothing was optimised: {message}",
-        code=INPUT_TOO_LARGE_NOT_SENT,
-    )
+    message = next((reason for reason in reasons if reason), stopped[0].reason)
+    stop = f"No row could be graded, so nothing was optimised: {message}"
+    if code == MODEL_CALL_FAILED:
+        raise ExecutionModelCallFailed(stop)
+    raise NothingMeasured(stop, code=code)
 
 
 def _not_measured_eval(reason: str) -> dict[str, Any]:
@@ -1422,6 +1436,14 @@ class FixYourAgent:
                     agent_optimiser_run_steps, 2, status="failed", error=str(denial)
                 )
                 logger.warning("baseline_evaluation_denied", code=denial.code)
+                raise
+            except ExecutionModelCallFailed as failed:
+                # Raised, not replaced by an empty baseline: the activity
+                # retries the run.
+                update_agent_optimiser_run_step(
+                    agent_optimiser_run_steps, 2, status="failed", error=str(failed)
+                )
+                logger.warning("baseline_model_calls_failed", code=failed.code)
                 raise
             except Exception as e:
                 logger.error(f"Baseline evaluation failed: {e}", exc_info=True)

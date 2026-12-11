@@ -13,7 +13,6 @@ Two authentication modes:
 
 from __future__ import annotations
 
-import inspect
 import json
 import re
 import secrets
@@ -58,6 +57,7 @@ from simulate.services.voice_call_tokens import (
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.async_views import AsyncAPIView
 from tfc.utils.base_viewset import without_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
@@ -167,52 +167,6 @@ class ValidateLiveKitCredentialsResultSerializer(serializers.Serializer):
 class ValidateLiveKitCredentialsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = ValidateLiveKitCredentialsResultSerializer()
-
-
-# ---------------------------------------------------------------------------
-# Async-aware DRF APIView base
-# ---------------------------------------------------------------------------
-
-
-class AsyncAPIView(APIView):
-    """APIView subclass that correctly awaits async handler methods.
-
-    DRF's ``APIView.dispatch()`` does not await async handlers, causing
-    them to return coroutine objects instead of Response instances.
-    This override detects async handlers and awaits them.
-    """
-
-    async def dispatch(self, request, *args, **kwargs):
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        try:
-            self.initial(request, *args, **kwargs)
-            await self.initial_async(request, *args, **kwargs)
-
-            if request.method.lower() in self.http_method_names:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-            else:
-                handler = self.http_method_not_allowed
-
-            response = handler(request, *args, **kwargs)
-            if inspect.isawaitable(response):
-                response = await response
-
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
-
-    async def initial_async(self, request: Request, *args, **kwargs) -> None:
-        """Checks that need the database, run after ``initial()``."""
-        return None
 
 
 # ---------------------------------------------------------------------------

@@ -553,6 +553,55 @@ def _is_child_env_allowed(key: str) -> bool:
     return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
 
 
+# Worker env names the DID lease helper may see: interpreter and runtime
+# basics, plus the LiveKit and lease-store names it is given. No admin token or
+# provider key is on this list. The helper ($ALK_SIM_SLOT_LEASE_SCRIPT) is kept
+# outside this repository and its own environment reads are not yet read; a
+# follow-up checks them against this list. A test pins the list here.
+_DID_LEASE_ENV_ALLOW_EXACT = frozenset(
+    {
+        "PATH",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "PYTHONHASHSEED",
+        "PYTHONDONTWRITEBYTECODE",
+        "LANG",
+        "LC_ALL",
+        "HOME",
+        "TMPDIR",
+        "TZ",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        "LIVEKIT_URL",
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "SIM_SLOT_LEASE_STORE",
+    }
+)
+
+
+def _did_lease_environment() -> dict[str, str]:
+    """Build the DID lease helper's environment from an allowlist of worker
+    names, so the helper never inherits the worker's admin tokens or other
+    credentials."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k in _DID_LEASE_ENV_ALLOW_EXACT or k.startswith(_CHILD_ENV_ALLOW_PREFIXES)
+    }
+
+
 # (worker name, child name) pairs the runner overlays after filtering. They
 # carry a credential limited to simulator speech (Gemini TTS in Vertex mode),
 # never the platform key: the worker's own GOOGLE_* values are not a fallback,
@@ -1173,6 +1222,7 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
             str(run_seconds + HOSTED_RUNNER_PARENT_SLACK_SECONDS),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            env=_did_lease_environment(),
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:
@@ -1213,6 +1263,7 @@ async def _release_did_slot(slot: dict[str, Any]) -> None:
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            env=_did_lease_environment(),
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:

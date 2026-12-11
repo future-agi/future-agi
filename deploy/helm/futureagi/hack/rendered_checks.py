@@ -430,7 +430,7 @@ def check_worker_queues(docs: list[dict]) -> list[str]:
     generic = env_values(pod_spec(deployments["worker"])["containers"][0])
     if (
         generic.get("TEMPORAL_EXCLUDED_QUEUES")
-        != "simulation_runner,tasks_xl,agent_compass"
+        != "simulation_runner,simulation_runner_launch,simulation_runner_poll,tasks_xl,agent_compass"
     ):
         failed.append(
             "worker-queues: the all-queues worker still polls the dedicated queues "

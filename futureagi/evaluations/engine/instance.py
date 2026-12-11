@@ -7,6 +7,8 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+from typing import Any
+
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -316,6 +318,44 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _resolve_eval_tenant_ids(
+    eval_template: Any,
+    organization_id: Any,
+    workspace_id: Any,
+) -> tuple[str | None, str | None]:
+    template_org_id = getattr(eval_template, "organization_id", None)
+    if template_org_id is None:
+        template_org = getattr(eval_template, "organization", None)
+        template_org_id = (
+            getattr(template_org, "id", None) if template_org is not None else None
+        )
+    resolved_org_id = (
+        str(organization_id)
+        if organization_id
+        else (str(template_org_id) if template_org_id is not None else None)
+    )
+
+    template_ws_id = getattr(eval_template, "workspace_id", None)
+    if template_ws_id is None:
+        template_ws = getattr(eval_template, "workspace", None)
+        template_ws_id = (
+            getattr(template_ws, "id", None) if template_ws is not None else None
+        )
+    same_org_as_template = not organization_id or (
+        template_org_id is not None and str(template_org_id) == str(organization_id)
+    )
+    resolved_ws_id = (
+        str(workspace_id)
+        if workspace_id
+        else (
+            str(template_ws_id)
+            if template_ws_id is not None and same_org_as_template
+            else None
+        )
+    )
+    return resolved_org_id, resolved_ws_id
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -380,14 +420,9 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
+        # Pass org/workspace context for tool and provider-key resolution
+        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+            eval_template, organization_id, workspace_id
         )
 
     # CustomPromptEvaluator — LLM-as-judge
@@ -440,15 +475,8 @@ def prepare_eval_config(
             config["api_key"] = None
             config["provider"] = "turing"
         else:
-            org_id = organization_id or (
-                str(eval_template.organization.id)
-                if eval_template.organization
-                else None
-            )
-            ws_id = workspace_id or (
-                str(eval_template.workspace.id)
-                if getattr(eval_template, "workspace", None)
-                else None
+            org_id, ws_id = _resolve_eval_tenant_ids(
+                eval_template, organization_id, workspace_id
             )
             config["api_key"], credential_provider = _get_credentials(
                 raw_model, org_id, ws_id
@@ -735,13 +763,9 @@ def create_eval_instance(
 
         if kb_id:
             config = {**config, "knowledge_base_id": str(kb_id)}
-        org_id = organization_id or (
-            str(effective_template.organization.id)
-            if effective_template.organization
-            else None
+        org_id, ws_id = _resolve_eval_tenant_ids(
+            effective_template, organization_id, workspace_id
         )
-        ws = getattr(effective_template, "workspace", None)
-        ws_id = workspace_id or (str(ws.id) if ws is not None else None)
         # Validated first; the key is looked up only then and goes straight
         # to the evaluator.
         try:

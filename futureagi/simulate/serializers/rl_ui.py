@@ -1,0 +1,369 @@
+"""Serializers for RL UI endpoints (runs, run page, held-out evaluations, compare)."""
+
+from rest_framework import serializers
+
+from simulate.serializers.rl_evaluations import RlEvaluationPolicySerializer
+
+
+class RlUiRunsQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=200)
+
+
+class RlUiHeldOutQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=200)
+    run = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiCompareQuerySerializer(serializers.Serializer):
+    runs = serializers.CharField(required=False, allow_blank=True)
+    checkpoints = serializers.CharField(required=False, allow_blank=True)
+    run = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiHeldOutSummarySerializer(serializers.Serializer):
+    evaluation_id = serializers.UUIDField()
+    state = serializers.CharField()
+    checkpoint = serializers.CharField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
+    coverage_too_low = serializers.BooleanField()
+
+
+class RlUiRunRowSerializer(serializers.Serializer):
+    run_ref = serializers.CharField()
+    kind = serializers.CharField()
+    trains = serializers.CharField()
+    name = serializers.CharField()
+    state = serializers.CharField()
+    rounds = serializers.IntegerField()
+    last_checkpoint = serializers.CharField(allow_null=True)
+    attempts = serializers.IntegerField()
+    scored = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+    training_pass_rate = serializers.FloatField(allow_null=True)
+    trend = serializers.ListField(child=serializers.FloatField())
+    credits = serializers.CharField(allow_null=True)
+    credits_partial = serializers.BooleanField()
+    held_out = RlUiHeldOutSummarySerializer(allow_null=True)
+    started_at = serializers.DateTimeField()
+    ended_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlUiRunListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiRunRowSerializer(many=True)
+
+
+class RlUiRunTilesSerializer(serializers.Serializer):
+    training_pass_rate = serializers.FloatField(allow_null=True)
+    attempts = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+    credits = serializers.CharField(allow_null=True)
+    credits_partial = serializers.BooleanField()
+
+
+class RlUiByRoundSerializer(serializers.Serializer):
+    round = serializers.IntegerField(allow_null=True)
+    date = serializers.CharField(allow_null=True)
+    attempts = serializers.IntegerField()
+    scored = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    checkpoint = serializers.CharField(allow_null=True)
+
+
+class RlUiRunHeldOutItemSerializer(serializers.Serializer):
+    evaluation_id = serializers.UUIDField()
+    checkpoint = serializers.CharField()
+    state = serializers.CharField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
+    coverage_too_low = serializers.BooleanField()
+
+
+class RlUiRunDetailSerializer(serializers.Serializer):
+    run_ref = serializers.CharField()
+    kind = serializers.CharField()
+    trains = serializers.CharField()
+    name = serializers.CharField()
+    state = serializers.CharField()
+    tiles = RlUiRunTilesSerializer()
+    by_round = RlUiByRoundSerializer(many=True)
+    held_out = RlUiRunHeldOutItemSerializer(many=True)
+
+
+class RlUiHeldOutStartRequestSerializer(serializers.Serializer):
+    checkpoint = serializers.CharField(min_length=1, max_length=128)
+    trains = serializers.ChoiceField(choices=["model", "agent"])
+    trials = serializers.IntegerField(min_value=1, max_value=3, default=1)
+    run_ref = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    policy = RlEvaluationPolicySerializer()
+    agent_prompt = serializers.CharField(
+        required=False, allow_blank=True, max_length=8000
+    )
+
+
+class RlUiHeldOutSerializer(serializers.Serializer):
+    evaluation_id = serializers.UUIDField()
+    checkpoint = serializers.CharField()
+    trains = serializers.CharField()
+    run_ref = serializers.CharField(allow_null=True)
+    state = serializers.CharField()
+    auto_started = serializers.BooleanField()
+    total = serializers.IntegerField()
+    graded = serializers.IntegerField()
+    running = serializers.IntegerField()
+    waiting = serializers.IntegerField()
+    ungraded = serializers.IntegerField()
+    eta_seconds = serializers.IntegerField(allow_null=True)
+    pass_rate = serializers.FloatField(allow_null=True)
+    ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
+    coverage_too_low = serializers.BooleanField()
+    started_at = serializers.DateTimeField()
+    ended_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlUiHeldOutListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiHeldOutSerializer(many=True)
+
+
+class RlUiCompareHeldOutSerializer(serializers.Serializer):
+    checkpoint = serializers.CharField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
+
+
+class RlUiCompareRunSerializer(serializers.Serializer):
+    run_ref = serializers.CharField()
+    name = serializers.CharField()
+    held_out = RlUiCompareHeldOutSerializer(allow_null=True)
+    training_pass_rate = serializers.FloatField(allow_null=True)
+
+
+class RlUiCompareHeadlineSerializer(serializers.Serializer):
+    basis = serializers.CharField()
+    baseline = serializers.CharField()
+    delta = serializers.FloatField(allow_null=True)
+    verdict = serializers.CharField()
+
+
+class RlUiCompareCountsSerializer(serializers.Serializer):
+    better = serializers.IntegerField()
+    worse = serializers.IntegerField()
+    same = serializers.IntegerField()
+    too_few = serializers.IntegerField()
+
+
+class RlUiCompareScenarioRunSerializer(serializers.Serializer):
+    run_ref = serializers.CharField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    scored = serializers.IntegerField()
+
+
+class RlUiCompareScenarioSerializer(serializers.Serializer):
+    scenario = serializers.CharField()
+    title = serializers.CharField()
+    by_run = RlUiCompareScenarioRunSerializer(many=True)
+
+
+class RlUiCompareSerializer(serializers.Serializer):
+    runs = RlUiCompareRunSerializer(many=True)
+    headline = RlUiCompareHeadlineSerializer()
+    counts = RlUiCompareCountsSerializer()
+    scenarios = RlUiCompareScenarioSerializer(many=True)
+
+
+class RlUiRunScopedQuerySerializer(serializers.Serializer):
+    run = serializers.CharField(required=False, allow_blank=True)
+    checkpoint = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiScenariosQuerySerializer(RlUiRunsQuerySerializer):
+    run = serializers.CharField(required=False, allow_blank=True)
+    checkpoint = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiAttemptsQuerySerializer(RlUiScenariosQuerySerializer):
+    scenario = serializers.CharField(required=False, allow_blank=True)
+    result = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlUiSupportLockSerializer(serializers.Serializer):
+    label = serializers.CharField()  # type: ignore[assignment]
+    train_tasks = serializers.IntegerField()
+    test_tasks = serializers.IntegerField()
+
+
+class RlUiUnservedScenarioItemSerializer(serializers.Serializer):
+    scenario = serializers.CharField()
+    reason = serializers.CharField(allow_null=True, required=False)
+
+
+class RlUiUnservedScenariosSerializer(serializers.Serializer):
+    known = serializers.BooleanField()
+    count = serializers.IntegerField()
+    items = RlUiUnservedScenarioItemSerializer(many=True)
+
+
+class RlUiOutsideAgentSupportSerializer(serializers.Serializer):
+    supported = serializers.BooleanField()
+    reason_code = serializers.CharField(allow_null=True)
+    reason = serializers.CharField(allow_null=True)
+    unserved_scenarios = RlUiUnservedScenariosSerializer()
+
+
+class RlUiHostedAgentSupportSerializer(serializers.Serializer):
+    supported = serializers.BooleanField()
+    reason_code = serializers.CharField(allow_null=True)
+    reason = serializers.CharField(allow_null=True)
+
+
+class RlUiHeldOutSupportSerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    reason_code = serializers.CharField(allow_null=True)
+    reason = serializers.CharField(allow_null=True)
+
+
+class RlUiSupportSerializer(serializers.Serializer):
+    locked = serializers.BooleanField()
+    lock = RlUiSupportLockSerializer(allow_null=True)
+    outside_agent = RlUiOutsideAgentSupportSerializer()
+    hosted_agent = RlUiHostedAgentSupportSerializer()
+    held_out = RlUiHeldOutSupportSerializer()
+
+
+class RlUiScenarioFailureSerializer(serializers.Serializer):
+    rule = serializers.CharField()
+    what = serializers.CharField(allow_blank=True)
+    kind = serializers.CharField()
+    missed = serializers.IntegerField()
+    sentence = serializers.CharField(allow_null=True)
+
+
+class RlUiScenarioRowSerializer(serializers.Serializer):
+    scenario = serializers.CharField()
+    title = serializers.CharField()
+    category = serializers.CharField(allow_null=True)
+    attempts = serializers.IntegerField()
+    scored = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    last_20 = serializers.ListField(child=serializers.IntegerField(allow_null=True))
+    most_common_failure = RlUiScenarioFailureSerializer(allow_null=True)
+
+
+class RlUiScenarioListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiScenarioRowSerializer(many=True)
+
+
+class RlUiPassRuleRowSerializer(serializers.Serializer):
+    rule = serializers.CharField()
+    what = serializers.CharField(allow_blank=True)
+    kind = serializers.CharField()
+    scenarios = serializers.IntegerField()
+    checked = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    common_sentence = serializers.CharField(allow_null=True)
+
+
+class RlUiPassRuleListSerializer(serializers.Serializer):
+    results = RlUiPassRuleRowSerializer(many=True)
+
+
+class RlUiAttemptRowSerializer(serializers.Serializer):
+    attempt_ref = serializers.CharField()
+    kind = serializers.CharField()
+    number = serializers.IntegerField()
+    round = serializers.IntegerField(allow_null=True)
+    checkpoint = serializers.CharField(allow_null=True)
+    scenario = serializers.CharField()
+    title = serializers.CharField()
+    result = serializers.CharField()
+    reward = serializers.FloatField(allow_null=True)
+    status = serializers.CharField()
+    not_scored_reason = serializers.CharField(allow_null=True)
+    steps = serializers.IntegerField()
+    credits = serializers.CharField(allow_null=True)
+    opened_at = serializers.DateTimeField(allow_null=True)
+    finished_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlUiAttemptListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiAttemptRowSerializer(many=True)
+
+
+class RlUiAttemptRuleSerializer(serializers.Serializer):
+    rule = serializers.CharField()
+    what = serializers.CharField(allow_blank=True)
+    kind = serializers.CharField()
+    held = serializers.BooleanField(allow_null=True)
+    sentence = serializers.CharField(allow_null=True)
+
+
+class RlUiAttemptReplayItemSerializer(serializers.Serializer):
+    role = serializers.CharField()
+    text = serializers.CharField(required=False, allow_blank=True)
+    tool = serializers.CharField(required=False, allow_blank=True)
+    arguments = serializers.DictField(required=False)
+    ok = serializers.BooleanField(required=False)
+    output = serializers.JSONField(required=False, allow_null=True)
+
+
+class RlUiAttemptDetailSerializer(serializers.Serializer):
+    attempt_ref = serializers.CharField()
+    kind = serializers.CharField()
+    scenario = serializers.CharField()
+    title = serializers.CharField()
+    result = serializers.CharField()
+    reward = serializers.FloatField(allow_null=True)
+    reward_version = serializers.CharField(allow_null=True)
+    credits = serializers.CharField(allow_null=True)
+    round = serializers.IntegerField(allow_null=True)
+    checkpoint = serializers.CharField(allow_null=True)
+    run_ref = serializers.CharField()
+    rules = RlUiAttemptRuleSerializer(many=True)
+    replay = RlUiAttemptReplayItemSerializer(many=True)
+    not_scored_reason = serializers.CharField(allow_null=True)
+    has_log = serializers.BooleanField()
+
+
+class RlUiAttemptLogLineSerializer(serializers.Serializer):
+    at = serializers.CharField(allow_null=True)
+    level = serializers.CharField()
+    text = serializers.CharField(allow_blank=True)
+
+
+class RlUiAttemptLogSerializer(serializers.Serializer):
+    lines = RlUiAttemptLogLineSerializer(many=True)
+    truncated = serializers.BooleanField()
+
+
+class RlUiRunLogRowSerializer(serializers.Serializer):
+    attempt_ref = serializers.CharField()
+    scenario = serializers.CharField()
+    result = serializers.CharField()
+    errors = serializers.IntegerField()  # type: ignore[assignment]
+    finished_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlUiRunLogListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiRunLogRowSerializer(many=True)
