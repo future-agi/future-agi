@@ -2046,13 +2046,13 @@ default renders and behaves as before. The enable steps are in
     keys = ["FI_TRAJECTORY_SEEN_REDIS_ADDR"]
     default = "unset (shares `FI_AUTH_REDIS_ADDR`)"
     setups = ["D", "H"]
-    text = "A Redis of the seen store's own: `host:port`, or a `redis://` or `rediss://` URL whose path picks the database. The store's keys (its seen sets, `traj:epoch`, the reservation ledger and the reuse contract) then live there, and its startup memory check, `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` and `FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT` apply to that Redis; the dedup gate key, metering, the usage stream and billed claims stay on `FI_AUTH_REDIS_ADDR`. Unset, the store shares `FI_AUTH_REDIS_ADDR`. Read only while dedup is on, which this release refuses. With dedup on and `FI_TRAJECTORY_SEEN_REDIS=off`, a set address stops the collector at startup. Point the backend's `FI_TRAJECTORY_SEEN_REDIS_URL` at the same Redis. Errors never show the address. Helm: `fiCollector.trajectory.seenRedis.address`."
+    text = "A Redis of the seen store's own: `host:port`, or a `redis://` or `rediss://` URL whose path picks the database. The store's keys (its seen sets, `traj:epoch`, the reservation ledger and the reuse contract) then live there, and its startup memory check, `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` and `FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT` apply to that Redis; the dedup gate key, metering, the usage stream and billed claims stay on `FI_AUTH_REDIS_ADDR`. Unset, the store shares `FI_AUTH_REDIS_ADDR`. Read only while dedup is on, which this release refuses. With dedup on and `FI_TRAJECTORY_SEEN_REDIS=off`, a set address stops the collector at startup. Point the backend's `FI_TRAJECTORY_SEEN_REDIS_URL` at the same Redis. Its configuration errors never show the address. Helm: `fiCollector.trajectory.seenRedis.address`, which may not carry a user or password."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_SEEN_REDIS_PASSWORD"]
     default = "unset"
     setups = ["D", "H"]
-    text = "Password of `FI_TRAJECTORY_SEEN_REDIS_ADDR`; a password in its URL wins. The seen store's Redis never uses `FI_AUTH_REDIS_PASSWORD`. Helm: only from a Secret, `fiCollector.trajectory.seenRedis.existingSecret` and `passwordKey`."
+    text = "Password of `FI_TRAJECTORY_SEEN_REDIS_ADDR`; a password in its URL wins. The seen store's Redis never uses `FI_AUTH_REDIS_PASSWORD`. Helm: only from a Secret, `fiCollector.trajectory.seenRedis.existingSecret` and `passwordKey`; the chart refuses it in `fiCollector.extraEnv`."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_SEEN_REDIS_TLS"]

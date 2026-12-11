@@ -1450,13 +1450,16 @@ Back up and restore:
    collectors' Redis, and prints that Redis (host, port and database, never a
    password), whether it was verified as the collectors' seen store, and how
    many seen-set keys it removed. With the collectors stopped it compares
-   with the last store they named. It changes nothing and exits non-zero,
-   naming the setting to check, when the collectors named another Redis, when
-   the Redis holds no store id although a collector has named one, or when a
-   separate store
-   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. Seen
-   sets are a cache: the reset removes no stored item, and collectors write
-   each active item once more.
+   with the last store they named. It changes nothing, exits non-zero and
+   says what to check when `FI_TRAJECTORY_SEEN_REDIS_URL` is not a usable
+   URL, or when the check answers no: a Redis cannot be read, a running
+   collector could not read its own store id, running collectors name
+   different stores, the Redis holds no store id although a collector has
+   named one, the collectors named another Redis, or a separate store
+   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. The
+   [CH25 migration guide](futureagi/docs/CH25_MIGRATION.md) lists these with
+   their codes. Seen sets are a cache: the reset removes no stored item, and
+   collectors write each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.

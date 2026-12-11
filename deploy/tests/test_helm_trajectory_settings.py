@@ -170,11 +170,13 @@ class NamesAreRead(unittest.TestCase):
     def test_the_seen_redis_password_is_only_secret_backed(self):
         # fiCollector.trajectory.seenRedis takes no plain password: the chart
         # renders FI_TRAJECTORY_SEEN_REDIS_PASSWORD only from its Secret.
+        # validate.yaml only names it to refuse it in extraEnv (rendered
+        # below in test_seen_redis_password_is_refused_as_a_plain_value).
         name = "FI_TRAJECTORY_SEEN_REDIS_PASSWORD"
         lines = [
             line
             for path in CHART.glob("templates/**/*")
-            if path.is_file()
+            if path.is_file() and path.name != "validate.yaml"
             for line in path.read_text().splitlines()
             if name in line
         ]
@@ -187,6 +189,10 @@ class NamesAreRead(unittest.TestCase):
             and f'hasKey $overrides "{name}"' not in line
         ]
         self.assertEqual(others, [])
+        # The guard renders it only with dedup on, an address and a Secret.
+        (guard,) = [line for line in lines if "hasKey $overrides" in line]
+        for condition in ("$trajectoryOn", '"address"', '"existingSecret"'):
+            self.assertIn(condition, guard)
         values = yaml.safe_load((CHART / "values.yaml").read_text())
         seen_redis = values["fiCollector"]["trajectory"]["seenRedis"]
         self.assertNotIn("password", seen_redis)
@@ -319,6 +325,40 @@ class ChartRendersTheStoreDormant(unittest.TestCase):
                 sorted(n for n in env if n.startswith("FI_TRAJECTORY_SEEN_REDIS_")),
                 [],
             )
+
+    def test_seen_redis_password_is_refused_as_a_plain_value(self):
+        # Only seenRedis.existingSecret may carry the password: extraEnv and
+        # user info in the address are refused, with or without a scheme.
+        for args, message in (
+            (
+                (
+                    "--set-string",
+                    "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD=x",
+                ),
+                "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=redis://:x@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=user@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(message, self._refused(*args))
+        # An address without user info renders (nothing, with dedup off).
+        self._render(
+            "--set-string",
+            "fiCollector.trajectory.seenRedis.address=rediss://r:6380/2?x@y",
+        )
 
     def test_readers_left_unset_count_as_off(self):
         # The default readMode (empty) is readers off: dedup would also need

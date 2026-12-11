@@ -416,7 +416,7 @@ The settings, all off by default (Helm values in brackets):
 | `FI_TRAJECTORY_SEEN_REDIS_ADDR` (`fiCollector.trajectory.seenRedis.address`) | collector | unset: the store shares `FI_AUTH_REDIS_ADDR` |
 | `FI_TRAJECTORY_SEEN_REDIS_PASSWORD` (a Secret: `fiCollector.trajectory.seenRedis.existingSecret`) | collector | unset |
 | `FI_TRAJECTORY_SEEN_REDIS_TLS` (`fiCollector.trajectory.seenRedis.tls`) | collector | `false` |
-| `FI_TRAJECTORY_SEEN_REDIS_URL` (a Secret: `config.extraEnvFrom`) | API, workers, gate | unset: the collectors' Redis (`REDIS_URL`) |
+| `FI_TRAJECTORY_SEEN_REDIS_URL` (a Secret: `config.extraEnvFrom`) | API, workers, gate | unset: the collectors' Redis (the `REDIS_URL` host, database `FI_TRAJECTORY_SEEN_REDIS_DB`, 0 by default) |
 | `FI_REDIS_TLS` (set by Helm with dedup on over `redis.external.tls`) | collector | `false` |
 | `FI_TRAJECTORY_STORE_READ_ENABLED` (`backend.trajectoryStore.readMode`) | API, workers, gate | unset: off, as before the store (any unrecognised value too); `auto` probes the 040 schema (S3a) |
 | `FI_TRAJECTORY_READ_PROBE_CLUSTER` (`backend.trajectoryStore.probeCluster`) | API, workers, gate | empty |
@@ -668,7 +668,7 @@ cannot be parsed is skipped. The check answers no with one of these codes:
 `seen_store_location_unreadable` (a Redis cannot be read),
 `seen_store_id_unreadable` (a running collector could not read its own store
 id), `seen_store_location_split` (running collectors name different stores),
-`seen_store_has_no_id` (the store holds no id) and
+`seen_store_has_no_id` (the store holds no id although collectors named one) and
 `seen_store_location_mismatch` (the ids differ). The reset also refuses a
 separate store that no collector has ever named
 (`seen_store_location_unverified`). The reset refuses with advice for each
@@ -697,7 +697,8 @@ sets expire on their own and `traj:contract:v2` within 24 hours, while
 `traj:epoch` and `traj:budget:*` never expire, so delete those by hand if the
 space matters. Never delete `traj:store:*`, `traj:billed:v2:*` or the gate key
 on the collectors' Redis. Moving back is the same steps with the settings
-unset.
+unset; if ClickHouse was restored since the switch, run `trajectory_seen_reset`
+on the old store before `--open`.
 
 For restores, finish a switch-over before stopping the collectors. With them
 stopped, the reset compares with the last store they named.

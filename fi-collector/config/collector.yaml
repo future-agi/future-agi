@@ -158,7 +158,8 @@ trajectory:
   # only: FI_TRAJECTORY_SEEN_REDIS_ADDR (host:port, or a redis:// or
   # rediss:// URL), FI_TRAJECTORY_SEEN_REDIS_PASSWORD and
   # FI_TRAJECTORY_SEEN_REDIS_TLS. They are read only with dedup active
-  # (dedup_mode canary or on). Unset, the store shares the collector's Redis.
+  # (dedup_mode on, or canary with canary projects). Unset, the store shares
+  # the collector's Redis.
   #
   # Optional absolute cap on shared seen-store reservations (MiB).
   # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
