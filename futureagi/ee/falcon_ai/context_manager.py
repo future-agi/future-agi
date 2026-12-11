@@ -37,6 +37,10 @@ class ContextManager:
     MAX_RESULT_CHARS = 6000  # Max chars for a tool result in history
     MAX_MESSAGE_CHARS = 4000  # Max chars for any single message in history
     KEEP_RECENT_MESSAGES = 8  # Always keep last N messages uncompacted
+    MAX_TOOL_SUMMARY_CHARS = 200  # Max chars of a saved tool call summary
+    # Must stay at or below the input cap in LLMClient.generate_summary
+    COMPACTION_INPUT_CHARS = 30000
+    MAX_PREVIOUS_SUMMARY_CHARS = 8000
 
     # Prompt for the summarization LLM call
     COMPACTION_PROMPT = (
@@ -67,6 +71,19 @@ class ContextManager:
         return sum(self._estimate_tokens(m.get("content", "")) for m in messages)
 
     # ── Truncation helpers ──
+
+    @classmethod
+    def format_tool_summary(cls, tool_call):
+        """Bounded one-line display summary of a saved tool call.
+
+        Reads the saved ``result_summary`` and never the full result. Rows
+        saved before summaries existed fall back to their ``result`` text.
+        """
+        raw = tool_call.get("result_summary") or tool_call.get("result") or ""
+        text = " ".join(str(raw).split())
+        if len(text) > cls.MAX_TOOL_SUMMARY_CHARS:
+            text = text[: cls.MAX_TOOL_SUMMARY_CHARS].rstrip() + "..."
+        return text
 
     def truncate_result(self, result_text):
         """Truncate large tool results while keeping head + tail."""
@@ -120,16 +137,17 @@ class ContextManager:
             tool_calls = msg.get("tool_calls") or []
 
             if role == "assistant" and tool_calls:
-                # Keep only tool names, drop full results
-                tool_names = [
-                    tc.get("tool_name", "")
-                    for tc in tool_calls[:5]
-                    if isinstance(tc, dict)
-                ]
+                # Keep tool names with their bounded summaries, drop full results
+                tool_names = []
+                for tc in tool_calls[:5]:
+                    if isinstance(tc, dict):
+                        name = tc.get("tool_name", "")
+                        result = self.format_tool_summary(tc)
+                        tool_names.append(f"{name} → {result}" if result else name)
                 summary = (
-                    f"[Used: {', '.join(tool_names)}] {content[:500]}"
+                    f"[Used: {'; '.join(tool_names)}] {content[:500]}"
                     if content
-                    else f"[Used: {', '.join(tool_names)}]"
+                    else f"[Used: {'; '.join(tool_names)}]"
                 )
                 compacted_old.append({"role": role, "content": summary})
             elif content:
@@ -233,12 +251,17 @@ class ContextManager:
 
     def _build_compaction_text(self, conversation, old_messages):
         """Build the text to send to the summarization LLM."""
-        parts = []
+        prefix = []
 
-        # Include any previous summary as context
+        # Include any previous summary as context, capped so it cannot crowd
+        # out the messages that just aged out of the recent window
         if conversation.context_summary:
-            parts.append(f"Previous summary:\n{conversation.context_summary}")
+            prefix.append(
+                "Previous summary:\n"
+                f"{conversation.context_summary[: self.MAX_PREVIOUS_SUMMARY_CHARS]}"
+            )
 
+        parts = []
         for msg in mask_history(old_messages):
             role = msg.get("role", "unknown")
             content = msg.get("content", "")
@@ -253,7 +276,7 @@ class ContextManager:
                 for tc in tool_calls[:5]:
                     if isinstance(tc, dict):
                         name = tc.get("tool_name", "unknown")
-                        result = str(tc.get("result", ""))[:300]
+                        result = self.format_tool_summary(tc)
                         tool_info.append(f"  - {name}: {result}")
                 if tool_info:
                     content = (
@@ -265,7 +288,18 @@ class ContextManager:
 
             parts.append(f"[{role}]: {content[:2000]}")
 
-        return "\n\n".join(parts)
+        # The summarizer truncates from the end, so keep the newest messages
+        # and drop the oldest ones when over budget.
+        budget = self.COMPACTION_INPUT_CHARS - sum(len(p) + 2 for p in prefix)
+        kept = []
+        for part in reversed(parts):
+            budget -= len(part) + 2
+            if budget < 0:
+                break
+            kept.append(part)
+        kept.reverse()
+
+        return "\n\n".join(prefix + kept)
 
     # ── Message preparation ──
 
@@ -337,7 +371,7 @@ class ContextManager:
                 for tc in tool_calls[:5]:
                     if isinstance(tc, dict):
                         name = tc.get("tool_name", "")
-                        result = str(tc.get("result", ""))[:200]
+                        result = self.format_tool_summary(tc)
                         if name:
                             tool_parts.append(
                                 f"{name}" + (f" → {result}" if result else "")

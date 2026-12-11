@@ -233,6 +233,8 @@ export const WORKSPACE_COPY = {
     suitePrefix: "scenarios",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
+    noSubject: "None yet",
+    untilAgent: "Versions start once you connect an agent.",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",

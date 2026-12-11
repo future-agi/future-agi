@@ -18,7 +18,17 @@ from collections.abc import Callable, Collection
 from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
-from django.db.models import Count, F, Func, JSONField, QuerySet
+from django.db.models import (
+    BooleanField,
+    Case,
+    Count,
+    F,
+    Func,
+    JSONField,
+    QuerySet,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KT, KeyTransform
 
 from simulate.constants.run_outcome import SCENARIO_RESULTS
@@ -55,6 +65,7 @@ from simulate.services.run_results_v3_queries import (
 )
 from simulate.services.run_results_v3_scan import scan_call_values
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_PASSED,
     LiveEvals,
     live_eval_specs,
     live_eval_specs_by_run_test,
@@ -83,9 +94,11 @@ CALL_VALUE_FIELDS = (
     "result_scenario_ref",
     "result_trial_index",
     "result_actors",
+    "surface_measurement_status",
+    "result_harness_passed",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v8"
+ROWS_SHAPE = "calls:v10"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -140,6 +153,14 @@ def _call_values(
         result_trial_index=KT("call_metadata__harness_trial_index"),
         result_actors=KeyTransform(
             "summary", KeyTransform("harness_call_actors", "call_metadata")
+        ),
+        result_harness_passed=Case(
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
         ),
     )
     for values in scoring_values(queryset, *fields, *scores):
@@ -451,7 +472,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v4",
+                shape="run-summary:v5",
             )
             for execution in completed
         }
@@ -533,7 +554,7 @@ def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
             }
             for run_id, one in scan_run_verdicts(missed).items()
         },
-        shape="graded-pass:v1",
+        shape="graded-pass:v2",
     )
 
 
