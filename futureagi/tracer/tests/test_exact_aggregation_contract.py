@@ -45,6 +45,9 @@ from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
     _exact_refresh_workflow_task_id,
     begin_exact_refresh,
     exact_payload_is_complete,
@@ -1009,11 +1012,19 @@ def test_dashboard_snapshot_poll_preserves_nested_metric_series_rows():
 @pytest.mark.unit
 @pytest.mark.django_db
 @pytest.mark.parametrize("semantics", [None, "latest-per-bucket-v1"])
-def test_new_worker_preserves_legacy_eval_snapshot(semantics):
+@pytest.mark.parametrize(
+    "namespace",
+    [
+        "dashboard-query",
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        ORDERED_DASHBOARD_NAMESPACE,
+    ],
+)
+def test_new_worker_preserves_legacy_eval_snapshot(namespace, semantics):
     from tracer.tasks import exact_aggregation as task_module
 
     cache.clear()
-    namespace = "dashboard-query"
     identity = {
         "workspace_id": "workspace",
         "query_config": {"metrics": [{"type": "eval_metric", "source": "traces"}]},
