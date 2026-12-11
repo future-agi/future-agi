@@ -6,6 +6,11 @@ import {
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import {
+  SUB_GOAL_SUBJECT_KIND,
+  findMatchingSubGoal,
+  subGoalKey,
+} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 
@@ -13,13 +18,13 @@ import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/wo
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
-function matchingSubGoal(row, name) {
-  if (!name) return null;
-  return (
-    (row?.sub_goal_results ?? []).find(
-      (goal) => goal.display_name === name || goal.name === name,
-    ) ?? null
-  );
+function matchingSubGoal(row, name, data, col) {
+  return findMatchingSubGoal(row?.sub_goal_results, [name], {
+    subjectKind:
+      data?.subject_kind ?? col?.subject_kind ?? SUB_GOAL_SUBJECT_KIND.TASK,
+    subject: data?.subject ?? col?.subject ?? null,
+    workerId: data?.worker_id ?? col?.worker_id ?? null,
+  });
 }
 
 // One cell from a live `evaluations[]` entry — the array shape the isolated
@@ -32,7 +37,7 @@ function liveEvalCell(col, data, row) {
   const name = data.name || col.name || col.column_name || col.id;
   const kind = col.kind ?? "evaluation";
   const matchedGoal =
-    kind === "sub_goal" ? matchingSubGoal(row, name) : null;
+    kind === "sub_goal" ? matchingSubGoal(row, name, data, col) : null;
   return {
     id: col.id,
     kind,
@@ -392,26 +397,32 @@ export function scenarioEvaluation(evaluation) {
 }
 
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
-// that judged it passed, carrying the failing trial's reason and evidence.
+// that judged it passed.
 function scenarioSubGoals(trialRows) {
-  const byName = new Map();
+  const byGoal = new Map();
   trialRows.forEach((row) =>
     (row.sub_goal_results ?? []).forEach((goal) => {
-      const seen = byName.get(goal.name);
+      const key = subGoalKey(goal);
+      const seen = byGoal.get(key);
       if (!seen) {
-        byName.set(goal.name, { ...goal });
+        byGoal.set(key, { ...goal });
       } else if (goal.passed === false) {
         if (seen.passed !== false || (!seen.reason && goal.reason)) {
-          byName.set(goal.name, { ...seen, ...goal, passed: false });
+          byGoal.set(key, { ...goal, passed: false });
         }
-      } else if (seen.passed == null && goal.passed === true) {
-        byName.set(goal.name, { ...seen, ...goal, passed: true });
-      } else if (!seen.reason && goal.reason) {
-        seen.reason = goal.reason;
+      } else if (goal.passed === true) {
+        if (
+          seen.passed == null ||
+          (seen.passed === true && !seen.reason && goal.reason)
+        ) {
+          byGoal.set(key, { ...goal, passed: true });
+        }
+      } else if (seen.passed == null && !seen.reason && goal.reason) {
+        byGoal.set(key, { ...goal });
       }
     }),
   );
-  return [...byName.values()];
+  return [...byGoal.values()];
 }
 
 /**

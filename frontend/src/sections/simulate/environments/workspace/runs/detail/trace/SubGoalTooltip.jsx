@@ -8,6 +8,7 @@ import {
   formatSubGoalEvidence,
   formatSubGoalVerdictLabel,
   resolveSubGoalVerdict,
+  subGoalTooltipBodyText,
 } from "./subGoalTooltip.constants";
 
 export function SubGoalTooltipContent({
@@ -18,19 +19,24 @@ export function SubGoalTooltipContent({
   evidence = null,
   citedTurn = null,
   subtitle = null,
+  passCounts = null,
 }) {
   const resolvedVerdict = resolveSubGoalVerdict({
     verdict,
-    result: unscoredResult,
   });
   const isPending = resolvedVerdict === SUB_GOAL_VERDICT.PENDING;
   const verdictText = formatSubGoalVerdictLabel(
     resolvedVerdict,
     unscoredResult,
+    passCounts,
   );
   const verdictColor =
     SUB_GOAL_TOOLTIP_COPY.verdictColor[resolvedVerdict] || "text.secondary";
   const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+  const bodyText = subGoalTooltipBodyText({
+    verdict: resolvedVerdict,
+    reason,
+  });
   const evidenceText = formatSubGoalEvidence({ evidence, citedTurn });
 
   return (
@@ -75,16 +81,18 @@ export function SubGoalTooltipContent({
           {SUB_GOAL_TOOLTIP_COPY.grading}
         </Typography>
       ) : (
-        <Typography
-          sx={{
-            typography: "s3",
-            color: trimmedReason ? "text.secondary" : "text.tertiary",
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-          }}
-        >
-          {trimmedReason || SUB_GOAL_TOOLTIP_COPY.noReason}
-        </Typography>
+        bodyText && (
+          <Typography
+            sx={{
+              typography: "s3",
+              color: trimmedReason ? "text.secondary" : "text.tertiary",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+            }}
+          >
+            {bodyText}
+          </Typography>
+        )
       )}
       {!isPending && evidenceText && (
         <Box sx={{ pt: 0.25 }}>
@@ -105,6 +113,10 @@ SubGoalTooltipContent.propTypes = {
   evidence: PropTypes.arrayOf(PropTypes.string),
   citedTurn: PropTypes.number,
   subtitle: PropTypes.string,
+  passCounts: PropTypes.shape({
+    passed: PropTypes.number,
+    total: PropTypes.number,
+  }),
 };
 
 export default function SubGoalTooltip({
@@ -115,6 +127,7 @@ export default function SubGoalTooltip({
   evidence = null,
   citedTurn = null,
   subtitle = null,
+  passCounts = null,
   children,
 }) {
   return (
@@ -131,6 +144,7 @@ export default function SubGoalTooltip({
           evidence={evidence}
           citedTurn={citedTurn}
           subtitle={subtitle}
+          passCounts={passCounts}
         />
       }
     >
@@ -147,5 +161,9 @@ SubGoalTooltip.propTypes = {
   evidence: PropTypes.arrayOf(PropTypes.string),
   citedTurn: PropTypes.number,
   subtitle: PropTypes.string,
+  passCounts: PropTypes.shape({
+    passed: PropTypes.number,
+    total: PropTypes.number,
+  }),
   children: PropTypes.node.isRequired,
 };

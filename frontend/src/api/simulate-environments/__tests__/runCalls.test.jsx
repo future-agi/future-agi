@@ -1131,7 +1131,7 @@ describe("toScenarioRows", () => {
       total: 2,
       score_mean: 0.5,
       status: "succeeded",
-      reason: "Quoted Friday instead of Tuesday.",
+      reason: "",
       values: {},
     });
 
@@ -1162,6 +1162,159 @@ describe("toScenarioRows", () => {
       reason: "Quoted Friday instead of Tuesday.",
       evidence: ["transcript"],
       citedTurn: 4,
+    });
+  });
+
+  it("replaces earlier passing trial fields wholesale when a later trial fails", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Confirmed due date in trial 1.",
+        evidence: ["transcript"],
+        cited_turn: 3,
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: null,
+        result: "not_applicable",
+        verdict: "skipped",
+        reason: "No waiver asked in trial 1.",
+        cited_turn: 2,
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Missed due date in trial 2.",
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Denied eligible waiver.",
+      },
+    ];
+
+    const task = mapCallRow(toScenarioRows(data).results[0], evalColumns);
+    expect(task.subGoalResults).toEqual([
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Missed due date in trial 2.",
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Denied eligible waiver.",
+      },
+    ]);
+  });
+
+  it("keeps worker and task sub-goals separate by subject_kind across trials and cell lookup", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "read_only",
+        display_name: "read_only (Order-lookup worker)",
+        subject: "worker:order_lookup",
+        subject_kind: "worker",
+        worker_id: "order_lookup",
+        passed: false,
+        verdict: "failed",
+        reason: "Worker modified state.",
+        cited_turn: 2,
+      },
+      {
+        name: "read_only",
+        display_name: "read_only",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Task stayed read-only.",
+        cited_turn: 5,
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "read_only",
+        display_name: "read_only (Order-lookup worker)",
+        subject: "worker:order_lookup",
+        subject_kind: "worker",
+        worker_id: "order_lookup",
+        passed: true,
+        verdict: "passed",
+        reason: "Worker stayed read-only in trial 2.",
+      },
+      {
+        name: "read_only",
+        display_name: "read_only",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Task stayed read-only in trial 2.",
+      },
+    ];
+    data.scenarios[0].evaluations.push({
+      id: "sg-read-only",
+      name: "read_only",
+      type: "Pass/Fail",
+      required: false,
+      passed: 2,
+      failed: 0,
+      scored: 2,
+      total: 2,
+      score_mean: 1,
+      status: "succeeded",
+      reason: "",
+      values: {},
+    });
+
+    const task = mapCallRow(toScenarioRows(data).results[0], [
+      ...evalColumns,
+      { id: "sg-read-only", name: "read_only", kind: "sub_goal" },
+    ]);
+
+    expect(task.subGoalResults).toHaveLength(2);
+    expect(task.subGoalResults[0]).toMatchObject({
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+      passed: false,
+      reason: "Worker modified state.",
+    });
+    expect(task.subGoalResults[1]).toMatchObject({
+      subject_kind: "task",
+      passed: true,
+      reason: "Task stayed read-only.",
+    });
+    const subGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-read-only",
+    );
+    expect(subGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "read_only",
+      passed: true,
+      verdict: "passed",
+      reason: "Task stayed read-only.",
+      citedTurn: 5,
     });
   });
 

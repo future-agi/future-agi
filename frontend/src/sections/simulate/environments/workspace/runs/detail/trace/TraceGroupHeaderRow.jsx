@@ -29,8 +29,11 @@ import { CellSkeleton } from "./traceCells";
 import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
   SUB_GOAL_VERDICT,
+  findMatchingSubGoal,
+  resolveSubGoalVerdict,
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
 import ScenarioCounts from "../../ScenarioCounts";
@@ -112,13 +115,27 @@ function groupEvalSummary(rows, evalId, name, isSubGoal) {
       : null;
     const goalEntry =
       isSubGoal && name
-        ? row.subGoalResults?.find(
-            (goal) => goal.display_name === name || goal.name === name,
-          )
+        ? findMatchingSubGoal(row.subGoalResults, [evalEntry?.name, name], {
+            subjectKind:
+              evalEntry?.subjectKind ??
+              evalEntry?.subject_kind ??
+              SUB_GOAL_SUBJECT_KIND.TASK,
+            subject: evalEntry?.subject ?? null,
+            workerId: evalEntry?.workerId ?? evalEntry?.worker_id ?? null,
+          })
         : null;
     if (evalEntry || goalEntry) {
+      const passed = evalEntry?.passed ?? goalEntry?.passed ?? null;
+      const status = evalEntry?.status ?? null;
+      const verdict = resolveSubGoalVerdict({
+        verdict: evalEntry?.verdict ?? goalEntry?.verdict ?? null,
+        passed,
+        status,
+      });
       candidates.push({
-        passed: evalEntry?.passed ?? goalEntry?.passed ?? null,
+        passed,
+        status,
+        verdict,
         reason: evalEntry?.reason || goalEntry?.reason || "",
         evidence: evalEntry?.evidence ?? goalEntry?.evidence ?? null,
         citedTurn:
@@ -134,22 +151,42 @@ function groupEvalSummary(rows, evalId, name, isSubGoal) {
       });
     }
   });
-  const failedWithReason = candidates.find(
-    (item) => item.passed === false && item.reason.trim(),
-  );
-  if (failedWithReason) return failedWithReason;
-  const anyWithReason = candidates.find((item) => item.reason.trim());
-  if (anyWithReason) return anyWithReason;
-  return (
-    candidates.find((item) => item.passed === false) ||
+  const passedCount = candidates.filter(
+    (item) => item.verdict === SUB_GOAL_VERDICT.PASSED,
+  ).length;
+  const failedCount = candidates.filter(
+    (item) => item.verdict === SUB_GOAL_VERDICT.FAILED,
+  ).length;
+  const judgedCount = passedCount + failedCount;
+  const representative =
+    candidates.find(
+      (item) => item.verdict === SUB_GOAL_VERDICT.FAILED && item.reason.trim(),
+    ) ||
+    candidates.find(
+      (item) => item.verdict === SUB_GOAL_VERDICT.PASSED && item.reason.trim(),
+    ) ||
+    candidates.find((item) => item.reason.trim()) ||
+    candidates.find(
+      (item) =>
+        item.verdict === SUB_GOAL_VERDICT.SCORING_FAILED ||
+        item.verdict === SUB_GOAL_VERDICT.TIMED_OUT,
+    ) ||
+    candidates.find((item) => item.verdict === SUB_GOAL_VERDICT.FAILED) ||
     candidates[0] || {
       passed: null,
+      status: null,
+      verdict: SUB_GOAL_VERDICT.SKIPPED,
       reason: "",
       evidence: null,
       citedTurn: null,
       unscoredResult: null,
-    }
-  );
+    };
+  return {
+    ...representative,
+    passedCount,
+    failedCount,
+    judgedCount,
+  };
 }
 
 // A group's mean score for one eval, heat-tinted, over how many calls it
@@ -199,6 +236,25 @@ export function GroupEvalMean({
         </CustomTooltip>
       );
     }
+    const isUnscoredPartial =
+      summary.passedCount > 0 && summary.failedCount > 0;
+    const unscoredVerdict = isUnscoredPartial
+      ? SUB_GOAL_VERDICT.PARTIAL
+      : summary.passedCount > 0
+        ? SUB_GOAL_VERDICT.PASSED
+        : summary.failedCount > 0
+          ? SUB_GOAL_VERDICT.FAILED
+          : resolveSubGoalVerdict({
+              verdict: summary.verdict,
+              passed: summary.passed,
+              status: summary.status,
+            });
+    const unscoredPassCounts = isUnscoredPartial
+      ? { passed: summary.passedCount, total: summary.judgedCount }
+      : null;
+    const unscoredReason = isUnscoredPartial ? "" : summary.reason;
+    const unscoredEvidence = isUnscoredPartial ? null : summary.evidence;
+    const unscoredCitedTurn = isUnscoredPartial ? null : summary.citedTurn;
     const dash = (
       <Typography
         tabIndex={isSubGoal ? 0 : undefined}
@@ -206,11 +262,12 @@ export function GroupEvalMean({
           isSubGoal
             ? subGoalTooltipAccessibleLabel({
                 name: label,
-                verdict: SUB_GOAL_VERDICT.SKIPPED,
+                verdict: unscoredVerdict,
                 unscoredResult: summary.unscoredResult,
-                reason: summary.reason,
-                evidence: summary.evidence,
-                citedTurn: summary.citedTurn,
+                reason: unscoredReason,
+                evidence: unscoredEvidence,
+                citedTurn: unscoredCitedTurn,
+                passCounts: unscoredPassCounts,
               })
             : undefined
         }
@@ -226,11 +283,12 @@ export function GroupEvalMean({
     return isSubGoal ? (
       <SubGoalTooltip
         name={label}
-        verdict={SUB_GOAL_VERDICT.SKIPPED}
+        verdict={unscoredVerdict}
         unscoredResult={summary.unscoredResult}
-        reason={summary.reason}
-        evidence={summary.evidence}
-        citedTurn={summary.citedTurn}
+        reason={unscoredReason}
+        evidence={unscoredEvidence}
+        citedTurn={unscoredCitedTurn}
+        passCounts={unscoredPassCounts}
       >
         {dash}
       </SubGoalTooltip>
@@ -241,7 +299,18 @@ export function GroupEvalMean({
   const meanScore = aggregate.scoreSum / aggregate.scored;
   const percent = Math.round(meanScore * 100);
   const verdict =
-    meanScore >= 1 ? SUB_GOAL_VERDICT.PASSED : SUB_GOAL_VERDICT.FAILED;
+    meanScore >= 1
+      ? SUB_GOAL_VERDICT.PASSED
+      : meanScore <= 0
+        ? SUB_GOAL_VERDICT.FAILED
+        : SUB_GOAL_VERDICT.PARTIAL;
+  const isPartial = verdict === SUB_GOAL_VERDICT.PARTIAL;
+  const passCounts = isPartial
+    ? { passed: Math.round(aggregate.scoreSum), total: aggregate.scored }
+    : null;
+  const tooltipReason = isPartial ? "" : summary.reason;
+  const tooltipEvidence = isPartial ? null : summary.evidence;
+  const tooltipCitedTurn = isPartial ? null : summary.citedTurn;
   const subtitle = `${percent}% avg · ${aggregate.scored} scored`;
   const cellBox = (
     <Box
@@ -251,9 +320,10 @@ export function GroupEvalMean({
           ? subGoalTooltipAccessibleLabel({
               name: label,
               verdict,
-              reason: summary.reason,
-              evidence: summary.evidence,
-              citedTurn: summary.citedTurn,
+              reason: tooltipReason,
+              evidence: tooltipEvidence,
+              citedTurn: tooltipCitedTurn,
+              passCounts,
             })
           : undefined
       }
@@ -284,10 +354,11 @@ export function GroupEvalMean({
       <SubGoalTooltip
         name={label}
         verdict={verdict}
-        reason={summary.reason}
-        evidence={summary.evidence}
-        citedTurn={summary.citedTurn}
+        reason={tooltipReason}
+        evidence={tooltipEvidence}
+        citedTurn={tooltipCitedTurn}
         subtitle={subtitle}
+        passCounts={passCounts}
       >
         {cellBox}
       </SubGoalTooltip>

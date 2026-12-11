@@ -32,8 +32,10 @@ import {
   UnscoredEval,
 } from "./traceCells";
 import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
   SUB_GOAL_VERDICT,
+  findMatchingSubGoal,
   formatSubGoalEvidence,
   resolveSubGoalVerdict,
 } from "./subGoalTooltip.constants";
@@ -88,7 +90,6 @@ export function SubGoalVerdicts({ goals, sx }) {
         const resolvedVerdict = resolveSubGoalVerdict({
           verdict: goal.verdict,
           passed: goal.passed,
-          result: goal.result,
         });
         const evidenceText = formatSubGoalEvidence({
           evidence: goal.evidence,
@@ -480,16 +481,24 @@ TraceCell.propTypes = {
 };
 
 function matchingSubGoal(task, column, result) {
-  const targetName = result?.name || column.name;
-  if (!targetName) return null;
-  return (
-    (task.subGoalResults || []).find(
-      (goal) =>
-        goal.display_name === targetName ||
-        goal.name === targetName ||
-        (column.name &&
-          (goal.display_name === column.name || goal.name === column.name)),
-    ) ?? null
+  return findMatchingSubGoal(
+    task.subGoalResults,
+    [result?.name, column.name],
+    {
+      subjectKind:
+        result?.subjectKind ??
+        result?.subject_kind ??
+        column.subjectKind ??
+        column.subject_kind ??
+        SUB_GOAL_SUBJECT_KIND.TASK,
+      subject: result?.subject ?? column.subject ?? null,
+      workerId:
+        result?.workerId ??
+        result?.worker_id ??
+        column.workerId ??
+        column.worker_id ??
+        null,
+    },
   );
 }
 

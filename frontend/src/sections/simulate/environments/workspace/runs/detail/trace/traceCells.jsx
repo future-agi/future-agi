@@ -82,8 +82,6 @@ MetricValue.propTypes = {
 
 // A single eval cell — a score heat-tint with the reason on hover. Choice evals
 // carry no numeric score, so they render their label plainly instead.
-// Sub-goal cells always open a hover/focus tooltip with name, verdict, reason,
-// and cited evidence when available.
 // `adornment` (the compare table's change arrow) sits after the score.
 export function Score({ result, adornment = null, isSubGoal = false }) {
   const subGoalCell = isSubGoal || result?.kind === "sub_goal";
@@ -94,7 +92,6 @@ export function Score({ result, adornment = null, isSubGoal = false }) {
         verdict: result?.verdict,
         passed: result?.passed,
         status: result?.status,
-        result: unscoredResult,
       })
     : null;
   const subGoalAccessibleLabel = subGoalCell
@@ -299,34 +296,52 @@ export function UnscoredEval({
   const reason = result?.reason;
   if (subGoalCell) {
     const unscoredResult = result?.unscoredResult ?? result?.result ?? null;
+    const subGoalVerdict = resolveSubGoalVerdict({
+      verdict: result?.verdict,
+      passed: result?.passed,
+      status,
+    });
     const endedState =
-      status === SCORING_STATUS.FAILED || status === SCORING_STATUS.ERROR
+      subGoalVerdict === SUB_GOAL_VERDICT.SCORING_FAILED
         ? SCORING_STATUS.FAILED
-        : status === SCORING_STATUS.TIMED_OUT ||
-            status === SCORING_STATUS.SKIPPED
-          ? status
-          : null;
+        : subGoalVerdict === SUB_GOAL_VERDICT.TIMED_OUT
+          ? SCORING_STATUS.TIMED_OUT
+          : subGoalVerdict === SUB_GOAL_VERDICT.SKIPPED &&
+              status === SCORING_STATUS.SKIPPED
+            ? SCORING_STATUS.SKIPPED
+            : null;
     const { text, color } = endedState
       ? ENDED_UNSCORED[endedState]
       : { text: "-", color: "text.disabled" };
+    let subGoalReason = reason || "";
+    if (!subGoalReason && !result) {
+      if (callStatus === TestRunExecutionStatus.CANCELLED) {
+        subGoalReason = "Not evaluated: the call was cancelled";
+      } else if (callStatus === TestRunExecutionStatus.FAILED) {
+        subGoalReason = "Not evaluated: the call failed";
+      } else {
+        subGoalReason = "Not applicable to this scenario";
+      }
+    }
+    const citedTurn = result?.citedTurn ?? result?.cited_turn ?? null;
     return (
       <SubGoalTooltip
         name={subGoalName}
-        verdict={SUB_GOAL_VERDICT.SKIPPED}
+        verdict={subGoalVerdict}
         unscoredResult={unscoredResult}
-        reason={reason}
+        reason={subGoalReason}
         evidence={result?.evidence}
-        citedTurn={result?.citedTurn ?? result?.cited_turn ?? null}
+        citedTurn={citedTurn}
       >
         <Box
           tabIndex={0}
           aria-label={subGoalTooltipAccessibleLabel({
             name: subGoalName,
-            verdict: SUB_GOAL_VERDICT.SKIPPED,
+            verdict: subGoalVerdict,
             unscoredResult,
-            reason,
+            reason: subGoalReason,
             evidence: result?.evidence,
-            citedTurn: result?.citedTurn ?? result?.cited_turn ?? null,
+            citedTurn,
           })}
           sx={{
             display: "block",

@@ -48,7 +48,6 @@ function subGoalItem(goal, index) {
   const verdict = resolveSubGoalVerdict({
     verdict: goal.verdict,
     passed: goal.passed,
-    result: goal.result,
   });
   const state =
     verdict === SUB_GOAL_VERDICT.PENDING

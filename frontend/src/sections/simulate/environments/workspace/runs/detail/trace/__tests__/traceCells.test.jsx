@@ -242,4 +242,115 @@ describe("Sub-goal cell tooltips (Score & UnscoredEval)", () => {
     expect(tooltip).toHaveTextContent("assigns_team");
     expect(tooltip).toHaveTextContent("Grading…");
   });
+
+  it("derives Failed verdict when an unscored sub-goal failed without a numeric score", async () => {
+    renderWithTheme(
+      <UnscoredEval
+        isSubGoal
+        columnName="refund_created"
+        result={{
+          id: "sg-5",
+          kind: "sub_goal",
+          name: "refund_created",
+          score: null,
+          passed: false,
+          verdict: SUB_GOAL_VERDICT.FAILED,
+          reason: "never refunded",
+        }}
+      />,
+    );
+
+    const cell = screen.getByText("-");
+    expect(cell).toHaveAccessibleName("refund_created: Failed. never refunded");
+    fireEvent.mouseOver(cell);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("refund_created");
+    expect(tooltip).toHaveTextContent("Failed");
+    expect(tooltip).not.toHaveTextContent("Skipped");
+    expect(tooltip).toHaveTextContent("never refunded");
+  });
+
+  it("derives Passed verdict when an unscored sub-goal passed without a numeric score", async () => {
+    renderWithTheme(
+      <UnscoredEval
+        isSubGoal
+        columnName="refund_created"
+        result={{
+          id: "sg-5",
+          kind: "sub_goal",
+          name: "refund_created",
+          score: null,
+          passed: true,
+          verdict: SUB_GOAL_VERDICT.PASSED,
+          reason: "issued full refund",
+        }}
+      />,
+    );
+
+    const cell = screen.getByText("-");
+    expect(cell).toHaveAccessibleName(
+      "refund_created: Passed. issued full refund",
+    );
+    fireEvent.mouseOver(cell);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Passed");
+    expect(tooltip).not.toHaveTextContent("Skipped");
+    expect(tooltip).toHaveTextContent("issued full refund");
+  });
+
+  it("uses scoring-failed wording instead of Skipped when grading failed", async () => {
+    renderWithTheme(
+      <UnscoredEval
+        isSubGoal
+        columnName="assigns_team"
+        result={{
+          id: "sg-6",
+          kind: "sub_goal",
+          name: "assigns_team",
+          score: null,
+          status: "failed",
+          reason: "",
+        }}
+      />,
+    );
+
+    const cell = screen.getByText("Couldn't score");
+    expect(cell).toHaveAccessibleName(
+      "assigns_team: Couldn't score. Evaluation failed",
+    );
+    fireEvent.mouseOver(cell);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Couldn't score");
+    expect(tooltip).toHaveTextContent("Evaluation failed");
+    expect(tooltip).not.toHaveTextContent("Skipped");
+    expect(tooltip).not.toHaveTextContent("No reason recorded");
+  });
+
+  it("uses timed-out wording instead of Skipped when grading timed out", async () => {
+    renderWithTheme(
+      <UnscoredEval
+        isSubGoal
+        columnName="assigns_team"
+        result={{
+          id: "sg-7",
+          kind: "sub_goal",
+          name: "assigns_team",
+          score: null,
+          status: "timed_out",
+          reason: "",
+        }}
+      />,
+    );
+
+    const cell = screen.getByText("Timed out");
+    expect(cell).toHaveAccessibleName(
+      "assigns_team: Timed out. Scoring timed out",
+    );
+    fireEvent.mouseOver(cell);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Timed out");
+    expect(tooltip).toHaveTextContent("Scoring timed out");
+    expect(tooltip).not.toHaveTextContent("Skipped");
+    expect(tooltip).not.toHaveTextContent("No reason recorded");
+  });
 });
