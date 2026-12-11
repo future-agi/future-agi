@@ -1,6 +1,7 @@
 package piiscrub
 
 import (
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"strings"
@@ -572,29 +573,71 @@ func valueMayBePIILiteral(lit string) bool {
 
 var valueMediaTypePrefixes = []string{"image/", "audio/", "video/"}
 
-// Only a whole base64 data URI of media keeps its payload. Anything else,
-// for example text after the payload, is scanned like any other text.
+const (
+	// A declared type with no signature below is kept as media only when its
+	// payload has at least this many base64 characters.
+	valueUnsignedMediaMinPayload = 256
+	// Payload characters decoded to check a signature: a multiple of 4, so the
+	// prefix decodes on its own, and more than the longest check needs (12 bytes).
+	valueSignaturePrefixChars = 64
+	valueSignaturePrefixBytes = valueSignaturePrefixChars / 4 * 3
+)
+
+// Only a whole base64 data URI of media whose payload matches its declared
+// type keeps its payload. Anything else, for example text after the payload,
+// an SVG image, an empty or mismatched payload, or an unsigned type below the
+// length floor, is scanned like any other text.
 func valueSplitMediaDataURI(text string) (header, payload string, ok bool) {
-	params, found := strings.CutPrefix(text, "data:")
+	meta, found := strings.CutPrefix(text, "data:")
 	if !found {
 		return "", "", false
 	}
-	params, payload, found = strings.Cut(params, ",")
+	meta, payload, found = strings.Cut(meta, ",")
 	if !found {
 		return "", "", false
 	}
-	mediaType, _, _ := strings.Cut(params, ";")
+	beforeMarker, found := strings.CutSuffix(meta, ";base64")
+	if !found {
+		return "", "", false
+	}
+	mediaType, params, hasParams := strings.Cut(beforeMarker, ";")
 	if !valueIsMediaType(mediaType) {
 		return "", "", false
 	}
-	const marker = ";base64"
-	if len(params) < len(marker) || !strings.EqualFold(params[len(params)-len(marker):], marker) {
-		return "", "", false
+	for hasParams {
+		var param string
+		param, params, hasParams = strings.Cut(params, ";")
+		name, val, eq := strings.Cut(param, "=")
+		if !eq || !valueIsMIMEToken(name) || !valueIsMIMEToken(val) {
+			return "", "", false
+		}
 	}
 	if !valueIsBase64(payload) {
 		return "", "", false
 	}
-	return text[:len("data:")+len(params)], payload, true
+	mime := strings.ToLower(mediaType)
+	if mime == "image/svg+xml" {
+		return "", "", false
+	}
+	check := valueMediaSignatureCheck(mime)
+	if check == nil {
+		if len(payload) < valueUnsignedMediaMinPayload {
+			return "", "", false
+		}
+		return text[:len("data:")+len(meta)], payload, true
+	}
+	prefix := payload
+	if len(prefix) > valueSignaturePrefixChars {
+		prefix = prefix[:valueSignaturePrefixChars]
+	}
+	var src [valueSignaturePrefixChars]byte
+	var headBuf [valueSignaturePrefixBytes]byte
+	n := copy(src[:], prefix)
+	decoded, err := base64.StdEncoding.Decode(headBuf[:], src[:n])
+	if err != nil || !check(headBuf[:decoded]) {
+		return "", "", false
+	}
+	return text[:len("data:")+len(meta)], payload, true
 }
 
 func valueIsMediaType(mediaType string) bool {
@@ -602,19 +645,104 @@ func valueIsMediaType(mediaType string) bool {
 		return true
 	}
 	for _, prefix := range valueMediaTypePrefixes {
-		if len(mediaType) > len(prefix) && strings.HasPrefix(mediaType, prefix) {
+		if subtype, ok := strings.CutPrefix(mediaType, prefix); ok {
+			return valueIsMIMEToken(subtype)
+		}
+	}
+	return false
+}
+
+// valueIsMIMEToken reports whether s is a non-empty RFC 7230 MIME token
+// ([A-Za-z0-9!#$%&'*+.^_`|~-]+).
+func valueIsMIMEToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' ||
+			c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' ||
+			c == '`' || c == '|' || c == '~':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func valueHasPrefixAt(head []byte, offset int, sigs ...string) bool {
+	if len(head) < offset {
+		return false
+	}
+	rest := head[offset:]
+	for _, sig := range sigs {
+		if len(rest) >= len(sig) && string(rest[:len(sig)]) == sig {
 			return true
 		}
 	}
 	return false
 }
 
-// valueIsBase64 reports whether p holds only standard base64 characters,
-// with at most two "=" of padding at its end.
+func valueIsRIFF(head []byte, form string) bool {
+	return valueHasPrefixAt(head, 0, "RIFF") && valueHasPrefixAt(head, 8, form)
+}
+
+func valueIsMPEGAudio(head []byte) bool {
+	if valueHasPrefixAt(head, 0, "ID3") {
+		return true
+	}
+	return len(head) >= 2 && head[0] == 0xff && head[1]&0xe0 == 0xe0
+}
+
+func valueMediaSignatureCheck(mime string) func([]byte) bool {
+	switch mime {
+	case "image/png":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\x89PNG\r\n\x1a\n") }
+	case "image/jpeg", "image/jpg":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\xff\xd8\xff") }
+	case "image/gif":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "GIF87a", "GIF89a") }
+	case "image/webp":
+		return func(head []byte) bool { return valueIsRIFF(head, "WEBP") }
+	case "image/bmp":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "BM") }
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return func(head []byte) bool { return valueIsRIFF(head, "WAVE") }
+	case "audio/mpeg", "audio/mp3":
+		return valueIsMPEGAudio
+	case "audio/ogg", "video/ogg":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "OggS") }
+	case "audio/flac", "audio/x-flac":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "fLaC") }
+	case "audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 4, "ftyp") }
+	case "video/quicktime":
+		return func(head []byte) bool {
+			return valueHasPrefixAt(head, 4, "ftyp", "wide", "mdat", "moov", "free", "skip", "pnot")
+		}
+	case "audio/webm", "video/webm", "video/x-matroska":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\x1a\x45\xdf\xa3") }
+	case "video/x-msvideo", "video/avi":
+		return func(head []byte) bool { return valueIsRIFF(head, "AVI ") }
+	default:
+		return nil
+	}
+}
+
+// valueIsBase64 reports whether p is a non-empty standard base64 payload whose
+// length is a multiple of 4, with at most two "=" of padding at its end.
 func valueIsBase64(p string) bool {
+	if len(p) == 0 || len(p)%4 != 0 {
+		return false
+	}
 	n := len(p)
 	for pad := 0; pad < 2 && n > 0 && p[n-1] == '='; pad++ {
 		n--
+	}
+	if n == 0 {
+		return false
 	}
 	for i := 0; i < n; i++ {
 		c := p[i]
