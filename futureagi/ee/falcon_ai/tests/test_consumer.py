@@ -11,14 +11,18 @@ Tests cover:
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
+from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 
 logger = logging.getLogger("tests.usage_events")
@@ -173,6 +177,90 @@ class TestFalconAIConsumer:
         call_args = consumer.send_json.call_args[0][0]
         assert call_args["type"] == "error"
         assert "Unknown message type" in call_args["data"]["error"]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        ("tool_call", "finish_reason", "error_frame", "done"),
+        [
+            pytest.param(False, None, True, False, id="provider-error-after-text"),
+            pytest.param(True, None, True, False, id="provider-error-during-tool"),
+            pytest.param(False, "stop", False, False, id="eof-after-finish"),
+            pytest.param(False, "stop", True, True, id="error-before-done"),
+            pytest.param(False, None, False, True, id="done-without-finish"),
+        ],
+    )
+    async def test_managed_stream_interruption_fails_turn(
+        self,
+        falcon_context,
+        conversation,
+        monkeypatch,
+        tool_call,
+        finish_reason,
+        error_frame,
+        done,
+    ):
+        delta = {"content": "I found"}
+        if tool_call:
+            delta = {
+                "tool_calls": [
+                    {"id": "call-1", "function": {"name": "whoami", "arguments": "{"}}
+                ]
+            }
+        chunk = {"choices": [{"delta": delta, "finish_reason": finish_reason}]}
+        frames = [json.dumps(chunk)]
+        if error_frame:
+            frames.append(json.dumps({"error": {"message": "sample provider detail"}}))
+        if done:
+            frames.append("[DONE]")
+        body = "".join(f"data: {frame}\n\n" for frame in frames)
+        handler = MagicMock(return_value=httpx.Response(200, text=body))
+        monkeypatch.setattr(
+            httpx,
+            "AsyncClient",
+            partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr("ee.usage.deployment.DeploymentMode.is_cloud", lambda: True)
+        monkeypatch.setattr(
+            "ee.licensing.managed_ai._cloud_gateway_credentials",
+            lambda: ("https://gateway.example.invalid", "sample-token"),
+        )
+
+        consumer = _make_consumer()
+        consumer.user = falcon_context.user
+        consumer.organization = falcon_context.organization
+        consumer.organization_id = str(falcon_context.organization.id)
+        consumer.workspace = falcon_context.workspace
+        consumer._get_conversation_and_history = AsyncMock(
+            return_value=(conversation, [])
+        )
+        consumer._save_assistant_message = AsyncMock()
+        consumer._emit_chat_usage = MagicMock()
+        conversation_id = str(conversation.id)
+        with (
+            patch("ee.falcon_ai.consumers.StreamBuffer") as buffer,
+            patch(
+                "ee.falcon_ai.consumers.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch.object(AgentLoop, "MAX_ITERATIONS", 1),
+            patch.object(AgentLoop, "_execute_tool", new_callable=AsyncMock) as execute,
+        ):
+            await consumer._run_agent(conversation_id, "Summarize this trace", "")
+
+        handler.assert_called_once()
+        events = [call.args[0] for call in consumer.send_json.await_args_list]
+        if not tool_call:
+            assert any(event["type"] == "text_delta" for event in events)
+        assert events[-1]["type"] == "error"
+        assert events[-1]["data"]["conversation_id"] == conversation_id
+        assert "partial" in events[-1]["data"]["error"]
+        assert "sample provider detail" not in repr(events)
+        assert not {"done", "tool_call_start"}.intersection(e["type"] for e in events)
+        buffer.return_value.set_status.assert_called_with("error")
+        buffer.return_value.append_event.assert_called_with(events[-1])
+        execute.assert_not_awaited()
+        consumer._save_assistant_message.assert_not_awaited()
+        consumer._emit_chat_usage.assert_not_called()
 
     # --- Rate limiting ---
 
