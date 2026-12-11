@@ -34,6 +34,7 @@ export const STATE_LABEL = {
   no_improvement: "No safe improvement",
   not_reproduced: "Could not reproduce",
   out_of_budget: "Stopped at budget",
+  out_of_time: "Stopped at time limit",
   stopped: "Stopped",
   failed: "Failed",
   too_few_cases: "Too few failing scenarios",
@@ -365,19 +366,17 @@ export const winnerOf = (fix) =>
 export const finalistOf = (fix) =>
   [...(fix.candidates || [])].reverse().find((c) => c.outcome === "finalist");
 
-// A regular Epoch is ready to ship when it finished with a verified winner
-// (including out_of_budget when a winner was already proven before the cap hit).
-// A Verify a change chain keeps an earlier attempt's winner shippable even if a
-// later attempt ended in no_improvement / failed / stopped.
+// A non-outside Epoch is ready to ship once it finished with a proven winner,
+// even if a later resumed segment ended stopped, failed, or with no_improvement.
+// Outside attempts ship only when ready.
 export const isReadyToShip = (fix) =>
   Boolean(winnerOf(fix)) &&
-  (fix.state === "ready" ||
-    (fix.state === "out_of_budget" && !isOutsideAttempt(fix)) ||
-    (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
+  !FIX_LIVE_STATES.has(fix.state) &&
+  (fix.state === "ready" || !isOutsideAttempt(fix));
 
 export const displayState = (fix) =>
-  fix.state === "out_of_budget"
-    ? "out_of_budget"
+  fix.state === "out_of_budget" || fix.state === "out_of_time"
+    ? fix.state
     : isReadyToShip(fix)
       ? "ready"
       : fix.state;
@@ -435,6 +434,8 @@ function attemptEndingText(fix) {
       return "The run's failing cases did not fail often enough on the current version to check a fix. Nothing changed.";
     case "out_of_budget":
       return `This attempt reached its budget. Nothing changed. ${submitAgain}`;
+    case "out_of_time":
+      return `This attempt ran out of its time limit. Nothing changed. ${submitAgain}`;
     case "stopped":
       return "You stopped this attempt. Nothing changed.";
     case "failed":
@@ -473,19 +474,28 @@ export function endingText(fix) {
   const code = fix.failure?.code;
   if (fix.state === "not_reproduced")
     return "The chosen scenarios did not fail often enough on the current version to fix. Check that they still show the failure, then run a new epoch.";
-  if (fix.state === "out_of_budget") {
+  if (fix.state === "out_of_budget" || fix.state === "out_of_time") {
+    const isTime = fix.state === "out_of_time";
     const stopped = fix.report?.stopped_at_budget;
     const progress = stopped
       ? `after trying ${stopped.tried} of ${stopped.of} candidates`
       : whenEnded(fix);
+    const reason = isTime ? "at the time limit" : "at the budget";
+    const ranOut = isTime ? "time limit ran out" : "budget ran out";
+    const continuableAction = isTime
+      ? "Extend the time limit"
+      : "Raise the budget";
+    const newEpochAction = isTime
+      ? "Run a new epoch with a longer time limit"
+      : "Run a new epoch with a larger budget";
     const finalist = finalistOf(fix);
     if (finalist) {
-      return `Stopped at the budget ${progress}. Candidate ${candidateNumber(finalist, fix.candidates)} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
+      return `Stopped ${reason} ${progress}. Candidate ${candidateNumber(finalist, fix.candidates)} passed its screens, but was not verified on held-back and must-pass scenarios before the ${ranOut}. ${fix.continuable ? `${continuableAction} to finish checking it.` : `${newEpochAction} to verify it.`}`;
     }
     if (fix.continuable) {
-      return `Stopped at the budget ${progress}. Nothing changed. Raise the budget to continue this epoch, or run a new epoch.`;
+      return `Stopped ${reason} ${progress}. Nothing changed. ${continuableAction} to continue this epoch, or run a new epoch.`;
     }
-    return `Stopped at the budget ${progress}. Nothing changed. Run a new epoch with a larger budget.`;
+    return `Stopped ${reason} ${progress}. Nothing changed. ${newEpochAction}.`;
   }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
@@ -493,7 +503,7 @@ export function endingText(fix) {
     if (ranVariations(fix)) {
       return fix.failure?.message
         ? sentence(fix.failure.message)
-        : "Variations were written and checked on the current version, but fewer than 12 scenarios failed. Pick more failing scenarios and run a new epoch.";
+        : "The epoch wrote variations and still found too few failing scenarios to fix. Add more failing scenarios to the environment or run again.";
     }
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
   }
@@ -1148,6 +1158,7 @@ const SPENT_ON = {
   stopped: " before it stopped",
   failed: " before it stopped",
   out_of_budget: " before it stopped",
+  out_of_time: " before it stopped",
   not_reproduced: " on this check",
   too_few_cases: " reproducing the failing scenarios",
 };
@@ -1192,9 +1203,10 @@ const keptVariations = (fix) =>
 
 export const ranVariations = (fix) =>
   Boolean(
-    fix?.check_runs?.some((r) => r.label === "variations") ||
+    fix?.failure?.code === "fix_variations_none" ||
+      fix?.check_runs?.some((r) => r.label === "variations") ||
       keptVariations(fix) > 0 ||
-      /wrote \d+ variation/.test(fix?.failure?.message || ""),
+      /wrote (?:no usable|\d+) variation/i.test(fix?.failure?.message || ""),
   );
 
 export function checkRunHref(fix, label) {

@@ -74,6 +74,7 @@ from simulate.services.harness_environment import (
     environment_run_counts,
     run_summaries,
 )
+from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.services.preview_pagination import _read_revision_state
@@ -82,7 +83,7 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_traces_v3 import CallUsage
-from simulate.tests.harness_validation import settle_validations
+from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_agent_fix_services import (
     BASE_AGENT,
     KEYS,
@@ -117,12 +118,13 @@ from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
-from simulate.tests.test_harness_amend_archive import _read
+from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_run_compare import _done
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.views.run_results_v3 import _execution_payload
 from tfc.capabilities.service import CapabilityDecision, denial_message
 from tfc.ee_gating import EEFeature, FeatureUnavailable
@@ -1455,6 +1457,7 @@ class TestUserApi:
         }
         assert options["blocked"] is None
         assert options["variations_blocked"] is None
+        assert options["excluded_without_sub_goal_count"] == 0
 
     @pytest.mark.parametrize(
         ("cases", "minutes"),
@@ -1722,6 +1725,55 @@ class TestUserApi:
         assert body["suggested"]["target_scenario_keys"] == []
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+        assert body["excluded_without_sub_goal_count"] == 1
+
+    def test_launch_options_counts_failed_scenarios_without_failing_sub_goals(
+        self, auth_client, user, workspace, storage
+    ):
+        env = _environment(user, workspace, "excluded-subgoal-gap", storage)
+        record_authoring(env, _authoring(names=list(NAMES)), origin="manual", user=user)
+        env.refresh_from_db()
+        prove_pair(env)
+        keys = [_key(name) for name in NAMES]
+        run = _run(env, keys=keys, key="gap-run")
+        _receipts(
+            run,
+            {
+                keys[0]: {"refunded": False},
+                keys[1]: {"refunded": True},
+                keys[2]: {"refunded": True},
+            },
+        )
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=env.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            if execution.source_scenario.scenario_key == keys[1]:
+                call = execution.call_execution
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"}
+                }
+                call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["blocked"] is None
+        assert body["suggested"]["target_scenario_keys"] == [keys[0]]
+        assert body["suggested"]["protected_scenario_keys"] == [keys[2]]
+        assert body["excluded_without_sub_goal_count"] == 1
 
     @pytest.mark.parametrize("all_skipped", [False, True])
     def test_launch_options_does_not_mark_skipped_required_eval_as_passed(

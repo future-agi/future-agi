@@ -42,9 +42,11 @@ class FakeActivities:
         self.watched: list[str] = []
         self.released = 0
         self.closed: list[AgentFixCloseInput] = []
+        self.segments: list[tuple[str, int]] = []
 
     @activity.defn(name="advance_agent_fix_variations")
     async def advance(self, _input: AgentFixInput) -> AgentFixVariations:
+        self.segments.append(("advance", _input.segment))
         self.variation_looks += 1
         step = self.variations.pop(0) if self.variations else VariationsStep.DONE
         await asyncio.sleep(0.01)
@@ -56,6 +58,7 @@ class FakeActivities:
 
     @activity.defn(name="launch_agent_fix_sandbox")
     async def launch(self, _input: AgentFixInput) -> AgentFixLaunch:
+        self.segments.append(("launch", _input.segment))
         self.launch_calls += 1
         outcome = self.launches.pop(0)
         if isinstance(outcome, Exception):
@@ -64,6 +67,7 @@ class FakeActivities:
 
     @activity.defn(name="watch_agent_fix_engine")
     async def watch(self, input: AgentFixWatchInput) -> AgentFixWatch:
+        self.segments.append(("watch", input.segment))
         self.watched.append(input.command_id)
         outcome = self.watches.pop(0) if self.watches else Observation.RUNNING
         if isinstance(outcome, Exception):
@@ -74,10 +78,12 @@ class FakeActivities:
 
     @activity.defn(name="release_agent_fix_sandbox")
     async def release(self, _input: AgentFixInput) -> None:
+        self.segments.append(("release", _input.segment))
         self.released += 1
 
     @activity.defn(name="close_agent_fix_run")
     async def close(self, input: AgentFixCloseInput) -> None:
+        self.segments.append(("close", input.segment))
         self.closed.append(input)
 
     def all(self):
@@ -446,6 +452,48 @@ async def test_a_fix_started_before_its_first_step_existed_replays_unchanged(
     assert (await replay(AgentFixWorkflow)).replay_failure is None
     # Without the guard, the same history would not replay.
     assert (await replay(_Unguarded)).replay_failure is not None
+
+
+@pytest.mark.asyncio
+async def test_workflow_propagates_segment_to_every_activity(
+    temporal_test_server_options,
+):
+    activities = FakeActivities(
+        launches=[_started()],
+        watches=[Observation.RUNNING],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentFixWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentFixWorkflow.run,
+                AgentFixInput(fix_run_id="fix-seg", segment=2),
+                id=f"agent-fix-test-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            while not activities.watched:
+                await asyncio.sleep(0.01)
+            await handle.signal(AgentFixWorkflow.cancel)
+            result = await handle.result()
+
+    assert result.observation == Observation.STOPPING
+    assert activities.segments == [
+        ("advance", 2),
+        ("launch", 2),
+        ("watch", 2),
+        ("release", 2),
+        ("close", 2),
+    ]
+    assert activities.closed == [
+        AgentFixCloseInput(fix_run_id="fix-seg", state="stopped", segment=2)
+    ]
 
 
 @pytest.mark.asyncio

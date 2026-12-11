@@ -13,6 +13,7 @@ from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
 from accounts.permissions import (
+    RefusesSupportSession,
     RequiresIndependentAuth,
     RequiresPersonalSignIn,
     RequiresUserSignIn,
@@ -527,6 +528,7 @@ class OrgTwoFactorPolicyView(APIView):
         if self.request.method == "PUT":
             # Changing the policy needs the admin's own sign-in.
             permission_classes.append(RequiresUserSignIn)
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     @validated_request(

@@ -1827,12 +1827,12 @@ def test_system_table_probe_failure_uses_has_column_fallback(settings, clock):
     assert trajectory_read_state(post.probe) is READY
     assert len(post.statements) == latched  # the full probe latches
 
-    # A false flag needs a known-empty trajectory_items, which the fallback
-    # cannot read: it is not honoured (never a preview served as content).
+    # The fallback cannot count trajectory_items; a false flag takes that as
+    # empty, so a probe fault never turns the readers on.
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
     assert (
         trajectory_read_state(SchemaProbe(system_error=denied, endpoint="fb-f").probe)
-        is READY
+        is NOT_READY
     )
 
     # With a probe cluster configured the fallback is not used.
@@ -1840,6 +1840,34 @@ def test_system_table_probe_failure_uses_has_column_fallback(settings, clock):
     settings.FI_TRAJECTORY_READ_PROBE_CLUSTER = "cluster"
     with pytest.raises(TrajectoryHydrationUnavailable):
         trajectory_read_state(SchemaProbe(system_error=denied, endpoint="fb-c").probe)
+
+
+@pytest.mark.unit
+def test_false_flag_never_turns_readers_on_when_probes_fail(settings):
+    """The dormant default (unset reads as false) stays NOT_READY whatever
+    the probes manage: the existence-only fallback seeing all six columns,
+    both probes failing (never cached: every call probes again), a probe
+    cluster that cannot be read, and a count system.tables cannot report."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    denied = PermissionError("no grant on system tables")
+
+    fallback = SchemaProbe(system_error=denied, endpoint="ff-fallback")
+    assert trajectory_read_state(fallback.probe) is NOT_READY
+    assert any("hasColumnInTable" in s for s in fallback.statements)
+
+    failing = SchemaProbe(error=RuntimeError("boom"), endpoint="ff-down")
+    for _ in range(2):
+        assert trajectory_read_state(failing.probe) is NOT_READY
+    assert len(failing.statements) == 4
+
+    settings.FI_TRAJECTORY_READ_PROBE_CLUSTER = "cluster"
+    clustered = SchemaProbe(system_error=denied, endpoint="ff-cluster")
+    assert trajectory_read_state(clustered.probe) is NOT_READY
+    assert not any("hasColumnInTable" in s for s in clustered.statements)
+    settings.FI_TRAJECTORY_READ_PROBE_CLUSTER = ""
+
+    unknown = SchemaProbe(total_rows=None, endpoint="ff-null-count")
+    assert trajectory_read_state(unknown.probe) is NOT_READY
 
 
 @pytest.mark.unit
@@ -1914,9 +1942,10 @@ def test_read_flag_false_honoured_only_while_items_are_empty(settings, monkeypat
     assert trajectory_read_state(SchemaProbe(total_rows=3, endpoint="f").probe) is (
         READY
     )
-    # total_rows NULL is not "empty": the flag is not honoured.
+    # A count that cannot be read is taken as empty: no collector release
+    # writes items while the store ships dormant, so the flag is honoured.
     assert trajectory_read_state(SchemaProbe(total_rows=None, endpoint="g").probe) is (
-        READY
+        NOT_READY
     )
     overridden = [
         c
@@ -2020,19 +2049,21 @@ def test_state_from_facts_never_reads_not_ready_while_items_may_exist(
     flag, schema, total_rows
 ):
     """flag x schema x items: an exact schema is READY unless a false flag
-    meets a known-empty trajectory_items; a schema that is not exactly 040
-    is NOT_READY only while trajectory_items is known to be empty, and
-    refuses otherwise (never NOT_READY over pointer rows); no table at all
-    is NOT_READY."""
+    meets an empty trajectory_items; a schema that is not exactly 040 is
+    NOT_READY only while trajectory_items is empty, and refuses otherwise
+    (never NOT_READY over pointer rows); no table at all is NOT_READY. A
+    false flag reads an unknown count as empty: no collector release writes
+    items while the store ships dormant."""
     table_present = schema != "absent"
     facts = trajectory_hydration.SchemaFacts(
         **_SCHEMA_SHAPES[schema],
         table_present=table_present,
         total_rows=total_rows if table_present else None,
     )
+    empty = total_rows == 0 or (flag is False and total_rows is None)
     if schema == "exact":
-        expected = NOT_READY if flag is False and total_rows == 0 else READY
-    elif schema == "absent" or total_rows == 0:
+        expected = NOT_READY if flag is False and empty else READY
+    elif schema == "absent" or empty:
         expected = NOT_READY
     else:
         expected = None
@@ -2090,13 +2121,20 @@ def test_partial_schema_with_items_refuses_instead_of_reading_not_ready(
     assert trajectory_read_state(drifted.probe) is READY
     assert len(drifted.statements) > probed
 
-    # An unknown row count is not "empty", whatever the flag says.
-    for flag in (True, False):
-        settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
-        with pytest.raises(TrajectoryHydrationUnavailable):
-            trajectory_read_state(
-                _DriftedDefault(total_rows=None, endpoint=f"drift-null-{flag}").probe
-            )
+    # An unknown row count is not "empty" under a true flag; a false flag
+    # reads it as empty (the store ships dormant), so it stays NOT_READY.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        trajectory_read_state(
+            _DriftedDefault(total_rows=None, endpoint="drift-null-True").probe
+        )
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    assert (
+        trajectory_read_state(
+            _DriftedDefault(total_rows=None, endpoint="drift-null-False").probe
+        )
+        is NOT_READY
+    )
     # With no items yet it stays NOT_READY, as before.
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
     assert (
@@ -2108,7 +2146,7 @@ def test_partial_schema_with_items_refuses_instead_of_reading_not_ready(
         for c in log.error.call_args_list
         if c.args[0].startswith("trajectory_schema_partial_with_items")
     ]
-    assert len(refused) == 3, "logged once per endpoint"
+    assert len(refused) == 2, "logged once per refusing endpoint"
 
 
 @pytest.mark.unit
@@ -2175,8 +2213,10 @@ def test_zero_pointer_columns_with_items_table_is_not_ready(
     without = [
         m for m in errors if m.startswith("trajectory_items_without_pointer_columns")
     ]
-    # Once per endpoint, and only while the table is not known to be empty.
-    assert len(without) == (0 if total_rows == 0 else 2)
+    # Once per endpoint, and only while the table is not known to be empty
+    # (a false flag reads an unknown count as empty).
+    empty = total_rows == 0 or (flag is False and total_rows is None)
+    assert len(without) == (0 if empty else 2)
 
 
 @pytest.mark.unit
@@ -2338,15 +2378,21 @@ def test_partial_schema_seen_only_through_has_column_refuses(settings, clock):
         trajectory_read_state(partial.probe)
     assert exc.value.code == "read_state_probe_failed"
 
-    # Whatever the flag says.
-    for flag in (True, False):
-        settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
-        probe = SchemaProbe(
-            columns=three, system_error=denied, endpoint=f"fb-partial-{flag}"
-        ).probe
-        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
-            trajectory_read_state(probe)
-        assert exc.value.code == "trajectory_schema_partial_with_items"
+    # A true flag refuses the same way.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
+    probe = SchemaProbe(
+        columns=three, system_error=denied, endpoint="fb-partial-t"
+    ).probe
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+    # A false flag takes the uncountable trajectory_items as empty: no span
+    # row can carry pointers, so it reads NOT_READY instead of refusing.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    probe = SchemaProbe(
+        columns=three, system_error=denied, endpoint="fb-partial-f"
+    ).probe
+    assert trajectory_read_state(probe) is NOT_READY
 
     # The fallback facts themselves: any column means the table is present.
     facts = trajectory_hydration.probe_trajectory_schema_fallback(
@@ -2460,24 +2506,26 @@ def test_probe_error_reuses_only_ready_or_a_tableless_not_ready(settings, clock)
     """Within the 60 s grace a probe error reuses READY, or a NOT_READY seen
     with no trajectory_items table (no pointer row can exist). A NOT_READY
     seen while the table existed is not reused: the second-chance probe
-    decides, or the call raises."""
+    decides, or the call raises (with a false flag: NOT_READY)."""
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
     gone = SchemaProbe(total_rows=0, endpoint="grace-items-table")
     assert trajectory_read_state(gone.probe) is NOT_READY
     gone.error = RuntimeError("transient")
     clock.now += 2.0
-    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
-        trajectory_read_state(gone.probe)
-    assert exc.value.code == "read_state_probe_failed"
+    probed = len(gone.statements)
+    # Not reused: both probes run again and fail, and the false flag reads
+    # as before the store existed.
+    assert trajectory_read_state(gone.probe) is NOT_READY
+    assert len(gone.statements) == probed + 2
 
     # Only the system tables fail: the hasColumnInTable probe sees all six
-    # columns and cannot prove the table empty, so the false flag is not
-    # honoured and pointers are read.
+    # columns but cannot count trajectory_items, which the false flag takes
+    # as empty, so the readers stay off.
     denied = SchemaProbe(total_rows=0, endpoint="grace-denied")
     assert trajectory_read_state(denied.probe) is NOT_READY
     denied.system_error = PermissionError("no grant on system tables")
     clock.now += 2.0
-    assert trajectory_read_state(denied.probe) is READY
+    assert trajectory_read_state(denied.probe) is NOT_READY
 
     # A refusal is not followed by an older reusable state.
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = None

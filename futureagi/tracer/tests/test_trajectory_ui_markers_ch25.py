@@ -309,6 +309,20 @@ class _Cache:
         return self._span
 
 
+def _served_as_it_is_gate():
+    """A recording gate that serves every source as it is. This span links
+    no simulation call and the item names no organization, so the real gate
+    has no recording evidence to read here; the recording rules have their
+    own tests (model_hub/tests/test_annotation_queue_recording_gate.py)."""
+    from model_hub.utils.annotation_queue_helpers import SourceRecordingGate
+
+    class _ServedAsItIs(SourceRecordingGate):
+        def serve(self, item, content):
+            return content
+
+    return _ServedAsItIs()
+
+
 def _annotation_content(chdb, project, state):
     from model_hub.utils import annotation_queue_helpers as helpers
 
@@ -323,7 +337,9 @@ def _annotation_content(chdb, project, state):
     )
     cache = _Cache(span)
     return (
-        helpers.resolve_source_content(item, ch_cache=cache),
+        helpers.resolve_source_content(
+            item, ch_cache=cache, recording_gate=_served_as_it_is_gate()
+        ),
         helpers.resolve_source_preview(item, ch_cache=cache),
     )
 

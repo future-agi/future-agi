@@ -69,6 +69,7 @@ import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConne
 import UploadDropZone from "src/sections/agent-playground/connect/UploadDropZone";
 import { saveConnectDraft } from "src/sections/agent-playground/connect/connectDraft";
 import { UPLOAD_SOURCE } from "src/sections/agent-playground/connect/connectSources";
+import { scannedFolder } from "src/sections/agent-playground/connect/uploadKind";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 
@@ -966,10 +967,14 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                 uploadSlot={({ item, onPick }) => (
                   // A dropped folder is read here; the upload opens on the agents it found.
                   <UploadDropZone
-                    onScanned={({ folder, scanId }) => {
+                    onScanned={({ folder, scanId, kind }) => {
                       onPick(item);
                       saveConnectDraft(
-                        { stage: "agents", folder, scanId },
+                        {
+                          stage: "agents",
+                          folder: scannedFolder({ folder, kind }),
+                          scanId,
+                        },
                         UPLOAD_SOURCE,
                         DRAFT_KEY,
                       );

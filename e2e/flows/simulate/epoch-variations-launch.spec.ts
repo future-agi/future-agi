@@ -365,6 +365,8 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
       scenario_names: { [variation]: 'Split refund', [FAILING[0]]: 'Large refund' },
       check_runs: [{ label: 'variations', state: 'completed', run_id: RUN_TEST_ID, test_execution_id: checkId }],
     } }));
+    // Reload so the page reads the swapped stubbed response immediately instead of waiting for the 60s WS-connected safety-net poll.
+    await page.reload();
     const ending = page.getByTestId('epoch-ending');
     await expect(ending.getByRole('listitem')).toHaveText('Split refund — variation of Large refund', { timeout: UI_READY });
     await expect(ending.getByRole('link', { name: 'Open variations run' })).toHaveAttribute(

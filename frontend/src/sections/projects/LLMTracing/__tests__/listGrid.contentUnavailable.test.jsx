@@ -24,6 +24,9 @@ const JSON_PREVIEW_OBJECT = {
   messages: [{ role: "user", content: "json preview token" }],
 };
 const JSON_PREVIEW = JSON.stringify(JSON_PREVIEW_OBJECT);
+// JSON that is not an LLM request: the cell keeps it as JSON.
+const PLAIN_JSON_OBJECT = { note: "json preview token" };
+const PLAIN_JSON = JSON.stringify(PLAIN_JSON_OBJECT);
 
 const buildCol = (build, id) => build({ id, name: id, isVisible: true });
 
@@ -140,8 +143,12 @@ describe.each([
   it("keeps the existing tooltip value for an unlisted side and unmarked rows", () => {
     expect(wire(build, "output", ROW).tooltip).toBe("the full output");
     expect(wire(build, "input", UNMARKED).tooltip).toBe(PREVIEW);
-    expect(wire(build, "input", { input: JSON_PREVIEW }).tooltip).toEqual(
-      JSON_PREVIEW_OBJECT,
+    expect(wire(build, "input", { input: PLAIN_JSON }).tooltip).toEqual(
+      PLAIN_JSON_OBJECT,
+    );
+    // An LLM request shows its user text, as the cell does (getLlmCellText).
+    expect(wire(build, "input", { input: JSON_PREVIEW }).tooltip).toBe(
+      "json preview token",
     );
     expect(wire(build, "input", { input: "" }, "").tooltip).toBeNull();
   });

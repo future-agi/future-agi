@@ -234,8 +234,10 @@ releases accept `spans` with all six columns and ignore `trajectory_items`.
 Releases before v1.60 refuse the new columns, so going back to one of them needs
 the backup taken before this upgrade restored. Do not set
 `FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
-or `FI_BILL_DEDUPED_BYTES`: the collector refuses to start with any of them set
-in this release, and that refusal is what keeps the downgrade safe.
+or `FI_BILL_DEDUPED_BYTES`: in this release the collector refuses to start when
+the mode is anything other than `off`, when a project is listed, or when either
+of the last two is a true value, and that refusal is what keeps the downgrade
+safe.
 
 ### Upgrading an existing install: backfill before you cut over
 
