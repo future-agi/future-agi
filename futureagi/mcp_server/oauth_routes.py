@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from uuid import uuid4
@@ -21,6 +22,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
 from pydantic import ValidationError
 from starlette.datastructures import FormData
 from starlette.middleware.cors import CORSMiddleware
+from starlette.responses import JSONResponse
 from starlette.routing import Route, request_response
 
 _MAX_REQUEST_BODY_SIZE = getattr(
@@ -178,4 +180,70 @@ def revocation_route(provider):
     handler = _OptionalSecretRevocationHandler(provider, ClientAuthenticator(provider))
     return Route(
         "/revoke", endpoint=_wrap_endpoint(handler.handle), methods=["POST", "OPTIONS"]
+    )
+
+
+def _with_public_client_auth_method(methods: object) -> list[str]:
+    result = [str(m) for m in methods] if isinstance(methods, list) else []
+    if "none" not in result:
+        result.append("none")
+    return result
+
+
+def authorization_server_metadata_route(sdk_route: Route) -> Route:
+    """Wrap the SDK's /.well-known/oauth-authorization-server route so metadata
+    matches /register and /revoke by advertising 'none' for public PKCE clients.
+    """
+    inner_app = sdk_route.app
+
+    async def _metadata_endpoint(request):
+        status_code = 200
+        response_headers: list[tuple[bytes, bytes]] = []
+        chunks: list[bytes] = []
+
+        async def _receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def _send(message):
+            nonlocal status_code, response_headers
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                response_headers = list(message.get("headers", []))
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await inner_app(request.scope, _receive, _send)
+        raw_body = b"".join(chunks)
+        headers = {
+            k.decode("latin-1"): v.decode("latin-1")
+            for k, v in response_headers
+            if k.lower() != b"content-length"
+        }
+        if status_code == 200 and raw_body:
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                payload = None
+            if isinstance(payload, dict):
+                payload["token_endpoint_auth_methods_supported"] = (
+                    _with_public_client_auth_method(
+                        payload.get("token_endpoint_auth_methods_supported")
+                    )
+                )
+                if "revocation_endpoint" in payload:
+                    payload["revocation_endpoint_auth_methods_supported"] = (
+                        _with_public_client_auth_method(
+                            payload.get("revocation_endpoint_auth_methods_supported")
+                        )
+                    )
+                return JSONResponse(payload, status_code=status_code, headers=headers)
+
+        from starlette.responses import Response
+
+        return Response(content=raw_body, status_code=status_code, headers=headers)
+
+    return Route(
+        sdk_route.path,
+        endpoint=_metadata_endpoint,
+        methods=list(sdk_route.methods or ["GET", "OPTIONS"]),
     )

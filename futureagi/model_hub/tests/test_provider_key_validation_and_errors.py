@@ -151,3 +151,99 @@ def test_classify_safe_provider_error_unwraps_chained_litellm_errors():
 
     # Arbitrary internal errors stay private (return None).
     assert classify_safe_provider_error(RuntimeError("internal db failure")) is None
+
+
+def test_probe_reports_verified_vs_not_verified(monkeypatch):
+    from model_hub.utils.provider_key_probe import (
+        KEY_VERIFICATION_NOT_VERIFIED,
+        KEY_VERIFICATION_VERIFIED,
+        validate_provider_api_key,
+    )
+
+    monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "true")
+    monkeypatch.setattr(
+        "model_hub.utils.provider_key_probe.requests.get",
+        lambda *args, **kwargs: SimpleNamespace(status_code=200),
+    )
+    assert validate_provider_api_key("openai", "sk-valid-test") == KEY_VERIFICATION_VERIFIED
+    # Unknown/custom provider without a read-only probe returns explicit not_verified.
+    assert (
+        validate_provider_api_key("custom_private_vllm", "sk-local-test")
+        == KEY_VERIFICATION_NOT_VERIFIED
+    )
+    # Disabled save-time probing also reports not_verified.
+    monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "false")
+    assert validate_provider_api_key("openai", "sk-valid-test") == KEY_VERIFICATION_NOT_VERIFIED
+
+
+@pytest.mark.django_db
+def test_get_run_status_returns_stored_per_index_provider_401_error(
+    monkeypatch, api_client, user, organization, workspace
+):
+    from unittest.mock import MagicMock
+
+    from model_hub.models.prompt_template import PromptTemplate
+    from model_hub.models.prompt_version import PromptVersion
+    from model_hub.utils.run_prompt_errors import classify_safe_provider_error
+    from model_hub.views.prompt_template import PromptTemplateViewSet
+
+    template = PromptTemplate.objects.create(
+        name="Provider 401 Error Status Test",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        variable_names={"topic": ["alpha"]},
+    )
+    execution = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        is_default=True,
+        messages=[{"role": "user", "content": "Hello {{topic}}"}],
+        model_configuration={"model": "gpt-4o-mini"},
+        output=[],
+        metadata=[],
+    )
+
+    class _ProviderAuthError(Exception):
+        status_code = 401
+
+    auth_err = _ProviderAuthError("Incorrect API key provided: sk-bad")
+    expected_msg = classify_safe_provider_error(auth_err)
+    assert expected_msg is not None
+
+    # Simulate run() catching the 401 and persisting per-index error in execution.metadata
+    # via the real error handler path.
+    mock_run_prompt = MagicMock()
+    mock_run_prompt.litellm_response.side_effect = auth_err
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.RunPrompt",
+        lambda *args, **kwargs: mock_run_prompt,
+    )
+    ws_manager = MagicMock()
+    viewset = PromptTemplateViewSet()
+    viewset.run(
+        template=template,
+        execution=execution,
+        organization_id=organization.id,
+        version_to_run="v1",
+        is_run="prompt",
+        is_sdk=True,
+        run_index=None,
+        workspace=workspace,
+        ws_manager=ws_manager,
+    )
+
+    execution.refresh_from_db()
+    assert isinstance(execution.metadata, list) and len(execution.metadata) == 1
+    assert execution.metadata[0] == {"error": expected_msg}
+
+    api_client.force_authenticate(user=user)
+    resp = api_client.get(
+        f"/model-hub/prompt-templates/{template.id}/get-run-status/",
+        {"template_version": "v1"},
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert resp.status_code == 200, resp.content
+    result = resp.json()["result"]
+    assert result["error_message"] == expected_msg

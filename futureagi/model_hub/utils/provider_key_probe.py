@@ -140,8 +140,16 @@ def should_validate_provider_keys_on_save() -> bool:
     return not bool(getattr(settings, "TESTING", False))
 
 
-def validate_provider_api_key(provider: str | None, api_key: str | None) -> None:
+KEY_VERIFICATION_VERIFIED = "verified"
+KEY_VERIFICATION_NOT_VERIFIED = "not_verified"
+
+
+def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
     """Validate a plain provider API key against the provider's read-only endpoint.
+
+    Returns ``"verified"`` when the upstream probe succeeded, or
+    ``"not_verified"`` when save-time validation is disabled or the provider
+    does not have a read-only probe endpoint.
 
     Raises ``ProviderKeyValidationError`` if the key is malformed, rejected by
     the provider (401/403/Google API_KEY_INVALID), or cannot be validated.
@@ -150,12 +158,12 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
         raise ProviderKeyValidationError(KEY_MALFORMED_MESSAGE, code="invalid_api_key")
 
     if not should_validate_provider_keys_on_save():
-        return
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     canonical = (provider or "").strip().lower()
     spec = _PROVIDER_PROBES.get(canonical)
     if spec is None:
-        return
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     url, auth_mode = spec
     secret = api_key.strip()
@@ -191,10 +199,10 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
 
     status_code = getattr(response, "status_code", 0)
     if 200 <= status_code < 300:
-        return
+        return KEY_VERIFICATION_VERIFIED
     if auth_mode == "deepgram" and status_code == HTTPStatus.FORBIDDEN:
         # Deepgram returns 403 when the key is valid but lacks project:read scope.
-        return
+        return KEY_VERIFICATION_VERIFIED
     if status_code == HTTPStatus.UNAUTHORIZED or (
         auth_mode == "google" and _google_key_rejected(response)
     ):

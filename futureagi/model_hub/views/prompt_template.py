@@ -1863,6 +1863,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 or getattr(execution, "templateVersion", None)
             )
 
+            stored_metadata = (
+                execution.metadata if isinstance(execution.metadata, list) else []
+            )
             error_message = None
             still_streaming = False
             for i in range(max_len):
@@ -1877,17 +1880,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                     data["output"].append(output)
                     data["last_chunk_pos"] = last_chunk_pos
-                    error_message = cached_data.get("error")
+                    if cached_data.get("error"):
+                        error_message = cached_data.get("error")
 
                     # Any cache entry means that iteration is still streaming
                     still_streaming = True
 
-                else:
-                    error_message = (
-                        template.error_message
-                        if hasattr(template, "error_message")
-                        else None
-                    )
+                elif i < len(stored_metadata) and isinstance(stored_metadata[i], dict):
+                    stored_err = stored_metadata[i].get("error")
+                    if stored_err:
+                        error_message = stored_err
 
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
@@ -2166,9 +2168,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                     if run_index is not None:
                         responses[i] = message
+                        value_infos[i] = {"error": message}
                     else:
                         responses.append(message)
+                        value_infos.append({"error": message})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
                 except Exception as e:
@@ -2189,10 +2194,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     if run_index is not None:
                         # Update specific index with error
                         responses[i] = safe_error
+                        value_infos[i] = {"error": safe_error}
                     else:
                         # Append error for all indices
                         responses.append(safe_error)
+                        value_infos.append({"error": safe_error})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
 

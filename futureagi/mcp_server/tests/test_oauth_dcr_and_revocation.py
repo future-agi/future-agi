@@ -174,3 +174,63 @@ def test_mcp_request_context_carries_oauth_scopes():
         oauth_scopes=frozenset({"prompts", "datasets"}),
     )
     assert ctx.oauth_scopes == frozenset({"prompts", "datasets"})
+
+
+def test_oauth_metadata_advertises_none_and_matches_register_endpoint():
+    from mcp.server.auth.routes import create_auth_routes
+    from mcp.server.auth.settings import RevocationOptions
+    from pydantic import AnyHttpUrl
+
+    from mcp_server.oauth_routes import authorization_server_metadata_route
+
+    provider = FutureAGIOAuthProvider()
+    options = ClientRegistrationOptions(
+        enabled=True,
+        valid_scopes=["prompts", "datasets", "evaluations"],
+        default_scopes=["prompts", "datasets"],
+    )
+    routes = create_auth_routes(
+        provider=provider,
+        issuer_url=AnyHttpUrl("https://mcp.example.test"),
+        client_registration_options=options,
+        revocation_options=RevocationOptions(enabled=True),
+    )
+    routes = [
+        registration_route(provider, options)
+        if r.path == "/register"
+        else revocation_route(provider)
+        if r.path == "/revoke"
+        else authorization_server_metadata_route(r)
+        if r.path == "/.well-known/oauth-authorization-server"
+        else r
+        for r in routes
+    ]
+    app = Starlette(routes=routes)
+    client = TestClient(app)
+
+    meta_resp = client.get("/.well-known/oauth-authorization-server")
+    assert meta_resp.status_code == 200, meta_resp.text
+    meta = meta_resp.json()
+
+    token_methods = meta.get("token_endpoint_auth_methods_supported", [])
+    revoke_methods = meta.get("revocation_endpoint_auth_methods_supported", [])
+    assert "none" in token_methods
+    assert "none" in revoke_methods
+
+    async def _fake_register(client_info):
+        return None
+
+    with patch.object(provider, "register_client", side_effect=_fake_register):
+        for method in token_methods:
+            reg = client.post(
+                "/register",
+                json={
+                    "client_name": f"Client ({method})",
+                    "redirect_uris": ["http://127.0.0.1:43210/callback"],
+                    "grant_types": ["authorization_code"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": method,
+                },
+            )
+            assert reg.status_code == 201, f"method={method} failed: {reg.text}"
+            assert reg.json()["token_endpoint_auth_method"] == method
