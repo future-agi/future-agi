@@ -4,6 +4,7 @@ import math
 
 from rest_framework import serializers
 
+from simulate.constants.hosted_harness import HARNESS_SUB_GOAL_REASON_MAX_LENGTH
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkTrialArtifactsSerializer,
     HarnessBenchmarkVerdictSerializer,
@@ -89,10 +90,16 @@ class HarnessSubGoalSerializer(serializers.Serializer):
     evidence = serializers.ListField(
         child=serializers.CharField(max_length=64), max_length=16, required=False
     )
+    cited_turn = serializers.IntegerField(required=False, allow_null=True)
     # Whose result this is: the task, or one of the agent's workers; reported beside the task verdict.
     subject = serializers.RegexField(
         rf"^(task|{WORKER_SUBJECT_PREFIX}.*\S.*)$", required=False, max_length=255
     )
+
+    def validate_reason(self, value: str | None) -> str | None:
+        if value is None or len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+            return value
+        return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
 
 
 class HarnessMetricEvaluationSerializer(serializers.Serializer):
@@ -167,6 +174,14 @@ class HarnessCallSerializer(serializers.Serializer):
     duplicate_commits = serializers.IntegerField(min_value=0, required=False)
     # RL path B: the agent's model calls the trainer's relay forwarded in this episode.
     policy_calls = serializers.IntegerField(min_value=0, required=False)
+    # RL path B: total model calls the relay attempted to forward (including failed attempts).
+    policy_attempted_calls = serializers.IntegerField(
+        required=False, min_value=0, allow_null=True
+    )
+    # RL path B: canonical attempt identifier minted by the platform/relay for trainer join.
+    attempt_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v1".
     reward_definition = serializers.CharField(max_length=128, required=False)
 
@@ -180,6 +195,8 @@ HARNESS_FAILURE_DOMAINS = (
     "grading",
     "platform_sync",
     "artifact",
+    "policy",
+    "trainer",
 )
 
 

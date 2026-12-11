@@ -111,6 +111,7 @@ from .test_execution import (
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
+from .url_gym import HarnessUrlGymBuild
 
 __all__ = [
     "SimulateAsk",
@@ -174,6 +175,7 @@ __all__ = [
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "HarnessTaskSplitChoice",
+    "HarnessUrlGymBuild",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",

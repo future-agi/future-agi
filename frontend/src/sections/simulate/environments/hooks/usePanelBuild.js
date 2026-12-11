@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
@@ -22,6 +28,7 @@ import {
   valuesFromCreateError,
   valuesFromPreflight,
 } from "../buildDrawer/forms/refusedValues";
+import { keyGate } from "../panels/keyGate";
 
 const sourceIdentity = (draft) =>
   JSON.stringify(
@@ -43,7 +50,7 @@ const sourceIdentity = (draft) =>
  *     credential report feeds the form's preflight result.
  *   - `resetPreflight()` on any form edit — a green result for one source must
  *     never build a different one.
- *   - `commitBuild()` on "Build environment" (only enabled once `readyToSubmit`)
+ *   - `commitBuild()` on "Build environment" (only enabled once `canCommit`)
  *     — creates the real harness job and navigates straight to the environment
  *     workspace (`/environments/:jobId`), which hosts the build experience and
  *     then becomes the live workspace. There is no separate /build page.
@@ -91,7 +98,10 @@ export default function usePanelBuild() {
   const runSeq = useRef(0);
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
-  const parallelismEnabled = preflight.data?.parallelism_enabled !== false;
+  // Preflight answers per form (the agent type sizes the sandbox), so the field
+  // stays editable until this form's preflight says no. null until it answers.
+  const answered = preflight.data?.parallelism_enabled;
+  const parallelismEnabled = typeof answered === "boolean" ? answered : null;
 
   const dropStaleTyped = useCallback((draft, formValues) => {
     const identity = sourceIdentity(draft);
@@ -202,7 +212,7 @@ export default function usePanelBuild() {
   const commitBuild = useCallback(() => {
     if (
       !prepared ||
-      !preflight.data?.ready_to_submit ||
+      !keyGate(preflight.data).proceed ||
       !preflight.data?.credentials ||
       sources.blocked ||
       committing ||
@@ -214,7 +224,9 @@ export default function usePanelBuild() {
       (p) => p.ok && p.target_name,
     )?.target_name;
     const draft = {
-      ...(parallelismEnabled ? prepared : { ...prepared, parallelism: 1 }),
+      ...(parallelismEnabled !== false
+        ? prepared
+        : { ...prepared, parallelism: 1 }),
       ...(agentName ? { agentName } : {}),
     };
     // Keep the passing draft in the persisted slot so the panel form rehydrates
@@ -251,7 +263,12 @@ export default function usePanelBuild() {
             return;
           }
           clearBuildDrafts();
-          navigate(paths.dashboard.simulate.environments.detail(envId));
+          // A transition keeps this page, drawer included, until the
+          // environment page has loaded: a plain navigate suspends the page
+          // behind a loader but leaves the portalled drawer on top of it.
+          startTransition(() =>
+            navigate(paths.dashboard.simulate.environments.detail(envId)),
+          );
         },
         // A create failure (e.g. the sandbox is unavailable) must surface, not
         // silently strand the user on the form.
@@ -304,7 +321,7 @@ export default function usePanelBuild() {
 
   useEffect(() => {
     if (!buildAfterCheck.current || preflight.isPending || preparing) return;
-    if (preflight.data?.ready_to_submit && preflight.data?.credentials) {
+    if (keyGate(preflight.data).proceed && preflight.data?.credentials) {
       buildAfterCheck.current = false;
       commitBuild();
     } else if (preflight.data || preflight.error) {
@@ -337,6 +354,16 @@ export default function usePanelBuild() {
     ? splitByOrigin(refusedRows, sentNames, agentHeld)
     : { formRows: refusedRows, agentRows: [] };
 
+  const keys = preflight.data ? keyGate(preflight.data) : null;
+  const passed = preflight.data?.ready_to_submit === true;
+  const canCommit =
+    !createRefusal.length &&
+    !(
+      parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
+    ) &&
+    Boolean(keys?.proceed) &&
+    !!preflight.data?.credentials;
+
   const status =
     preparing || preflight.isPending
       ? "running"
@@ -350,11 +377,9 @@ export default function usePanelBuild() {
     status,
     sources,
     result: preflight.data,
-    readyToSubmit:
-      !createRefusal.length &&
-      !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
-      preflight.data?.ready_to_submit === true &&
-      !!preflight.data?.credentials,
+    readyToSubmit: canCommit && passed,
+    canCommit,
+    keys,
     committing,
     parallelism,
     parallelismInput,
