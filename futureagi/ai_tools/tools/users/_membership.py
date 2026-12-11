@@ -1,5 +1,6 @@
 """Who the user tools count as a member of an organization."""
 
+from typing import Any
 from uuid import UUID
 
 from django.db.models import F, OuterRef, Q, Subquery
@@ -13,43 +14,95 @@ SUPPORT_SESSION_MESSAGE = (
     "Sign in to the web app yourself to do this; a session started by support cannot"
 )
 
-WORKSPACE_ROSTER_DENIED_MESSAGE = (
-    "You do not have permission to list this workspace's members. "
-    "Only Organization Admins and Workspace Admins of the workspace "
-    "can list its members."
-)
-
-ORG_ROSTER_DENIED_MESSAGE = (
-    "You do not have permission to view the organization's members. "
-    "Only Owner or Admin roles can view organization members."
-)
+ROSTER_ACCESS_DENIED_MESSAGE = "You do not have permission to perform this action."
 
 
 def refuse_support_session(context: ToolContext) -> ToolResult | None:
     """The refusal for a session support started for the user, else None.
 
-    Every tool that reads or changes members, roles, invites, seats or API
-    keys calls this first in ``execute``, before any read or write. A context
-    that does not say whether it is one (``support_session`` left unset) is
-    refused as well: only an explicit ``False`` is let through.
+    Called before any read or write by the roster and profile tools
+    (``list_users``, ``list_org_members``, ``list_workspace_members``,
+    ``get_user``, ``get_user_permissions``), member-management tools
+    (``add_workspace_member``, ``deactivate_user``, ``invite_users``,
+    ``remove_user``, ``update_user_role``), and API-key mutation tools
+    (``create_api_key``, ``revoke_api_key``). A context that does not say
+    whether it is one (``support_session`` left unset) is refused as well:
+    only an explicit ``False`` is let through.
     """
     if context.support_session is not False:
         return ToolResult.error(SUPPORT_SESSION_MESSAGE, error_code="PERMISSION_DENIED")
     return None
 
 
-def workspace_roster_denied() -> ToolResult:
+def roster_access_denied() -> ToolResult:
     return ToolResult.error(
-        WORKSPACE_ROSTER_DENIED_MESSAGE, error_code="PERMISSION_DENIED"
+        ROSTER_ACCESS_DENIED_MESSAGE, error_code="PERMISSION_DENIED"
     )
 
 
-def _has_org_admin_access(context: ToolContext) -> bool:
+def has_org_membership(context: ToolContext) -> bool:
+    """Whether the caller holds an active membership in ``context.organization``.
+
+    Uses ``get_org_membership(..., organization=context.organization)``, the
+    same resolver REST RBAC checks use, without legacy-role fallback.
+    """
     if context.user is None or context.organization is None:
         return False
-    from accounts.services.organization_access import is_organization_admin
+    from tfc.permissions.utils import get_org_membership
 
-    return is_organization_admin(context.user, context.organization)
+    membership = get_org_membership(context.user, organization=context.organization)
+    return membership is not None
+
+
+def has_org_admin_access(context: ToolContext) -> bool:
+    """Whether the caller holds an active org Admin/Owner membership.
+
+    Uses ``get_org_membership(..., organization=context.organization)``, the
+    same resolver REST RBAC checks (``IsOrganizationAdmin`` and
+    ``IsOrganizationAdminOrWorkspaceAdmin``) use, without legacy-role fallback.
+    """
+    if context.user is None or context.organization is None:
+        return False
+    from tfc.constants.levels import Level
+    from tfc.permissions.utils import get_org_membership
+
+    membership = get_org_membership(context.user, organization=context.organization)
+    return bool(membership is not None and membership.level_or_legacy >= Level.ADMIN)
+
+
+def resolve_target_workspace(
+    context: ToolContext,
+    workspace_id: UUID | None,
+    *,
+    is_org_admin: bool,
+) -> tuple[Any, ToolResult | None]:
+    """Resolve an active workspace in ``context.organization`` or return an error.
+
+    Checks both explicit ``workspace_id`` and default ``context.workspace``
+    against ``context.organization`` and ``is_active=True``.
+    """
+    from accounts.models.workspace import Workspace
+
+    org = context.organization
+    if org is None:
+        return None, roster_access_denied()
+
+    target_id = workspace_id
+    if target_id is None:
+        if context.workspace is None:
+            return None, roster_access_denied()
+        target_id = context.workspace.id
+
+    workspace = Workspace.objects.filter(
+        id=target_id,
+        organization=org,
+        is_active=True,
+    ).first()
+    if workspace is None:
+        if workspace_id is not None and is_org_admin:
+            return None, ToolResult.not_found("Workspace", str(workspace_id))
+        return None, roster_access_denied()
+    return workspace, None
 
 
 def require_org_roster_access(context: ToolContext) -> ToolResult | None:
@@ -57,10 +110,8 @@ def require_org_roster_access(context: ToolContext) -> ToolResult | None:
     refused = refuse_support_session(context)
     if refused is not None:
         return refused
-    if not _has_org_admin_access(context):
-        return ToolResult.error(
-            ORG_ROSTER_DENIED_MESSAGE, error_code="PERMISSION_DENIED"
-        )
+    if not has_org_admin_access(context):
+        return roster_access_denied()
     return None
 
 
@@ -76,10 +127,10 @@ def require_workspace_roster_access(
     refused = refuse_support_session(context)
     if refused is not None:
         return refused
-    if _has_org_admin_access(context):
+    if has_org_admin_access(context):
         return None
     if context.user is None or context.organization is None or workspace_id is None:
-        return workspace_roster_denied()
+        return roster_access_denied()
 
     from accounts.models.workspace import Workspace
     from tfc.constants.levels import Level
@@ -91,12 +142,12 @@ def require_workspace_roster_access(
         is_active=True,
     ).first()
     if workspace is None:
-        return workspace_roster_denied()
+        return roster_access_denied()
     effective_level = get_effective_workspace_level(
         context.user, workspace.id, organization=context.organization
     )
     if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
-        return workspace_roster_denied()
+        return roster_access_denied()
     return None
 
 

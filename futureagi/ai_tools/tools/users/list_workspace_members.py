@@ -38,12 +38,13 @@ class ListWorkspaceMembersTool(BaseTool):
     ) -> ToolResult:
 
         from accounts.models.user import User
-        from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.organization_access import is_organization_admin
+        from accounts.models.workspace import WorkspaceMembership
         from ai_tools.tools.users._membership import (
+            has_org_admin_access,
             org_member_user_ids,
             refuse_support_session,
-            workspace_roster_denied,
+            resolve_target_workspace,
+            roster_access_denied,
         )
         from tfc.constants.levels import Level
         from tfc.permissions.utils import get_effective_workspace_level
@@ -54,25 +55,14 @@ class ListWorkspaceMembersTool(BaseTool):
 
         org = context.organization
         if context.user is None or org is None:
-            return workspace_roster_denied()
+            return roster_access_denied()
 
-        is_org_admin = is_organization_admin(context.user, org)
-
-        # Determine target workspace
-        if params.workspace_id:
-            workspace = Workspace.objects.filter(
-                id=params.workspace_id,
-                organization=org,
-                is_active=True,
-            ).first()
-            if workspace is None:
-                if is_org_admin:
-                    return ToolResult.not_found("Workspace", str(params.workspace_id))
-                return workspace_roster_denied()
-        else:
-            workspace = context.workspace
-            if workspace is None:
-                return workspace_roster_denied()
+        is_org_admin = has_org_admin_access(context)
+        workspace, ws_error = resolve_target_workspace(
+            context, params.workspace_id, is_org_admin=is_org_admin
+        )
+        if ws_error is not None:
+            return ws_error
 
         # The roster is for an active Organization Admin or an effective
         # Workspace Admin of the workspace being listed.
@@ -81,7 +71,7 @@ class ListWorkspaceMembersTool(BaseTool):
                 context.user, workspace.id, organization=org
             )
             if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
-                return workspace_roster_denied()
+                return roster_access_denied()
 
         # A workspace row counts only for a member of the workspace's
         # organization, as in User.get_membership_level.

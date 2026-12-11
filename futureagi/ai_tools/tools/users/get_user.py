@@ -34,15 +34,28 @@ class GetUserTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
         from ai_tools.tools.users._membership import (
+            has_org_admin_access,
+            has_org_membership,
             org_member_user_ids,
-            require_org_roster_access,
+            refuse_support_session,
+            roster_access_denied,
         )
 
-        refused = require_org_roster_access(context)
+        refused = refuse_support_session(context)
         if refused is not None:
             return refused
 
         org = context.organization
+        actor = context.user
+        if actor is None or org is None:
+            return roster_access_denied()
+
+        if params.user_id == actor.id:
+            if not has_org_membership(context):
+                return roster_access_denied()
+        elif not has_org_admin_access(context):
+            return roster_access_denied()
+
         org_member_ids = org_member_user_ids(org)
 
         # Only a current member of the organization, as User.get_membership_level.
