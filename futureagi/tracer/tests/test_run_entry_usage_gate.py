@@ -10,6 +10,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from redis.exceptions import RedisError
 
 from model_hub.models.evals_metric import EvalTemplate
 from tracer.models.observation_span import (
@@ -45,12 +46,14 @@ _REFUSALS = [
 
 @pytest.fixture
 def billing(monkeypatch):
-    """Billing's check, answering with ``refusal`` when set; the calls it
-    received are in ``.calls`` as ``(org_id, event_type)``."""
-    state = SimpleNamespace(calls=[], refusal=None)
+    """Billing's check, raising ``error`` or answering with ``refusal`` when set;
+    the calls it received are in ``.calls`` as ``(org_id, event_type)``."""
+    state = SimpleNamespace(calls=[], refusal=None, error=None)
 
     def check_usage(org_id, event_type, amount=0):
         state.calls.append((org_id, event_type))
+        if state.error is not None:
+            raise state.error
         if state.refusal is None:
             return SimpleNamespace(allowed=True, error_code="", reason="")
         code, reason = state.refusal
@@ -202,6 +205,34 @@ class TestBillingRefusesTheEvaluatorCall:
             stub_run_eval,
             cost_log,
         )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestBillingErrorKeepsTheGateClosed:
+    def test_a_failing_check_raises_and_leaves_the_entry_running(
+        self,
+        billing,
+        observation_span,
+        custom_eval_config,
+        eval_task,
+        stub_run_eval,
+        cost_log,
+    ):
+        """A billing outage reaches the activity's retry: nothing is evaluated
+        or billed, and the entry is not recorded as skipped."""
+        billing.error = RedisError("billing store unavailable")
+        entry = _span_entry(eval_task, observation_span, custom_eval_config)
+
+        with pytest.raises(RedisError):
+            run_entry(entry)
+
+        entry.refresh_from_db()
+        assert entry.status == EvalEntryStatus.RUNNING
+        assert entry.skipped_reason in (None, "")
+        assert len(billing.calls) == 1
+        assert stub_run_eval.requests == []
+        assert cost_log == []
 
 
 @pytest.mark.integration
