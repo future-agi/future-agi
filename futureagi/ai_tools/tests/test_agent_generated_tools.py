@@ -411,8 +411,9 @@ class TestUpdateAgentTool:
 def test_a_tool_taking_the_project_of_an_agent_an_environment_made_is_refused(
     mcp, organization, workspace, settings, monkeypatch, tool
 ):
-    # catches: a tool giving another agent the production project of an agent
-    # only its environment changes, even with confirm_move
+    # catches: a tool, run by an MCP client or by the assistant, giving another
+    # agent the production project of an agent only its environment changes,
+    # even with confirm_move
     _uploads_connect(settings, monkeypatch)
     holder = _agent(organization, workspace, agent_name="support")
     version = holder.create_version("Initial", "First version", status="active")
@@ -436,6 +437,15 @@ def test_a_tool_taking_the_project_of_an_agent_an_environment_made_is_refused(
     assert caught.value.status_code == 409
     body = caught.value.data
     assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
+
+    result = _result(tool, arguments, mcp)
+
+    assert result.is_error
+    assert result.error_code == error_codes.VALIDATION_ERROR
+    assert (result.data["code"], result.data["message"]) == (
+        "managed_by_environment",
+        TAKEN,
+    )
     assert _poller(poller) == (first.id, False, False)
     stored = _stored_agent(holder)
     assert stored.production_project_id == first.id
