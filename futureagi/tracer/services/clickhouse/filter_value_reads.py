@@ -342,8 +342,7 @@ def system_metric_url_source_spec(
     if metric_name == "prompt_label":
         return (
             "dictGet('prompt_label_dict', 'name', prompt_label_id)",
-            "prompt_label_id IS NOT NULL "
-            f"AND prompt_label_id != toUUID('{NIL_UUID}')",
+            f"prompt_label_id IS NOT NULL AND prompt_label_id != toUUID('{NIL_UUID}')",
             False,
         )
     if metric_name == "project":
@@ -521,9 +520,7 @@ def gate_end_user_filter_values(
         if any(uid in verdicts.served for uid in uids):
             served_values.add(url_value)
         elif (
-            not uids
-            or lookup_truncated
-            or any(uid in verdicts.omitted for uid in uids)
+            not uids or lookup_truncated or any(uid in verdicts.omitted for uid in uids)
         ):
             complete = False
     kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
@@ -574,8 +571,7 @@ def gate_session_filter_options(
         project_ids=project_scope,
         value_sql="toString(trace_session_id)",
         held_sql=(
-            "trace_session_id IS NOT NULL "
-            f"AND trace_session_id != toUUID('{NIL_UUID}')"
+            f"trace_session_id IS NOT NULL AND trace_session_id != toUUID('{NIL_UUID}')"
         ),
         organization=organization,
         deadline=deadline,

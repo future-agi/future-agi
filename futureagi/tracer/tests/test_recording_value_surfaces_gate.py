@@ -158,9 +158,7 @@ class _FakeTraceStore:
             return rows
 
         pairs = [
-            (pid, tid)
-            for pid, tid in (params.get("ev_pairs") or ())
-            if pid and tid
+            (pid, tid) for pid, tid in (params.get("ev_pairs") or ()) if pid and tid
         ]
         if "ev_resource_mark" in statement:
             return [
