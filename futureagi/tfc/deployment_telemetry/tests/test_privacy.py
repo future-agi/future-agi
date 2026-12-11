@@ -105,12 +105,16 @@ def _captured(path, *, status=None):
     return [call.args[0] for call in span.set_attribute.call_args_list]
 
 
+# The bare route at the root mount is the one whose recorded path equals
+# request.path, so only the request log's own early return keeps its query out.
+@pytest.mark.parametrize("path", ["/tracer/why/compare/", "/tracer/why/compare.json"])
 @pytest.mark.parametrize("script_name", ["", "/api"])
 @pytest.mark.parametrize("status", [200, 400])
-def test_comparison_capture_at_each_mount(settings, monkeypatch, script_name, status):
+def test_comparison_capture_at_each_mount(
+    settings, monkeypatch, path, script_name, status
+):
     settings.OTEL_CAPTURE_REQUEST_BODY = True
     settings.OTEL_CAPTURE_RESPONSE_BODY = True
-    path = "/tracer/why/compare.json"
     request = RequestFactory(SCRIPT_NAME=script_name).post(
         path + "?model=sample", data=RAW_TRANSCRIPT, content_type="application/json"
     )
