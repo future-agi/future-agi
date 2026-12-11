@@ -655,11 +655,14 @@ describe("usePreviousReport", () => {
 
     retired = true;
     await act(() => result.current.refetch());
-    expect(result.current).toMatchObject({
-      previous: null,
-      baseline: null,
-      isError: true,
-    });
+    // The answer can land after the refetch settles: wait for its render.
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        previous: null,
+        baseline: null,
+        isError: true,
+      }),
+    );
     // One read: the run found, by itself.
     expect(urls().slice(3)).toEqual(["/runs/r-done"]);
   });
