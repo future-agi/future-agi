@@ -104136,6 +104136,8 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
 
+export const simulateApiRlV1RunsCreateBodyReleaseDigestMax = 160;
+
 export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
@@ -104149,6 +104151,11 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  lock_id: zod.string().optional(),
+  release_digest: zod
+    .string()
+    .max(simulateApiRlV1RunsCreateBodyReleaseDigestMax)
+    .optional(),
   parallelism: zod
     .number()
     .min(1)
