@@ -82,17 +82,22 @@ def _run_used_hidden_graph(run, checks: ReferenceChecks, seen: set) -> bool:
         return True
     return any(
         _child_run_hidden(version.graph, inner, checks, seen)
-        for inner in _run_node_executions(run)
+        for inner in _run_node_executions(run, with_deleted=True)
     )
 
 
-def _run_node_executions(graph_execution):
-    """Return the node runs of ``graph_execution``, each with its inner runs."""
-    child_runs = GraphExecution.no_workspace_objects.select_related(
-        "graph_version__graph"
-    )
+def _run_node_executions(graph_execution, with_deleted: bool = False):
+    """Return the node runs of ``graph_execution``, each with its inner runs.
+
+    Inner runs include deleted ones, so an inner run deleted after the run
+    still hides what it used; a view showing inner runs skips deleted ones
+    itself. With ``with_deleted``, deleted node runs are included too.
+    """
+    child_runs = GraphExecution.all_objects.select_related("graph_version__graph")
     child_prefetch = Prefetch("child_graph_executions", queryset=child_runs)
-    runs = NodeExecution.no_workspace_objects.filter(graph_execution=graph_execution)
+    runs = NodeExecution.all_objects.filter(graph_execution=graph_execution)
+    if not with_deleted:
+        runs = runs.filter(deleted=False)
     return runs.prefetch_related(child_prefetch)
 
 
@@ -285,9 +290,10 @@ class GraphExecutionViewSet(GenericViewSet):
         A node whose link, or whose inner run, belongs to a graph this graph
         may not use is hidden. The values of its ports, and of every port they
         reach through edges and nodes, are not shown (see
-        ``_hidden_nodes_and_ports``). A node with such a port shows no error
-        message and gets no ``sub_graph``, and while the version has any such
-        node or port the run shows no error message either.
+        ``_hidden_nodes_and_ports``). A node with such a port shows its run
+        like one that never started (pending, no timings, no error message)
+        and gets no ``sub_graph``, and while the version has any such node or
+        port the run shows no error message either.
 
         A key of the run's payloads is kept only when a live port that is not
         hidden and has no live edge carries that key and recorded the same
@@ -360,15 +366,23 @@ class GraphExecutionViewSet(GenericViewSet):
             if node_exec:
                 brief = NodeExecutionBriefSerializer(node_exec).data
                 if blank:
+                    # Shown like a run that never started.
+                    brief["status"] = NodeExecutionStatus.PENDING
+                    brief["started_at"] = None
+                    brief["completed_at"] = None
                     brief["error_message"] = None
             node_data["node_execution"] = brief
 
             # For subgraph nodes, recursively attach inner graph
             is_subgraph = node_data["type"] == NodeType.SUBGRAPH
             if is_subgraph and node_exec and not blank:
-                child_exec = node_exec.child_graph_executions.first()
+                # Inner runs are read with deleted ones; only a live one shows,
+                # the first by id as before.
+                children = node_exec.child_graph_executions.all()
+                live = [child for child in children if not child.deleted]
+                live.sort(key=lambda child: child.pk)
                 node_data["sub_graph"] = (
-                    self._build_execution_detail(child_exec) if child_exec else None
+                    self._build_execution_detail(live[0]) if live else None
                 )
             else:
                 node_data["sub_graph"] = None
@@ -413,8 +427,9 @@ class GraphExecutionViewSet(GenericViewSet):
         # (see _hidden_nodes_and_ports, which the execution detail uses too),
         # and the error message of a node with such a port, since a skip
         # reason names the port. A blank entry shows is_valid True, the value
-        # of an entry with no validation errors, and a hidden node's run shows
-        # the status every run starts with; both fields are never null.
+        # of an entry with no validation errors, as is_valid is never null.
+        # The run of a hidden node, or of a node with such a port, is shown
+        # like one that never started: pending, with no timings.
         try:
             graph_execution = self.get_queryset(exclude_children=False).get(
                 id=execution_id
@@ -435,19 +450,22 @@ class GraphExecutionViewSet(GenericViewSet):
             )
             run_hidden = node.id in hidden_nodes
             has_hidden_port = any(p.node_id == node.id for p in hidden_ports.values())
+            # Such a run is shown like one that never started.
+            quiet = run_hidden or has_hidden_port
             error_message: str | None = node_execution.error_message
-            if run_hidden or has_hidden_port:
-                error_message = None
             run_status = node_execution.status
-            if run_hidden:
+            started_at = node_execution.started_at
+            completed_at = node_execution.completed_at
+            if quiet:
+                error_message = None
                 run_status = NodeExecutionStatus.PENDING
+                started_at = None
+                completed_at = None
 
             # Duration
             duration = None
-            if node_execution.started_at and node_execution.completed_at:
-                duration = (
-                    node_execution.completed_at - node_execution.started_at
-                ).total_seconds()
+            if started_at and completed_at:
+                duration = (completed_at - started_at).total_seconds()
 
             # Get all execution data, grouped by port direction
             exec_data_qs = (
@@ -480,8 +498,8 @@ class GraphExecutionViewSet(GenericViewSet):
                     "node_name": node.name,
                     "node_type": node.type,
                     "status": run_status,
-                    "started_at": node_execution.started_at,
-                    "completed_at": node_execution.completed_at,
+                    "started_at": started_at,
+                    "completed_at": completed_at,
                     "duration_seconds": duration,
                     "error_message": error_message,
                     "inputs": inputs,

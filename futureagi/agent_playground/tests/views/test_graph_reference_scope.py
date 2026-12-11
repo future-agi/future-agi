@@ -6,10 +6,12 @@ random id. System templates and the caller's own graphs still resolve.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -1574,15 +1576,21 @@ class TestMaskedPortsAcrossRoutes:
             "Apart Node",
             [(PortDirection.INPUT, "apart_in"), (PortDirection.OUTPUT, "apart_out")],
         )
-        own_inputs = {"apart_in": "apart value"}
-        own_outputs = {"apart_out": "apart value"}
+        own_inputs = {"apart_in": "apart input"}
+        own_outputs = {"apart_out": "apart output"}
         execution = GraphExecution.no_workspace_objects.create(
             graph_version=graph_version,
             status=GraphExecutionStatus.SUCCESS,
             input_payload={"masked_question": "question value", **own_inputs},
             output_payload={"masked_answer": "answer value", **own_outputs},
         )
-        _record_run(execution, apart, apart_ports.values(), "apart value")
+        apart_in = apart_ports["apart_in"]
+        apart_run = _record_run(execution, apart, [apart_in], "apart input")
+        ExecutionData.no_workspace_objects.create(
+            node_execution=apart_run,
+            port=apart_ports["apart_out"],
+            payload="apart output",
+        )
         deleted = authenticated_client.delete(
             _node_detail_url(graph, graph_version, node.id)
         )
@@ -1972,6 +1980,8 @@ class TestMaskedPortsAcrossRoutes:
         assert sub_graph["error_message"] == message
         assert "stray value" not in detail.content.decode()
 
+    @pytest.mark.parametrize("deleted", [False, True])
+    @pytest.mark.parametrize("depth", [1, 2])
     @pytest.mark.parametrize("case", ["stale", "no-link"])
     def test_hidden_port_inside_an_inner_run_hides_what_it_returns(
         self,
@@ -1983,32 +1993,48 @@ class TestMaskedPortsAcrossRoutes:
         dynamic_node_template,
         other_org,
         case,
+        depth,
+        deleted,
     ):
         """An inner graph whose own step is fed from a port mirroring the
         other organization, while every link in it may be used, hides what
-        its run returned: the subgraph node's mirroring output, what it feeds,
-        the run's output key and the node and run messages, in node detail
-        and execution detail. The subgraph node gets no sub_graph."""
-        usable = _scope_version(graph, user, "Usable Graph")
+        its run returned, one or two links in: the subgraph node's mirroring
+        output, what it feeds, the run's output key and the node and run
+        messages, in node detail and execution detail. The subgraph node gets
+        no sub_graph. This holds when the inner runs are deleted after the
+        run."""
+        innermost = _scope_version(graph, user, "Usable Graph")
         masked, masked_ports = _masked_node(
-            case, usable, other_org, user, node_template
+            case, innermost, other_org, user, node_template
         )
         own, own_ports = _custom_node(
-            usable,
+            innermost,
             dynamic_node_template,
             "Own Step",
             [(PortDirection.INPUT, "own_in"), (PortDirection.OUTPUT, "own_out")],
         )
         masked_output = masked_ports[PortDirection.OUTPUT]
-        _connect(usable, masked_output, own_ports["own_in"])
-        sub = _parent_pointing_at(graph_version, usable)
+        _connect(innermost, masked_output, own_ports["own_in"])
+        linked, mirrored = innermost, own_ports["own_out"]
+        if depth == 2:
+            linked = _scope_version(graph, user, "Outer Graph")
+            middle_link = _parent_pointing_at(linked, innermost)
+            mirrored = Port.no_workspace_objects.create(
+                node=middle_link,
+                key="custom",
+                display_name="middle_answer",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+                ref_port=own_ports["own_out"],
+            )
+        sub = _parent_pointing_at(graph_version, linked)
         sub_output = Port.no_workspace_objects.create(
             node=sub,
             key="custom",
             display_name="sub_answer",
             direction=PortDirection.OUTPUT,
             data_schema={"type": "string"},
-            ref_port=own_ports["own_out"],
+            ref_port=mirrored,
         )
         fed, fed_ports = _custom_node(
             graph_version,
@@ -2041,16 +2067,34 @@ class TestMaskedPortsAcrossRoutes:
             node_execution=sub_run, port=sub_output, payload=value
         )
         inner_execution = GraphExecution.no_workspace_objects.create(
-            graph_version=usable,
+            graph_version=linked,
             parent_node_execution=sub_run,
             status=GraphExecutionStatus.FAILED,
             error_message=message,
-            output_payload={"own_out": value},
+            output_payload={mirrored.display_name: value},
         )
+        if depth == 2:
+            middle_run = _record_run(inner_execution, middle_link, [mirrored], value)
+            inner_execution = GraphExecution.no_workspace_objects.create(
+                graph_version=innermost,
+                parent_node_execution=middle_run,
+                status=GraphExecutionStatus.FAILED,
+                error_message=message,
+            )
         _record_run(inner_execution, masked, [masked_output], value)
         _record_run(inner_execution, own, own_ports.values(), value)
         fed_run = _record_run(execution, fed, fed_ports.values(), value)
         _record_run(execution, apart, apart_ports.values(), "apart value")
+        if deleted:
+            # The inner runs, and the node runs inside them, are deleted.
+            inner = GraphExecution.no_workspace_objects.filter(
+                graph_version_id__in=[linked.id, innermost.id]
+            )
+            inner_runs = NodeExecution.no_workspace_objects.filter(
+                graph_execution__in=inner
+            )
+            inner_runs.update(deleted=True)
+            inner.update(deleted=True)
 
         shown = {}
         messages = {}
@@ -2073,6 +2117,132 @@ class TestMaskedPortsAcrossRoutes:
         text = detail.content.decode()
         for hidden_text in (value, "masked_question"):
             assert hidden_text not in text
+
+    def test_deleted_inner_run_of_a_usable_subgraph_is_not_shown(
+        self, authenticated_client, graph, graph_version, user, dynamic_node_template
+    ):
+        """Inner runs are read with deleted ones to judge what a run used. A
+        deleted inner run of a subgraph whose version hides nothing still
+        gets no sub_graph, and the subgraph node's own values still show."""
+        usable = _scope_version(graph, user, "Usable Graph")
+        own, own_ports = _custom_node(
+            usable,
+            dynamic_node_template,
+            "Own Step",
+            [(PortDirection.OUTPUT, "own_out")],
+        )
+        sub = _parent_pointing_at(graph_version, usable)
+        sub_output = Port.no_workspace_objects.create(
+            node=sub,
+            key="custom",
+            display_name="sub_answer",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+            ref_port=own_ports["own_out"],
+        )
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version, status=GraphExecutionStatus.SUCCESS
+        )
+        sub_run = _record_run(execution, sub, [sub_output], "own value")
+        inner_execution = GraphExecution.no_workspace_objects.create(
+            graph_version=usable,
+            parent_node_execution=sub_run,
+            status=GraphExecutionStatus.SUCCESS,
+        )
+        _record_run(inner_execution, own, own_ports.values(), "own value")
+        inner = GraphExecution.no_workspace_objects.filter(pk=inner_execution.pk)
+        inner.update(deleted=True)
+
+        payloads, _ = _node_payloads(authenticated_client, execution, sub_run)
+        detail = _execution_detail(authenticated_client, graph, execution)
+
+        assert payloads == ["own value"]
+        nodes = {n["name"]: n for n in detail.data["result"]["nodes"]}
+        assert nodes["Parent Node"]["sub_graph"] is None
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_runs_near_hidden_values_show_as_never_started(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        """The masked node's run, and the run of a node that failed on a
+        value it fed, show as never started in node detail and in execution
+        detail: pending, with no timings and no message. An own node's run
+        shows as it was."""
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        fed, fed_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Fed Node",
+            [(PortDirection.INPUT, "fed_in")],
+        )
+        own, _ = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Own Node",
+            [(PortDirection.INPUT, "own_in")],
+        )
+        _connect(graph_version, ports[PortDirection.OUTPUT], fed_ports["fed_in"])
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version, status=GraphExecutionStatus.FAILED
+        )
+        finished = timezone.now()
+        started = finished - timedelta(seconds=5)
+        runs = {}
+        for run_node, run_status in (
+            (node, NodeExecutionStatus.SUCCESS),
+            (fed, NodeExecutionStatus.FAILED),
+            (own, NodeExecutionStatus.FAILED),
+        ):
+            runs[run_node.name] = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=run_node,
+                status=run_status,
+                started_at=started,
+                completed_at=finished,
+                error_message=f"{run_node.name} stopped",
+            )
+
+        shown = {}
+        for name, run in runs.items():
+            url = reverse(
+                "graph-node-execution-detail",
+                kwargs={"execution_id": execution.id, "node_execution_id": run.id},
+            )
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+            shown[name] = response.data["result"]
+        detail = _execution_detail(authenticated_client, graph, execution)
+        nodes = detail.data["result"]["nodes"]
+        briefs = {n["name"]: n["node_execution"] for n in nodes}
+
+        never_started = {
+            "status": NodeExecutionStatus.PENDING,
+            "started_at": None,
+            "completed_at": None,
+            "error_message": None,
+        }
+        for name in ("Masked Node", "Fed Node"):
+            assert {key: shown[name][key] for key in never_started} == never_started
+            assert shown[name]["duration_seconds"] is None
+            assert {key: briefs[name][key] for key in never_started} == never_started
+        own_shown, own_brief = shown["Own Node"], briefs["Own Node"]
+        assert own_shown["status"] == NodeExecutionStatus.FAILED
+        assert own_shown["started_at"] is not None
+        assert own_shown["completed_at"] is not None
+        assert own_shown["duration_seconds"] == pytest.approx(5.0, abs=0.1)
+        assert own_shown["error_message"] == "Own Node stopped"
+        assert own_brief["status"] == NodeExecutionStatus.FAILED
+        assert own_brief["started_at"] is not None
+        assert own_brief["completed_at"] is not None
+        assert own_brief["error_message"] == "Own Node stopped"
 
     @pytest.mark.parametrize("depth", [1, 2])
     def test_hidden_link_inside_an_inner_run_hides_what_it_returns(
