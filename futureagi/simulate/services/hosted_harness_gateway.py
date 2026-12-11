@@ -6197,6 +6197,7 @@ class HostedHarnessGateway:
 
             # Phase C: Verify ownership, activate slot, and atomically register attempt.
             if cancel_event is not None and cancel_event.is_set():
+                owns_slot = self._owns_launch_slot(slot_id, effective_abort)
                 gone = False
                 try:
                     gone = (
@@ -6214,7 +6215,9 @@ class HostedHarnessGateway:
                 slot_state["transitioning"] = True
                 try:
                     if gone:
-                        release_slot(slot_id, reason="launch_cancelled")
+                        released_now = release_slot(slot_id, reason="launch_cancelled")
+                        if released_now and owns_slot:
+                            _release_remote_browser_semaphore_best_effort(job)
                     else:
                         activate_slot(
                             slot_id,
