@@ -96,9 +96,7 @@ async def _saved_memory(context):
 
 async def _save_in_next_turn(context, consumer, conversation):
     """Load history as the consumer does, then the Admin saves a memory."""
-    loaded, history = await consumer._get_conversation_and_history(
-        str(conversation.id)
-    )
+    loaded, history = await consumer._get_conversation_and_history(str(conversation.id))
     save = tool_registry.get("save_memory")
     await _turn(context, loaded, history, batches=[[SAVE]], tools=[save])
     return await _saved_memory(context)
@@ -289,8 +287,8 @@ class TestSummaryCleanliness:
         assert "was not run" in call["result_full"]
         assert "Sending the request again will not run it" in call["result_full"]
         # The summary is the cause: the message names it and its remedy.
-        assert "summary of earlier turns that read stored records" in (
-            call["result_full"]
+        assert (
+            "summary of earlier turns that read stored records" in (call["result_full"])
         )
         assert "to a new conversation" in call["result_full"]
         assert not await sync_to_async(

@@ -186,7 +186,7 @@ def _save_memory_text_once(
             .first()
         )
         created = memory is None
-        if created:
+        if memory is None:
             # The deleted row keeps its place in the (workspace, key) unique
             # constraint: free the key without reusing its public ID.
             for old in FalconMemory.all_objects.select_for_update().filter(
@@ -364,12 +364,17 @@ def memory_is_trusted(memory: Any, user: Any, organization: Any, admins=None) ->
         return False
     if None in writers:
         return False
-    recorded = set(writers) | ({str(approver)} if approver else set())
+    # Writers are recorded as id strings; any other value is no known writer,
+    # so it could never be among the Admin ids below.
+    named = {w for w in writers if isinstance(w, str)}
+    if len(named) != len(writers):
+        return False
+    recorded = named | ({str(approver)} if approver else set())
     if not recorded:
         return False
     if admins is None:
         admins = _admin_ids(organization, recorded)
-    return recorded <= admins
+    return bool(recorded <= admins)
 
 
 def _recorded_admins(memories: list, organization: Any) -> set[str]:

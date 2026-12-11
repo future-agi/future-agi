@@ -613,9 +613,13 @@ import type {
   FalconAiMcpConnectorsOauthCallbackListParams,
   FalconEmptyRequestApi,
   FalconErrorResponseApi,
+  FalconMemoryApproveAllApi,
+  FalconMemoryApproveAllResponseApi,
+  FalconMemoryApproveApi,
   FalconMemoryCreateApi,
   FalconMemoryDetailResponseApi,
   FalconMemoryListResponseApi,
+  FalconMemoryReviewListResponseApi,
   FeedDetailApiResponseApi,
   FeedEscalationSettingsApiResponseApi,
   FeedEscalationSettingsBodyApi,
@@ -983,11 +987,13 @@ import type {
   MCPAnalyticsToolsResponseApi,
   MCPConnectionResponseApi,
   MCPConnectionUpdateApi,
+  MCPConnectorApproveApi,
   MCPConnectorAuthenticateResponseApi,
   MCPConnectorCreateApi,
   MCPConnectorDetailResponseApi,
   MCPConnectorDiscoverResponseApi,
   MCPConnectorListResponseApi,
+  MCPConnectorReviewListResponseApi,
   MCPConnectorTestResponseApi,
   MCPConnectorToolsApi,
   MCPConnectorUpdateRequestApi,
@@ -20594,6 +20600,60 @@ export const falconAiMcpConnectorsCreate = async (
   );
 };
 
+export type falconAiMcpConnectorsReviewListResponse200 = {
+  data: MCPConnectorReviewListResponseApi;
+  status: 200;
+};
+
+export type falconAiMcpConnectorsReviewListResponse403 = {
+  data: FalconErrorResponseApi;
+  status: 403;
+};
+
+export type falconAiMcpConnectorsReviewListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type falconAiMcpConnectorsReviewListResponseSuccess =
+  falconAiMcpConnectorsReviewListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiMcpConnectorsReviewListResponseError = (
+  | falconAiMcpConnectorsReviewListResponse403
+  | falconAiMcpConnectorsReviewListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type falconAiMcpConnectorsReviewListResponse =
+  | falconAiMcpConnectorsReviewListResponseSuccess
+  | falconAiMcpConnectorsReviewListResponseError;
+
+export const getFalconAiMcpConnectorsReviewListUrl = () => {
+  return `/falcon-ai/mcp-connectors/review/`;
+};
+
+/**
+ * Within the request's workspace, each connector no current approval covers
+as it is now (never approved, changed since, or approved by someone no
+longer an active Admin or Owner), newest change first, at most
+``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash of its current
+content that ``approve/`` must receive, and the tools it would offer.
+ * @summary The connectors an organization Admin or Owner should review.
+ */
+export const falconAiMcpConnectorsReviewList = async (
+  options?: RequestInit,
+): Promise<falconAiMcpConnectorsReviewListResponse> => {
+  return apiMutator<falconAiMcpConnectorsReviewListResponse>(
+    getFalconAiMcpConnectorsReviewListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type falconAiMcpConnectorsReadResponse200 = {
   data: MCPConnectorDetailResponseApi;
   status: 200;
@@ -20763,6 +20823,87 @@ export const falconAiMcpConnectorsDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse200 = {
+  data: MCPConnectorDetailResponseApi;
+  status: 200;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse400 = {
+  data: FalconErrorResponseApi;
+  status: 400;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse403 = {
+  data: FalconErrorResponseApi;
+  status: 403;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse404 = {
+  data: FalconErrorResponseApi;
+  status: 404;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponseSuccess =
+  falconAiMcpConnectorsApproveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiMcpConnectorsApproveCreateResponseError = (
+  | falconAiMcpConnectorsApproveCreateResponse400
+  | falconAiMcpConnectorsApproveCreateResponse403
+  | falconAiMcpConnectorsApproveCreateResponse404
+  | falconAiMcpConnectorsApproveCreateResponse409
+  | falconAiMcpConnectorsApproveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type falconAiMcpConnectorsApproveCreateResponse =
+  | falconAiMcpConnectorsApproveCreateResponseSuccess
+  | falconAiMcpConnectorsApproveCreateResponseError;
+
+export const getFalconAiMcpConnectorsApproveCreateUrl = (
+  connectorId: string,
+) => {
+  return `/falcon-ai/mcp-connectors/${connectorId}/approve/`;
+};
+
+/**
+ * The request carries the connector's ``version`` (the hash of its
+model-visible content) as the detail response returned it. The row is
+locked and approved only if its content still has that hash; otherwise
+the answer is 409 and nothing changes. The approval always records the
+requester and the time, also for content approved before. The connector
+is then trusted while its content keeps that hash and the approver stays
+an Admin or Owner. Only from a person's own sign-in: an API key is
+refused.
+ * @summary An organization Admin or Owner approves the connector content they saw.
+ */
+export const falconAiMcpConnectorsApproveCreate = async (
+  connectorId: string,
+  mCPConnectorApproveApi: MCPConnectorApproveApi,
+  options?: RequestInit,
+): Promise<falconAiMcpConnectorsApproveCreateResponse> => {
+  return apiMutator<falconAiMcpConnectorsApproveCreateResponse>(
+    getFalconAiMcpConnectorsApproveCreateUrl(connectorId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPConnectorApproveApi),
     },
   );
 };
@@ -21222,6 +21363,126 @@ export const falconAiMemoryCreate = async (
   );
 };
 
+export type falconAiMemoryApproveAllCreateResponse200 = {
+  data: FalconMemoryApproveAllResponseApi;
+  status: 200;
+};
+
+export type falconAiMemoryApproveAllCreateResponse400 = {
+  data: FalconErrorResponseApi;
+  status: 400;
+};
+
+export type falconAiMemoryApproveAllCreateResponse403 = {
+  data: FalconErrorResponseApi;
+  status: 403;
+};
+
+export type falconAiMemoryApproveAllCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403>;
+};
+
+export type falconAiMemoryApproveAllCreateResponseSuccess =
+  falconAiMemoryApproveAllCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiMemoryApproveAllCreateResponseError = (
+  | falconAiMemoryApproveAllCreateResponse400
+  | falconAiMemoryApproveAllCreateResponse403
+  | falconAiMemoryApproveAllCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type falconAiMemoryApproveAllCreateResponse =
+  | falconAiMemoryApproveAllCreateResponseSuccess
+  | falconAiMemoryApproveAllCreateResponseError;
+
+export const getFalconAiMemoryApproveAllCreateUrl = () => {
+  return `/falcon-ai/memory/approve-all/`;
+};
+
+/**
+ * The request lists each memory id with the ``version`` the approver saw.
+Within the request's workspace, each memory whose text still has that
+version is approved, also one approved before (the approval then records
+this approver and time); one whose text changed, or that is outside the
+workspace, is skipped. Nothing else is approved, and each approval is
+logged. Only from a person's own sign-in: an API key is refused.
+ * @summary An organization Admin or Owner approves the memories they reviewed.
+ */
+export const falconAiMemoryApproveAllCreate = async (
+  falconMemoryApproveAllApi: FalconMemoryApproveAllApi,
+  options?: RequestInit,
+): Promise<falconAiMemoryApproveAllCreateResponse> => {
+  return apiMutator<falconAiMemoryApproveAllCreateResponse>(
+    getFalconAiMemoryApproveAllCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(falconMemoryApproveAllApi),
+    },
+  );
+};
+
+export type falconAiMemoryReviewListResponse200 = {
+  data: FalconMemoryReviewListResponseApi;
+  status: 200;
+};
+
+export type falconAiMemoryReviewListResponse403 = {
+  data: FalconErrorResponseApi;
+  status: 403;
+};
+
+export type falconAiMemoryReviewListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type falconAiMemoryReviewListResponseSuccess =
+  falconAiMemoryReviewListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiMemoryReviewListResponseError = (
+  | falconAiMemoryReviewListResponse403
+  | falconAiMemoryReviewListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type falconAiMemoryReviewListResponse =
+  | falconAiMemoryReviewListResponseSuccess
+  | falconAiMemoryReviewListResponseError;
+
+export const getFalconAiMemoryReviewListUrl = () => {
+  return `/falcon-ai/memory/review/`;
+};
+
+/**
+ * Within the request's workspace, each memory that is not trusted for a
+reader who wrote none of it (marked for review, text changed outside
+tracked writes, an unclean write, or an approval or writer that is no
+longer an active Admin or Owner), newest first, at most
+``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash an approval
+must send to ``approve/`` or ``approve-all/``. Only from a person's own
+sign-in: an API key is refused.
+ * @summary The memories an organization Admin or Owner should review.
+ */
+export const falconAiMemoryReviewList = async (
+  options?: RequestInit,
+): Promise<falconAiMemoryReviewListResponse> => {
+  return apiMutator<falconAiMemoryReviewListResponse>(
+    getFalconAiMemoryReviewListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type falconAiMemoryDeleteResponse204 = {
   data: void;
   status: 204;
@@ -21274,6 +21535,85 @@ export const falconAiMemoryDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type falconAiMemoryApproveCreateResponse200 = {
+  data: FalconMemoryDetailResponseApi;
+  status: 200;
+};
+
+export type falconAiMemoryApproveCreateResponse400 = {
+  data: FalconErrorResponseApi;
+  status: 400;
+};
+
+export type falconAiMemoryApproveCreateResponse403 = {
+  data: FalconErrorResponseApi;
+  status: 403;
+};
+
+export type falconAiMemoryApproveCreateResponse404 = {
+  data: FalconErrorResponseApi;
+  status: 404;
+};
+
+export type falconAiMemoryApproveCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
+export type falconAiMemoryApproveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type falconAiMemoryApproveCreateResponseSuccess =
+  falconAiMemoryApproveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiMemoryApproveCreateResponseError = (
+  | falconAiMemoryApproveCreateResponse400
+  | falconAiMemoryApproveCreateResponse403
+  | falconAiMemoryApproveCreateResponse404
+  | falconAiMemoryApproveCreateResponse409
+  | falconAiMemoryApproveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type falconAiMemoryApproveCreateResponse =
+  | falconAiMemoryApproveCreateResponseSuccess
+  | falconAiMemoryApproveCreateResponseError;
+
+export const getFalconAiMemoryApproveCreateUrl = (memoryId: string) => {
+  return `/falcon-ai/memory/${memoryId}/approve/`;
+};
+
+/**
+ * The request carries the memory's ``version`` as the list returned it. The
+row is locked and approved only if its text still has that version;
+otherwise the answer is 409 and nothing changes. Approval clears
+needs_review and always records this approver and time, so the memory is
+trusted while the approver stays an Admin or Owner and nobody below
+Admin, or from unclean input, writes to it again (see
+ee.falcon_ai.memory_access). Only from a person's own sign-in: an API key
+is refused.
+ * @summary An organization Admin or Owner approves the text of a memory they saw.
+ */
+export const falconAiMemoryApproveCreate = async (
+  memoryId: string,
+  falconMemoryApproveApi: FalconMemoryApproveApi,
+  options?: RequestInit,
+): Promise<falconAiMemoryApproveCreateResponse> => {
+  return apiMutator<falconAiMemoryApproveCreateResponse>(
+    getFalconAiMemoryApproveCreateUrl(memoryId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(falconMemoryApproveApi),
     },
   );
 };

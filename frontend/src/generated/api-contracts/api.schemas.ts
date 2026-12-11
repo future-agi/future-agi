@@ -5841,11 +5841,18 @@ export interface MCPConnectorDetailApi {
   last_error?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+  readonly needs_admin_review?: boolean;
+  readonly version?: string;
 }
 
 export interface MCPConnectorDetailResponseApi {
   status: boolean;
   result: MCPConnectorDetailApi;
+}
+
+export interface MCPConnectorReviewListResponseApi {
+  status: boolean;
+  results: MCPConnectorDetailApi[];
 }
 
 export type MCPConnectorUpdateRequestApiTransport =
@@ -5877,6 +5884,14 @@ export interface MCPConnectorUpdateRequestApi {
   auth_header_name?: string;
   auth_header_value?: string;
   is_active?: boolean;
+}
+
+export interface MCPConnectorApproveApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  version: string;
 }
 
 export interface FalconEmptyRequestApi {
@@ -5934,6 +5949,8 @@ export interface FalconMemoryApi {
   value: string;
   source?: FalconMemoryApiSource;
   readonly created_at?: string;
+  readonly needs_review?: boolean;
+  readonly version?: string;
 }
 
 export interface FalconMemoryListResponseApi {
@@ -5954,6 +5971,63 @@ export interface FalconMemoryCreateApi {
 export interface FalconMemoryDetailResponseApi {
   status: boolean;
   result: FalconMemoryApi;
+}
+
+export interface FalconMemoryReviewedApi {
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  version: string;
+}
+
+export interface FalconMemoryApproveAllApi {
+  memories: FalconMemoryReviewedApi[];
+}
+
+export interface FalconMemoryApproveAllResponseApi {
+  status: boolean;
+  approved: number;
+  approved_ids: string[];
+  skipped: number;
+  skipped_ids: string[];
+}
+
+export type FalconMemoryReviewApiSource =
+  (typeof FalconMemoryReviewApiSource)[keyof typeof FalconMemoryReviewApiSource];
+
+export const FalconMemoryReviewApiSource = {
+  user: "user",
+  agent: "agent",
+  init: "init",
+} as const;
+
+export interface FalconMemoryReviewApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly key?: string;
+  /** @minLength 1 */
+  readonly value?: string;
+  readonly source?: FalconMemoryReviewApiSource;
+  readonly created_at?: string;
+  readonly needs_review?: boolean;
+  readonly version?: string;
+  readonly updated_at?: string;
+  readonly written_by?: string;
+}
+
+export interface FalconMemoryReviewListResponseApi {
+  status: boolean;
+  results: FalconMemoryReviewApi[];
+}
+
+export interface FalconMemoryApproveApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  version: string;
 }
 
 export type MessageFeedbackApiFeedback =

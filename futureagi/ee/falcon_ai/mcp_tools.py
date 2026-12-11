@@ -165,7 +165,7 @@ def connector_is_trusted(connector, admins: set[str] | None = None) -> bool:
     approver = {str(approver_id)}
     try:
         return approver <= active_admin_ids(organization, approver)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: the connector is untrusted
         logger.warning(
             "Could not resolve the approver level of connector %s",
             getattr(connector, "id", None),
@@ -299,7 +299,7 @@ def read_only_connector_tool_wrappers(organization, workspace=None) -> list:
     for connector, tool_schema in read_only_connector_tools(organization, workspace):
         try:
             tools.append(MCPToolWrapper(connector, tool_schema, trusted=True))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - skip only the tool that fails
             logger.warning(
                 "Failed to wrap MCP tool %s from %s: %s",
                 tool_schema.get("name", ""),

@@ -1144,8 +1144,9 @@ class TestConnectorHoldGate:
             )
 
         run.assert_not_called()
-        assert "Tool 'update_user_role' was not run" in (
-            _tool_messages(seen[2])[-1]["content"]
+        assert (
+            "Tool 'update_user_role' was not run"
+            in (_tool_messages(seen[2])[-1]["content"])
         )
 
 
@@ -1162,4 +1163,3 @@ def test_prompt_names_an_unapproved_connector_only_with_the_gate_on(settings, ga
     named = "tools of a connector whose current content no Admin has approved"
     assert (named in section) is gate
     assert "a skill members can edit is active" in section
-

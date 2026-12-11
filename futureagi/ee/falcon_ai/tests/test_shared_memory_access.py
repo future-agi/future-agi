@@ -293,9 +293,7 @@ class TestSummaryOnlyChat:
         settings.FALCON_MEMORY_REVIEW_GATE = True
         chat = request.getfixturevalue(f"{role}_chat")
         seen = []
-        chat.llm_client.stream_completion = _model_that_saves_memory(
-            REPLACEMENT, seen
-        )
+        chat.llm_client.stream_completion = _model_that_saves_memory(REPLACEMENT, seen)
 
         result = await chat.run(RECAP_ASK, [], AsyncMock())
 

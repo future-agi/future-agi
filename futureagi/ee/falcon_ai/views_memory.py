@@ -304,6 +304,4 @@ class MemoryApproveView(APIView):
         if memory is None:
             return _gm.not_found("Memory not found")
 
-        return Response(
-            {"status": True, "result": FalconMemorySerializer(memory).data}
-        )
+        return Response({"status": True, "result": FalconMemorySerializer(memory).data})

@@ -16012,6 +16012,38 @@
             },
             "parameters": []
         },
+        "/falcon-ai/mcp-connectors/review/": {
+            "get": {
+                "operationId": "falcon-ai_mcp-connectors_review_list",
+                "summary": "The connectors an organization Admin or Owner should review.",
+                "description": "Within the request's workspace, each connector no current approval covers\nas it is now (never approved, changed since, or approved by someone no\nlonger an active Admin or Owner), newest change first, at most\n``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash of its current\ncontent that ``approve/`` must receive, and the tools it would offer.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPConnectorReviewListResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": []
+        },
         "/falcon-ai/mcp-connectors/{connector_id}/": {
             "get": {
                 "operationId": "falcon-ai_mcp-connectors_read",
@@ -16107,6 +16139,72 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "connector_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/falcon-ai/mcp-connectors/{connector_id}/approve/": {
+            "post": {
+                "operationId": "falcon-ai_mcp-connectors_approve_create",
+                "summary": "An organization Admin or Owner approves the connector content they saw.",
+                "description": "The request carries the connector's ``version`` (the hash of its\nmodel-visible content) as the detail response returned it. The row is\nlocked and approved only if its content still has that hash; otherwise\nthe answer is 409 and nothing changes. The approval always records the\nrequester and the time, also for content approved before. The connector\nis then trusted while its content keeps that hash and the approver stays\nan Admin or Owner. Only from a person's own sign-in: an API key is\nrefused.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPConnectorApprove"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPConnectorDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/FalconErrorResponse"
@@ -16513,6 +16611,85 @@
             },
             "parameters": []
         },
+        "/falcon-ai/memory/approve-all/": {
+            "post": {
+                "operationId": "falcon-ai_memory_approve-all_create",
+                "summary": "An organization Admin or Owner approves the memories they reviewed.",
+                "description": "The request lists each memory id with the ``version`` the approver saw.\nWithin the request's workspace, each memory whose text still has that\nversion is approved, also one approved before (the approval then records\nthis approver and time); one whose text changed, or that is outside the\nworkspace, is skipped. Nothing else is approved, and each approval is\nlogged. Only from a person's own sign-in: an API key is refused.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FalconMemoryApproveAll"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconMemoryApproveAllResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": []
+        },
+        "/falcon-ai/memory/review/": {
+            "get": {
+                "operationId": "falcon-ai_memory_review_list",
+                "summary": "The memories an organization Admin or Owner should review.",
+                "description": "Within the request's workspace, each memory that is not trusted for a\nreader who wrote none of it (marked for review, text changed outside\ntracked writes, an unclean write, or an approval or writer that is no\nlonger an active Admin or Owner), newest first, at most\n``REVIEW_LIST_LIMIT``. Each carries ``version``, the hash an approval\nmust send to ``approve/`` or ``approve-all/``. Only from a person's own\nsign-in: an API key is refused.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconMemoryReviewListResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": []
+        },
         "/falcon-ai/memory/{memory_id}/": {
             "delete": {
                 "operationId": "falcon-ai_memory_delete",
@@ -16529,6 +16706,72 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "memory_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/falcon-ai/memory/{memory_id}/approve/": {
+            "post": {
+                "operationId": "falcon-ai_memory_approve_create",
+                "summary": "An organization Admin or Owner approves the text of a memory they saw.",
+                "description": "The request carries the memory's ``version`` as the list returned it. The\nrow is locked and approved only if its text still has that version;\notherwise the answer is 409 and nothing changes. Approval clears\nneeds_review and always records this approver and time, so the memory is\ntrusted while the approver stays an Admin or Owner and nobody below\nAdmin, or from unclean input, writes to it again (see\nee.falcon_ai.memory_access). Only from a person's own sign-in: an API key\nis refused.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FalconMemoryApprove"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconMemoryDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FalconErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/FalconErrorResponse"
@@ -139131,6 +139374,16 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "needs_admin_review": {
+                    "title": "Needs admin review",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "readOnly": true
                 }
             }
         },
@@ -139147,6 +139400,25 @@
                 },
                 "result": {
                     "$ref": "#/definitions/MCPConnectorDetail"
+                }
+            }
+        },
+        "MCPConnectorReviewListResponse": {
+            "required": [
+                "status",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPConnectorDetail"
+                    }
                 }
             }
         },
@@ -139194,6 +139466,20 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
+                }
+            }
+        },
+        "MCPConnectorApprove": {
+            "required": [
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
                 }
             }
         },
@@ -139343,6 +139629,16 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "needs_review": {
+                    "title": "Needs review",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "readOnly": true
                 }
             }
         },
@@ -139398,6 +139694,172 @@
                 },
                 "result": {
                     "$ref": "#/definitions/FalconMemory"
+                }
+            }
+        },
+        "FalconMemoryReviewed": {
+            "required": [
+                "id",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
+        "FalconMemoryApproveAll": {
+            "required": [
+                "memories"
+            ],
+            "type": "object",
+            "properties": {
+                "memories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FalconMemoryReviewed"
+                    }
+                }
+            }
+        },
+        "FalconMemoryApproveAllResponse": {
+            "required": [
+                "status",
+                "approved",
+                "approved_ids",
+                "skipped",
+                "skipped_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "approved": {
+                    "title": "Approved",
+                    "type": "integer"
+                },
+                "approved_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "integer"
+                },
+                "skipped_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "FalconMemoryReview": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "agent",
+                        "init"
+                    ],
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "needs_review": {
+                    "title": "Needs review",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "written_by": {
+                    "title": "Written by",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            }
+        },
+        "FalconMemoryReviewListResponse": {
+            "required": [
+                "status",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FalconMemoryReview"
+                    }
+                }
+            }
+        },
+        "FalconMemoryApprove": {
+            "required": [
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
                 }
             }
         },

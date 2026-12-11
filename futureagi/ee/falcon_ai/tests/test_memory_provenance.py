@@ -1263,9 +1263,7 @@ def test_migration_connector_step_approves_only_admin_added_and_unchanged(
     unapproved = [kind for kind in rows if kind not in approved_by]
 
     migration.record_connector_approvals(django_apps, None)
-    first = {
-        k: MCPConnector.no_workspace_objects.get(id=c.id) for k, c in rows.items()
-    }
+    first = {k: MCPConnector.no_workspace_objects.get(id=c.id) for k, c in rows.items()}
     # Running it again changes nothing.
     migration.record_connector_approvals(django_apps, None)
 
@@ -1330,9 +1328,7 @@ def test_new_columns_keep_a_database_default(model_name, name):
 
 
 @pytest.mark.django_db
-def test_previous_release_inserts_get_untrusted_defaults(
-    user, workspace, conversation
-):
+def test_previous_release_inserts_get_untrusted_defaults(user, workspace, conversation):
     """Raw INSERTs with only the columns the previous release knows."""
     import uuid as _uuid
 

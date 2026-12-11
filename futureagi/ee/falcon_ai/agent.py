@@ -217,7 +217,7 @@ class AgentLoop:
             self.untrusted_memory_loaded = untrusted_memory_loaded(
                 memories, user, organization
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed: counted as untrusted
             logger.warning("falcon_memory_provenance_unreadable")
             self.untrusted_memory_loaded = bool(loaded)
         return loaded
@@ -783,8 +783,12 @@ class AgentLoop:
                     }
                 )
 
-            # Execute all tool calls in parallel
-            async def _run_tool(exec_info, hold):
+            # Execute all tool calls in parallel. ``stored_before`` is this
+            # batch's value, bound here (the calls are awaited below, within
+            # this iteration).
+            async def _run_tool(
+                exec_info, hold, stored_before=stored_content_before_batch
+            ):
                 if hold:
                     logger.info(
                         "falcon_tool_held_after_stored_content",
@@ -833,7 +837,7 @@ class AgentLoop:
                                     tool,
                                     exec_info["args"],
                                     input_trusted=not (
-                                        stored_content_before_batch
+                                        stored_before
                                         or self.summary_untrusted
                                         or self.replay_untrusted
                                         or self.untrusted_memory_loaded

@@ -9131,6 +9131,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/falcon-ai/mcp-connectors/review/": {
+      get: {
+        operationId: "falcon-ai_mcp-connectors_review_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPConnectorReviewListResponse",
+          },
+          403: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/falcon-ai/mcp-connectors/{connector_id}/": {
       get: {
         operationId: "falcon-ai_mcp-connectors_read",
@@ -9187,6 +9207,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/falcon-ai/mcp-connectors/{connector_id}/approve/": {
+      post: {
+        operationId: "falcon-ai_mcp-connectors_approve_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/MCPConnectorApprove",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPConnectorDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           default: {
@@ -9398,6 +9449,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/falcon-ai/memory/approve-all/": {
+      post: {
+        operationId: "falcon-ai_memory_approve-all_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/FalconMemoryApproveAll",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FalconMemoryApproveAllResponse",
+          },
+          400: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/falcon-ai/memory/review/": {
+      get: {
+        operationId: "falcon-ai_memory_review_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FalconMemoryReviewListResponse",
+          },
+          403: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/falcon-ai/memory/{memory_id}/": {
       delete: {
         operationId: "falcon-ai_memory_delete",
@@ -9410,6 +9506,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/falcon-ai/memory/{memory_id}/approve/": {
+      post: {
+        operationId: "falcon-ai_memory_approve_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/FalconMemoryApprove",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FalconMemoryDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           default: {
@@ -85774,6 +85901,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FalconMemoryApprove: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    FalconMemoryApproveAll: {
+      required: ["memories"],
+      type: "object",
+      properties: {
+        memories: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FalconMemoryReviewed",
+          },
+        },
+      },
+    },
+    FalconMemoryApproveAllResponse: {
+      required: [
+        "status",
+        "approved",
+        "approved_ids",
+        "skipped",
+        "skipped_ids",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        approved: {
+          title: "Approved",
+          type: "integer",
+        },
+        approved_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        skipped: {
+          title: "Skipped",
+          type: "integer",
+        },
+        skipped_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     FalconMemoryCreate: {
       required: ["key", "value"],
       type: "object",
@@ -85816,6 +86005,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/FalconMemory",
+          },
+        },
+      },
+    },
+    FalconMemoryReviewListResponse: {
+      required: ["status", "results"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FalconMemoryReview",
           },
         },
       },
@@ -100506,6 +100711,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPConnectorApprove: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
     MCPConnectorAuthenticateResponse: {
       required: ["status"],
       type: "object",
@@ -100616,6 +100833,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/MCPConnectorList",
+          },
+        },
+      },
+    },
+    MCPConnectorReviewListResponse: {
+      required: ["status", "results"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPConnectorDetail",
           },
         },
       },
@@ -140960,6 +141193,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FalconMemoryReviewed: {
+      required: ["id", "version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
     FalconMemory: {
       required: ["key", "value"],
       type: "object",
@@ -140991,6 +141241,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+        needs_review: {
+          title: "Needs review",
+          type: "boolean",
+          readOnly: true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          readOnly: true,
+        },
+      },
+    },
+    FalconMemoryReview: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["user", "agent", "init"],
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        needs_review: {
+          title: "Needs review",
+          type: "boolean",
+          readOnly: true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        written_by: {
+          title: "Written by",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -153759,6 +154076,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Updated at",
           type: "string",
           format: "date-time",
+          readOnly: true,
+        },
+        needs_admin_review: {
+          title: "Needs admin review",
+          type: "boolean",
+          readOnly: true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
           readOnly: true,
         },
       },

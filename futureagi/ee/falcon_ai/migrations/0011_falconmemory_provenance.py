@@ -33,8 +33,8 @@ rows; no row is removed.
   runtime's own ee.falcon_ai.mcp_tools.connector_content_hash (imported, not
   copied, so the two cannot differ), with the last editor (or else the
   creator) as the approver and now as the time. Every other connector gets no
-  approval and waits on the review list (mcp-connectors/review/) for an Admin
-  or Owner to approve its current content. The review flag of an earlier,
+  approval and waits on the review list (mcp-connectors/review/) until an
+  Admin or Owner approves its current content. The review flag of an earlier,
   unreleased draft (needs_admin_review) is checked too, though no existing
   row can carry it.
 - Existing messages get stored_content=False; their attachments still count

@@ -246,7 +246,7 @@ def _unescape_bracket(match: re.Match) -> str:
         return _BRACKETS[ord(code)]
     if match.group("name"):
         code_point = _NAMED_BRACKETS[match.group("name")]
-        return _BRACKETS.get(code_point, match.group(0))
+        return str(_BRACKETS.get(code_point, match.group(0)))
     digits = (
         match.group("brace")
         or match.group("u4")
@@ -255,7 +255,7 @@ def _unescape_bracket(match: re.Match) -> str:
         or match.group("hex")
     )
     code_point = int(digits, 16) if digits else int(match.group("dec"))
-    return _BRACKETS.get(code_point, match.group(0))
+    return str(_BRACKETS.get(code_point, match.group(0)))
 
 
 def neutralize_stored(text: Any) -> str:
