@@ -295,7 +295,7 @@ def _scan_content_key(
 
             try:
                 commit = str(
-                    branch_head_of(organization_id, workspace_id, source) or ""
+                    branch_head_of(organization_id, workspace_id, dict(source)) or ""
                 )
             except Exception:  # noqa: BLE001 - an unknown head just scans afresh
                 logger.info("agent_scan_content_key_unavailable", kind="github")
