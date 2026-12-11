@@ -8,7 +8,7 @@
 #   3. Start:
 #        OMEGA_ASSERTION_JWKS_FILE=~/omega-issuer.jwks.json \
 #        OMEGA_HOST_EVENTS_SECRETS_FILE=~/omega-host-events-secrets.json \
-#        OMEGA_CONSOLE_STATIC_DIR=/path/to/omega-ee/packages/console/dist \
+#        OMEGA_CONSOLE_STATIC_DIR=/path/to/omega-ee/apps/console/dist-embed \
 #        docker compose -f services/omega-gateway/docker-compose.selfhost.yml up -d
 #
 # Uses OMEGA_GATEWAY_MODE=local-container so the gateway binds 0.0.0.0 inside

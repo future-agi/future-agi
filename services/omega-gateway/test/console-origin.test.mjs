@@ -569,3 +569,57 @@ test("CSP reports are accepted, reduced to directive and blocked origin, and log
   });
   assert.equal(oversized.status, 204);
 });
+
+test("flat dist-embed build serves /omega/console/ via console.html and resolves /omega/console/assets/*", async (t) => {
+  const flatRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omega-console-flat-"));
+  t.after(() => fs.rmSync(flatRoot, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(flatRoot, "assets"), { recursive: true });
+  fs.writeFileSync(
+    path.join(flatRoot, "index.html"),
+    "<!doctype html><title>Legacy Redirect</title>",
+  );
+  fs.writeFileSync(
+    path.join(flatRoot, "console.html"),
+    "<!doctype html><title>Embedded Console</title><script type=module src=/omega/console/assets/entry-Ab12Cd34.js></script>",
+  );
+  fs.writeFileSync(
+    path.join(flatRoot, "assets", "entry-Ab12Cd34.js"),
+    "console.log('embed')",
+  );
+  fs.writeFileSync(path.join(flatRoot, ".env"), "SECRET=never\n");
+
+  const config = loadConfig({
+    OMEGA_GATEWAY_MODE: "local",
+    OMEGA_REMOTE_BASE_URL: "http://127.0.0.1:4318",
+    OMEGA_SESSION_EXCHANGE_URL:
+      "http://127.0.0.1:8000/accounts/omega/session-exchange/",
+    OMEGA_ALLOWED_ORIGINS: FA,
+    OMEGA_GATEWAY_BASE_PATH: "/omega/api",
+    OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
+    OMEGA_CONSOLE_ORIGIN: CONSOLE,
+    OMEGA_CONSOLE_STATIC_DIR: flatRoot,
+  });
+  const { consoleBase } = await startGateway(t, { config });
+
+  for (const route of ["/omega/console", "/omega/console/", "/omega/console/agents"]) {
+    const res = await fetch(`${consoleBase}${route}`, {
+      headers: { accept: "text/html" },
+    });
+    assert.equal(res.status, 200, route);
+    const body = await res.text();
+    assert.match(body, /<title>Embedded Console<\/title>/);
+    assert.doesNotMatch(body, /Legacy Redirect/);
+    assert.ok(res.headers.get("content-security-policy")?.includes(`frame-ancestors ${FA}`));
+  }
+
+  const asset = await fetch(`${consoleBase}/omega/console/assets/entry-Ab12Cd34.js`);
+  assert.equal(asset.status, 200);
+  assert.equal(await asset.text(), "console.log('embed')");
+  assert.equal(
+    asset.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+  assert.equal((await fetch(`${consoleBase}/omega/console/assets/missing.js`)).status, 404);
+  assert.equal((await fetch(`${consoleBase}/omega/console/.env`)).status, 404);
+  assert.equal((await fetch(`${consoleBase}/assets/entry-Ab12Cd34.js`)).status, 404);
+});

@@ -151,10 +151,40 @@ function isFilesOnlyPath(urlPath) {
   return decoded === assetRoot || decoded.startsWith(`${assetRoot}/`);
 }
 
+function hasMountedPrefixDir(staticDir) {
+  const mounted = path.resolve(staticDir, "omega", "console");
+  return fs.statSync(mounted, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function resolveConsoleAsset(staticDir, urlPath, { mountedPrefix }) {
+  if (mountedPrefix) {
+    return resolveStaticFile(staticDir, urlPath);
+  }
+  const stripped =
+    urlPath === CONSOLE_BASE_PATH ? "" : urlPath.slice(CONSOLE_BASE_PATH.length);
+  if (!stripped || stripped === "/") return null;
+  return resolveStaticFile(staticDir, stripped);
+}
+
+function resolveConsoleEntryDocument(staticDir, { mountedPrefix }) {
+  if (mountedPrefix) {
+    return (
+      resolveStaticFile(staticDir, `${CONSOLE_BASE_PATH}/console.html`) ||
+      resolveStaticFile(staticDir, "/index.html")
+    );
+  }
+  return (
+    resolveStaticFile(staticDir, "/console.html") ||
+    resolveStaticFile(staticDir, "/index.html")
+  );
+}
+
 /**
  * Serve one static request. Returns false when the request is not a static one (the caller
- * answers 404). Only unambiguous paths at or below /omega/console are static; unknown
- * document paths there fall back to the root `index.html`, so client routes load.
+ * answers 404). Only unambiguous paths at or below /omega/console are static; supports both
+ * the prefixed Docker mount (`<staticDir>/omega/console/...`) and a flat Vite `dist-embed`
+ * build (`<staticDir>/console.html` + `<staticDir>/assets/...`). Unknown document paths
+ * fall back to the Console entry document so client routes load.
  */
 export function serveStatic(
   request,
@@ -171,11 +201,16 @@ export function serveStatic(
   // Gate file lookup as well as SPA fallback: neither a prefix lookalike nor an
   // ambiguous/traversal path may turn into a successful Console document request.
   if (!isConsoleStaticPath(urlPath)) return false;
-  let found = resolveStaticFile(consoleConfig.staticDir, urlPath);
+  const mountedPrefix = hasMountedPrefixDir(consoleConfig.staticDir);
+  let found = resolveConsoleAsset(consoleConfig.staticDir, urlPath, {
+    mountedPrefix,
+  });
   const wantsDocument =
     /text\/html/.test(request.headers.accept || "") || !path.extname(urlPath);
   if (!found && wantsDocument && !isFilesOnlyPath(urlPath))
-    found = resolveStaticFile(consoleConfig.staticDir, "/index.html");
+    found = resolveConsoleEntryDocument(consoleConfig.staticDir, {
+      mountedPrefix,
+    });
   if (!found) return false;
   const type =
     TYPES[path.extname(found.file).toLowerCase()] || "application/octet-stream";
