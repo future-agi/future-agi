@@ -73,11 +73,13 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.org_config import (
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -820,6 +822,7 @@ class AgentccGatewayViewSet(ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise ValueError(reason)
+                    submitted = value
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -852,6 +855,14 @@ class AgentccGatewayViewSet(ViewSet):
                         reason = None
                     if reason:
                         raise ValueError(reason)
+                    if field == "guardrails":
+                        # The key policies the request sends, checked as the
+                        # key-policy API checks them. After the merged
+                        # section's checks, as on the org-config save, so on
+                        # both routes a section reason comes first.
+                        validate_inline_key_policies(
+                            submitted, organization=org, lookups=lookups
+                        )
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(
@@ -864,7 +875,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except DatabaseError as e:
             # Its text quotes the saved JSON around the value it refused.
