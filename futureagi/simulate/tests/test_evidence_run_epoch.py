@@ -205,7 +205,12 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
 ):
     made, case = _reviewed(environment, project)
     route = _route(environment, made, "run-epoch/")
-    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+    body = {
+        "case_ids": [str(case.id)],
+        "surfaces": ["prompt"],
+        "budget_credits": 500,
+        "notify_me": True,
+    }
 
     with django_capture_on_commit_callbacks(execute=True):
         response = auth_client.post(route, body, format="json")
@@ -216,6 +221,7 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     assert environments_entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
     [only] = AgentFixIssueJob.no_workspace_objects.all()
     assert (only.evidence_import_id, only.sample) == (made.id, [])
+    assert only.launch["notify_user_ids"] == [str(only.created_by_id)]
     epoch = response.json()["epoch"]
     assert (epoch["state"], epoch["job_id"]) == ("measuring", str(only.id))
     boundaries.workflow.assert_called_once_with(str(only.id))

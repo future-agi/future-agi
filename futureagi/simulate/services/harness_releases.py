@@ -543,10 +543,50 @@ def _derived_from(organization, environment: HarnessEnvironmentRelease):
     }
 
 
+def scenario_document_path(entry: Mapping[str, Any]) -> str:
+    """Path to a suite entry's `scenario.json` inside the release archive.
+
+    Standard suites store the folder (`"scenarios/<slug>"`) in `entry["path"]`;
+    public benchmark suites may store either the folder or the file path
+    (`"scenarios/<slug>/scenario.json"`).
+    """
+    path = str(entry.get("path") or "").strip().rstrip("/")
+    if path == "scenario.json" or path.endswith("/scenario.json"):
+        return path
+    return f"{path}/scenario.json" if path else "scenario.json"
+
+
+def scenario_folder(entry: Mapping[str, Any]) -> str:
+    """Folder path (`"scenarios/<slug>"`) of a suite entry inside the release archive."""
+    folder = entry.get("folder")
+    if isinstance(folder, str) and folder.strip():
+        return folder.strip().rstrip("/")
+    path = str(entry.get("path") or "").strip().rstrip("/")
+    if path == "scenario.json":
+        return ""
+    if path.endswith("/scenario.json"):
+        return path[: -len("/scenario.json")]
+    return path
+
+
+def is_public_benchmark_suite(suite: HarnessSuiteRelease | None) -> bool:
+    """Whether `suite` (or its environment release) is a sealed public benchmark release."""
+    if suite is None:
+        return False
+    suite_manifest = suite.manifest if isinstance(suite.manifest, Mapping) else {}
+    if suite_manifest.get("source") == "public_benchmark":
+        return True
+    env = getattr(suite, "environment", None)
+    env_manifest = (
+        env.manifest if env is not None and isinstance(env.manifest, Mapping) else {}
+    )
+    return env_manifest.get("source") == "public_benchmark"
+
+
 def _check_entries(suite: dict[str, Any]) -> None:
     """Every scenario of a verified suite is read at its entry's `path`, so each one names a
-    folder of the suite whose scenario its manifest lists: relative, normalized and never out of
-    the suite."""
+    folder or `scenario.json` file of the suite whose scenario its manifest lists: relative,
+    normalized and never out of the suite."""
     listed = {record.get("path") for record in suite.get("files") or []}
     entries = suite.get("scenarios")
     if not isinstance(entries, list):
@@ -554,6 +594,17 @@ def _check_entries(suite: dict[str, Any]) -> None:
     for entry in entries:
         entry = entry if isinstance(entry, dict) else {}
         path = entry.get("path")
+        doc_path = scenario_document_path(entry) if isinstance(path, str) else ""
+        folder = entry.get("folder")
+        expected_parent = PurePosixPath(doc_path).parent.as_posix() if doc_path else ""
+        folder_valid = folder is None or (
+            isinstance(folder, str)
+            and folder not in {"", "."}
+            and not PurePosixPath(folder).is_absolute()
+            and ".." not in PurePosixPath(folder).parts
+            and PurePosixPath(folder).as_posix() == folder
+            and folder == expected_parent
+        )
         if not (
             isinstance(entry.get("key"), str)
             and isinstance(entry.get("origin"), str)
@@ -562,7 +613,8 @@ def _check_entries(suite: dict[str, Any]) -> None:
             and not PurePosixPath(path).is_absolute()
             and ".." not in PurePosixPath(path).parts
             and PurePosixPath(path).as_posix() == path
-            and f"{path}/scenario.json" in listed
+            and doc_path in listed
+            and folder_valid
         ):
             raise _error(
                 "release_invalid", f"suite.json has an invalid scenario path: {path!r}"
@@ -671,9 +723,9 @@ def scenario_documents(
     file of the suite by its path in the release."""
     return [
         {
-            **json.loads(read(f"{entry['path']}/scenario.json")),
+            **json.loads(read(scenario_document_path(entry))),
             "scenario_key": entry["key"],
-            "folder": entry["path"],
+            "folder": scenario_folder(entry),
         }
         for entry in suite["scenarios"]
     ]
@@ -970,6 +1022,7 @@ def create_composition(
     onto: str | None = None,
     source: dict[str, Any] | None = None,
     code_agent: dict[str, Any] | None = None,
+    extra_metadata: Mapping[str, Any] | None = None,
 ) -> HostedHarnessJob:
     """A completed environment that runs `agent` against `suite` and its environment. With
     `onto`, that environment's id, the agent is composed onto it in place of a new one: a
@@ -1037,13 +1090,19 @@ def create_composition(
     chain = _chain(suite)
     config = payload["agent"].get("config") or {}
     target_key = "assistant_id" if connector == "vapi" else "agent_id"
+    if connector == HOSTED_AGENT:
+        # Our hosted agent is its own target: the agent version that holds its spec.
+        target_id = str(agent_version.id)
+    elif connector == MCP_CLIENT:
+        target_id = str(config.get("agent_id") or "") or _declared_slug(
+            str(config.get("name") or "")
+        )
+    else:
+        target_id = str(config.get(target_key) or "")
     binding = _checked_binding(
         binding,
         agent=agent_reference(agent_version, connector, config),
-        # Our hosted agent is its own target: the agent version that holds its spec.
-        target_id=str(agent_version.id)
-        if connector == HOSTED_AGENT
-        else str(config.get(target_key) or ""),
+        target_id=target_id,
         environment_digest=chain[-1].digest,
         suite_digest=suite.digest,
         proof=binding_proof,
@@ -1080,6 +1139,9 @@ def create_composition(
         "binding_proof": binding_proof,
         "trajectories": trajectories or {},
     }
+    if extra_metadata:
+        for key, value in extra_metadata.items():
+            payload["metadata"][key] = value
     document = json.loads(json.dumps(payload, default=str))
     if onto:
         job = _compose_onto(onto, suite, document)
@@ -1221,19 +1283,111 @@ def _compose_onto(
     return job
 
 
-def hosted_agent_binding(
-    agent_version: AgentVersion, config: dict[str, Any], environment_digest: str
+_DECLARED_DERIVED = ("provider", "source_target_id", "modality")
+_EMPTY_TOOL_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {}}
+
+
+_MANIFEST_RELEASE_SLUG = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _manifest_release_name(name: Any) -> str:
+    """Normalize an environment release name to ALK `RunManifestV1`'s `^[a-z][a-z0-9_]*$` slug."""
+    raw = str(name or "").strip()
+    if _MANIFEST_RELEASE_SLUG.fullmatch(raw):
+        return raw
+    slug = re.sub(r"[^a-z0-9_]+", "_", raw.lower()).strip("_")
+    if not slug or not slug[0].isalpha():
+        slug = f"env_{slug}" if slug else "env"
+    return slug
+
+
+def _declared_slug(text: str) -> str:
+    """Slug helper matching ALK `fi.alk.harness.adaptation.declared._slug`."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "agent"
+
+
+def _tool_parameters(tool: Mapping[str, Any]) -> dict[str, Any]:
+    params = tool.get("parameters")
+    return dict(params) if isinstance(params, Mapping) else dict(_EMPTY_TOOL_PARAMETERS)
+
+
+def declared_agent_profile(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize a declared (`mcp_client`) agent config identically to ALK
+    `fi.alk.harness.adaptation.declared.declared_profile`."""
+    body = dict(config or {})
+    if body.get("provider") == "declared":
+        body = {k: v for k, v in body.items() if k not in _DECLARED_DERIVED}
+    name = str(body.get("name") or "")
+    instructions = str(body.get("instructions") or "")
+    agent_id = str(body.get("agent_id") or "")
+    tools = [
+        {
+            "name": str(tool["name"]),
+            "description": str(tool.get("description") or ""),
+            "parameters": _tool_parameters(tool),
+        }
+        for tool in (body.get("tools") or [])
+        if isinstance(tool, Mapping) and tool.get("name")
+    ]
+    profile: dict[str, Any] = {
+        "provider": "declared",
+        "source_target_id": agent_id or _declared_slug(name),
+        "name": name,
+        "modality": "chat",
+        "instructions": instructions,
+        "tools": tools,
+    }
+    if agent_id:
+        profile["agent_id"] = agent_id
+    return profile
+
+
+def declared_agent_digest(config: Mapping[str, Any]) -> str:
+    """Compute the exact `provider_digest` ALK `declared_digest` verifies in `releases compose`."""
+    encoded = json.dumps(
+        declared_agent_profile(config),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def canonical_agent_binding(
+    agent_version: AgentVersion,
+    connector: str,
+    config: dict[str, Any],
+    environment_digest: str,
+    *,
+    provider_digest: str | None = None,
 ) -> dict[str, Any]:
-    """The canonical binding the platform builds for our own agent (contract §6.4): no
-    adaptation, because no model is needed to bind an agent to the tools it was written for. Its
-    target is the agent version and its provider digest the spec's, exactly as ALK computes it."""
+    """A canonical binding for `agent_version` against `environment_digest` (no tool
+    translation). `provider_target_id` and `provider_digest` match the connector's
+    identity rules expected by `_checked_binding` and ALK `releases compose`."""
+    normalized_config = config or {}
+    if connector == HOSTED_AGENT:
+        target_id = str(agent_version.id)
+        resolved_provider_digest = str(
+            provider_digest or ""
+        ).strip() or canonical_digest(normalized_config)
+    elif connector == MCP_CLIENT:
+        profile = declared_agent_profile(normalized_config)
+        target_id = str(profile["source_target_id"])
+        # ALK `_compose_benchmark_bundle` checks `declared_digest(job.agent.config) == binding.agent.provider_digest`.
+        resolved_provider_digest = declared_agent_digest(normalized_config)
+    else:
+        target_key = "assistant_id" if connector == "vapi" else "agent_id"
+        target_id = str(normalized_config.get(target_key) or "")
+        resolved_provider_digest = str(
+            provider_digest or ""
+        ).strip() or canonical_digest(normalized_config)
     return _with_digest(
         {
             "schema_version": AGENT_BINDING_SCHEMA,
             "agent": {
-                **agent_reference(agent_version, HOSTED_AGENT, config),
-                "provider_target_id": str(agent_version.id),
-                "provider_digest": canonical_digest(config),
+                **agent_reference(agent_version, connector, normalized_config),
+                "provider_target_id": target_id,
+                "provider_digest": resolved_provider_digest,
             },
             "environment": {"digest": environment_digest},
             "mode": "canonical",
@@ -1244,6 +1398,21 @@ def hosted_agent_binding(
             "rendering": {},
             "prompt_changes": [],
         }
+    )
+
+
+def hosted_agent_binding(
+    agent_version: AgentVersion, config: dict[str, Any], environment_digest: str
+) -> dict[str, Any]:
+    """The canonical binding the platform builds for our own agent (contract §6.4): no
+    adaptation, because no model is needed to bind an agent to the tools it was written for. Its
+    target is the agent version and its provider digest the spec's, exactly as ALK computes it."""
+    return canonical_agent_binding(
+        agent_version,
+        HOSTED_AGENT,
+        config,
+        environment_digest,
+        provider_digest=canonical_digest(config),
     )
 
 
@@ -1483,7 +1652,10 @@ def freeze_run_manifest(
         {
             "schema_version": RUN_MANIFEST_SCHEMA,
             "environment": [
-                {"digest": entry["digest"], "name": entry["name"]}
+                {
+                    "digest": entry["digest"],
+                    "name": _manifest_release_name(entry["name"]),
+                }
                 for entry in composition["environment"]
             ],
             "suite": {"digest": composition["suite"]["digest"]},
@@ -1719,6 +1891,83 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
             "agent; leave it out to use the version's connection",
             409,
         )
+
+
+@dataclass(frozen=True)
+class ResolvedAdaptationAgent:
+    """Validated agent connection, credentials, optional code source/metadata, and tool reading."""
+
+    agent: dict[str, Any]
+    secret_values: dict[str, str]
+    source: dict[str, Any] | None
+    code_agent: dict[str, Any] | None
+    read: dict[str, Any]
+
+
+def resolve_adaptation_agent(
+    organization,
+    agent_version: AgentVersion,
+    *,
+    agent: dict[str, Any] | None = None,
+    credential_values: Mapping[str, str] | None = None,
+    allow_empty_tools: bool = False,
+) -> ResolvedAdaptationAgent:
+    """Resolve and validate the agent connection, secrets, and tool reading for adaptation.
+
+    Never merges caller-supplied `credential_values` on top of stored code-agent or
+    connected-provider secrets, and always strips `RUN_OWNED_SETTINGS` (e.g. `PORT`).
+    """
+    from simulate.services.harness_code_agents import (
+        RUN_OWNED_SETTINGS,
+        code_agent_connection,
+        is_code_agent,
+    )
+    from simulate.services.harness_fit import agent_of
+
+    source: dict[str, Any] | None = None
+    code_agent: dict[str, Any] | None = None
+    if is_code_agent(agent_version):
+        # A code agent is reached through its own code, never a given connection.
+        if agent:
+            raise _error(
+                "agent_connection_mismatch",
+                "a code agent runs from its own code; leave the connection out",
+                409,
+            )
+        resolved_agent, raw_secrets, source, code_agent = code_agent_connection(
+            organization, agent_version, allow_empty_tools=allow_empty_tools
+        )
+    elif agent:
+        # A given connection must reach the selected version's own provider agent:
+        # the adaptation inspects what it reaches, and results are the version's.
+        check_agent_connection(agent_version, agent)
+        resolved_agent = dict(agent)
+        raw_secrets = dict(credential_values or {})
+    else:
+        # Without one, the connected agent's own connection is used.
+        resolved_agent, raw_secrets = connected_agent_connection(
+            organization, agent_version
+        )
+    secret_values = {
+        str(k): str(v)
+        for k, v in raw_secrets.items()
+        if v and str(k) not in RUN_OWNED_SETTINGS
+    }
+    read = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
+    if not read["tools"] and not allow_empty_tools:
+        # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
+        raise _error(
+            "agent_has_no_tools",
+            "this agent has no tools of its own to pair with the world's",
+            409,
+        )
+    return ResolvedAdaptationAgent(
+        agent=resolved_agent,
+        secret_values=secret_values,
+        source=source,
+        code_agent=code_agent,
+        read=read,
+    )
 
 
 def connect_target(
@@ -3030,6 +3279,22 @@ def composition_stage_outputs(
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
+    env_manifest = (
+        environment.manifest if isinstance(environment.manifest, dict) else {}
+    )
+    benchmark_name = str(env_manifest.get("benchmark_name") or "").strip()
+    is_benchmark_env = env_manifest.get("source") == "public_benchmark" or bool(
+        benchmark_name
+    )
+    if is_benchmark_env:
+        agent_display = (
+            f"Our agent ({config.get('model')})"
+            if connector == HOSTED_AGENT
+            else (definition.agent_name if definition else "Your agent")
+        )
+        one_liner = f"{agent_display} on {benchmark_name or environment.name}"
+    else:
+        one_liner = f"{label} on the {environment.name} environment"
     try:
         world, tables = _world_outputs(chain)
     except HostedHarnessError as exc:
@@ -3053,7 +3318,7 @@ def composition_stage_outputs(
                 "instructions": config.get("instructions")
                 if connector == HOSTED_AGENT
                 else None,
-                "one_liner": f"{label} on the {environment.name} environment",
+                "one_liner": one_liner,
                 "modality": MODALITY.get(connector, ""),
                 "runtime": "our hosted agent"
                 if connector == HOSTED_AGENT
@@ -3109,13 +3374,20 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         if run is None:
             # An agent connected onto the environment since isn't the one this run is owed for.
             connected = (adaptation_of(job) or {}).get("target_id")
-            owed = job.payload["metadata"]["adaptation_result"].get("binding_digest")
+            existing_result = (job.payload.get("metadata") or {}).get(
+                "adaptation_result"
+            ) or {}
+            owed = existing_result.get("binding_digest")
             if connected and (composition.get("binding") or {}).get("digest") != owed:
                 raise _error(
                     "composition_replaced",
                     "another agent was connected to this environment; run it to test that one",
                     409,
                 )
+            from simulate.services.public_benchmarks import benchmark_release_metadata
+
+            benchmark_meta = benchmark_release_metadata(environment)
+            trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
             run, _created = create_selected_harness_run(
                 environment,
@@ -3124,7 +3396,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                     for entry in suite.manifest["scenarios"]
                     if entry["key"] not in unscorable
                 ],
-                trials=1,
+                trials=trials,
                 idempotency_key=key,
                 apply_policy=False,
             )
@@ -3154,10 +3426,32 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     if run is not None and "run_failure" in outcome:
         fail_unscheduled_run(run)
-    metadata = job.payload["metadata"]
-    metadata["adaptation_result"] = {**metadata["adaptation_result"], **outcome}
-    job.save(update_fields=["payload", "updated_at"])
-    return job
+    caller_result = dict(
+        ((job.payload or {}).get("metadata") or {}).get("adaptation_result") or {}
+    )
+    if composition_id and "composition_id" not in caller_result:
+        caller_result["composition_id"] = str(composition_id)
+    with transaction.atomic():
+        locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        existing = {
+            **caller_result,
+            **dict(metadata.get("adaptation_result") or {}),
+        }
+        if "run" in existing and "run_failure" in outcome:
+            # Never overwrite an already-recorded run with a late failure from a racing caller.
+            merged = existing
+        else:
+            merged = {**existing, **outcome}
+            if "run" in outcome:
+                merged.pop("run_failure", None)
+        metadata["adaptation_result"] = merged
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+    job.payload = locked.payload
+    return locked
 
 
 # --- customizing a ready environment ----------------------------------------------------------------

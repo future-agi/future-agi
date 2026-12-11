@@ -521,6 +521,13 @@ def create_selected_harness_run(
             "environment authoring must complete before simulations can run",
             status_code=409,
         )
+    if environment.run_test is not None and environment.run_test.deleted:
+        # Its results are hidden with it, so a new Run would never be readable.
+        raise HostedHarnessError(
+            "environment_not_ready",
+            "the environment's run test was deleted",
+            status_code=409,
+        )
     metadata = dict((environment.payload or {}).get("metadata") or {})
     # A composition's snapshot is its immutable releases rather than an authoring archive.
     snapshot = metadata.get("authoring_object_key") or metadata.get(
@@ -2990,6 +2997,13 @@ def rerun_calls_in_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # An explicit rerun clears a prior certification failure so this run can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
@@ -3276,6 +3290,13 @@ def resume_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # Resuming a failed run clears a prior certification failure so it can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
 
         exec_metadata = dict(execution.execution_metadata or {})
         exec_metadata[RESUMES] = [
@@ -4176,6 +4197,7 @@ TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"
+FIX_SIBLING_CANCEL_REASON = "fix_sibling_canceled"
 # How a pair check (harness_versioning.validation) stops its own job: a newer default
 # move replaced the one it was checking for, or it ran past its deadline.
 SUPERSEDED_MOVE_CANCEL_REASON = "superseded_move"
@@ -4298,11 +4320,15 @@ def _never_started(job: HostedHarnessJob) -> bool:
 
 
 def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
     from simulate.services.harness_design_review import close_open_review
 
     validate_cancellation_reason(reason)
     if close_open_review(job):
         _close_build_source_review(job)
+    clear_build_checkpoint_on_commit(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
     job.cancel_requested_at = now
@@ -4322,12 +4348,35 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    _hide_run_test(job)
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
-    job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
+    job.save(update_fields=["deleted", "deleted_at", "updated_at", *checkpoint_fields])
+    _hide_run_test(job)
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Hide the run test of a deleted environment, and so its runs in Simulate.
+
+    Run and child jobs share the environment's run test, so only the environment
+    job itself may hide it.
+    """
+    if job.environment_id is not None or job.run_test_id is None:
+        return
+    from simulate.models.run_test import RunTest
+
+    now = timezone.now()
+    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
@@ -4337,9 +4386,15 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
     """
     if job.cancel_reason != DELETE_CANCEL_REASON or job.deleted:
         return []
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
-    return ["deleted", "deleted_at"]
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
+    _hide_run_test(job)
+    return ["deleted", "deleted_at", *checkpoint_fields]
 
 
 def validate_cancellation_reason(reason: str) -> None:
@@ -4350,6 +4405,7 @@ def validate_cancellation_reason(reason: str) -> None:
         "ttl_exceeded",
         DELETE_CANCEL_REASON,
         "fix_ended",
+        FIX_SIBLING_CANCEL_REASON,
         SUPERSEDED_MOVE_CANCEL_REASON,
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
@@ -5391,6 +5447,7 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
+    from simulate.services.harness_build_checkpoint import build_parked
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
@@ -5457,11 +5514,12 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
+        # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
         if (
             adaptation_settled(job)
             or customization_settled(job)
             or benchmark_job_settled(job)
+            or (build_parked(job) and job.cancel_requested_at is None)
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
@@ -5609,17 +5667,33 @@ def _settle_job(
             "code": "authoring_snapshot_missing",
             "message": "Validated scenarios or their durable bundle are missing",
         }
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+        should_delete_build_checkpoint_on_terminal,
+    )
+
+    deferred_fields = finish_deferred_delete(job)
+    checkpoint_fields = (
+        clear_build_checkpoint_on_commit(job)
+        if should_delete_build_checkpoint_on_terminal(job)
+        else []
+    )
     job.content_updated_at = now
     job.save(
-        update_fields=[
-            "state",
-            "terminal_at",
-            "current_stage",
-            "failure",
-            "content_updated_at",
-            "updated_at",
-            *finish_deferred_delete(job),
-        ]
+        update_fields=list(
+            dict.fromkeys(
+                [
+                    "state",
+                    "terminal_at",
+                    "current_stage",
+                    "failure",
+                    "content_updated_at",
+                    "updated_at",
+                    *deferred_fields,
+                    *checkpoint_fields,
+                ]
+            )
+        )
     )
     if metadata.get("benchmark_job"):
         if job.state == HostedHarnessJob.State.COMPLETED:
@@ -5728,6 +5802,15 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     from simulate.services.harness_versioning.validation import on_terminal
 
     on_terminal(job)
+    if job.split == "train" and ((job.payload or {}).get("metadata") or {}).get(
+        "policy_endpoint"
+    ):
+        from simulate.services.rl_evaluations import start_hosted_auto_evaluation
+
+        try:
+            start_hosted_auto_evaluation(job)
+        except Exception:
+            logger.exception("rl_hosted_auto_eval_start_failed", job_id=str(job.id))
     if not job.test_execution_id:
         return
     failure = job.failure or {}

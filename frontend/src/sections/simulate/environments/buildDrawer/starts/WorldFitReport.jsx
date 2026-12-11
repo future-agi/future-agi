@@ -1,8 +1,9 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   Box,
   ButtonBase,
+  Collapse,
   Link,
   MenuItem,
   Select,
@@ -107,22 +108,147 @@ function PairRow({ row, agentName, agentTools, disabled, onPair }) {
           ))}
         </Select>
       </Box>
-      <Iconify
-        icon={
-          row.agent ? "solar:check-circle-linear" : "solar:minus-circle-linear"
-        }
-        width={16}
-        aria-label={row.agent ? "Paired" : "Not available"}
-        sx={{
-          color: row.agent ? "status.success.fg" : "status.warning.fg",
-          flexShrink: 0,
-        }}
-      />
     </Stack>
   );
 }
 PairRow.propTypes = {
   row: PropTypes.object.isRequired,
+  agentName: PropTypes.string.isRequired,
+  agentTools: PropTypes.array.isRequired,
+  disabled: PropTypes.bool,
+  onPair: PropTypes.func.isRequired,
+};
+
+function ToolGroup({
+  label,
+  rows,
+  mapped,
+  agentName,
+  agentTools,
+  disabled,
+  onPair,
+}) {
+  const [open, setOpen] = useState(!mapped);
+  const id = useId();
+  return (
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        overflow: "hidden",
+      }}
+    >
+      <ButtonBase
+        id={`${id}-heading`}
+        aria-expanded={open}
+        aria-controls={`${id}-tools`}
+        onClick={() => setOpen((value) => !value)}
+        sx={{
+          width: 1,
+          justifyContent: "flex-start",
+          gap: 1,
+          px: 1.5,
+          py: 1.25,
+          bgcolor: "background.neutral",
+          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-focusVisible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
+        <Iconify
+          icon={
+            mapped ? "solar:check-circle-linear" : "solar:minus-circle-linear"
+          }
+          width={18}
+          sx={{ color: mapped ? "status.success.fg" : "status.warning.fg" }}
+        />
+        <Typography sx={{ ...T13, fontWeight: 600 }}>{label}</Typography>
+        <Box
+          component="span"
+          sx={{
+            ...T12,
+            px: 0.75,
+            borderRadius: 0.75,
+            bgcolor: "action.hover",
+            color: "text.secondary",
+          }}
+        >
+          {rows.length}
+        </Box>
+        <Iconify
+          icon={
+            open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+          }
+          width={16}
+          sx={{ ml: "auto", color: "text.secondary" }}
+        />
+      </ButtonBase>
+      <Collapse in={open} unmountOnExit>
+        <Box id={`${id}-tools`} role="region" aria-labelledby={`${id}-heading`}>
+          {rows.length ? (
+            <>
+              <Stack
+                direction="row"
+                spacing={1.5}
+                sx={{
+                  px: 1.5,
+                  py: 0.75,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography
+                  sx={{
+                    ...T12,
+                    color: "text.tertiary",
+                    width: 190,
+                    flexShrink: 0,
+                  }}
+                >
+                  World tool
+                </Typography>
+                <Typography
+                  sx={{ ...T12, color: "text.tertiary", flex: 1 }}
+                >{`${agentName}'s tool`}</Typography>
+              </Stack>
+              {rows.map((row) => (
+                <PairRow
+                  key={row.world}
+                  row={row}
+                  agentName={agentName}
+                  agentTools={agentTools}
+                  disabled={disabled}
+                  onPair={onPair}
+                />
+              ))}
+            </>
+          ) : (
+            <Typography
+              sx={{
+                ...T12,
+                color: "text.secondary",
+                px: 1.5,
+                py: 1.25,
+                borderTop: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              {mapped ? "No tools mapped yet." : "All world tools are mapped."}
+            </Typography>
+          )}
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+ToolGroup.propTypes = {
+  label: PropTypes.string.isRequired,
+  rows: PropTypes.array.isRequired,
+  mapped: PropTypes.bool.isRequired,
   agentName: PropTypes.string.isRequired,
   agentTools: PropTypes.array.isRequired,
   disabled: PropTypes.bool,
@@ -139,15 +265,73 @@ export default function WorldFitReport({
   fit,
   counting = false,
   disabled = false,
+  lockedBenchmark = false,
   onPair,
   onOtherWorld,
 }) {
-  const [showMatched, setShowMatched] = useState(false);
   const [showUnmeasured, setShowUnmeasured] = useState(false);
   const { verdict } = fitVerdict(fit);
-  const matched = fit.rows.filter((row) => row.agent);
-  const missing = fit.rows.filter((row) => !row.agent);
+  const rows = fit.rows || [];
+  const hasRows = rows.length > 0;
+  const matched = rows.filter((row) => row.agent);
+  const missing = rows.filter((row) => !row.agent);
+  const platformActions = fit.platform_actions || [];
   const cases = (n) => `${n} ${n === 1 ? "case" : "cases"}`;
+  const tasks = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+  if (lockedBenchmark) {
+    return (
+      <Stack spacing={1.5}>
+        <Stack direction="row" spacing={1} alignItems="flex-start">
+          {counting ? (
+            <Typography sx={{ ...T13, color: "text.secondary" }}>
+              Counting tasks for this benchmark…
+            </Typography>
+          ) : (
+            <>
+              <Iconify
+                icon={VERDICT.ready.icon}
+                width={16}
+                sx={{ color: VERDICT.ready.tone, flexShrink: 0, mt: "2px" }}
+              />
+              <Typography sx={T13}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {VERDICT.ready.label}
+                </Box>
+                {`: all ${tasks(fit.total)} can be measured with ${agentName}.`}
+              </Typography>
+            </>
+          )}
+        </Stack>
+        {hasRows && (
+          <Box sx={{ pt: 0.5 }}>
+            <Typography sx={{ ...T12, color: "text.secondary", mb: 1 }}>
+              Benchmark tools provided by the locked world — matched
+              automatically by name.
+            </Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {rows.map((row) => (
+                <Box
+                  key={row.world}
+                  component="span"
+                  sx={{
+                    typography: "code_sm",
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: "4px",
+                    bgcolor: "action.selected",
+                    color: "text.secondary",
+                  }}
+                >
+                  {row.world}
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        )}
+      </Stack>
+    );
+  }
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -182,73 +366,39 @@ export default function WorldFitReport({
           {`${fit.split_coverage.train.runnable}/${fit.split_coverage.train.total} Train · ${fit.split_coverage.test.runnable}/${fit.split_coverage.test.total} Test scenarios runnable. Direct runs include both splits.`}
         </Typography>
       )}
-      <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
-        A case can only be graded if your agent has the tool it needs. Pair each
-        world tool with yours.
-      </Typography>
-
-      <Box
-        sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
-      >
-        <Stack direction="row" spacing={1.5} sx={{ px: 1.5, py: 0.75 }}>
-          <Typography
-            sx={{ ...T12, color: "text.tertiary", width: 190, flexShrink: 0 }}
-          >
-            World tool
+      {hasRows && (
+        <>
+          <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
+            A case can only be graded if your agent has the tool it needs. Pair
+            each world tool with yours.
           </Typography>
-          <Typography sx={{ ...T12, color: "text.tertiary", flex: 1 }}>
-            {`${agentName}'s tool`}
-          </Typography>
-        </Stack>
-        {matched.length > 0 && (
-          <ButtonBase
-            onClick={() => setShowMatched((open) => !open)}
-            aria-expanded={showMatched}
-            sx={{
-              width: 1,
-              justifyContent: "flex-start",
-              gap: 1,
-              px: 1.5,
-              py: 0.75,
-              borderTop: "1px solid",
-              borderColor: "divider",
-              "&:hover": { bgcolor: "action.hover" },
-            }}
-          >
-            <Iconify
-              icon="solar:check-circle-linear"
-              width={16}
-              sx={{ color: "status.success.fg" }}
-            />
-            <Typography sx={{ ...T13, flex: 1, textAlign: "left" }}>
-              {`${matched.length} matched`}
-            </Typography>
-            <Iconify
-              icon={
-                showMatched
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={14}
-              sx={{ color: "text.tertiary" }}
-            />
-          </ButtonBase>
-        )}
-        {[...(showMatched ? matched : []), ...missing].map((row) => (
-          <PairRow
-            key={row.world}
-            row={row}
-            agentName={agentName}
-            agentTools={fit.agent_tools}
-            disabled={disabled}
-            onPair={onPair}
-          />
-        ))}
-      </Box>
 
-      {fit.platform_actions.length > 0 && (
+          <Stack spacing={1.5}>
+            <ToolGroup
+              label="Mapped tools"
+              rows={matched}
+              mapped
+              agentName={agentName}
+              agentTools={fit.agent_tools}
+              disabled={disabled}
+              onPair={onPair}
+            />
+            <ToolGroup
+              label="Unmapped tools"
+              rows={missing}
+              mapped={false}
+              agentName={agentName}
+              agentTools={fit.agent_tools}
+              disabled={disabled}
+              onPair={onPair}
+            />
+          </Stack>
+        </>
+      )}
+
+      {platformActions.length > 0 && (
         <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {`Runs for real on ${agentName}'s platform: ${fit.platform_actions
+          {`Runs for real on ${agentName}'s platform: ${platformActions
             .map((tool) =>
               tool.description
                 ? `${tool.name} (${firstLower(tool.description).replace(/\.$/, "")})`
@@ -257,9 +407,11 @@ export default function WorldFitReport({
             .join(" · ")}. The world can't redirect platform actions.`}
         </Typography>
       )}
-      <Typography sx={{ ...T12, color: "text.secondary" }}>
-        Live: only the starting state is checked.
-      </Typography>
+      {hasRows && (
+        <Typography sx={{ ...T12, color: "text.secondary" }}>
+          Live: only the starting state is checked.
+        </Typography>
+      )}
 
       {!counting && fit.unmeasured.length > 0 && (
         <Box
@@ -297,28 +449,30 @@ export default function WorldFitReport({
         </Box>
       )}
 
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="flex-start"
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-          bgcolor: "action.hover",
-          px: 1.5,
-          py: 1,
-        }}
-      >
-        <Iconify
-          icon="solar:info-circle-linear"
-          width={16}
-          sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
-        />
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {`${agentName} is tested live and calls its own tools; this world only grades it. Test a simulated copy for simulated tools.`}
-        </Typography>
-      </Stack>
+      {hasRows && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="flex-start"
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            bgcolor: "action.hover",
+            px: 1.5,
+            py: 1,
+          }}
+        >
+          <Iconify
+            icon="solar:info-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
+          />
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {`${agentName} is tested live and calls its own tools; this world only grades it. Test a simulated copy for simulated tools.`}
+          </Typography>
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -328,6 +482,7 @@ WorldFitReport.propTypes = {
   // The fit's counts are of another pairing than its rows show.
   counting: PropTypes.bool,
   disabled: PropTypes.bool,
+  lockedBenchmark: PropTypes.bool,
   // (worldTool, agentTool or null): the person pairs a world tool with one of the agent's.
   onPair: PropTypes.func.isRequired,
   onOtherWorld: PropTypes.func,
