@@ -151,7 +151,7 @@ class AccountPoolsCollectionView(APIView):
                             org_id,
                             _proxy_headers(*caller),
                         )
-                    except Exception:
+                    except (GatewayClientError, OSError):
                         logger.warning("account_pool_rehydrate_error", org_id=org_id)
                     return Response({"accounts": persisted, "rehydrated": True})
             return Response(body, status=gw_status)

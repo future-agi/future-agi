@@ -6,7 +6,7 @@ from rest_framework import serializers
 class AccountPoolItemSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     auth_type = serializers.CharField(required=False, allow_blank=True)
     scope = serializers.CharField(required=False, allow_blank=True)
     owner_user_id = serializers.CharField(required=False, allow_blank=True)
@@ -20,13 +20,13 @@ class AccountPoolItemSerializer(serializers.Serializer):
 class AccountPoolsListResponseSerializer(serializers.Serializer):
     accounts = AccountPoolItemSerializer(many=True, required=False, default=list)
     rehydrated = serializers.BooleanField(required=False)
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class AccountPoolCreateRequestSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     auth_type = serializers.CharField(required=False, allow_blank=True, default="oauth")
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     owner_user_id = serializers.CharField(required=False, allow_blank=True)
@@ -36,7 +36,7 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
 
 
 class AccountPoolUpdateRequestSerializer(serializers.Serializer):
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     auth_type = serializers.CharField(required=False, allow_blank=True)
     scope = serializers.CharField(required=False, allow_blank=True)
     paused = serializers.BooleanField(required=False)
@@ -71,7 +71,7 @@ class AccountPoolPolicyResponseSerializer(serializers.Serializer):
 
 class AccountPoolOAuthStartRequestSerializer(serializers.Serializer):
     provider = serializers.CharField(required=False, allow_blank=True)
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
     auth_url = serializers.CharField(required=False, allow_blank=True)
@@ -89,7 +89,7 @@ class AccountPoolOAuthExchangeRequestSerializer(serializers.Serializer):
     code = serializers.CharField(required=False, allow_blank=True)
     state = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
 
@@ -131,7 +131,7 @@ class AccountPoolsAnalyticsSummarySerializer(serializers.Serializer):
 
 class AccountPoolsAnalyticsByAccountSerializer(serializers.Serializer):
     account_pool_id = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     provider = serializers.CharField(allow_blank=True)
     scope = serializers.CharField(allow_blank=True)
     requests = serializers.IntegerField()

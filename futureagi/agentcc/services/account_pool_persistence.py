@@ -1,12 +1,14 @@
 """Durable encrypted Postgres persistence & rehydration for Connected Accounts."""
 
 import structlog
+from cryptography.fernet import InvalidToken
 
 from agentcc.models import (
     AgentccAccountPoolOAuthConfig,
     AgentccAccountPoolPolicy,
     AgentccAccountPoolRecord,
 )
+from agentcc.services.gateway_client import GatewayClientError
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
@@ -23,7 +25,7 @@ def _decrypt_payload(blob):
     try:
         decoded = CredentialManager.decrypt(raw)
         return decoded if isinstance(decoded, dict) else {}
-    except Exception:
+    except (InvalidToken, ValueError, TypeError):
         logger.warning("account_pool_decrypt_failed")
         return {}
 
@@ -194,7 +196,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers):
             )
             if 200 <= gw_status < 300:
                 rehydrated += 1
-        except Exception:
+        except (GatewayClientError, OSError):
             logger.warning(
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
             )

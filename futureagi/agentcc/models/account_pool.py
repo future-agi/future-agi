@@ -41,7 +41,10 @@ class AgentccAccountPoolOAuthConfig(BaseModel):
             ),
         ]
         indexes = [
-            models.Index(fields=["organization", "provider"]),
+            models.Index(
+                fields=["organization", "provider"],
+                name="agentcc_acc_organiz_9a4d51_idx",
+            ),
         ]
 
     def __str__(self):
@@ -86,7 +89,10 @@ class AgentccAccountPoolRecord(BaseModel):
             ),
         ]
         indexes = [
-            models.Index(fields=["organization", "gateway_account_id"]),
+            models.Index(
+                fields=["organization", "gateway_account_id"],
+                name="agentcc_acc_organiz_31d2fa_idx",
+            ),
         ]
 
     def __str__(self):

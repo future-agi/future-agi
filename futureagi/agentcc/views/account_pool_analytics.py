@@ -18,6 +18,7 @@ from agentcc.serializers.account_pools import (
     AccountPoolsAnalyticsResponseSerializer,
 )
 from agentcc.services import gateway_client
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.account_pools import (
     _pool_error,
     _proxy_headers,
@@ -58,7 +59,7 @@ def _fetch_pool_meta(org_id, user_id, role):
             headers=_proxy_headers(org_id, user_id, role),
             timeout=3.0,
         )
-    except Exception:
+    except (GatewayClientError, OSError):
         return {}
     if gw_status != status.HTTP_200_OK or not isinstance(body, dict):
         return {}
@@ -171,7 +172,7 @@ class AccountPoolsAnalyticsView(APIView):
         )
         pool_meta = _fetch_pool_meta(org_id, caller_user_id, role)
 
-        matched = []
+        matched: list[dict[str, Any]] = []
         for row in raw_rows:
             meta = row.get("metadata")
             if not isinstance(meta, dict):
