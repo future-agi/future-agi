@@ -6226,6 +6226,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+      delete: {
+        operationId: "agentcc_gateways_update-guardrail_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayNameRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMutationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
     },
     "/agentcc/gateways/{id}/update-mcp-guardrails/": {
       post: {

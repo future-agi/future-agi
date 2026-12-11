@@ -14987,6 +14987,65 @@ export const agentccGatewaysUpdateGuardrail = async (
   );
 };
 
+export type agentccGatewaysUpdateGuardrailDeleteResponse200 = {
+  data: GatewayMutationResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseSuccess =
+  agentccGatewaysUpdateGuardrailDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysUpdateGuardrailDeleteResponseError = (
+  | agentccGatewaysUpdateGuardrailDeleteResponse400
+  | agentccGatewaysUpdateGuardrailDeleteResponse404
+  | agentccGatewaysUpdateGuardrailDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse =
+  | agentccGatewaysUpdateGuardrailDeleteResponseSuccess
+  | agentccGatewaysUpdateGuardrailDeleteResponseError;
+
+export const getAgentccGatewaysUpdateGuardrailDeleteUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/update-guardrail/`;
+};
+
+/**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const agentccGatewaysUpdateGuardrailDelete = async (
+  id: string,
+  gatewayNameRequestApi: GatewayNameRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysUpdateGuardrailDeleteResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailDeleteResponse>(
+    getAgentccGatewaysUpdateGuardrailDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayNameRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysUpdateMcpGuardrailsResponse200 = {
   data: GatewayMutationResponseApi;
   status: 200;

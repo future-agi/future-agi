@@ -5857,6 +5857,33 @@ export const AgentccGatewaysUpdateGuardrailResponse = zod.object({
 });
 
 /**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const AgentccGatewaysUpdateGuardrailDeleteParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteBody = zod.object({
+  name: zod.string().min(1),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.boolean().optional(),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    action: zod.string().optional(),
+    provider: zod.string().optional(),
+    guardrail: zod.string().optional(),
+    budget: zod.string().optional(),
+    server: zod.string().optional(),
+    enabled: zod.boolean().optional(),
+  }),
+});
+
+/**
  * Text the config cannot store is refused before anything is written:
 a NUL character, or text that is not valid UTF-8 (a lone surrogate),
 in a key or a value.
