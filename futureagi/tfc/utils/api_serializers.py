@@ -297,7 +297,9 @@ class LangfuseProjectItemSerializer(serializers.Serializer):
 
 
 class LangfuseProjectsResponseSerializer(serializers.Serializer):
-    data = serializers.ListField(child=LangfuseProjectItemSerializer())
+    data = serializers.ListField(  # type: ignore[assignment]
+        child=LangfuseProjectItemSerializer()
+    )
 
 
 class RelayMessageField(serializers.DictField):

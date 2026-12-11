@@ -15203,6 +15203,49 @@
             },
             "parameters": []
         },
+        "/api/public/ingestion": {
+            "post": {
+                "operationId": "api_public_ingestion_create",
+                "summary": "Langfuse-compatible ``POST /api/public/ingestion`` endpoint.",
+                "description": "Accepts batch events from Langfuse SDK / compatible clients (e.g. Vapi)\nand ingests them as traces, observation spans, and scores.\n\nReturns ``207 Multi-Status`` with per-event success/error reporting,\nmatching the Langfuse ingestion API contract.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/LangfuseIngestionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "207": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LangfuseIngestionResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "api"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/api/public/projects": {
             "get": {
                 "operationId": "api_public_projects_list",
@@ -15244,49 +15287,6 @@
                 "tags": [
                     "api"
                 ],
-                "x-runtime-response-validation": true
-            },
-            "parameters": []
-        },
-        "/api/public/ingestion": {
-            "post": {
-                "operationId": "api_public_ingestion_create",
-                "summary": "Langfuse-compatible ``POST /api/public/ingestion`` endpoint.",
-                "description": "Accepts batch events from Langfuse SDK / compatible clients (e.g. Vapi)\nand ingests them as traces, observation spans, and scores.\n\nReturns ``207 Multi-Status`` with per-event success/error reporting,\nmatching the Langfuse ingestion API contract.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/LangfuseIngestionRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "207": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/LangfuseIngestionResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiDetailErrorResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "api"
-                ],
-                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -137861,39 +137861,6 @@
                 }
             }
         },
-        "LangfuseProjectItem": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "LangfuseProjectsResponse": {
-            "required": [
-                "data"
-            ],
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/LangfuseProjectItem"
-                    }
-                }
-            }
-        },
         "LangfuseIngestionEvent": {
             "required": [
                 "type"
@@ -137993,6 +137960,39 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/LangfuseIngestionError"
+                    }
+                }
+            }
+        },
+        "LangfuseProjectItem": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "LangfuseProjectsResponse": {
+            "required": [
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LangfuseProjectItem"
                     }
                 }
             }

@@ -3026,7 +3026,7 @@ class DatasetRunPromptStatsView(APIView):
 
         except (ValidationError, ValueError) as e:
             error_message = get_specific_error_message(e)
-            logger.warning(f"Invalid run prompt stats request: {error_message}")
+            logger.warning("invalid_run_prompt_stats_request", error=error_message)
             return self._gm.bad_request(error_message)
         except Exception as e:
             error_message = get_specific_error_message(e)
