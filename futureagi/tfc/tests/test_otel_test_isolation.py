@@ -1,13 +1,14 @@
 """Pytest workers keep OpenTelemetry auto-instrumentation off across ASGI imports.
 
-``tfc/settings/test.py`` defaults ``OTEL_ENABLED`` to ``false`` (including when
-an environment passes an empty value) so test sessions do not activate
-process-global OTel instrumentors or an OTLP exporter. As defense in depth,
-``saml2_auth.tests.ws_helpers`` also stubs ``tfc.telemetry.init_telemetry``
-while importing ``tfc.asgi`` so even an explicit ``OTEL_ENABLED=true`` run does
-not install Django's ``SqlCommenter`` middleware (which appends raw ``str`` SQL
-entries into ``connection.queries_log`` on debug cursors) or psycopg
-instrumentation onto the shared worker process.
+``tfc.telemetry.config`` defaults ``OTEL_ENABLED`` to ``False`` under
+``tfc.settings.test`` (including when an environment passes an empty value) so
+test sessions do not activate process-global OTel instrumentors or an OTLP
+exporter. As defense in depth, ``saml2_auth.tests.ws_helpers`` also stubs
+``tfc.telemetry.init_telemetry`` while importing ``tfc.asgi`` so even an
+explicit ``OTEL_ENABLED=true`` run does not install Django's ``SqlCommenter``
+middleware (which appends raw ``str`` SQL entries into
+``connection.queries_log`` on debug cursors) or psycopg instrumentation onto
+the shared worker process.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ _SQLCOMMENTER_MIDDLEWARE = (
 )
 
 _SETTINGS_PROBE = """
-import importlib, json, os
+import importlib, json
 
 importlib.import_module("tfc.settings.test")
 from tfc.telemetry import config, init_telemetry
@@ -44,7 +45,6 @@ print(
     "OTEL_SETTINGS="
     + json.dumps(
         {
-            "env_otel": os.environ.get("OTEL_ENABLED"),
             "config_otel": config.OTEL_ENABLED,
             "provider_is_none": provider is None,
         }
@@ -53,7 +53,7 @@ print(
 """
 
 _OPT_IN_PROBE = """
-import importlib, json, os
+import importlib, json
 
 importlib.import_module("tfc.settings.test")
 from tfc.telemetry import config
@@ -62,7 +62,21 @@ print(
     "OTEL_OPT_IN="
     + json.dumps(
         {
-            "env_otel": os.environ.get("OTEL_ENABLED"),
+            "config_otel": config.OTEL_ENABLED,
+        }
+    )
+)
+"""
+
+_NON_TEST_DEFAULT_PROBE = """
+import json
+
+from tfc.telemetry import config
+
+print(
+    "OTEL_PROD_DEFAULT="
+    + json.dumps(
+        {
             "config_otel": config.OTEL_ENABLED,
         }
     )
@@ -128,14 +142,18 @@ print(
 
 
 def _run_probe(
-    probe: str, marker: str, *, otel_enabled: str | None
+    probe: str,
+    marker: str,
+    *,
+    otel_enabled: str | None,
+    settings_module: str = "tfc.settings.test",
 ) -> dict[str, object]:
     env = {
         name: value
         for name, value in os.environ.items()
         if name not in {"OTEL_ENABLED", "TESTING", "PYTEST_XDIST_WORKER"}
     }
-    env["DJANGO_SETTINGS_MODULE"] = "tfc.settings.test"
+    env["DJANGO_SETTINGS_MODULE"] = settings_module
     if otel_enabled is not None:
         env["OTEL_ENABLED"] = otel_enabled
     completed = subprocess.run(
@@ -161,7 +179,6 @@ def test_test_settings_defaults_otel_enabled_off(raw_value: str | None) -> None:
     result = _run_probe(_SETTINGS_PROBE, "OTEL_SETTINGS=", otel_enabled=raw_value)
 
     assert result == {
-        "env_otel": "false",
         "config_otel": False,
         "provider_is_none": True,
     }
@@ -171,10 +188,19 @@ def test_test_settings_defaults_otel_enabled_off(raw_value: str | None) -> None:
 def test_test_settings_keeps_explicit_otel_opt_in() -> None:
     result = _run_probe(_OPT_IN_PROBE, "OTEL_OPT_IN=", otel_enabled="true")
 
-    assert result == {
-        "env_otel": "true",
-        "config_otel": True,
-    }
+    assert result == {"config_otel": True}
+
+
+@pytest.mark.unit
+def test_non_test_settings_keeps_default_otel_enabled() -> None:
+    result = _run_probe(
+        _NON_TEST_DEFAULT_PROBE,
+        "OTEL_PROD_DEFAULT=",
+        otel_enabled=None,
+        settings_module="tfc.settings.settings",
+    )
+
+    assert result == {"config_otel": True}
 
 
 @pytest.mark.unit
