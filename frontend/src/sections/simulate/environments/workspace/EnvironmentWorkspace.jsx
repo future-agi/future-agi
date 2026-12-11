@@ -263,6 +263,15 @@ export default function EnvironmentWorkspace() {
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
       (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
+  // Carry any typed draft across the awaiting-approval -> live workspace transition
+  // (two separate return branches mount different BuilderConsole instances).
+  const consoleDraftRef = useRef({ envId, value: "" });
+  if (consoleDraftRef.current.envId !== envId) {
+    consoleDraftRef.current = { envId, value: "" };
+  }
+  const onConsoleDraftChange = (value) => {
+    consoleDraftRef.current = { envId, value };
+  };
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
   const selection = useScenarioSelection();
@@ -793,6 +802,8 @@ export default function EnvironmentWorkspace() {
                 canStop={false}
                 frozen
                 frozenReason={REVIEW_COPY.chatBlocked}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
                 emptyMessage={REVIEW_COPY.chatBlocked}
                 answerWithOptions={chat.answerWithOptions}
                 onCollapse={collapse}
@@ -1428,6 +1439,9 @@ export default function EnvironmentWorkspace() {
                       : CONSOLE_COPY.frozen
                     : chat.frozenReason
                 }
+                unavailable={chat.unavailable}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
                 emptyMessage={
                   !envLive && !designBuilds
                     ? buildFailed
