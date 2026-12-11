@@ -310,8 +310,8 @@ class CreateAdditionalOrganizationView(APIView):
                 name=org_name,
                 display_name=display_name or org_name,
             )
-            setattr(organization, "_skip_signup_credit", True)
-            setattr(organization, "_created_by_user_id", str(user.pk))
+            organization._skip_signup_credit = True  # type: ignore[attr-defined]
+            organization._created_by_user_id = str(user.pk)  # type: ignore[attr-defined]
             organization.save(force_insert=True)
 
             # Safety net: set legacy FK only if user doesn't already belong to an org
