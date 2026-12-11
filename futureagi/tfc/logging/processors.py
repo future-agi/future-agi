@@ -145,6 +145,13 @@ class SamlDependencyRedactFilter(logging.Filter):
         return True
 
 
+def drop_user_email(logger, method_name: str, event_dict: dict) -> dict:
+    """Drop ``user_email`` from log events so logs carry account ids only."""
+    del logger, method_name
+    event_dict.pop("user_email", None)
+    return event_dict
+
+
 def add_region_context(logger, method_name: str, event_dict: dict) -> dict:
     """Add deployment region to log entries for multi-region filtering."""
     global _cached_region

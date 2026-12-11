@@ -14,6 +14,7 @@ Usage:
 """
 
 import functools
+import smtplib
 from collections.abc import Callable
 from typing import Any
 
@@ -260,6 +261,7 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
 
     from tfc.telemetry import otel_sync_to_async
     from tfc.temporal.common.heartbeat import Heartbeater
+    from tfc.utils.email import sanitize_smtp_exception
 
     @activity.defn(name=activity_name)
     async def activity_wrapper(input_data: dict) -> Any:
@@ -289,6 +291,17 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
             activity.logger.info(f"Activity '{activity_name}' completed successfully")
             return {"result": result, "status": "completed"}
 
+        except smtplib.SMTPException as e:
+            sanitized_smtp_error = sanitize_smtp_exception(e)
+            activity.logger.error(
+                "Activity '%s' FAILED: %s",
+                activity_name,
+                sanitized_smtp_error,
+                extra={
+                    "tfc_failed_activity": activity_name,
+                    "tfc_error_type": sanitized_smtp_error.smtp_error_type,
+                },
+            )
         except Exception as e:
             # Preserve the local error reason. The Sentry projection reads only
             # the code-owned fields, not the message or adapter-supplied context.
@@ -300,6 +313,8 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
                 },
             )
             raise
+
+        raise sanitized_smtp_error
 
     return activity_wrapper
 
