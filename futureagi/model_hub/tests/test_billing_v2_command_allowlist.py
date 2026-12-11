@@ -55,7 +55,11 @@ def test_cloud_billing_management_commands_discoverable(monkeypatch):
     from django.test import override_settings
 
     monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
-    cloud_cmd_dir = Path(importlib.util.find_spec("ee.cloud").submodule_search_locations[0]) / "management" / "commands"
+    cloud_cmd_dir = (
+        Path(importlib.util.find_spec("ee.cloud").submodule_search_locations[0])
+        / "management"
+        / "commands"
+    )
     if not cloud_cmd_dir.is_dir():
         pytest.skip("ee.cloud has no management/commands directory in this checkout")
 
@@ -77,6 +81,8 @@ def test_cloud_billing_management_commands_discoverable(monkeypatch):
                 assert (
                     cmd in STARTUP_SAFE_MANAGEMENT_COMMANDS
                     or cmd in OPERATOR_STARTUP_MUTATION_COMMANDS
-                ), f"ee.cloud command {cmd!r} is missing from model_hub/apps.py allowlist"
+                ), (
+                    f"ee.cloud command {cmd!r} is missing from model_hub/apps.py allowlist"
+                )
         finally:
             get_commands.cache_clear()
