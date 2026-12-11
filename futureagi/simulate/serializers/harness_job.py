@@ -28,6 +28,7 @@ from simulate.credential_validation import (
     check_credential_values,
     check_variable_values,
     filter_user_environment_names,
+    is_runner_reserved_environment,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -324,6 +325,12 @@ class HarnessSourceSerializer(serializers.Serializer):
         required=False,
     )
 
+    def validate_environment_values(self, values):
+        problems = check_variable_values(values)
+        if problems:
+            raise serializers.ValidationError(problems[0])
+        return values
+
     def validate(self, attrs):
         kind = attrs["kind"]
         if attrs.get("subfolder") and kind != "github":
@@ -551,9 +558,13 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"invalid environment-variable alias: {alias!r}"
                 )
-            if alias.startswith("SIMULATOR_"):
+            if alias.upper().startswith("SIMULATOR_"):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
+                )
+            if is_runner_reserved_environment(alias):
+                raise serializers.ValidationError(
+                    f"runner-reserved environment-variable alias: {alias!r}"
                 )
             if reference["manager"] != "platform-vault":
                 raise serializers.ValidationError(

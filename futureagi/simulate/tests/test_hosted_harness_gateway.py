@@ -673,6 +673,46 @@ def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(value
         assert _provider_egress_domains(values) == set()
 
 
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (
+            {"FI_API_KEY": "customer-key", "FI_SECRET_KEY": "customer-secret"},
+            {"api.futureagi.com"},
+        ),
+        ({"FI_API_KEY": "customer-key"}, {"api.futureagi.com"}),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": ""}, {"api.futureagi.com"}),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://fi.acme.example"},
+            {"fi.acme.example"},
+        ),
+        ({"FI_API_KEY": ""}, set()),
+        ({"FI_API_KEY": "   "}, set()),
+        ({"SIMULATOR_FI_API_KEY": "platform-key"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://fi.acme.example"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://1.2.3.4"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://[2001:db8::1]"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://127.0.0.1:8000"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://169.254.169.254"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "not-a-url"}, set()),
+        ({"FI_BASE_URL": "https://gateway.example.com"}, set()),
+    ],
+)
+def test_provider_egress_handles_customer_fi_api_key_and_fails_closed_on_unsafe_base_url(
+    values, expected
+):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == expected
+
+
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
     assert _provider_egress_domains({"VAPI_API_KEY": "opaque"}) == {
         "*.vapi.ai",
@@ -7489,6 +7529,10 @@ def test_hosted_execution_cancel_signals_workflow_without_deleting_sandbox(
 
 _OBSERVE_NAMES = (
     "HARNESS_OBSERVABILITY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_PROJECT",
+    "HARNESS_OBSERVABILITY_URL",
     "FI_API_KEY",
     "FI_SECRET_KEY",
     "FI_HARNESS_PROJECT",
@@ -7504,8 +7548,10 @@ def _set_observe_env(
         monkeypatch.setenv("HARNESS_OBSERVABILITY", flag)
     if api_key:
         monkeypatch.setenv("FI_API_KEY", api_key)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_API_KEY", f"harness-{api_key}")
     if secret:
         monkeypatch.setenv("FI_SECRET_KEY", secret)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_SECRET_KEY", f"harness-{secret}")
     monkeypatch.setenv("FI_HARNESS_PROJECT", "hosted-harness")
 
 
@@ -7521,10 +7567,32 @@ def test_platform_simulator_material_keeps_the_harness_untraced(monkeypatch, fla
     # self-tracing, which needs them, stays off whatever the deployment asks for.
     assert "FI_API_KEY" not in values
     assert "FI_SECRET_KEY" not in values
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
+    assert "HARNESS_OBSERVABILITY_API_KEY" not in values
+    assert "HARNESS_OBSERVABILITY_SECRET_KEY" not in values
     assert "observe-key" not in values.values()
     assert "observe-secret" not in values.values()
-    assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
+    assert "harness-observe-key" not in values.values()
+    assert "harness-observe-secret" not in values.values()
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
     assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+def test_platform_simulator_material_falls_back_when_observability_project_is_whitespace(
+    monkeypatch,
+):
+    _set_observe_env(monkeypatch, "off")
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "   ")
+
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
+
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "  custom-project  ")
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "custom-project"
 
 
 def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
@@ -7539,7 +7607,8 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
     for flag in (None, "off", "on"):
         _set_observe_env(monkeypatch, flag)
         values = _platform_simulator_material()
-        assert values["FI_BASE_URL"] == "https://collector.example.test"
+        assert "FI_BASE_URL" not in values
+        assert values["HARNESS_OBSERVABILITY_URL"] == "https://collector.example.test"
         assert "collector.example.test" not in _resolved_egress_domains(
             payload,
             {},
@@ -7552,13 +7621,33 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
 def test_platform_simulator_prefers_public_callback_for_hosted_observability(
     monkeypatch,
 ):
+    monkeypatch.delenv("HARNESS_OBSERVABILITY_URL", raising=False)
     monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "https://platform.example.test")
     monkeypatch.setenv("FI_BASE_URL", "http://backend:80")
 
     values = _platform_simulator_material()
 
-    assert values["FI_BASE_URL"] == "https://platform.example.test"
+    assert "FI_BASE_URL" not in values
+    assert values["HARNESS_OBSERVABILITY_URL"] == "https://platform.example.test"
+
+
+def test_platform_simulator_prefers_harness_observability_url_and_project(monkeypatch):
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-observe.example.test"
+    )
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "harness-obs-proj")
+    monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
+    monkeypatch.setenv("FI_HARNESS_PROJECT", "legacy-proj")
+
+    values = _platform_simulator_material()
+
+    assert (
+        values["HARNESS_OBSERVABILITY_URL"] == "https://internal-observe.example.test"
+    )
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "harness-obs-proj"
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
 
 
 # ---------------------------------------------------------------------------
@@ -9133,6 +9222,64 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_redacts_customer_fi(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.services.hosted_harness_diagnostics import (
+        redact_log_text,
+        redaction_values,
+    )
+
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-harness-observe.example.test"
+    )
+    customer_key = "customer-fi-key-value-998877"
+    customer_secret = "customer-fi-secret-value-665544"
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="decoupled",
+        instrumentation="traceai",
+        declared={"FI_API_KEY": customer_key, "FI_SECRET_KEY": customer_secret},
+    )
+    world.simulator_values = _platform_simulator_material()
+    world.launch()
+
+    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
+    # completely decoupled from HARNESS_OBSERVABILITY_URL.
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    assert world.secrets == {
+        "FI_API_KEY": customer_key,
+        "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
+    }
+    simulator_secrets = json.loads(
+        world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
+    )
+    assert (
+        simulator_secrets["HARNESS_OBSERVABILITY_URL"]
+        == "https://internal-harness-observe.example.test"
+    )
+    assert "FI_BASE_URL" not in simulator_secrets
+    assert "FI_API_KEY" not in simulator_secrets
+    assert "FI_SECRET_KEY" not in simulator_secrets
+    assert customer_key.encode("utf-8") not in world.uploads["/work/job.json"]
+    assert customer_secret.encode("utf-8") not in world.uploads["/work/job.json"]
+
+    # Customer FI keys are scrubbed in diagnostics redaction.
+    redacted = redact_log_text(
+        f"FI_API_KEY={customer_key} X-Secret-Key: {customer_secret}",
+        secret_fragments=redaction_values(world.secrets),
+    )
+    assert customer_key not in redacted
+    assert customer_secret not in redacted
 
 
 @pytest.mark.django_db

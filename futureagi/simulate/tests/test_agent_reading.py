@@ -101,9 +101,14 @@ def test_collect_scan_strips_runner_reserved_env_names():
             "FI_API_KEY",
             "FI_SECRET_KEY",
             "FI_BASE_URL",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "harness_observability_secret_key",
             "HARNESS_PLATFORM_API_KEY",
+            "harness_platform_url",
             "SIMULATOR_API_KEY",
+            "simulator_token",
             "ALK_SCAN_MAX_SECONDS",
+            "alk_internal",
             "DB_URL",
         ]
     )
@@ -111,7 +116,13 @@ def test_collect_scan_strips_runner_reserved_env_names():
     result = collect_scan(_sandbox({AGENTS_FILE: scan}))
 
     assert result.failure is None
-    assert result.scan["agents"][0]["env_names"] == ["OPENAI_API_KEY", "DB_URL"]
+    assert result.scan["agents"][0]["env_names"] == [
+        "OPENAI_API_KEY",
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "FI_BASE_URL",
+        "DB_URL",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -322,15 +333,25 @@ def test_reading_required_names_excludes_runner_reserved_env_names():
                     "FI_API_KEY",
                     "FI_SECRET_KEY",
                     "FI_BASE_URL",
+                    "HARNESS_OBSERVABILITY_API_KEY",
+                    "harness_platform_url",
                     "SIMULATOR_OPENAI_API_KEY",
+                    "simulator_token",
                     "ALK_HARNESS_MODEL",
+                    "alk_internal",
                     "DB_URL",
                 ]
             }
         }
     }
 
-    assert reading_required_names(contract, {}) == ["DB_URL", "OPENAI_API_KEY"]
+    assert reading_required_names(contract, {}) == [
+        "DB_URL",
+        "FI_API_KEY",
+        "FI_BASE_URL",
+        "FI_SECRET_KEY",
+        "OPENAI_API_KEY",
+    ]
 
 
 def test_scan_body_strips_reserved_env_names_from_stored_reports(monkeypatch):
@@ -348,34 +369,64 @@ def test_scan_body_strips_reserved_env_names_from_stored_reports(monkeypatch):
         status="found",
         source={"kind": "github", "repository": "acme/agent", "ref": "main"},
         report=_agent(
-            env_names=["OPENAI_API_KEY", "FI_API_KEY", "FI_SECRET_KEY", "SIMULATOR_KEY"]
+            env_names=[
+                "OPENAI_API_KEY",
+                "FI_API_KEY",
+                "FI_SECRET_KEY",
+                "HARNESS_OBSERVABILITY_API_KEY",
+                "harness_platform_url",
+                "SIMULATOR_KEY",
+                "alk_internal",
+            ]
         ),
         failure=None,
     )
 
     body = views._scan_body(scan)
 
-    assert body["agents"][0]["env_names"] == ["OPENAI_API_KEY"]
+    assert body["agents"][0]["env_names"] == [
+        "OPENAI_API_KEY",
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+    ]
     assert body["agents"][0]["required_env_names"] == []
 
 
 def test_collect_scan_preserves_sanitized_required_env_names_and_subset_invariant():
     payload = _agent(
-        env_names=["LOG_LEVEL", "OPENAI_API_KEY", "FI_API_KEY"],
+        env_names=[
+            "LOG_LEVEL",
+            "OPENAI_API_KEY",
+            "FI_API_KEY",
+            "HARNESS_OBSERVABILITY_URL",
+        ],
         required_env_names=[
             "OPENAI_API_KEY",
             "SUPPORT_DB_URL",
             "FI_SECRET_KEY",
+            "HARNESS_OBSERVABILITY_API_KEY",
             "SIMULATOR_TOKEN",
+            "simulator_token",
             "ALK_HARNESS_MODEL",
+            "alk_internal",
         ],
     )
     result = collect_scan(_sandbox({AGENTS_FILE: payload}))
     assert result.failure is None
     assert result.scan is not None
     agent = result.scan["agents"][0]
-    assert agent["required_env_names"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
-    assert agent["env_names"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL", "LOG_LEVEL"]
+    assert agent["required_env_names"] == [
+        "OPENAI_API_KEY",
+        "SUPPORT_DB_URL",
+        "FI_SECRET_KEY",
+    ]
+    assert agent["env_names"] == [
+        "OPENAI_API_KEY",
+        "SUPPORT_DB_URL",
+        "FI_SECRET_KEY",
+        "LOG_LEVEL",
+        "FI_API_KEY",
+    ]
     assert set(agent["required_env_names"]).issubset(set(agent["env_names"]))
 
 
@@ -408,16 +459,32 @@ def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkey
         status="found",
         source={"kind": "github", "repository": "acme/agent", "ref": "main"},
         report=_agent(
-            env_names=["LOG_LEVEL", "FI_API_KEY"],
-            required_env_names=["OPENAI_API_KEY", "DATABASE_URL", "FI_SECRET_KEY"],
+            env_names=["LOG_LEVEL", "FI_API_KEY", "HARNESS_OBSERVABILITY_API_KEY"],
+            required_env_names=[
+                "OPENAI_API_KEY",
+                "DATABASE_URL",
+                "FI_SECRET_KEY",
+                "harness_platform_url",
+                "alk_internal",
+            ],
         ),
         failure=None,
     )
 
     body = views._scan_body(scan)
     agent = body["agents"][0]
-    assert agent["required_env_names"] == ["OPENAI_API_KEY", "DATABASE_URL"]
-    assert agent["env_names"] == ["OPENAI_API_KEY", "DATABASE_URL", "LOG_LEVEL"]
+    assert agent["required_env_names"] == [
+        "OPENAI_API_KEY",
+        "DATABASE_URL",
+        "FI_SECRET_KEY",
+    ]
+    assert agent["env_names"] == [
+        "OPENAI_API_KEY",
+        "DATABASE_URL",
+        "FI_SECRET_KEY",
+        "LOG_LEVEL",
+        "FI_API_KEY",
+    ]
 
 
 def test_collect_scan_keeps_the_choices_of_usable_names_outside_the_required():
@@ -427,7 +494,8 @@ def test_collect_scan_keeps_the_choices_of_usable_names_outside_the_required():
         required_env_choices=[
             ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
             ["DB_URL", "OPENAI_API_KEY"],
-            ["FI_API_KEY", "OPENAI_API_KEY"],
+            ["HARNESS_OBSERVABILITY_API_KEY", "OPENAI_API_KEY"],
+            ["harness_platform_url", "OPENAI_API_KEY"],
         ],
     )
 
