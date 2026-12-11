@@ -84,13 +84,133 @@ def workspace_max_run_credits(workspace_id: Any) -> int | None:
     )
 
 
-def dimension_unit_usd(dimension: str) -> Decimal:
-    """List-rate US dollar price per unit for a billing dimension (first paid tier)."""
+_V2_DIMENSION_ALIASES = {
+    "text_sim_tokens": "simulate_text_tokens",
+    "voice_sim_minutes": "voice_sim_minutes",
+}
+
+
+def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
+    """Resolve the Pricing V2 unit rate for a Simulate dimension when the Cloud
+    Pricing V2 catalog is installed (e.g. $0.25/min voice on Developer/Team,
+    $0.20/min on Business, preserving any configured RL/Simulate markup) so
+    per-run caps, provisional holds, and native runs match the V2 invoice."""
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+
+        cat = pv2.load_catalog()
+    except (ImportError, OSError, ValueError):
+        return None
+
+    v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
+    rate_cfg = getattr(cat, "usage_rates", {}).get(v2_dim)
+    if rate_cfg is None:
+        return None
+
+    v2_plan = "developer"
+    if org_id:
+        try:
+            from ee.cloud.billing import billing_v2_views
+
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=org_id).first()
+            if org is not None:
+                sub = billing_v2_views._subscription(org)
+                state = billing_v2_views.state_for(org, sub, cat)
+                if isinstance(state, dict) and state.get("plan"):
+                    v2_plan = str(state["plan"])
+        except (ImportError, LookupError, TypeError, ValueError):
+            logger.debug("v2_plan_lookup_skipped org_id=%s", org_id)
+
+    base_usd: Decimal | None = None
+    plan_usd = getattr(rate_cfg, "plan_usd", None)
+    if plan_usd and v2_plan in plan_usd:
+        base_usd = Decimal(str(plan_usd[v2_plan]))
+    elif getattr(rate_cfg, "usd", None) is not None:
+        base_usd = Decimal(str(rate_cfg.usd))
+    elif getattr(rate_cfg, "tiers", None):
+        for _up_to, tier_usd in rate_cfg.tiers:
+            if tier_usd is not None and Decimal(str(tier_usd)) > 0:
+                base_usd = Decimal(str(tier_usd))
+                break
+    if base_usd is None:
+        return None
+
+    # Preserve Founder's 1.2x RL/Simulate pricing multiplier when declared
+    # on the rate or catalog without overriding explicit plan_usd rates.
+    multiplier = getattr(rate_cfg, "rl_simulate_markup", None)
+    if multiplier is None and not (plan_usd and v2_plan in plan_usd):
+        multiplier = getattr(cat, "rl_simulate_markup", None)
+    if multiplier is not None:
+        return base_usd * Decimal(str(multiplier))
+    return base_usd
+
+
+def _job_org_id(job: HostedHarnessJob) -> str | None:
+    org_id = getattr(job, "organization_id", None)
+    if org_id:
+        return str(org_id)
+    workspace_id = getattr(job, "workspace_id", None)
+    if workspace_id:
+        try:
+            from accounts.models.workspace import Workspace
+
+            org_pk = (
+                Workspace.all_objects.filter(id=workspace_id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+            if org_pk:
+                return str(org_pk)
+        except Exception:
+            return None
+    return None
+
+
+def _execution_org_id(test_execution_id: Any) -> str | None:
+    if not test_execution_id:
+        return None
+    try:
+        row = (
+            TestExecution.no_workspace_objects.filter(id=test_execution_id)
+            .values_list(
+                "run_test__organization_id", "agent_definition__organization_id"
+            )
+            .first()
+        )
+        if row:
+            org_pk = row[0] or row[1]
+            if org_pk:
+                return str(org_pk)
+    except Exception:
+        return None
+    return None
+
+
+def dimension_unit_usd(
+    dimension: str,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> Decimal:
+    """List-rate US dollar price per unit for a billing dimension.
+
+    Shared by admission checks, in-flight provisional holds, native simulation
+    budget checks, and final invoice pricing. Prefers the org's active Pricing
+    V2 plan rate when available, falling back to BillingConfig's first paid
+    tier (preserving any RL/Simulate markup on the config when present).
+    """
     if is_oss():
         return Decimal(0)
-    from ee.usage.services.config import BillingConfig
+    if config is None:
+        v2_rate = _v2_dimension_unit_usd(dimension, org_id=org_id)
+        if v2_rate is not None:
+            return v2_rate
+        from ee.usage.services.config import BillingConfig
 
-    return _paid_unit_usd(BillingConfig.get(), dimension)
+        config = BillingConfig.get()
+    return _paid_unit_usd(config, dimension)
 
 
 def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
@@ -152,8 +272,22 @@ def resolve_run_limit(
 
     if resolved is not None:
         dimension = "voice_sim_minutes" if voice else "text_sim_tokens"
+        org_id: str | None = None
+        if workspace_id is not None:
+            try:
+                from accounts.models.workspace import Workspace
+
+                org_pk = (
+                    Workspace.all_objects.filter(id=workspace_id)
+                    .values_list("organization_id", flat=True)
+                    .first()
+                )
+                if org_pk:
+                    org_id = str(org_pk)
+            except (ImportError, LookupError, TypeError, ValueError):
+                org_id = None
         try:
-            unit_usd = dimension_unit_usd(dimension)
+            unit_usd = dimension_unit_usd(dimension, org_id=org_id)
         except Exception as exc:
             logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
             raise HostedHarnessError(
@@ -314,17 +448,15 @@ def provisional_sim_usage_batch(
 def provisional_sim_usd(
     job: HostedHarnessJob, *, config: Any | None = None
 ) -> tuple[Decimal, dict[str, Decimal]]:
-    """Price derived provisional simulation usage at list rates in US dollars."""
+    """Price derived provisional simulation usage at the org's active plan rates in US dollars."""
     usage = provisional_sim_usage(job)
     if is_oss():
         return Decimal("0.0000"), usage
-    if config is None:
-        from ee.usage.services.config import BillingConfig
-
-        config = BillingConfig.get()
+    org_id = _job_org_id(job)
+    text_rate = dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config)
+    voice_rate = dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
     usd = (
-        usage["text_sim_tokens"] * _paid_unit_usd(config, "text_sim_tokens")
-        + usage["voice_sim_minutes"] * _paid_unit_usd(config, "voice_sim_minutes")
+        usage["text_sim_tokens"] * text_rate + usage["voice_sim_minutes"] * voice_rate
     ).quantize(Decimal("0.0001"))
     return usd, usage
 
@@ -332,28 +464,31 @@ def provisional_sim_usd(
 def provisional_sim_usd_batch(
     jobs: Sequence[HostedHarnessJob], *, config: Any | None = None
 ) -> dict[UUID, tuple[Decimal, dict[str, Decimal]]]:
-    """Price provisional simulation usage for many jobs in one DB query and one config read."""
+    """Price provisional simulation usage for many jobs in one DB query using org plan rates."""
     if not jobs:
         return {}
     usages = provisional_sim_usage_batch(jobs)
     if is_oss():
         return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
-    if config is None:
-        from ee.usage.services.config import BillingConfig
-
-        config = BillingConfig.get()
-    text_rate = _paid_unit_usd(config, "text_sim_tokens")
-    voice_rate = _paid_unit_usd(config, "voice_sim_minutes")
-    return {
-        job_id: (
+    rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
+    out: dict[UUID, tuple[Decimal, dict[str, Decimal]]] = {}
+    for job in jobs:
+        usage = usages[job.id]
+        org_id = _job_org_id(job)
+        if org_id not in rate_cache:
+            rate_cache[org_id] = (
+                dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
+                dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
+            )
+        text_rate, voice_rate = rate_cache[org_id]
+        out[job.id] = (
             (
                 usage["text_sim_tokens"] * text_rate
                 + usage["voice_sim_minutes"] * voice_rate
             ).quantize(Decimal("0.0001")),
             usage,
         )
-        for job_id, usage in usages.items()
-    }
+    return out
 
 
 def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
@@ -493,13 +628,9 @@ def native_sim_usd(
     usage = native_sim_usage(test_execution_id)
     if is_oss():
         return Decimal("0.0000"), usage
-    if config is None:
-        from ee.usage.services.config import BillingConfig
-
-        config = BillingConfig.get()
-    usd = (
-        usage["voice_sim_minutes"] * _paid_unit_usd(config, "voice_sim_minutes")
-    ).quantize(Decimal("0.0001"))
+    org_id = _execution_org_id(test_execution_id)
+    voice_rate = dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
+    usd = (usage["voice_sim_minutes"] * voice_rate).quantize(Decimal("0.0001"))
     return usd, usage
 
 
@@ -1438,9 +1569,7 @@ def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
     """
     if is_oss() or not _is_run_job(job):
         return None
-    from ee.usage.services.config import BillingConfig
-
-    config = BillingConfig.get()
+    org_id = _job_org_id(job)
     used = harness_consumption(job) or {}
     base = (
         Decimal(str(used.get("ai_credits") or 0)) * Decimal("0.01")
@@ -1449,7 +1578,8 @@ def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
     )
     return sum(
         (
-            Decimal(str(used.get(dimension) or 0)) * _paid_unit_usd(config, dimension)
+            Decimal(str(used.get(dimension) or 0))
+            * dimension_unit_usd(dimension, org_id=org_id)
             for dimension in ("text_sim_tokens", "voice_sim_minutes")
         ),
         base,

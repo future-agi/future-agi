@@ -374,14 +374,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria"
                 )
 
-            deleted_count = user_alert_objects.update(
-                deleted=True, deleted_at=timezone.now()
-            )
+            deleted_count = UserAlertMonitor.no_workspace_objects.filter(
+                id__in=matching_ids
+            ).update(deleted=True, deleted_at=timezone.now())
 
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
@@ -512,12 +513,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria."
                 )
 
-            updated_count = user_alert_objects.update(is_mute=is_mute)
+            updated_count = UserAlertMonitor.no_workspace_objects.filter(
+                id__in=matching_ids
+            ).update(is_mute=is_mute)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(

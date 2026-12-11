@@ -454,6 +454,37 @@ def _login_payload(user):
     return {**issue_tokens(user), "new_org": new_org}
 
 
+_UNIFORM_OPEN_SIGNUP_MESSAGE = (
+    "User Created Successfully, Please Check your email to proceed"
+)
+
+
+def _oss_public_signup_open() -> bool:
+    """Return whether self-hosted OSS public sign-up is explicitly kept open.
+
+    Honors either ``SIGNUP_MODE`` (``open`` vs ``closed``/``invite_only``) or
+    the legacy boolean ``OSS_ALLOW_PUBLIC_SIGNUP`` opt-in switch.
+    """
+    signup_mode = os.getenv("SIGNUP_MODE", "").strip().lower()
+    if signup_mode:
+        return signup_mode == "open"
+    return os.getenv("OSS_ALLOW_PUBLIC_SIGNUP", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _signup_rate_limit_enabled() -> bool:
+    """Apply sign-up IP/domain caps outside local dev (and OSS test fixtures)."""
+    env_type = os.getenv("ENV_TYPE", "").strip().lower()
+    if env_type == "local":
+        return False
+    if is_oss() and env_type == "test":
+        return False
+    return True
+
+
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
@@ -495,12 +526,47 @@ def user_signup(request):
             logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
 
+        oss_mode = is_oss()
+        oss_open_mode = oss_mode and _oss_public_signup_open()
+        any_user_exists = User.objects.using("default").exists() if oss_mode else False
+
+        # Self-hosted OSS closes public sign-up once the first owner exists
+        # unless an operator explicitly opts into SIGNUP_MODE=open or
+        # OSS_ALLOW_PUBLIC_SIGNUP=true. Checked before any email lookup so
+        # closed installs never enumerate registered addresses.
+        if oss_mode and not oss_open_mode and any_user_exists:
+            logger.warning(
+                "oss_signup_closed_after_owner",
+                ip=get_client_ip(request)[0],
+            )
+            return _gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                {
+                    "error": (
+                        "Sign-up is closed on this instance. "
+                        "Ask an administrator for an invitation."
+                    ),
+                    "error_code": "SIGNUP_CLOSED",
+                },
+            )
+
+        reserved_slots = []
+        if _signup_rate_limit_enabled():
+            refused, reserved_slots = _reserve_signup_slots(request, email)
+            if refused is not None:
+                return refused
+
         # An existing account reserves its mailbox, including a legacy spelling.
         if User.objects.using("default").filter(email__iexact=email).exists():
+            _refund_signup_slots(reserved_slots)
+            if oss_open_mode:
+                # Open-mode OSS returns the exact same response for known and
+                # unknown emails so public sign-up cannot enumerate accounts.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             return _gm.bad_request("User with this email already exists.")
 
         # Allowlist fields to prevent hidden-parameter attacks
-        if is_oss():
+        if oss_mode:
             allowed_fields = {
                 "email",
                 "full_name",
@@ -517,13 +583,6 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Local and OSS installs often serve their users from one address.
-        is_local = os.getenv("ENV_TYPE") == "local"
-        reserved_slots = []
-        if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(request, email)
-            if refused is not None:
-                return refused
         try:
             user = first_signup(sanitized_data)
         except Exception:
@@ -531,7 +590,11 @@ def user_signup(request):
             _refund_signup_slots(reserved_slots)
             raise
 
-        if is_oss():
+        if oss_mode:
+            if oss_open_mode and any_user_exists:
+                # Open-mode OSS after first owner returns the exact same
+                # uniform envelope for both known and unknown emails.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             logger.info("signup_auto_login", email=email, user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
@@ -549,9 +612,7 @@ def user_signup(request):
                 )
             return _gm.success_response(_login_payload(user), status=status.HTTP_200_OK)
 
-        return _gm.success_response(
-            {"message": "User Created Successfully, Please Check your email to proceed"}
-        )
+        return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
 
     except WorkEmailRequired as exc:
         logger.info(

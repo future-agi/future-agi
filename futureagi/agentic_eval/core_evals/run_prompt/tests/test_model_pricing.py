@@ -21,7 +21,6 @@ Run with:
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    DEFAULT_FALLBACK_PRICING,
     DEFAULT_IMAGE_COST_PER_IMAGE,
     calculate_total_cost,
 )
@@ -707,7 +706,7 @@ class TestFallbackPricing:
     """Test fallback pricing behavior for unknown models."""
 
     def test_unknown_model_uses_default_fallback(self):
-        """Test that unknown model uses default fallback pricing."""
+        """Test that unknown token models report unknown pricing with no fabricated cost."""
         token_usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 500,
@@ -715,17 +714,10 @@ class TestFallbackPricing:
 
         result = calculate_total_cost("unknown-model-xyz", token_usage)
 
-        # Should use DEFAULT_FALLBACK_PRICING
-        expected_prompt = round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
-        )
-        expected_completion = round(
-            (500 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
-        )
-
-        assert result["pricing_source"] == "default"
-        assert result["prompt_cost"] == expected_prompt
-        assert result["completion_cost"] == expected_completion
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
 
     def test_custom_fallback_pricing(self):
         """Test that custom fallback pricing is used when provided."""

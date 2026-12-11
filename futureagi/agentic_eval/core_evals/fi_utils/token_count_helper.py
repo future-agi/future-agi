@@ -249,9 +249,17 @@ def calculate_total_cost(
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            # Default to LLM token-based pricing
-            pricing = DEFAULT_FALLBACK_PRICING
-            fallback_type = "default"
+            logger.warning(
+                f"Model '{model_name}' not found in AVAILABLE_MODELS, returning unknown pricing",
+                model=model_name,
+                fallback_type="unknown",
+            )
+            return {
+                "total_cost": None,
+                "prompt_cost": None,
+                "completion_cost": None,
+                "pricing_source": "unknown",
+            }
 
         logger.warning(
             f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",

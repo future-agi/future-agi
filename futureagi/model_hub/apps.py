@@ -303,6 +303,18 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
     except Exception:
         logger.exception("default_prompt_label_seed_failed")
 
+    try:
+        from model_hub.models.prompt_base_template import PromptBaseTemplate
+
+        created_templates = PromptBaseTemplate.create_default_sample_templates()
+        if created_templates:
+            logger.info(
+                "default_prompt_base_templates_seeded",
+                created=[template.name for template in created_templates],
+            )
+    except Exception:
+        logger.exception("default_prompt_base_template_seed_failed")
+
 
 class ModelHubConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"

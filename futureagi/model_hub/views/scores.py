@@ -378,7 +378,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @validated_request(query_serializer=ScoreListQuerySerializer)
+    @validated_request(
+        query_serializer=ScoreListQuerySerializer,
+        framework_query_params=("page", "limit"),
+    )
     def list(self, request, *args, **kwargs):
         self._validated_score_list_query = request.validated_query_data
         return super().list(request, *args, **kwargs)
