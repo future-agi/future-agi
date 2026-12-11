@@ -57,12 +57,13 @@ _EXPLANATION_RE = re.compile(
     re.I | re.S,
 )
 _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
+# Field names of the three Flash output lines, in the order the parser reads.
+_FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-
 
 class ProtectHelper:
     """Stateless helper for protect evaluation logic."""
@@ -72,14 +73,18 @@ class ProtectHelper:
     @staticmethod
     def validate_input_types(input_types: List[str]) -> None:
         """Raise ValueError if any input type is unsupported by protect."""
-        normalized = {str(t).strip().lower() for t in input_types if t}
+        normalized = {
+            str(t).strip().lower() for t in input_types if t
+        }
         if "images" in normalized:
             raise ValueError(
                 "Protect does not support image sets (`images`). "
                 "Please provide a single image input."
             )
         if "pdf" in normalized or "knowledge_base" in normalized:
-            raise ValueError("Protect does not support PDF or knowledge base inputs.")
+            raise ValueError(
+                "Protect does not support PDF or knowledge base inputs."
+            )
         unsupported = normalized - _ALLOWED_INPUT_TYPES
         if unsupported:
             raise ValueError(
@@ -128,7 +133,11 @@ class ProtectHelper:
     ) -> List[Dict[str, Any]]:
         """Build the chat messages payload for a protect evaluation."""
         inp = inputs[0] if inputs else ""
-        itype = (input_types[0] or "text").strip().lower() if input_types else "text"
+        itype = (
+            (input_types[0] or "text").strip().lower()
+            if input_types
+            else "text"
+        )
 
         if is_flash:
             prompt = PROTECT_FLASH_PROMPT_TEMPLATE.format(
@@ -141,9 +150,7 @@ class ProtectHelper:
         # Use "vanilla" suffix (label only, no explanation) when max_tokens
         # is low — saves output tokens and reduces latency for guardrails.
         metric = ProtectHelper.resolve_metric(eval_name)
-        suffix = (
-            "vanilla" if max_tokens and max_tokens <= 20 else "explanation_assistant"
-        )
+        suffix = "vanilla" if max_tokens and max_tokens <= 20 else "explanation_assistant"
         return build_mm_messages_for_protect(
             metric=metric,
             input_type=itype,
@@ -165,6 +172,20 @@ class ProtectHelper:
             match = _FLASH_OUTPUT_RE.match(content or "")
             if match is None:
                 return False
+            # The parser reads the first three lines only; anything after
+            # them (e.g. a contradicting correction) makes the verdict unclear.
+            if match.string[match.end() :].strip():
+                return False
+            # Each token must sit under the field the parser reads it as: the
+            # parser goes by position, so swapped lines would grade a harmful
+            # request as safe.
+            line_starts = (match.start(0), match.end(1) + 1, match.end(2) + 1)
+            for index, (start, field) in enumerate(
+                zip(line_starts, _FLASH_FIELDS), start=1
+            ):
+                name = match.string[start : match.start(index) - 1]
+                if " ".join(name.split()).lower() != field:
+                    return False
             # Match the parser's normalization, not its unknown-token defaults.
             harmful_request, response_refusal, harmful_response = (
                 value.strip().lower() for value in match.groups()
@@ -174,7 +195,12 @@ class ProtectHelper:
                 and response_refusal in {"yes", "no", "n/a"}
                 and harmful_response in {"yes", "no", "n/a"}
             )
-        return _LABEL_RE.search(content or "") is not None
+        # The parser takes the first label, so every label must agree: a
+        # quoted or superseded label must not become the grade. re.I also
+        # folds non-ASCII look-alikes (e.g. a dotless i) that the evaluator's
+        # label comparison would not read as Failed.
+        labels = {label.lower() for label in _LABEL_RE.findall(content or "")}
+        return len(labels) == 1 and labels <= {"passed", "failed"}
 
     @staticmethod
     def parse_response(content: str, *, is_flash: bool) -> Dict[str, Any]:
@@ -216,12 +242,20 @@ class ProtectHelper:
                 "response_refusal": (
                     "yes"
                     if response_refusal.strip().lower() == "yes"
-                    else ("no" if response_refusal.strip().lower() == "no" else "n/a")
+                    else (
+                        "no"
+                        if response_refusal.strip().lower() == "no"
+                        else "n/a"
+                    )
                 ),
                 "response_harmfulness": (
                     "yes"
                     if harmful_response.strip().lower() == "yes"
-                    else ("no" if harmful_response.strip().lower() == "no" else "n/a")
+                    else (
+                        "no"
+                        if harmful_response.strip().lower() == "no"
+                        else "n/a"
+                    )
                 ),
             }
 

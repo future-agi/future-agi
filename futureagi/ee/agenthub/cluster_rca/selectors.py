@@ -25,6 +25,7 @@ the eval project guard only tests for a PG row with an ``Exists`` subquery).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -518,7 +519,8 @@ def trace_eval_results(project_id: str, trace_uuid: str) -> list[EvalLogger]:
 
 def get_eval_result_for_read(scope_q: Q, eval_uuid: str) -> EvalLogger | None:
     """[transitive] One eval row for ``read(eval_result)`` — the ``scope_q`` is the
-    project guard (membership in this cluster's evidence). ``None`` if absent.
+    project guard (membership in this cluster's evidence on this project's spans,
+    see the agent's _project_eval_scope_q). ``None`` if absent.
     select_related('custom_eval_config')."""
     return (
         EvalLogger.objects.filter(scope_q)

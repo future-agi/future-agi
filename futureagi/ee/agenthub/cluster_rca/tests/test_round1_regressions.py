@@ -85,11 +85,15 @@ class TestAliasFilterResolution:
         assert out["trace_id"] == [self.TRACE_UUID, self.TRACE_UUID]
 
     def test_dsl_dict_op_resolves(self):
-        out = self._agent()._resolve_filter_aliases({"session_id": {"in": ["Sess01"]}})
+        out = self._agent()._resolve_filter_aliases(
+            {"session_id": {"in": ["Sess01"]}}
+        )
         assert out["session_id"] == {"in": [self.SESSION_UUID]}
 
     def test_eq_op_resolves(self):
-        out = self._agent()._resolve_filter_aliases({"trace_id": {"eq": "T01"}})
+        out = self._agent()._resolve_filter_aliases(
+            {"trace_id": {"eq": "T01"}}
+        )
         assert out["trace_id"] == {"eq": self.TRACE_UUID}
 
     def test_non_id_key_passes_through_untouched(self):
@@ -118,6 +122,7 @@ class TestEvalMetricDenominator:
             {"key": "groundedness", "count": 1},
         ]
         agent._cluster_session_uuids = lambda _c: []  # no session fan-out here
+        agent._cluster_span_ids = lambda _c: []  # no ClickHouse span-id read here
 
         # The eval scope is stubbed: this test is about the denominator, and
         # the real scope builds project-bound subqueries that need a UUID
@@ -284,7 +289,9 @@ class TestDeadAirBackstop:
         fake_raw.cost_usd = 0.0
         fake_raw.response = fake_response
 
-        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", return_value=fake_raw):
+        with patch(
+            "ee.agenthub.cluster_rca.agent.call_llm_raw", return_value=fake_raw
+        ):
             agent._force_synthesis(messages=[], turn=5)
 
         assert agent.synthesis is not None

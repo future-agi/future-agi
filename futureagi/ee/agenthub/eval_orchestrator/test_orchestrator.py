@@ -13,15 +13,14 @@ Run with:
 """
 
 import json
-import sys
+import os
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 # ---------------------------------------------------------------------------
 # Django bootstrap (required for model imports)
 # ---------------------------------------------------------------------------
 import django
-import os
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings")
 try:
@@ -34,8 +33,7 @@ from ee.agenthub.eval_orchestrator.orchestrator import (
     EvalOrchestrator,
     InputResolver,
 )
-from ee.agenthub.eval_orchestrator.scout import EvalScout, _SAFE_DEFAULTS
-
+from ee.agenthub.eval_orchestrator.scout import _SAFE_DEFAULTS, EvalScout
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,7 +41,7 @@ from ee.agenthub.eval_orchestrator.scout import EvalScout, _SAFE_DEFAULTS
 
 
 def _make_config(**overrides) -> EvalConfig:
-    defaults = dict(
+    defaults = dict(  # noqa: C408
         criteria="Is the response polite?",
         input_scope="span",
         source_id="span-abc",
@@ -346,7 +344,7 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         def _bad_handler(**kwargs):
             raise ValueError("DB is down")
 
-        self.orch._execute_tool.__func__  # ensure it's a bound method
+        self.orch._execute_tool.__func__  # ensure it's a bound method  # noqa: B018
         original = self.orch._tool_inspect_data
         self.orch._tool_inspect_data = lambda **kw: (_ for _ in ()).throw(
             ValueError("DB is down")
@@ -517,17 +515,17 @@ class TestOrchestratorContextCompaction(unittest.TestCase):
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "start"},
         ]
-        for i in range(n_tool_results):
+        for i in range(n_tool_results):  # noqa: B007
             msgs.append(
                 {
                     "role": "assistant",
-                    "content": f'<tool_call>{{"tool": "inspect_data", "params": {{}}}}</tool_call>',
+                    "content": '<tool_call>{"tool": "inspect_data", "params": {}}</tool_call>',
                 }
             )
             msgs.append(
                 {
                     "role": "user",
-                    "content": f"Tool result for inspect_data:\n" + ("x" * 500),
+                    "content": "Tool result for inspect_data:\n" + ("x" * 500),
                 }
             )
         return msgs
@@ -536,7 +534,7 @@ class TestOrchestratorContextCompaction(unittest.TestCase):
         msgs = self._make_messages(EvalOrchestrator.COMPACT_KEEP_RECENT - 1)
         original_contents = [m["content"] for m in msgs]
         self.orch._compact_old_tool_results(msgs)
-        for orig, msg in zip(original_contents, msgs):
+        for orig, msg in zip(original_contents, msgs):  # noqa: B905
             self.assertEqual(orig, msg["content"])
 
     def test_compacts_old_messages_at_limit(self):
@@ -630,12 +628,32 @@ class TestOrchestratorBuildToolList(unittest.TestCase):
         self.assertNotIn("search_kb", names)
 
     def test_feedback_tool_added_when_feedback_count_positive(self):
+        from types import SimpleNamespace
+        from uuid import uuid4
+
+        organization_id = str(uuid4())
+        config = _make_config(
+            organization_id=organization_id,
+            workspace=SimpleNamespace(id=uuid4(), organization_id=organization_id),
+        )
+        brief = _make_scout_brief(
+            available_resources={"feedback_count": 5, "mcp_tools": []}
+        )
+        orch = _make_orchestrator(config=config, brief=brief)
+        names = [t["function"]["name"] for t in orch.tools]
+        self.assertIn("get_feedback_examples", names)
+
+    def test_feedback_tool_absent_for_unbound_context_with_positive_count(self):
         brief = _make_scout_brief(
             available_resources={"feedback_count": 5, "mcp_tools": []}
         )
         orch = _make_orchestrator(brief=brief)
         names = [t["function"]["name"] for t in orch.tools]
-        self.assertIn("get_feedback_examples", names)
+        self.assertNotIn(
+            "get_feedback_examples",
+            names,
+            "SETUP_AQ-XWS-W4F: unbound context must exclude stale feedback resources",
+        )
 
     def test_feedback_tool_absent_without_feedback(self):
         brief = _make_scout_brief(

@@ -6,32 +6,32 @@ For audio URLs: downloaded and transcribed (or passed to audio-capable models)
 For PDF/doc URLs: text extracted and injected into the prompt
 """
 
-import base64
 import mimetypes
 import structlog
 from typing import Optional
-from urllib.request import urlopen
-from urllib.error import URLError
+from urllib.parse import urlparse
+
+from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
 
+_MAX_FILE_FETCH_BYTES = 10 * 1024 * 1024
+
 
 def classify_url(url: str) -> str:
-    """Classify a URL by content type: image, audio, pdf, document, or unknown."""
+    """Classify an HTTP(S) URL by content type: image, audio, pdf, document, or unknown."""
     if not url or not isinstance(url, str):
         return "unknown"
 
-    url_lower = url.lower().split("?")[0]  # Remove query params
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return "unknown"
 
-    if any(
-        url_lower.endswith(ext)
-        for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
-    ):
+    url_lower = parsed.path.lower()
+
+    if any(url_lower.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")):
         return "image"
-    if any(
-        url_lower.endswith(ext)
-        for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")
-    ):
+    if any(url_lower.endswith(ext) for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")):
         return "audio"
     if url_lower.endswith(".pdf"):
         return "pdf"
@@ -75,12 +75,10 @@ def process_file_urls(file_urls: list[str]) -> dict:
         file_type = classify_url(url)
 
         if file_type == "image":
-            image_blocks.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": url},
-                }
-            )
+            image_blocks.append({
+                "type": "image_url",
+                "image_url": {"url": url},
+            })
 
         elif file_type == "audio":
             # For audio: note in context that audio URL is available
@@ -119,17 +117,22 @@ def process_file_urls(file_urls: list[str]) -> dict:
 
 
 def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
-    """Extract text from a PDF URL."""
+    """Extract text from a PDF URL (SSRF-guarded, size-capped)."""
     try:
         import io
-
-        response = urlopen(url, timeout=15)
-        pdf_bytes = response.read()
+        response = safe_fetch(
+            url,
+            method="GET",
+            timeout=15,
+            total_timeout=15,
+            max_bytes=_MAX_FILE_FETCH_BYTES,
+        )
+        response.raise_for_status()
+        pdf_bytes = response.content
 
         # Try PyPDF2/pypdf
         try:
             from pypdf import PdfReader
-
             reader = PdfReader(io.BytesIO(pdf_bytes))
             text = ""
             for page in reader.pages[:20]:  # Max 20 pages
@@ -143,7 +146,6 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         # Fallback: try pdfminer
         try:
             from pdfminer.high_level import extract_text as pdfminer_extract
-
             text = pdfminer_extract(io.BytesIO(pdf_bytes), maxpages=20)
             return text[:max_chars] if text.strip() else None
         except ImportError:
@@ -158,10 +160,17 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
 
 
 def _fetch_text_content(url: str, max_chars: int = 10000) -> Optional[str]:
-    """Fetch plain text content from a URL."""
+    """Fetch plain text content from an HTTP(S) URL (SSRF-guarded, size-capped)."""
     try:
-        response = urlopen(url, timeout=15)
-        content = response.read().decode("utf-8", errors="ignore")
+        response = safe_fetch(
+            url,
+            method="GET",
+            timeout=15,
+            total_timeout=15,
+            max_bytes=_MAX_FILE_FETCH_BYTES,
+        )
+        response.raise_for_status()
+        content = response.content.decode("utf-8", errors="ignore")
         return content[:max_chars] if content.strip() else None
     except Exception as e:
         logger.warning("text_fetch_failed", url=url, error=str(e))
