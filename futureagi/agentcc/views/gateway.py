@@ -563,7 +563,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             org = self._current_org(request)
             if org:
-                self._enrich_with_org_provider_counts(data, org)
+                self._enrich_with_org_provider_counts(request, data, org)
             return self._gm.success_response([data])
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("gateway_list_error", e, READ_FAILED)
@@ -590,17 +590,21 @@ class AgentccGatewayViewSet(ViewSet):
 
             org = self._current_org(request)
             if org:
-                self._enrich_with_org_provider_counts(data, org)
+                self._enrich_with_org_provider_counts(request, data, org)
             return self._gm.success_response(data)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "gateway_retrieve_error", e)
             return self._gm.not_found("Gateway not found")
 
-    def _enrich_with_org_provider_counts(self, data, org):
-        providers = AgentccProviderCredential.no_workspace_objects.filter(
-            organization=org,
-            is_active=True,
-            deleted=False,
+    def _enrich_with_org_provider_counts(self, request, data, org):
+        # Counts the providers the request may see, as health_check lists them.
+        providers = _providers_in_scope(
+            request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org,
+                is_active=True,
+                deleted=False,
+            ),
         )
         provider_count = providers.count()
         model_count = sum(len(p.models_list or []) for p in providers)
@@ -636,8 +640,13 @@ class AgentccGatewayViewSet(ViewSet):
                 # This is the live probe's completion time, not persisted history.
                 last_health_check = timezone.now().isoformat()
 
-                db_providers = AgentccProviderCredential.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
+                # The providers the request may see, as the config read lists
+                # them: organization-level and the request workspace's own.
+                db_providers = _providers_in_scope(
+                    request,
+                    AgentccProviderCredential.no_workspace_objects.filter(
+                        organization=org, is_active=True, deleted=False
+                    ),
                 )
                 provider_health = {
                     "providers": [
@@ -2012,8 +2021,12 @@ class AgentccGatewayViewSet(ViewSet):
             org = getattr(request, "organization", None)
             db_credentials = {}
             if org:
-                for cred in AgentccProviderCredential.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
+                # The providers the request may see, as health_check lists them.
+                for cred in _providers_in_scope(
+                    request,
+                    AgentccProviderCredential.no_workspace_objects.filter(
+                        organization=org, is_active=True, deleted=False
+                    ),
                 ):
                     db_credentials[cred.provider_name] = {
                         "id": str(cred.id),
