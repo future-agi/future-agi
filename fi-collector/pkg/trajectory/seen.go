@@ -1567,7 +1567,7 @@ func (s *SeenStore) storeID(ctx context.Context) (string, error) {
 
 // nonEmptyStoreID refuses an empty SeenStoreIDKey (only a hand-written SET
 // leaves one): it names no store, and SET NX would never replace it, so it is
-// reported on every write until someone removes it.
+// returned as an error on every write until someone removes it.
 func nonEmptyStoreID(id string) (string, error) {
 	if id == "" {
 		return "", errors.New("trajectory: the seen store's id (" + SeenStoreIDKey + ") is empty; delete it so a collector writes a new one")

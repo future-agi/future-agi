@@ -167,8 +167,61 @@ def test_reset_verified_by_the_last_store_with_the_collectors_stopped(
 
 CHECK_SETTING = (
     "check that FI_TRAJECTORY_SEEN_REDIS_URL names the Redis of the collectors' "
-    "FI_TRAJECTORY_SEEN_REDIS_ADDR"
+    "FI_TRAJECTORY_SEEN_REDIS_ADDR, or unset both, and run it again"
 )
+GATE_CLOSED = "close the gate (trajectory_store_gate --close)"
+# What each refusal must tell the operator, by (code, basis).
+REFUSAL_ADVICE = {
+    ("seen_store_location_mismatch", "fresh"): ("running collectors", CHECK_SETTING),
+    ("seen_store_location_mismatch", "last"): (
+        "last named",
+        CHECK_SETTING,
+        GATE_CLOSED,
+    ),
+    ("seen_store_has_no_id", "fresh"): (
+        "no seen-store id",
+        CHECK_SETTING,
+        "they name it again within a minute",
+    ),
+    ("seen_store_has_no_id", "last"): (
+        "no seen-store id",
+        CHECK_SETTING,
+        GATE_CLOSED,
+    ),
+    ("seen_store_location_unverified", "none"): (
+        CHECK_SETTING,
+        "trajectory_store_gate --status reports",
+        GATE_CLOSED,
+    ),
+    ("seen_store_location_split", "fresh"): ("repoint in progress",),
+    ("seen_store_id_unreadable", "fresh"): ("could not read its own",),
+    ("seen_store_location_unreadable", "none"): ("could not be read",),
+}
+
+
+@pytest.mark.parametrize("key", sorted(REFUSAL_ADVICE))
+def test_every_refusal_has_its_own_advice(key):
+    text = reset_command._refusal(*key)
+    for phrase in REFUSAL_ADVICE[key]:
+        assert phrase in text, key
+
+
+def test_every_refusal_text_is_pinned_and_no_other_exists():
+    assert set(reset_command._REFUSED) == set(REFUSAL_ADVICE)
+    with pytest.raises(KeyError):
+        reset_command._refusal("seen_store_location_split", "last")
+
+
+def test_reset_refuses_an_unusable_store_url(monkeypatch):
+    def bad_url():
+        raise ValueError("unusable URL")
+
+    shared = FakeRedis()
+    monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
+    monkeypatch.setattr(reset_command, "open_separate_seen_redis", bad_url)
+    with pytest.raises(CommandError, match="FI_TRAJECTORY_SEEN_REDIS_URL is not a"):
+        call_command("trajectory_seen_reset", stdout=io.StringIO())
+    assert shared.closed and shared.calls == []
 
 
 @pytest.mark.parametrize(

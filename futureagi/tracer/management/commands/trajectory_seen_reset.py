@@ -18,8 +18,9 @@ Redis is not shown to be the collectors' seen store
 (``check_seen_store_location``): the collectors name another store,
 running or, with them stopped as the restore runbook has them, the last
 one named; the Redis holds no store id; running collectors name different
-stores, or one could not read its own; or, for a separate Redis, no
-collector has ever named a store.
+stores, or one could not read its own; a Redis could not be read; or, for
+a separate Redis, no collector has ever named a store. An unusable
+FI_TRAJECTORY_SEEN_REDIS_URL is refused too.
 
 It runs only as an operator one-shot (model_hub.apps refuses it otherwise):
 
@@ -40,15 +41,20 @@ from tracer.services.trajectory_seen_contract import (
 
 _CHECK_SETTING = (
     "check that FI_TRAJECTORY_SEEN_REDIS_URL names the Redis of the "
-    "collectors' FI_TRAJECTORY_SEEN_REDIS_ADDR (or unset both, for a store on "
-    "the collectors' own Redis) and run it again"
+    "collectors' FI_TRAJECTORY_SEEN_REDIS_ADDR, or unset both, and run it again"
 )
 # Starting the collectors makes them name their store, but with the gate
 # open they would write pointer rows against seen sets not yet reset.
 _NAME_WITH_GATE_CLOSED = (
     "If this is their store, close the gate (trajectory_store_gate --close), "
     "start the collectors with dedup on until they name it (about a minute), "
-    "run the reset, then open the gate again"
+    "run the reset, then reopen the gate if it was open"
+)
+# The backend's own view of the collectors' Redis: REDIS_URL and
+# FI_TRAJECTORY_SEEN_REDIS_DB must be the collectors' FI_AUTH_REDIS_ADDR.
+_CHECK_SHARED = (
+    "Also compare the redis_target that trajectory_store_gate --status reports "
+    "with the collectors' FI_AUTH_REDIS_ADDR"
 )
 _REFUSED = {
     ("seen_store_location_mismatch", "fresh"): (
@@ -57,7 +63,7 @@ _REFUSED = {
     ),
     ("seen_store_location_mismatch", "last"): (
         "the collectors last named another Redis as their seen store: "
-        f"{_CHECK_SETTING}"
+        f"{_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}"
     ),
     ("seen_store_has_no_id", "fresh"): (
         "this Redis holds no seen-store id, so it is not the store the running "
@@ -70,7 +76,8 @@ _REFUSED = {
     ),
     ("seen_store_location_unverified", "none"): (
         "no collector has named its seen store, so nothing shows this separate "
-        f"Redis is theirs: {_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}"
+        f"Redis is theirs: {_CHECK_SETTING}. {_CHECK_SHARED}. "
+        f"{_NAME_WITH_GATE_CLOSED}"
     ),
     ("seen_store_location_split", "fresh"): (
         "the running collectors name different seen-store Redis instances (a "
@@ -81,14 +88,17 @@ _REFUSED = {
         "Redis was unreachable or answered with an error): check it and run it "
         "again"
     ),
+    ("seen_store_location_unreadable", "none"): (
+        "the collectors' Redis or the seen store's Redis could not be read: "
+        "check both and run it again"
+    ),
 }
 
 
 def _refusal(problem: str, basis: str) -> str:
-    return _REFUSED.get(
-        (problem, basis),
-        "the collectors' Redis or the seen store's Redis could not be read",
-    )
+    # Every refusal check_seen_store_location can give has its own text; a
+    # new one must add its text here before it can reach an operator.
+    return _REFUSED[(problem, basis)]
 
 
 class Command(BaseCommand):
@@ -98,7 +108,13 @@ class Command(BaseCommand):
         shared = open_seen_redis()
         store = None
         try:
-            store = open_separate_seen_redis()
+            try:
+                store = open_separate_seen_redis()
+            except ValueError as exc:
+                raise CommandError(
+                    "FI_TRAJECTORY_SEEN_REDIS_URL is not a usable redis:// or "
+                    "rediss:// URL (value not shown); nothing was reset"
+                ) from exc
             client = shared if store is None else store
             target = redis_target(client)
             problem, detail = check_seen_store_location(shared, client)
