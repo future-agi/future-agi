@@ -21,6 +21,8 @@ from urllib.parse import urljoin, urlparse, urlsplit
 import certifi
 import urllib3
 
+from tfc.utils.redaction import http_client_span_url_scope
+
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
 # pass follow_redirects=False and get any 3xx back as the response.
@@ -603,18 +605,19 @@ def safe_fetch(
         # _open_pinned_pool that predate it keep working.
         options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
         pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        answer = _exchange(
-            partial(_open_pinned_pool, *pool_args, **options),
-            parsed.scheme,
-            current_url,
-            method,
-            path,
-            {"Host": host_header, **hop_headers},
-            body,
-            max_bytes,
-            allowed_content_encodings,
-            deadline,
-        )
+        with http_client_span_url_scope(redact_path=True, host_override=host_header):
+            answer = _exchange(
+                partial(_open_pinned_pool, *pool_args, **options),
+                parsed.scheme,
+                current_url,
+                method,
+                path,
+                {"Host": host_header, **hop_headers},
+                body,
+                max_bytes,
+                allowed_content_encodings,
+                deadline,
+            )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")
             if not location:
