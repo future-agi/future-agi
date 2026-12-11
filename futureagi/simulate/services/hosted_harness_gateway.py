@@ -5808,7 +5808,21 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(benchmark_job.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
-                steps = [SandboxCommandStep(release.bundle_command)]
+                # Composing a code agent passes ALK_PROCESS_ISOLATION=required via step env
+                # WITHOUT setting harness=True or granting ambient capabilities.
+                compose_code_agent = isinstance(
+                    (payload.get("metadata") or {}).get(CODE_AGENT), dict
+                )
+                steps = [
+                    SandboxCommandStep(
+                        release.bundle_command,
+                        env=(
+                            (("ALK_PROCESS_ISOLATION", "required"),)
+                            if compose_code_agent
+                            else ()
+                        ),
+                    )
+                ]
             elif provided_bundle:
                 # An uploaded bundle is certified as given; nothing is authored here.
                 steps = list(bundle_steps)
