@@ -470,10 +470,19 @@ def select_reference_registry(registry, pending_migration_tables, *, plan=None):
 # on the host. a['database_schemas'] MUST come from a read-only source DB probe.
 # Tables come from Django's real loader, the historical ProjectState and each
 # real operation object, never from a migration filename, number or app name.
-# Related effects are a conservative SUPERSET: an FK/M2M field adds its related
-# and through tables; PK/unique, rename and delete changes add every inbound
-# relation. RunPython/RunSQL use the gate's reviewed literal UPDATE_SAFETY
-# tables. Unresolvable relations, custom operations and undeclared code refuse.
+# Related effects are a conservative SUPERSET: an added/altered FK/M2M field
+# adds its related and through tables even with db_constraint=False (see
+# deploy/update/DEVELOPER_GUIDE.md, the 0118 relation note); PK/unique, rename
+# and delete changes add every inbound relation. CreateModel is the one
+# deliberate departure: a new table's FK/OneToOne parent is added only when the
+# field creates a constraint, because only that locks the parent (SHARE ROW
+# EXCLUSIVE); db_constraint=False adds no constraint, so it neither locks nor
+# reads the parent, and selecting it would demand reference data for a table
+# the migration never touches. An unmanaged or proxy model creates no table, so
+# it adds no parent. An auto M2M adds its link table and, when constrained,
+# the target of the link table's foreign key.
+# RunPython/RunSQL use the gate's reviewed literal UPDATE_SAFETY tables.
+# Unresolvable relations, custom operations and undeclared code refuse.
 PENDING_TABLE_SCOPE = r'''
 from django.db import migrations, models
 from django.db.backends.utils import strip_quotes, truncate_name
@@ -493,20 +502,24 @@ def resolved(engine, table):
     elif re.fullmatch(IDENT,table): table=schemas[engine]+'.'+table
     assert re.fullmatch(IDENT+'\\.'+IDENT,table), 'unresolved_table_identity'
     return (engine,table)
-def raw_table(state, app, name):
+def raw_table(state, app, name, *, relation_target=False):
     key=(app,name.lower())
     assert key in state.models, 'unresolved_model_table_scope_unavailable'
+    if relation_target and state.models[key].options.get('proxy'):
+        return state.apps.get_model(*key)._meta.concrete_model._meta.db_table
     return state.models[key].options.get('db_table') or truncate_name(app+'_'+name.lower(),63)
 def model_table(state, app, name):
     return resolved('postgres',raw_table(state,app,name))
 # ModelState fields are not contributed to a class: field.name is None, so
 # the state's own field key names an auto-created M2M table, as Django does.
-def relation_tables(state, app, model, field, field_name):
+def relation_tables(state, app, model, field, field_name, *, include_target=True):
     remote=getattr(field,'remote_field',None)
     if field is None or remote is None:
         return set()
-    target=resolve_relation(remote.model,app,model)
-    tables={model_table(state,*target)}
+    tables=set()
+    if include_target:
+        target=resolve_relation(remote.model,app,model)
+        tables.add(resolved('postgres',raw_table(state,*target,relation_target=True)))
     if getattr(field,'many_to_many',False):
         through=getattr(remote,'through',None)
         if through is not None:
@@ -588,7 +601,20 @@ def touched(operation, migration, state):
         return set()
     after=state.clone(); operation.state_forwards(app,after)
     if kind=='CreateModel':
-        return {model_table(after,app,operation.name)}
+        created=after.models[(app,operation.name.lower())]
+        tables={model_table(after,app,operation.name)}
+        if created.options.get('managed',True) and not created.options.get('proxy',False):
+            for name,field in created.fields.items():
+                many_to_many = getattr(field, 'many_to_many', False)
+                constrained = (
+                    field.remote_field.db_constraint
+                    if many_to_many
+                    else getattr(field, 'db_constraint', True)
+                )
+                if constrained or many_to_many:
+                    tables|=relation_tables(after,app,operation.name,field,name,
+                                            include_target=constrained)
+        return tables
     if kind=='DeleteModel':
         return {model_table(state,app,operation.name)}|inbound(state,app,operation.name)
     if kind=='RenameModel':
