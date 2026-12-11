@@ -2697,6 +2697,8 @@ class BinUpdateScriptTests(unittest.TestCase):
         result = self.run_update("--help", env=dict(self.env, PYTHON=str(python)))
         selected = self.checkout / "production.env"
         selected.write_text("AGENTCC_ADMIN_TOKEN=checkout-fixture\n")
+        # The helper takes only an env file its owner alone can open.
+        selected.chmod(0o600)
         helper = subprocess.run(
             [
                 str(python), *PRODUCTION_ENV_GUARD.split()[1:],
@@ -3821,7 +3823,9 @@ class InstallRound2ComposeHintTests(TempRootTest):
             "printf '%s\\n' \"$@\"\n",
         )
         self.production_files()
-        custom = self.write("deploy/prod $EU's.env", "")
+        # The helper takes an owner-only env file that sets the admin token.
+        custom = self.write("deploy/prod $EU's.env", "AGENTCC_ADMIN_TOKEN=hint-current-fixture\n")
+        custom.chmod(0o600)
         path = str(bindir) + os.pathsep + os.defpath
         inst = self.production(custom, environ={"PATH": path})
         result = subprocess.run(
@@ -6128,6 +6132,11 @@ class InstallRound4CallerCwdTests(TempRootTest):
         path = str(bindir) + os.pathsep + os.defpath
         copy_production_helper(self.checkout)
         inst = self.make(production=True, caller_cwd=self.elsewhere, environ={"PATH": path})
+        # The helper takes an owner-only env file that sets the admin token.
+        env_file = self.checkout / PRODUCTION_ENV
+        with env_file.open("a", encoding="utf-8") as stream:
+            stream.write("AGENTCC_ADMIN_TOKEN=caller-cwd-current-fixture\n")
+        env_file.chmod(0o600)
         result = subprocess.run(["/bin/sh", "-c", inst.compose_hint() + " ps -a"], cwd=str(self.elsewhere),
                                 env={"PATH": path}, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -7278,6 +7287,11 @@ class InstallRound5CheckStackTests(TempRootTest):
                 inst = self.inst(production=production, caller_cwd=elsewhere)
                 if production:
                     copy_production_helper(self.root)
+                    # The helper takes an owner-only env file that sets the admin token.
+                    env_file = self.root / PRODUCTION_ENV
+                    with env_file.open("a", encoding="utf-8") as stream:
+                        stream.write("AGENTCC_ADMIN_TOKEN=pasted-current-fixture\n")
+                    env_file.chmod(0o600)
                 commands = re.findall(r"`([^`]+)`", inst.check_stack([])[0])
                 ran = [self.pasted(command, elsewhere) for command in commands]
                 self.assertEqual({directory for directory, _ in ran}, {self.root})

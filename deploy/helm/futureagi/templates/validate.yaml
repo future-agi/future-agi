@@ -183,17 +183,17 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- end -}}
 {{- end -}}
 {{- /* The admin tokens come from the app Secret only: an extraEnv entry would
-put a token in the pod spec as a plain value. */ -}}
+put a token in the pod spec as a plain value. Names are compared trimmed, as
+the rendered env name is (YAML drops a plain scalar's outer spaces). */ -}}
 {{- $appSecretName := include "futureagi.appSecretName" . -}}
 {{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
-{{- $sourceEnv := $source.extraEnv | default dict -}}
-{{- range $key := list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
-{{- if hasKey $sourceEnv $key -}}
+{{- range $name, $value := $source.extraEnv | default dict -}}
+{{- $key := trim (toString $name) -}}
+{{- if has $key (list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
 {{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
-{{- end -}}
-{{- end -}}
-{{- if hasKey $sourceEnv "AGENTCC_CONTROL_PLANE_TOKEN" -}}
+{{- else if eq $key "AGENTCC_CONTROL_PLANE_TOKEN" -}}
 {{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}

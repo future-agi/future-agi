@@ -145,6 +145,9 @@ refused=(
   "queue plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set worker.queues[0].name=tasks_s --set-string worker.queues[0].extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "shared plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string config.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
   "backend plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  # A padded name renders as the plain one. The JSON escape for its space keeps
+  # the space out of the word list.
+  'backend plain admin token, padded name|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-json backend.extraEnv={"AGENTCC_ADMIN_TOKEN\u0020":"fixture"}'
   "gateway plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
   "worker plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string worker.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
   "frontend plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string frontend.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
