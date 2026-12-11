@@ -1,10 +1,18 @@
+import re
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
 _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
+# Only genuine snapshot/alias suffixes (date stamps, -latest, or Bedrock -vN:M)
+# may inherit pricing from a base model. Cross-version suffixes like ".9"
+# (grok-4.9), "-9" (claude-sonnet-5-9), or ".1-flash" (deepseek-v4 -> v4.1-flash)
+# MUST NOT inherit another model's price (OME-1597).
+_SNAPSHOT_SUFFIX_RE = re.compile(
+    r"^(?:-latest|-\d{4}-\d{2}-\d{2}|-\d{8}|@\d{8}|-\d{8}-v\d+:\d+|-v\d+:\d+)$"
+)
 _ROUTER_PROVIDERS = {"openrouter"}
 _PROVIDER_PRIORITY = (
     "openai",
@@ -21,7 +29,7 @@ def _normalize_model_name(name: str) -> str:
     return name.strip().lower()
 
 
-def _extract_provider_hint(model_name_normalized: str) -> Optional[str]:
+def _extract_provider_hint(model_name_normalized: str) -> str | None:
     if "/" not in model_name_normalized:
         return None
     provider = model_name_normalized.split("/", 1)[0].strip()
@@ -37,6 +45,10 @@ def _extract_provider_hint(model_name_normalized: str) -> Optional[str]:
 
 def _aliases(model_name_normalized: str) -> set[str]:
     aliases = {model_name_normalized}
+    if model_name_normalized.startswith("openrouter/"):
+        upstream = model_name_normalized[len("openrouter/") :].strip()
+        if upstream:
+            aliases.add(upstream)
     if "/" in model_name_normalized:
         tail = model_name_normalized.rsplit("/", 1)[-1].strip()
         if tail:
@@ -52,23 +64,12 @@ def _is_boundary_match(prefix: str, full: str) -> bool:
     return full[len(prefix)] in _MATCH_BOUNDARY_CHARS
 
 
+def _is_snapshot_suffix(suffix: str) -> bool:
+    return bool(suffix and _SNAPSHOT_SUFFIX_RE.match(suffix))
+
+
 def _looks_like_version_suffix(suffix: str) -> bool:
-    if not suffix:
-        return False
-    if suffix[0] not in _MATCH_BOUNDARY_CHARS:
-        return False
-    tail = suffix[1:]
-    if not tail:
-        return False
-    if tail.startswith("latest"):
-        return True
-    if tail.startswith("preview"):
-        return True
-    if tail[0].isdigit():
-        return True
-    if tail.startswith("v") and len(tail) > 1 and tail[1].isdigit():
-        return True
-    return False
+    return _is_snapshot_suffix(suffix)
 
 
 def _version_sort_key(suffix: str) -> tuple[int, int, str]:
@@ -108,9 +109,9 @@ def _version_sort_key(suffix: str) -> tuple[int, int, str]:
 def _pick_best_candidate(
     candidates: list[dict],
     *,
-    provider_hint: Optional[str],
+    provider_hint: str | None,
     prefer_unprefixed: bool,
-) -> Optional[dict]:
+) -> dict | None:
     if not candidates:
         return None
 
@@ -149,12 +150,12 @@ def _pick_best_candidate(
     return sorted(candidates, key=sort_key)[0]
 
 
-def _find_best_match(
+def _find_exact_or_alias_match(
     models: list[dict],
     *,
     requested_norm: str,
-    provider_hint: Optional[str],
-) -> Optional[dict]:
+    provider_hint: str | None,
+) -> dict | None:
     requested_aliases = _aliases(requested_norm)
     requested_key = claude_price_key(requested_norm)
     prefer_unprefixed = (
@@ -177,16 +178,17 @@ def _find_best_match(
         if claude_price_key(_normalize_model_name(available_name)) == requested_key:
             return model
 
-    # 2) Exact match against aliases (handles missing/extra provider prefixes)
+    # 2) Exact match against aliases (handles missing/extra/alternate provider prefixes,
+    #    e.g., "openai/tts-1" vs "tts-1", "x-ai/grok-4.7" vs "xai/grok-4.7",
+    #    "google/gemini-4-carbon" vs "gemini/gemini-4-carbon", or
+    #    "qwen/qwen4-max" vs "openrouter/qwen/qwen4-max").
     alias_candidates: list[dict] = []
     for model in models:
         available_name = model.get("model_name")
         if not isinstance(available_name, str):
             continue
         available_norm = _normalize_model_name(available_name)
-        if available_norm in requested_aliases or requested_norm in _aliases(
-            available_norm
-        ):
+        if requested_aliases & _aliases(available_norm):
             alias_candidates.append(model)
     best = _pick_best_candidate(
         alias_candidates,
@@ -204,19 +206,39 @@ def _find_best_match(
         if not isinstance(available_name, str):
             continue
         available_key = claude_price_key(_normalize_model_name(available_name))
-        if available_key in requested_alias_keys or requested_key in _aliases(
-            available_key
-        ):
+        if requested_alias_keys & _aliases(available_key):
             separator_candidates.append(model)
-    best = _pick_best_candidate(
+    return _pick_best_candidate(
         separator_candidates,
         provider_hint=provider_hint,
         prefer_unprefixed=prefer_unprefixed,
     )
+
+
+def _find_best_match(
+    models: list[dict],
+    *,
+    requested_norm: str,
+    provider_hint: str | None,
+) -> dict | None:
+    best = _find_exact_or_alias_match(
+        models,
+        requested_norm=requested_norm,
+        provider_hint=provider_hint,
+    )
     if best:
         return best
 
-    # 3) Requested is more specific than available (e.g., version suffix)
+    requested_key = claude_price_key(requested_norm)
+    requested_alias_keys = _aliases(requested_key)
+    prefer_unprefixed = (
+        provider_hint is None and "/" not in requested_key and "." not in requested_key
+    )
+
+    # 3) Requested carries a dated/latest snapshot suffix on an exact catalog base
+    #    (e.g., "gpt-4o-mini-2024-07-18" -> "gpt-4o-mini", "claude-sonnet-5-5-latest"
+    #    -> "claude-sonnet-5-5"). Never cross-match different model versions like
+    #    "grok-4.9" -> "grok-4" or "claude-sonnet-5-9" -> "claude-sonnet-5".
     best_prefix_len = -1
     prefix_candidates: list[dict] = []
     for model in models:
@@ -226,9 +248,13 @@ def _find_best_match(
         available_key = claude_price_key(_normalize_model_name(available_name))
         for available_variant in _aliases(available_key):
             for requested_variant in requested_alias_keys:
-                if requested_variant != available_variant and _is_boundary_match(
-                    available_variant, requested_variant
+                if (
+                    requested_variant != available_variant
+                    and requested_variant.startswith(available_variant)
                 ):
+                    suffix = requested_variant[len(available_variant) :]
+                    if not _is_snapshot_suffix(suffix):
+                        continue
                     match_len = len(available_variant)
                     if match_len > best_prefix_len:
                         best_prefix_len = match_len
@@ -274,7 +300,7 @@ def _find_best_match(
 
 
 @lru_cache(maxsize=512)
-def get_model_info(model_name: str) -> Optional[dict]:
+def get_model_info(model_name: str) -> dict | None:
     """
     Get full model configuration by model name with fuzzy matching support.
 
@@ -331,7 +357,9 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
             if result:
                 return result
 
-    # If no provider is explicitly requested, prefer direct providers over router providers.
+    # If no provider is explicitly requested, prefer exact/alias matches across all
+    # providers (direct providers still win ties via _PROVIDER_PRIORITY) before
+    # falling back to fuzzy prefix/version matching.
     direct_provider_models = [
         m
         for m in models
@@ -340,6 +368,17 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
             and _normalize_model_name(m["providers"]) in _ROUTER_PROVIDERS
         )
     ]
+    exact = _find_exact_or_alias_match(
+        direct_provider_models, requested_norm=requested_norm, provider_hint=None
+    )
+    if exact:
+        return exact
+    exact_any = _find_exact_or_alias_match(
+        models, requested_norm=requested_norm, provider_hint=None
+    )
+    if exact_any:
+        return exact_any
+
     best = _find_best_match(
         direct_provider_models, requested_norm=requested_norm, provider_hint=None
     )
@@ -350,17 +389,10 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
 
 
 # A known price does not add a model to the list available for inference.
+# Historical/retired models kept here still price saved references and logs
+# without appearing in new-choice pickers.
 _PRICING_MODELS = [
     *AVAILABLE_MODELS,
-    {
-        "model_name": "claude-opus-5-5",
-        "providers": "anthropic",
-        "pricing": {
-            "input_per_1M_tokens": 4,
-            "output_per_1M_tokens": 20,
-            "cached_input_per_1M_tokens": 0.2,
-        },
-    },
     # The Fast variant is its own, dearer price, not a version of the standard.
     {
         "model_name": "azure_ai/claude-opus-5-5-fast",
@@ -371,11 +403,51 @@ _PRICING_MODELS = [
             "cached_input_per_1M_tokens": 0.4,
         },
     },
+    {
+        "model_name": "o4-mini",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 1.1, "output_per_1M_tokens": 4.4},
+    },
+    {
+        "model_name": "o3-mini",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 1.1, "output_per_1M_tokens": 4.4},
+    },
+    {
+        "model_name": "o1",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 15, "output_per_1M_tokens": 60},
+    },
+    {
+        "model_name": "o1-2024-12-17",
+        "providers": "openai",
+        "pricing": {"input_per_1M_tokens": 15, "output_per_1M_tokens": 60},
+    },
+    {
+        "model_name": "deepseek-coder",
+        "providers": "deepseek",
+        "pricing": {"input_per_1M_tokens": 1, "output_per_1M_tokens": 1},
+    },
+    {
+        "model_name": "vertex_ai/gemini-1.5-pro-002",
+        "providers": "vertex_ai",
+        "pricing": {"input_per_1M_tokens": 3.5, "output_per_1M_tokens": 10.5},
+    },
+    {
+        "model_name": "vertex_ai/gemini-1.5-flash-002",
+        "providers": "vertex_ai",
+        "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-flash-preview-05-20",
+        "providers": "vertex_ai",
+        "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
+    },
 ]
 
 
 @lru_cache(maxsize=512)
-def get_model_pricing(model_name: str) -> Optional[dict]:
+def get_model_pricing(model_name: str) -> dict | None:
     """
     Get pricing information for a model.
 
@@ -410,7 +482,7 @@ def get_model_pricing(model_name: str) -> Optional[dict]:
 
 
 def list_available_models(
-    mode: Optional[str] = None, provider: Optional[str] = None
+    mode: str | None = None, provider: str | None = None
 ) -> list[str]:
     """
     List all available model names, optionally filtered.
