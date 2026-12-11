@@ -386,4 +386,3 @@ def test_process_and_store_logs_scopes_vapi_mirror_to_provider_org(monkeypatch):
     assert call_a.stereo_recording_url is None
     assert call_b.recording_url == MONO_S3
     assert call_b.stereo_recording_url == STEREO_S3
-
