@@ -1,5 +1,6 @@
 // Expression column type in Add column: dialog open state and request/response
 // shapes for computed dataset columns.
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { create } from "src/utils/zustand";
 
 const CELL_ERROR_PREFIX = "Error · ";
@@ -7,8 +8,12 @@ const CELL_ERROR_PREFIX = "Error · ";
 // The type's value in Add column's Dynamic list.
 export const EXPRESSION_COLUMN_TYPE = "expressionColumn";
 
-// Offered only when the dataset-scoped expression endpoint is enabled.
-export const expressionColumnOffered = (served = false) => Boolean(served);
+export const EXPRESSION_COLUMN_ROUTE =
+  "/model-hub/develops/{dataset_id}/add_expression_column/";
+
+// Offered only when the deployment's OpenAPI contract serves the endpoint.
+export const expressionColumnOffered = (served = true) =>
+  Boolean(served) && isContractedApiPath(EXPRESSION_COLUMN_ROUTE);
 
 export const EXPRESSION_COLUMN_OPTION = Object.freeze({
   label: "Expression",
@@ -29,20 +34,32 @@ export const useExpressionColumnStore = create((set) => ({
 
 /**
  * Create / test / edit body for an expression column.
+ * Accepts either `expressionBody({ name, expr, reads })` or the release
+ * `(payload, columns)` signature.
  */
-export const expressionBody = ({ name, expr, reads = [] }) => ({
-  new_column_name: name,
-  expr,
-  reads,
-});
+export const expressionBody = ({ name, expr, reads }, columns = []) => {
+  const resolvedReads = Array.isArray(reads)
+    ? reads
+    : Array.isArray(columns)
+      ? columns
+          .map((c) => (typeof c === "string" ? c : c?.field || c?.id))
+          .filter(Boolean)
+      : [];
+  return {
+    new_column_name: name,
+    expr,
+    reads: resolvedReads,
+  };
+};
 
 /**
  * Create or edit body, adding column_id and scope for edits
  * (`all` | `changed` | `failed`).
+ * Matches the release 4-arg signature `expressionEditBody({ name, expr }, columns, editId, scope)`.
  */
-export const expressionEditBody = (payload, editId, scope) => ({
-  ...expressionBody(payload),
-  ...(editId ? { column_id: editId, scope } : {}),
+export const expressionEditBody = (payload, columns, editId, scope) => ({
+  ...expressionBody(payload, columns),
+  ...(editId ? { column_id: editId, ...(scope ? { scope } : {}) } : {}),
 });
 
 /** dry_run preview -> the form's `[{row, value, status, error}]` cells. */
