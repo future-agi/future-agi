@@ -5,6 +5,9 @@ A seat left behind by someone whose organization membership was deactivated or
 deleted is neither listed nor found by member_id, the same rule as the
 /accounts/workspace/<id>/members/ list. A missing member answers exactly like an
 id that was never in the workspace.
+
+A workspace_admin seat lets its holder read the list only while they are still
+in the organization.
 """
 
 import uuid
@@ -57,12 +60,19 @@ def _org_membership(user, organization):
     )
 
 
-def _seat(workspace, user, org_membership=None):
+def _seat(
+    workspace,
+    user,
+    org_membership=None,
+    *,
+    role=OrganizationRoles.WORKSPACE_MEMBER,
+    level=Level.WORKSPACE_MEMBER,
+):
     return WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
         user=user,
-        role=OrganizationRoles.WORKSPACE_MEMBER,
-        level=Level.WORKSPACE_MEMBER,
+        role=role,
+        level=level,
         organization_membership=org_membership,
         is_active=True,
     )
@@ -198,3 +208,57 @@ def test_member_added_back_is_still_listed_and_found(
 
     assert "readded@futureagi.com" in emails
     assert found == ["readded@futureagi.com"]
+
+
+@pytest.mark.parametrize("change", REMOVALS)
+def test_removed_member_with_workspace_admin_seat_is_refused(
+    api_client, organization, workspace, change
+):
+    # Seated as workspace_admin after removal, so the seat links to no
+    # membership. No organization is selected: the view falls back to the
+    # account's own organization.
+    colleague, _ = _member(organization, workspace, "colleague@futureagi.com")
+    removed = _account(organization, "removed-admin@futureagi.com")
+    _remove(_org_membership(removed, organization), change)
+    _seat(
+        workspace,
+        removed,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+    )
+    api_client.force_authenticate(user=removed)
+
+    listed = api_client.get(_list_url(workspace))
+    found = api_client.get(_detail_url(workspace, colleague.id))
+
+    for response in (listed, found):
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert "colleague@futureagi.com" not in response.content.decode()
+
+
+@pytest.mark.parametrize(
+    "seat_level",
+    [
+        pytest.param(Level.WORKSPACE_ADMIN, id="level"),
+        pytest.param(None, id="role-only"),
+    ],
+)
+def test_member_with_workspace_admin_seat_still_reads_members(
+    api_client, organization, workspace, seat_level
+):
+    colleague, _ = _member(organization, workspace, "colleague@futureagi.com")
+    admin = _account(organization, "workspace-admin@futureagi.com")
+    _seat(
+        workspace,
+        admin,
+        _org_membership(admin, organization),
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=seat_level,
+    )
+    api_client.force_authenticate(user=admin)
+
+    emails = _listed_emails(api_client.get(_list_url(workspace)))
+    found = _found_emails(api_client.get(_detail_url(workspace, colleague.id)))
+
+    assert "colleague@futureagi.com" in emails
+    assert found == ["colleague@futureagi.com"]
