@@ -168,8 +168,13 @@ export function getThrottledMessage(error) {
     error?.message,
     error?.detail,
   ).trim();
-  if (!message || message.length > 240 || /[\r\n]/.test(message)) return null;
-  return message;
+  const showable =
+    Boolean(message) &&
+    message.length <= 240 &&
+    !/[\r\n]/.test(message) &&
+    !INTERNAL_ERROR_MARKERS.test(message) &&
+    !SQL_QUERY_MARKER.test(message);
+  return showable ? message : withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
 }
 
 const WORKSPACE_CHANGED_ACTION_LINE = "Your workspace changed. Try again.";
