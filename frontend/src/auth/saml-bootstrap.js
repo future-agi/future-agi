@@ -1,4 +1,3 @@
-import axios from "src/utils/axios";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -14,7 +13,8 @@ import {
   SS_KEY_WS_LEVEL,
 } from "src/utils/sessionKeys";
 
-const SAML_NEXT_KEY = "fai_saml_next";
+// A SAML sign-in arrives as a one-time code that the auth guard redeems by
+// POST (guard/auth-guard.jsx). No session is ever taken from the URL.
 export const SAML_AUTH_GENERATION_KEY = "fai_auth_generation";
 
 export const SESSION_KEYS_TO_CLEAR = [
@@ -43,33 +43,7 @@ export function isSafeSamlNext(next) {
   );
 }
 
+// Preserved export for backward compatibility; SAML codes are redeemed via POST.
 export function bootstrapSamlSession() {
-  const query = new URLSearchParams(window.location.search);
-  const token = query.get("sso_token");
-  if (!token || query.get("auth") !== "saml") return false;
-
-  const generation = crypto.randomUUID();
-  sessionStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
-  localStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
-
-  localStorage.setItem("accessToken", token);
-  localStorage.removeItem("refreshToken");
-  localStorage.removeItem("rememberMe");
-  localStorage.removeItem("sosMode");
-  localStorage.removeItem("redirectUrl");
-
-  SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
-  sessionStorage.removeItem(SAML_NEXT_KEY);
-
-  delete axios.defaults.headers.common["X-Organization-Id"];
-  delete axios.defaults.headers.common["X-Workspace-Id"];
-  axios.defaults.headers.common.Authorization = `Bearer ${token}`;
-
-  const next = query.get("next");
-  if (isSafeSamlNext(next)) {
-    sessionStorage.setItem(SAML_NEXT_KEY, next);
-  }
-
-  history.replaceState(null, "", location.pathname);
-  return true;
+  return false;
 }

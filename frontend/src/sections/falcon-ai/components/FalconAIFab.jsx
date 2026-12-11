@@ -4,10 +4,18 @@ import Fab from "@mui/material/Fab";
 import { paths } from "src/routes/paths";
 import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
+import useFabGutter, {
+  fabHiddenOnRoute,
+  useOverlayOpen,
+} from "src/sections/common/ux/useFabGutter";
 import useFalconStore from "../store/useFalconStore";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 
 export { FalconIcon };
+
+export const FAB_SIZE_PX = 40;
+export const FAB_EDGE_PX = 16;
+export const FAB_EXTENDED_WIDTH_PX = 96;
 
 /**
  * Opens Falcon AI the way the floating button and Cmd+K do: the sidebar when
@@ -32,14 +40,31 @@ export function useOpenFalconAI() {
 export default function FalconAIFab() {
   const { pathname } = useLocation();
   const skillsRoot = paths.dashboard.skills.root;
-  const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const inSkills =
+    pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
+  const overlayOpen = useOverlayOpen();
   const openFalconAI = useOpenFalconAI();
 
-  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
+  const visible =
+    !pathname.startsWith("/dashboard/falcon-ai") &&
+    !fabHiddenOnRoute(pathname) &&
+    !isSidebarOpen &&
+    !inSkills &&
+    !overlayOpen;
+
+  useFabGutter(visible);
+
+  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows).
+  // Shift/Alt variants (e.g. Cmd+Shift+K for Command Palette) pass through.
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        String(e.key).toLowerCase() === "k"
+      ) {
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();
@@ -50,22 +75,15 @@ export default function FalconAIFab() {
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [openFalconAI]);
 
-  // Hide FAB on Falcon AI full-page view
-  if (pathname.startsWith("/dashboard/falcon-ai")) return null;
-
-  // Hide FAB when sidebar is open
-  if (isSidebarOpen) return null;
-
-  // Skills, at every width: no floating button, so nothing ever floats over
-  // body text, tables or footers. The same action sits in the Skills
-  // navigation row (SkillsWorkspaceLayout); Cmd+K above stays mounted.
-  if (inSkills) return null;
+  if (!visible) return null;
 
   return (
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
         onClick={openFalconAI}
         size="medium"
+        aria-label="Chat (⌘K)"
+        data-testid="falcon-ai-fab"
         sx={{
           position: "fixed",
           bottom: 72,

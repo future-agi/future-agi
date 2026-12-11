@@ -17,14 +17,18 @@ export async function fetchConversations({
 }
 
 export async function createConversation(title, contextPage, options = {}) {
-  const { data } = await axiosInstance.post(endpoints.falconAI.conversations, {
-    title,
-    context_page: contextPage,
-    // `hidden: true` flags an internal conversation (e.g. the Error Feed "Fix"
-    // tab's RCA runs) so it stays out of Falcon's user-facing chat-history list.
-    // `hidden` is a contracted ConversationCreateRequest field (boolean).
-    ...(options.hidden ? { hidden: true } : {}),
-  });
+  const { data } = await axiosInstance.post(
+    endpoints.falconAI.conversations,
+    {
+      title,
+      context_page: contextPage,
+      // `hidden: true` flags an internal conversation (e.g. the Error Feed "Fix"
+      // tab's RCA runs) so it stays out of Falcon's user-facing chat-history list.
+      // `hidden` is a contracted ConversationCreateRequest field (boolean).
+      ...(options.hidden ? { hidden: true } : {}),
+    },
+    { falconSubmissionId: options.submissionId },
+  );
   return data;
 }
 
@@ -63,8 +67,92 @@ export async function checkStreamStatus(conversationId) {
 // ---------- Connector CRUD ----------
 
 export async function fetchConnectors() {
-  const { data } = await axiosInstance.get(endpoints.falconAI.connectors);
-  return data;
+  const requests = [
+    axiosInstance.get(endpoints.gateway.connectorCatalog, {
+      params: { connected: "true", limit: 200 },
+    }),
+    axiosInstance.get(endpoints.falconAI.connectors),
+  ];
+  const hasOrgConfigEndpoint = Boolean(endpoints.gateway?.orgConfig?.active);
+  if (hasOrgConfigEndpoint) {
+    requests.push(axiosInstance.get(endpoints.gateway.orgConfig.active));
+  }
+  const [gatewayRes, legacyRes, orgConfigRes] =
+    await Promise.allSettled(requests);
+
+  const gatewayRaw =
+    gatewayRes.status === "fulfilled"
+      ? gatewayRes.value?.data?.results || gatewayRes.value?.data || []
+      : [];
+  const legacyRaw =
+    legacyRes.status === "fulfilled"
+      ? legacyRes.value?.data?.results || legacyRes.value?.data || []
+      : [];
+  const customServers =
+    orgConfigRes?.status === "fulfilled"
+      ? orgConfigRes.value?.data?.result?.config?.mcp?.servers ||
+        orgConfigRes.value?.data?.config?.mcp?.servers ||
+        null
+      : null;
+
+  if (
+    gatewayRes.status === "rejected" &&
+    legacyRes.status === "rejected" &&
+    orgConfigRes?.status !== "fulfilled"
+  ) {
+    throw gatewayRes.reason || legacyRes.reason;
+  }
+
+  const merged = [];
+  const seen = new Set();
+  for (const app of Array.isArray(gatewayRaw) ? gatewayRaw : []) {
+    if (!app) continue;
+    const primaryServer = Array.isArray(app.servers)
+      ? app.servers.find((s) => s?.connected) || app.servers[0]
+      : null;
+    const id = primaryServer?.server_id || app.id;
+    const name = app.name || id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (Array.isArray(app.servers)) {
+      for (const srv of app.servers) {
+        if (srv?.server_id) seen.add(srv.server_id);
+      }
+    }
+    seen.add(String(name).toLowerCase());
+    merged.push({
+      id,
+      name,
+      is_active: app.connected !== false,
+      is_verified: Boolean(app.connected ?? primaryServer?.connected ?? true),
+      source: "gateway",
+    });
+  }
+  if (customServers && typeof customServers === "object") {
+    for (const [serverId, cfg] of Object.entries(customServers)) {
+      if (!serverId || seen.has(serverId) || cfg?.enabled === false) continue;
+      const name = cfg?.name || cfg?.display_name || serverId;
+      seen.add(serverId);
+      seen.add(String(name).toLowerCase());
+      merged.push({
+        id: serverId,
+        name,
+        is_active: true,
+        is_verified: true,
+        source: "gateway",
+      });
+    }
+  }
+  for (const conn of Array.isArray(legacyRaw) ? legacyRaw : []) {
+    if (!conn) continue;
+    const key = conn.id;
+    const nameKey = String(conn.name || "").toLowerCase();
+    if ((key && seen.has(key)) || (nameKey && seen.has(nameKey))) continue;
+    if (key) seen.add(key);
+    if (nameKey) seen.add(nameKey);
+    merged.push(conn);
+  }
+  return { status: true, results: merged };
 }
 
 export const falconAIQueryKeys = {
