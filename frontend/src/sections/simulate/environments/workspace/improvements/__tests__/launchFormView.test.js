@@ -10,6 +10,7 @@ import {
   minuteSteps,
   launchError,
   variationsNote,
+  variationsPerCaseFor,
   blockerOf,
   costLimitOf,
   isTraced,
@@ -33,6 +34,7 @@ const FLOOR = {
   ...LIMITS,
   scenarios_min: 3,
   cases_min: 12,
+  variations_per_case_max: 6,
   verified_cases_min: 6,
 };
 const SURFACES = [
@@ -132,8 +134,24 @@ describe("held back on a locked version", () => {
 
 describe("variations", () => {
   it("writes variations first below the floor, instead of refusing", () => {
+    expect(variationsPerCaseFor(0, FLOOR)).toBe(0);
+    expect(variationsPerCaseFor(3, FLOOR)).toBe(6);
+    expect(variationsPerCaseFor(4, FLOOR)).toBe(5);
+    expect(variationsPerCaseFor(5, FLOOR)).toBe(4);
+    expect(variationsPerCaseFor(6, FLOOR)).toBe(3);
+    expect(variationsPerCaseFor(11, FLOOR)).toBe(3);
+    expect(variationsPerCaseFor(12, FLOOR)).toBe(0);
+    expect(countsLine(3, 1, FLOOR)).toBe(
+      "3 failing, and up to 18 variations of them · 1 must-pass",
+    );
+    expect(countsLine(4, 1, FLOOR)).toBe(
+      "4 failing, and up to 20 variations of them · 1 must-pass",
+    );
     expect(countsLine(5, 1, FLOOR)).toBe(
-      "5 failing, and up to 15 variations of them · 1 must-pass",
+      "5 failing, and up to 20 variations of them · 1 must-pass",
+    );
+    expect(countsLine(6, 1, FLOOR)).toBe(
+      "6 failing, and up to 18 variations of them · 1 must-pass",
     );
     expect(variationsNote(7, FLOOR)).toBe(
       "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 21 variations (3 each) first, spending builder credits and time. At least 5 of 21 variations must also fail or the epoch stops without proposing candidates.",
@@ -152,10 +170,25 @@ describe("variations", () => {
 
   it("shows exact variation fail math across 3 to 11 cases and separates the 6-case verification floor", () => {
     expect(variationsNote(3, FLOOR, "archive")).toBe(
-      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 9 variations (3 each) first, spending builder credits and time. At least 9 of 9 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best, even if it reaches 12.",
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 18 variations (6 each) first, spending builder credits and time. At least 9 of 18 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best, even if it reaches 12.",
+    );
+    expect(variationsNote(4, FLOOR, "archive")).toBe(
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 20 variations (5 each) first, spending builder credits and time. At least 8 of 20 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best, even if it reaches 12.",
+    );
+    expect(variationsNote(5, FLOOR, "archive")).toBe(
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 20 variations (4 each) first, spending builder credits and time. At least 7 of 20 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best, even if it reaches 12.",
+    );
+    expect(variationsNote(6, FLOOR, "github")).toBe(
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 18 variations (3 each) first, spending builder credits and time. At least 6 of 18 variations must also fail or the epoch stops without proposing candidates.",
     );
     expect(variationsNote(11, FLOOR, "github")).toBe(
       "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 33 variations (3 each) first, spending builder credits and time. At least 1 of 33 variations must also fail or the epoch stops without proposing candidates.",
+    );
+    // Older backend without variations_per_case_max falls back to fixed variations_per_case.
+    const { variations_per_case_max: _ignored, ...legacyFloor } = FLOOR;
+    expect(variationsPerCaseFor(5, legacyFloor)).toBe(3);
+    expect(countsLine(5, 1, legacyFloor)).toBe(
+      "5 failing, and up to 15 variations of them · 1 must-pass",
     );
     // Nothing held back ends weaker still: Proven on the targets only.
     const tail =
@@ -278,6 +311,13 @@ describe("launch checks", () => {
     [{ ...ok, targets: [] }, "Pick at least one failing case to fix."],
     [
       { ...ok, limits: FLOOR },
+      "Needs at least 3 failing cases to start an epoch.",
+    ],
+    [
+      {
+        ...ok,
+        limits: { ...FLOOR, variations_per_case_max: undefined },
+      },
       "Needs at least 3 failing cases: with 3 variations of each, they can reach the 12 an epoch needs.",
     ],
     [

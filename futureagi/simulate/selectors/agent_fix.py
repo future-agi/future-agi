@@ -73,6 +73,7 @@ from simulate.pydantic_schemas.agent_fix import (
     MAX_MINUTES_MAX,
     SCENARIOS_MAX,
     VARIATIONS_PER_CASE,
+    VARIATIONS_PER_CASE_MAX,
     AgentIdentity,
     CheckFailure,
     CheckRecord,
@@ -101,6 +102,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VariationsProgress,
     VerdictTier,
     VerdictTierPart,
+    variations_per_case_for,
 )
 from simulate.pydantic_schemas.agent_fix import (
     model_key as model_key,
@@ -470,10 +472,11 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     if run is not None:
         seconds = int(run.payload["runtime"]["max_duration_seconds"])
     else:
-        targets = len(FixRequest.model_validate(fix_run.request).target_scenario_keys)
+        request = FixRequest.model_validate(fix_run.request)
+        targets = len(request.target_scenario_keys)
         seconds = run_max_duration_seconds(
             int(fix_run.environment.payload["runtime"]["max_duration_seconds"]),
-            targets * (1 + VARIATIONS_PER_CASE),
+            targets * (1 + request.variations_per_case),
         )
     return (
         AGENT_FIX_VARIATIONS_WRITE_MINUTES
@@ -3994,8 +3997,9 @@ def ship_readiness(
 
 
 def fewest_failing_cases() -> int:
-    """The fewest failing cases a fix starts from: below the floor it writes variations of
-    each, and with every variation failing these just reach it."""
+    """The fewest failing cases a fix starts from: kept at the base variation ratio
+    (3 at the default floor of 12) so oversampling does not lower the starting
+    failing-case minimum."""
     floor = settings.AGENT_FIX_MIN_FAILING_CASES
     return -(-floor // (1 + VARIATIONS_PER_CASE))
 
@@ -4003,11 +4007,11 @@ def fewest_failing_cases() -> int:
 def verified_cases_min() -> int:
     """The fewest failing cases a fix that writes variations can end verified from. Its
     held-back cases must come from HELD_BACK_VERIFIED_MIN cases, held back each with its
-    variations, within one in HELD_BACK_SHARE of all its cases; every case brings at most
-    VARIATIONS_PER_CASE variations, so the cases kept to search on hold at least
-    (HELD_BACK_SHARE - 1) times what is held back."""
+    variations, within one in HELD_BACK_SHARE of all its cases; each searched case brings
+    at most VARIATIONS_PER_CASE_MAX variations, so the cases kept to search on must hold
+    at least (HELD_BACK_SHARE - 1) times what is held back."""
     held = HELD_BACK_VERIFIED_MIN
-    return held + -(-(HELD_BACK_SHARE - 1) * held // (1 + VARIATIONS_PER_CASE))
+    return held + -(-(HELD_BACK_SHARE - 1) * held // (1 + VARIATIONS_PER_CASE_MAX))
 
 
 _UNSAVED_WORDS = {"suite": "scenario", "environment": "setup"}
@@ -4232,10 +4236,8 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     )
     failing = len(targets)
     # Below the floor a fix's suite also holds the variations it writes.
-    variations = (
-        VARIATIONS_PER_CASE * failing
-        if failing < settings.AGENT_FIX_MIN_FAILING_CASES
-        else 0
+    variations = failing * variations_per_case_for(
+        failing, settings.AGENT_FIX_MIN_FAILING_CASES
     )
     constraints = read_epoch_constraints(
         version.agent_definition if version is not None else None
@@ -4321,6 +4323,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
             scenarios_min=fewest_failing_cases(),
             cases_min=settings.AGENT_FIX_MIN_FAILING_CASES,
             variations_per_case=VARIATIONS_PER_CASE,
+            variations_per_case_max=VARIATIONS_PER_CASE_MAX,
             verified_cases_min=verified_cases_min(),
             scenarios_max=SCENARIOS_MAX,
         ),
@@ -4583,7 +4586,7 @@ def preload_variations_progress(
             failing_count = sum(1 for key in orig_keys if key in failing_keys)
         else:
             failing_count = len(orig_keys)
-        target_count = failing_count * VARIATIONS_PER_CASE
+        target_count = failing_count * req.variations_per_case
 
         if run.suite_version_id is None:
             turn = turn_by_run.get(run.id)

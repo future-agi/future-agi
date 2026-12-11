@@ -13,7 +13,11 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
-import { frozenSummaryOf } from "../benchmarks/benchmarkCopy";
+import {
+  BENCHMARK_COPY,
+  frozenSummaryOf,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
 import { ENTRY_TAB } from "../environmentOptions";
@@ -77,6 +81,11 @@ export default function WorkspaceHeader({
   const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
   const benchmarkRelease = env?.benchmarkRelease || null;
   const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
+  const effectiveCanRun = Boolean(canRun) && !unconnectedBenchmark;
+  const effectiveRunBlockedReason = unconnectedBenchmark
+    ? BENCHMARK_COPY.connectAgentToRun
+    : runBlockedReason;
   const lockedRepeats =
     benchmarkLocked && benchmarkRelease?.repeats > 0
       ? benchmarkRelease.repeats
@@ -187,7 +196,11 @@ export default function WorkspaceHeader({
           />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
-          {env.composition ? compositionSummary(env.composition) : env.tagline}
+          {unconnectedBenchmark
+            ? BENCHMARK_COPY.unconnectedSubtitle
+            : env.composition
+              ? compositionSummary(env.composition)
+              : env.tagline}
         </Typography>
       </Box>
 
@@ -196,7 +209,7 @@ export default function WorkspaceHeader({
           Repeats pill + Run to keep one primary action at a time. */}
       {!selectionActive && (
         <Stack direction="row" alignItems="center" spacing={1}>
-          {canRun &&
+          {effectiveCanRun &&
             (lockedRepeats != null ? (
               <CustomTooltip
                 show
@@ -227,8 +240,8 @@ export default function WorkspaceHeader({
             ))}
           <RunSimulationMenu
             env={env}
-            canRun={Boolean(canRun)}
-            runBlockedReason={runBlockedReason}
+            canRun={effectiveCanRun}
+            runBlockedReason={effectiveRunBlockedReason}
             backed={backed && !locked}
             trials={effectiveTrials}
             onRunHere={() => onStartRun?.(undefined, effectiveTrials)}
@@ -312,6 +325,7 @@ WorkspaceHeader.propTypes = {
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
     benchmarkRelease: PropTypes.shape({
       isLocked: PropTypes.bool,
       releaseId: PropTypes.string,

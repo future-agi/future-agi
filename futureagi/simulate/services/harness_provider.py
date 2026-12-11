@@ -1565,10 +1565,10 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         detect_source_credentials,
     )
 
-    # Remote/provider targets have no source tree to acquire. Provider metadata
+    # Remote/provider/website targets have no source tree to acquire. Provider metadata
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
-    if payload["source"]["kind"] in {"remote", "provider"}:
+    if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
@@ -1929,7 +1929,7 @@ def _preflight_checks(
     from simulate.services.agent_version_steps import format_missing_credentials
 
     checks = []
-    if source_kind in {"remote", "provider"}:
+    if source_kind in {"remote", "provider", "website"}:
         checks.append(
             _check(
                 "source",
@@ -2785,7 +2785,10 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
     """Store submitted values as the sandbox server's refs, in place of the names-only
     ones seeded for them; refused without an organization. ``minted`` collects the
     stored rows' (organization, key) so a caller that only checks can remove them."""
-    from simulate.services.harness_credentials import mint_secret_refs
+    from simulate.services.harness_credentials import (
+        infer_credential_purpose,
+        mint_secret_refs,
+    )
 
     data = request.validated_data
     secret_values = {
@@ -2801,15 +2804,27 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    existing_refs = data["agent"].get("secret_refs") or {}
+    grouped: dict[str, dict[str, str]] = {}
+    for alias, secret_value in secret_values.items():
+        existing_ref = existing_refs.get(alias)
+        purpose = (
+            existing_ref.get("purpose")
+            if isinstance(existing_ref, dict) and existing_ref.get("purpose")
+            else infer_credential_purpose(alias, data)
+        )
+        grouped.setdefault(str(purpose), {})[alias] = secret_value
     keys: list = []
+    refs: dict[str, dict[str, str]] = {}
     try:
-        refs = mint_secret_refs(organization, secret_values, keys)
+        for purpose, values in grouped.items():
+            refs.update(mint_secret_refs(organization, values, keys, purpose=purpose))
     finally:
         # Recorded as each row is stored, so a value that fails part way still
         # leaves the earlier rows removable.
         if minted is not None:
             minted.extend((organization, key) for key in keys)
-    data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
+    data["agent"]["secret_refs"] = {**existing_refs, **refs}
     return None
 
 
@@ -2934,23 +2949,24 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
-        from simulate.services.harness_code_agents import (
-            code_agent_connection,
-            is_code_agent,
-        )
-        from simulate.services.harness_fit import agent_of, resolved_pairing
+        from simulate.services.harness_fit import resolved_pairing
         from simulate.services.harness_releases import (
+            _run_measurable,
             adaptation_payload,
-            check_agent_connection,
+            composition_of,
             connect_target,
-            connected_agent_connection,
+            is_public_benchmark_suite,
             organization_agent_version,
             refuse_pending_connect,
+            resolve_adaptation_agent,
             visible_suite,
         )
         from simulate.services.hosted_harness import (
             HostedHarnessError,
             find_replayed_job,
+        )
+        from simulate.services.public_benchmarks import (
+            create_public_benchmark_adaptation,
         )
 
         organization = request_organization(request)
@@ -2978,6 +2994,19 @@ class HostedHarnessProvider:
                 request_digest=request_digest,
             )
             if replayed is not None:
+                if (
+                    replayed.state == HostedHarnessJob.State.COMPLETED
+                    and composition_of(replayed) is not None
+                ):
+                    if data.get("mode") == "run":
+                        result = (replayed.payload.get("metadata") or {}).get(
+                            "adaptation_result"
+                        ) or {}
+                        if not ({"run", "run_failure"} & set(result)):
+                            replayed = _run_measurable(replayed, str(replayed.id))
+                    return Response(
+                        serialize_job(replayed), status=status.HTTP_202_ACCEPTED
+                    )
                 return self._dispatch(request, replayed)
             agent_version = organization_agent_version(
                 organization, workspace, data["agent_version_id"], for_adaptation=True
@@ -2989,55 +3018,52 @@ class HostedHarnessProvider:
                 refuse_pending_connect(target)
             else:
                 suite = visible_suite(organization, data["suite_id"])
-            secret_values: dict[str, str] = dict(data.get("credential_values") or {})
-            source: dict[str, Any] | None = None
-            code_agent: dict[str, Any] | None = None
-            if is_code_agent(agent_version):
-                # A code agent is reached through its own code, never a given connection.
-                if agent:
-                    raise HostedHarnessError(
-                        "agent_connection_mismatch",
-                        "a code agent runs from its own code; leave the connection out",
-                        status_code=409,
-                    )
-                agent, secret_values, source, code_agent = code_agent_connection(
-                    organization, agent_version
+            if is_public_benchmark_suite(suite):
+                composition = create_public_benchmark_adaptation(
+                    organization,
+                    workspace,
+                    suite=suite,
+                    agent_version=agent_version,
+                    name=data["name"],
+                    idempotency_key=data["idempotency_key"],
+                    request_digest=request_digest,
+                    agent=agent,
+                    credential_values=data.get("credential_values"),
+                    parallelism=data.get("parallelism"),
+                    mode=data.get("mode", "review"),
+                    user=request.user,
                 )
-            elif agent:
-                # A given connection must reach the selected version's own provider agent:
-                # the adaptation inspects what it reaches, and results are the version's.
-                check_agent_connection(agent_version, agent)
-            else:
-                # Without one, the connected agent's own connection is used.
-                agent, secret_values = connected_agent_connection(
-                    organization, agent_version
+                return Response(
+                    serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
-            read = agent_of(agent_version)
-            if not read["tools"]:
-                # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
-                raise HostedHarnessError(
-                    "agent_has_no_tools",
-                    "this agent has no tools of its own to pair with the world's",
-                    status_code=409,
-                )
+            resolved_secrets = resolve_adaptation_agent(
+                organization,
+                agent_version,
+                agent=agent,
+                credential_values=data.get("credential_values"),
+            )
+            secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
                 organization,
                 suite=suite,
                 # Re-validated as a hosted job agent; the request serializer only shapes it.
-                agent=agent,
+                agent=resolved_secrets.agent,
                 agent_version=agent_version,
                 name=data["name"],
                 parallelism=data.get("parallelism"),
                 # Checked and completed here, so the design the person reviewed, the one the
                 # job stores and the one the binding is held to are the same map.
                 pairing=resolved_pairing(
-                    suite, agent_version, data.get("pairing"), agent=read
+                    suite,
+                    agent_version,
+                    data.get("pairing"),
+                    agent=resolved_secrets.read,
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
                 target=target,
-                source=source,
-                code_agent=code_agent,
+                source=resolved_secrets.source,
+                code_agent=resolved_secrets.code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -6537,6 +6563,14 @@ class SandboxHarnessProvider:
                 flat["github_installation_id"] = source["installation_id"]
         elif kind == "archive":
             flat["source_id"] = str(source["archive_artifact_id"])
+        elif kind == "website":
+            from simulate.services import url_gym
+
+            flat["website"] = dict(source.get("website") or {})
+            flat["metadata"] = {
+                **flat["metadata"],
+                **url_gym.dispatch_metadata(data),
+            }
         else:  # remote — the sandbox server has no external-target mode
             raise _SandboxMappingError(
                 f"source kind {kind!r} is not supported by the sandbox provider"
