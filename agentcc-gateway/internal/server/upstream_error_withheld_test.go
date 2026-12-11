@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,10 +9,13 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
@@ -46,9 +50,10 @@ import (
 // Either is withheld for any upstream status outside 2xx, a redirect the
 // provider did not follow included, and a provider's error also when it has
 // no upstream status at all, as on the native routes when a call gets no
-// response. The error for such a call, or for a request that could not be
-// built, names the kind of failure only, not the URL called, so nothing a
-// base URL holds reaches the caller or the logs through it.
+// response. The error for such a call, for a request that could not be built,
+// and for an answer or a stream whose body could not be read, names the kind
+// of failure only, not the URL called or the connection's addresses, so
+// nothing a base URL holds reaches the caller or the logs through it.
 
 // withheldFixtureValue is registered by the tests in this file and by no other
 // test. encoding/json escapes its '&', so its JSON-escaped spelling differs.
@@ -1290,15 +1295,22 @@ func assertNoPieces(t *testing.T, body, logged string, pieces ...string) {
 // local, so no check at startup calls baseURL and logs it.
 func gatewayOn(t *testing.T, baseURL string) string {
 	t.Helper()
+	return gatewayOnDial(t, baseURL, nil)
+}
+
+// gatewayOnDial is gatewayOn with both providers connecting through dial, or
+// through the default dialer when dial is nil.
+func gatewayOnDial(t *testing.T, baseURL string, dial func(context.Context, string, string) (net.Conn, error)) string {
+	t.Helper()
 	notLocal := false
 	cfg := config.DefaultConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL: baseURL, APIKey: "test-key", APIFormat: "openai",
-		Models: []string{"gpt-4o"}, Local: &notLocal,
+		Models: []string{"gpt-4o"}, Local: &notLocal, DialContext: dial,
 	}
 	cfg.Providers["gemini"] = config.ProviderConfig{
 		BaseURL: baseURL, APIKey: "test-key", APIFormat: "gemini",
-		Models: []string{"gemini-3.7-flash"}, Local: &notLocal,
+		Models: []string{"gemini-3.7-flash"}, Local: &notLocal, DialContext: dial,
 	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -1350,24 +1362,74 @@ func captureEveryLogLine(t *testing.T) func() string {
 	return buf.String
 }
 
-// anthropicProviderAt is the Anthropic provider, calling baseURL.
-func anthropicProviderAt(t *testing.T, baseURL string) *anthropic.Provider {
-	t.Helper()
-	p, err := anthropic.New("anthropic", config.ProviderConfig{BaseURL: baseURL, APIKey: "test-key"})
-	if err != nil {
-		t.Fatalf("creating the Anthropic provider: %v", err)
-	}
-	return p
+// misreadRemoteAddr is the remote address a connection names when url.Parse
+// read a base URL's userinfo head as its host and port.
+type misreadRemoteAddr struct{}
+
+func (misreadRemoteAddr) Network() string { return "tcp" }
+func (misreadRemoteAddr) String() string  { return misreadUser + ":" + misreadPassword }
+
+// misreadReadError is a connection reset in the middle of a body, as a read
+// error names it: with the local address, and the misread host and port as
+// the remote one.
+var misreadReadError = &net.OpError{
+	Op:     "read",
+	Net:    "tcp",
+	Source: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 5555},
+	Addr:   misreadRemoteAddr{},
+	Err:    &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET},
 }
 
-// geminiProviderAt is the Gemini provider, calling baseURL.
-func geminiProviderAt(t *testing.T, baseURL string) *gemini.Provider {
-	t.Helper()
-	p, err := gemini.New("gemini", config.ProviderConfig{BaseURL: baseURL, APIKey: "test-key"})
-	if err != nil {
-		t.Fatalf("creating the Gemini provider: %v", err)
+// cutBodyPieces are what neither an answer nor a log line may hold for a
+// call to misreadUserinfoBase whose answer's body breaks off with
+// misreadReadError: those of the base URL, the connection's local address,
+// and the read error's own text.
+var cutBodyPieces = append(append([]string{}, misreadUserinfoPieces...),
+	"192.0.2.7", "read tcp", "connection reset by peer", misreadReadError.Error())
+
+// cutBodyDial is a DialContext for a provider whose upstream answers every
+// request with status and a body it breaks off: once the headers are read,
+// the connection's next read fails with misreadReadError. No address is
+// dialed.
+func cutBodyDial(status int) func(context.Context, string, string) (net.Conn, error) {
+	return func(context.Context, string, string) (net.Conn, error) {
+		client, upstream := net.Pipe()
+		go func() {
+			defer upstream.Close()
+			req, err := http.ReadRequest(bufio.NewReader(upstream))
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, req.Body)
+			_, _ = fmt.Fprintf(upstream, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: 1024\r\n\r\n",
+				status, http.StatusText(status))
+		}()
+		return cutBodyConn{Conn: client}, nil
 	}
-	return p
+}
+
+// cutBodyConn is a connection whose read fails with misreadReadError once
+// the upstream has sent all it will.
+type cutBodyConn struct{ net.Conn }
+
+func (c cutBodyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		return n, misreadReadError
+	}
+	return n, nil
+}
+
+// assertFailureKind checks that body, an answer or a stream, holds an error
+// message with said in it followed by exactly want, one of the fixed texts
+// common.NativeRelayFailure reports, and the end of the message.
+func assertFailureKind(t *testing.T, body, said, want string) {
+	t.Helper()
+	_, rest, found := strings.Cut(body, said)
+	kind, _, closed := strings.Cut(rest, `"`)
+	if !found || !closed || kind != want {
+		t.Errorf("answer = %q, want a message with %q followed by exactly %q", body, said, want)
+	}
 }
 
 // anthropicErrorAnswer checks that body is an Anthropic error with
@@ -1477,11 +1539,25 @@ func (r nativeErrorRoute) answer(t *testing.T, gotStatus int, body string, wantS
 // serveAt calls the route through its real provider, built on baseURL.
 func (r nativeErrorRoute) serveAt(t *testing.T, h *Handlers, w http.ResponseWriter, rc *models.RequestContext, baseURL string) {
 	t.Helper()
+	r.serveWith(t, h, w, rc, config.ProviderConfig{BaseURL: baseURL, APIKey: "test-key"})
+}
+
+// serveWith calls the route through its real provider, built from cfg.
+func (r nativeErrorRoute) serveWith(t *testing.T, h *Handlers, w http.ResponseWriter, rc *models.RequestContext, cfg config.ProviderConfig) {
+	t.Helper()
 	if r.viaAnthropic != nil {
-		r.viaAnthropic(h, w, rc, anthropicProviderAt(t, baseURL))
+		p, err := anthropic.New("anthropic", cfg)
+		if err != nil {
+			t.Fatalf("creating the Anthropic provider: %v", err)
+		}
+		r.viaAnthropic(h, w, rc, p)
 		return
 	}
-	r.viaGenAI(h, w, rc, geminiProviderAt(t, baseURL))
+	p, err := gemini.New("gemini", cfg)
+	if err != nil {
+		t.Fatalf("creating the Gemini provider: %v", err)
+	}
+	r.viaGenAI(h, w, rc, p)
 }
 
 // nativeErrorRoutes are /v1/messages without and with a stream, and
@@ -1594,22 +1670,110 @@ func TestNativeRequestBuildFailureLeavesOutTheBaseURL(t *testing.T) {
 
 // Assistants and Vector Stores calls, through the full handler chain, to an
 // OpenAI provider whose base URL holds a key-shaped segment, neither
-// registered nor recorded, in its path, with a host that refuses the
-// connection. The caller gets a 502 coded provider_0 whose message names the
-// kind of failure only, as exactly one of the fixed texts, and neither the
-// answer nor any line logged during the call holds a piece of the base URL,
-// the host, IP or port dialed, or the error's own text.
+// registered nor recorded: in its path, with a host that refuses the
+// connection; and in its userinfo, with a password that holds a '/', so that
+// url.Parse reads the userinfo's head as a host and a port out of range. The
+// caller gets a 502 coded provider_0 whose message names the kind of failure
+// only, as exactly one of the fixed texts, and neither the answer nor any
+// line logged during the call holds a piece of the base URL, the host, IP or
+// port dialed, or the error's own text.
 func TestAssistantsTransportFailureLeavesOutTheBaseURL(t *testing.T) {
-	for _, route := range assistantsErrorRoutes() {
+	for _, tc := range []struct {
+		name, baseURL, failure string
+		pieces                 []string
+	}{
+		{"key in the path", keyInPathBase, common.RelayConnectionRefused, keyInPathPieces},
+		{"password that holds a '/'", misreadUserinfoBase, common.RelayInvalidAddress, misreadUserinfoPieces},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, route := range assistantsErrorRoutes() {
+				t.Run(route.name, func(t *testing.T) {
+					gateway := gatewayOn(t, tc.baseURL)
+					logs := captureEveryLogLine(t)
+
+					status, body := plainCall(t, route.method, gateway+route.path, route.body)
+
+					message := openAIErrorAnswer(t, status, body, http.StatusBadGateway, models.ErrTypeUpstream, "provider_0")
+					assertRelayFailure(t, message, tc.failure)
+					assertNoPieces(t, body, logs(), tc.pieces...)
+				})
+			}
+		})
+	}
+}
+
+// Every native Anthropic and GenAI route, through its real provider, whose
+// upstream answers 200 and then breaks off the body with a read error naming
+// the connection's two addresses, the remote one a base URL's misread
+// userinfo head, a host and a port. A route without a stream answers 502, in
+// its error format; a stream ends with an error event. Either way the error
+// says what could not be read, then exactly one of the fixed texts, and
+// neither the answer nor any line logged during the call holds a piece of
+// the base URL, an address of the connection, or the read error's own text.
+// A call made through the pipeline records the failure as a 502.
+func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
+	for _, route := range nativeErrorRoutes() {
 		t.Run(route.name, func(t *testing.T) {
-			gateway := gatewayOn(t, keyInPathBase)
+			logs := captureEveryLogLine(t)
+			h := &Handlers{engine: pipeline.NewEngine()}
+			rc := orgKeyRequest(t, route.route, false)
+			w := httptest.NewRecorder()
+
+			route.serveWith(t, h, w, rc, config.ProviderConfig{
+				BaseURL: misreadUserinfoBase + "/v1", APIKey: "test-key", DialContext: cutBodyDial(http.StatusOK),
+			})
+
+			assertFailureKind(t, w.Body.String(), " could not be read: ", common.RelayConnectionReset)
+			assertNoPieces(t, w.Body.String(), logs(), cutBodyPieces...)
+			if route.pipelined {
+				var recorded *models.APIError
+				if len(rc.Errors) == 0 || !errors.As(rc.Errors[len(rc.Errors)-1], &recorded) || recorded.Status != http.StatusBadGateway {
+					t.Errorf("recorded errors = %v, want the failure recorded as a 502", rc.Errors)
+				}
+			}
+		})
+	}
+}
+
+// Assistants and Vector Stores calls, through the full handler chain, whose
+// upstream answers and then breaks off the body with a read error naming the
+// connection's two addresses, the remote one a base URL's misread userinfo
+// head. A call answered 200 without a stream gets a 502; a run started with
+// a stream and answered 200 gets an error event in its stream; one refused
+// with a 401 gets a 502. Each error says what could not be read, then exactly
+// one of the fixed texts, and neither the answer nor any line logged during
+// the call holds a piece of the base URL, an address of the connection, or
+// the read error's own text.
+func TestAssistantsBodyReadFailureNamesTheKindOnly(t *testing.T) {
+	type bodyReadCase struct {
+		name           string
+		route          assistantsErrorRoute
+		upstreamStatus int
+		wantStatus     int
+		said           string
+	}
+	var cases []bodyReadCase
+	for _, route := range assistantsErrorRoutes() {
+		c := bodyReadCase{route.name, route, http.StatusOK, http.StatusBadGateway, " could not be read: "}
+		if strings.Contains(route.body, `"stream":true`) {
+			c.wantStatus = http.StatusOK
+		}
+		cases = append(cases, c)
+	}
+	runStreamed := assistantsErrorRoute{"run create streamed, refused", http.MethodPost, "/v1/threads/thread_1/runs", `{"assistant_id":"asst_1","stream":true}`, "/runs", "assistants"}
+	cases = append(cases, bodyReadCase{runStreamed.name, runStreamed, http.StatusUnauthorized, http.StatusBadGateway, "failed to read body: "})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := gatewayOnDial(t, misreadUserinfoBase, cutBodyDial(tc.upstreamStatus))
 			logs := captureEveryLogLine(t)
 
-			status, body := plainCall(t, route.method, gateway+route.path, route.body)
+			status, body := plainCall(t, tc.route.method, gateway+tc.route.path, tc.route.body)
 
-			message := openAIErrorAnswer(t, status, body, http.StatusBadGateway, models.ErrTypeUpstream, "provider_0")
-			assertRelayFailure(t, message, common.RelayConnectionRefused)
-			assertNoPieces(t, body, logs(), keyInPathPieces...)
+			if status != tc.wantStatus {
+				t.Errorf("status = %d, want %d", status, tc.wantStatus)
+			}
+			assertFailureKind(t, body, tc.said, common.RelayConnectionReset)
+			assertNoPieces(t, body, logs(), cutBodyPieces...)
 		})
 	}
 }

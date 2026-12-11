@@ -136,6 +136,47 @@ func TestNativeRelayFailureReportsTheKindOfFailureOnly(t *testing.T) {
 	}
 }
 
+// A failed read of what a relayed upstream sent after its status has the
+// status, type and code ReadError gives the same failure, says what could not
+// be read, and names the kind of failure only: exactly one of the fixed
+// texts, and none of the read error's own text, such as the connection's
+// addresses. A read that ran out of time keeps ReadError's message too.
+func TestRelayReadErrorNamesTheKindOnly(t *testing.T) {
+	reset := &net.OpError{
+		Op:     "read",
+		Net:    "tcp",
+		Source: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 5555},
+		Addr:   &net.TCPAddr{IP: net.IPv4(10, 0, 0, 9), Port: 4242},
+		Err:    &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET},
+	}
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantMessage string
+	}{
+		{"a reset connection", reset, "assistants response could not be read: " + RelayConnectionReset},
+		{"a read deadline", &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, "reading assistants response timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RelayReadError(tc.err, 200, "assistants response")
+			shared := ReadError(tc.err, 200, "reading assistants response")
+
+			if got.Status != shared.Status || got.Type != shared.Type || got.Code != shared.Code {
+				t.Errorf("error = %d %q %q, want ReadError's %d %q %q",
+					got.Status, got.Type, got.Code, shared.Status, shared.Type, shared.Code)
+			}
+			if got.Message != tc.wantMessage {
+				t.Errorf("message = %q, want %q", got.Message, tc.wantMessage)
+			}
+			for _, piece := range append(rawTexts(tc.err), "192.0.2.7", "5555", "10.0.0.9", "4242", "read tcp") {
+				if strings.Contains(got.Message, piece) {
+					t.Errorf("message = %q, holds %q from the read error", got.Message, piece)
+				}
+			}
+		})
+	}
+}
+
 // A real call to a base URL whose password holds a '/': url.Parse reads the
 // userinfo's head as the host and the port, and the call fails on that port,
 // out of range, before any lookup or connection. The error's cause names the

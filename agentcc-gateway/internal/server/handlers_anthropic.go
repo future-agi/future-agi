@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
@@ -575,9 +576,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		observeUsage(ev)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// event, it would hide that event from the client's parser.
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
-			reportError(readErr)
+			// event, it would hide that event from the client's parser. The
+			// log and the event name the kind of failure only: a read error's
+			// own text names the connection's addresses.
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			reportError(common.RelayReadError(readErr, 0, "anthropic stream"))
 			break
 		}
 		data := ev.Data()

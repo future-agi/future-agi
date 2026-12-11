@@ -301,7 +301,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, "anthropic request failed: "+common.NativeRelayFailure(err))
 	}
-	return common.ReadNativeRelayResponse(resp, "reading anthropic response")
+	return common.ReadNativeRelayResponse(resp, "anthropic response")
 }
 
 // CountAnthropicTokens sends a raw Anthropic count_tokens request.
@@ -325,7 +325,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, "anthropic count_tokens request failed: "+common.NativeRelayFailure(err))
 	}
-	return common.ReadNativeRelayResponse(resp, "reading anthropic count_tokens response")
+	return common.ReadNativeRelayResponse(resp, "anthropic count_tokens response")
 }
 
 // StreamAnthropicMessage sends a streaming native Anthropic Messages API request.

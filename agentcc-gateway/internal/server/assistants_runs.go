@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -111,9 +112,11 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 		ev, readErr := events.Next()
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// event, it would hide that event from the client's parser.
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
+			// event, it would hide that event from the client's parser. The
+			// log and the event name the kind of failure only: a read error's
+			// own text names the connection's addresses.
+			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			fail(common.RelayReadError(readErr, 0, "assistants stream"))
 			return
 		}
 		data := ev.Data()

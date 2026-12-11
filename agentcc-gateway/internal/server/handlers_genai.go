@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
@@ -472,9 +473,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		usage.Write(ev.Raw)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// chunk, it would hide that chunk from the client's parser.
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", readErr)
-			reportError(readErr)
+			// chunk, it would hide that chunk from the client's parser. The log
+			// and the chunk name the kind of failure only: a read error's own
+			// text names the connection's addresses.
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", common.NativeRelayFailure(readErr))
+			reportError(common.RelayReadError(readErr, 0, "genai stream"))
 			break
 		}
 		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {

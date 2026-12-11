@@ -643,7 +643,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, "gemini: native request failed: "+common.NativeRelayFailure(err))
 	}
-	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
+	return common.ReadNativeRelayResponse(resp, "gemini native response")
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests. The

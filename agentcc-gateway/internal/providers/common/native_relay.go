@@ -11,6 +11,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 type nativeRelayTransport struct {
@@ -104,16 +106,31 @@ func tlsFailure(err error) bool {
 		errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalid)
 }
 
+// RelayReadError is the error for err, a failure to read what a relayed
+// upstream sent after its status: the body of an answer, or the rest of a
+// stream. what names it, such as "anthropic response" or "assistants
+// stream". It has the status, type and code ReadError gives the same failure,
+// and names the kind of failure only (see NativeRelayFailure): a read error's
+// own text names the connection's two addresses, and the remote one can be
+// pieces of a base URL's userinfo that url.Parse read as a host and a port.
+func RelayReadError(err error, status int, what string) *models.APIError {
+	if timedOut(err) {
+		return models.ErrGatewayTimeout("reading " + what + " timed out")
+	}
+	return models.ErrUpstreamProvider(status, what+" could not be read: "+NativeRelayFailure(err))
+}
+
 // ReadNativeRelayResponse returns only the status for a provider rejection.
 // The relay does not need the body to map it to a protocol-specific error.
-func ReadNativeRelayResponse(resp *http.Response, label string) ([]byte, int, error) {
+// what names the answer for a failed read (see RelayReadError).
+func ReadNativeRelayResponse(resp *http.Response, what string) ([]byte, int, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, resp.StatusCode, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, ReadError(err, resp.StatusCode, label)
+		return nil, resp.StatusCode, RelayReadError(err, resp.StatusCode, what)
 	}
 	return body, resp.StatusCode, nil
 }

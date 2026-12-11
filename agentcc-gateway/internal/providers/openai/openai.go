@@ -979,7 +979,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, nil, common.ReadError(err, resp.StatusCode, "reading assistants response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -1053,7 +1053,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		if readErr != nil {
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
-				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
+				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.NativeRelayFailure(readErr)))
 		}
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
@@ -1099,7 +1099,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, nil, common.ReadError(err, resp.StatusCode, "reading vector stores response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
