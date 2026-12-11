@@ -3567,6 +3567,65 @@ def test_a_scan_required_key_the_code_reads_with_a_fallback_is_not_required():
     ] == [("DEEPGRAM_API_KEY", False, "optional")]
 
 
+@pytest.mark.parametrize("read", ["optional", "nullable"])
+def test_a_scan_required_model_key_stays_required_over_a_fallback_read(read):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    reads = {f"{read}_source_api_keys": ["ANTHROPIC_API_KEY"]}
+
+    missing = _connector_credential_readiness(
+        payload, scan_required_envs=["ANTHROPIC_API_KEY"], **reads
+    )
+    held = _connector_credential_readiness(
+        {
+            **payload,
+            "source": {
+                **payload["source"],
+                "environment_values": {"ANTHROPIC_API_KEY": "set"},
+            },
+        },
+        scan_required_envs=["ANTHROPIC_API_KEY"],
+        **reads,
+    )
+
+    def row(readiness):
+        return [
+            (item["required"], item["status"])
+            for item in readiness["report"]["requirements"]
+            if item["environment_name"] == "ANTHROPIC_API_KEY"
+        ]
+
+    assert missing["missing"] == ["ANTHROPIC_API_KEY"]
+    assert missing["report"]["credential_choices"] == []
+    assert row(missing) == [(True, "missing")]
+    assert held["missing"] == []
+    assert row(held) == [(True, "configured")]
+
+
+def test_a_scan_required_non_model_key_read_with_a_fallback_stays_optional():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        nullable_source_api_keys=["DEEPGRAM_API_KEY"],
+        scan_required_envs=["DEEPGRAM_API_KEY"],
+    )
+
+    assert readiness["missing"] == []
+    assert [
+        (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] == "DEEPGRAM_API_KEY"
+    ] == [(False, "optional")]
+
+
 def test_the_scan_still_decides_a_key_the_code_does_not_read_with_a_fallback():
     from simulate.services.harness_provider import _connector_credential_readiness
 

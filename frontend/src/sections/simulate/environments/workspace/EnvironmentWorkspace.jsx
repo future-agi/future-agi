@@ -55,6 +55,10 @@ import {
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import {
+  BENCHMARK_COPY,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
+import {
   BUILD_STATUS,
   DESIGN_STATE,
   STATUS_META,
@@ -259,6 +263,15 @@ export default function EnvironmentWorkspace() {
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
       (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
+  // Carry any typed draft across the awaiting-approval -> live workspace transition
+  // (two separate return branches mount different BuilderConsole instances).
+  const consoleDraftRef = useRef({ envId, value: "" });
+  if (consoleDraftRef.current.envId !== envId) {
+    consoleDraftRef.current = { envId, value: "" };
+  }
+  const onConsoleDraftChange = (value) => {
+    consoleDraftRef.current = { envId, value };
+  };
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
   const selection = useScenarioSelection();
@@ -789,6 +802,8 @@ export default function EnvironmentWorkspace() {
                 canStop={false}
                 frozen
                 frozenReason={REVIEW_COPY.chatBlocked}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
                 emptyMessage={REVIEW_COPY.chatBlocked}
                 answerWithOptions={chat.answerWithOptions}
                 onCollapse={collapse}
@@ -1038,7 +1053,10 @@ export default function EnvironmentWorkspace() {
     backedScenarioCount != null
       ? Math.max(0, backedScenarioCount - unscorable.size)
       : null;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
   const runnable =
+    !unconnectedBenchmark &&
     roleCanRun &&
     canRunHeader(
       source,
@@ -1060,6 +1078,7 @@ export default function EnvironmentWorkspace() {
     jobQuery.data &&
     !design &&
     !metadata.adaptation &&
+    !benchmarkLocked &&
     envLive &&
     canEdit &&
     !locked;
@@ -1156,7 +1175,7 @@ export default function EnvironmentWorkspace() {
       : undefined;
 
   const contractChat =
-    backed && !chat.frozen
+    backed && !chat.frozen && !benchmarkLocked
       ? {
           send: chat.send,
           busy: Boolean(
@@ -1183,6 +1202,67 @@ export default function EnvironmentWorkspace() {
       ? WORKSPACE_COPY.runBlocked.detailLoading
       : null;
 
+  const workspaceContent = detailFailed ? (
+    <EmptyState
+      icon="solar:danger-triangle-linear"
+      title={WORKSPACE_COPY.detailError.title}
+      body={WORKSPACE_COPY.detailError.body}
+      action={
+        // While the retry is in flight the query is no longer in error,
+        // so the loading state below takes over from this one.
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => evalDetailQuery.refetch()}
+        >
+          {WORKSPACE_COPY.detailError.retry}
+        </Button>
+      }
+    />
+  ) : detailLoading ? (
+    <LoadingScreen />
+  ) : (
+    <WorkspacePanels
+      env={displayEnv}
+      envState={envState}
+      serverEnvState={serverEnvState}
+      patch={patch}
+      tab={activeTab}
+      onTabChange={onTabChange}
+      locked={locked}
+      backed={source === "harness"}
+      onFork={onFork}
+      gapsByTab={gapsByTab(env, serverEnvState)}
+      counts={counts(serverEnvState, backedScenarioCount)}
+      overviewCounts={overviewCounts}
+      overviewWorld={overviewWorld}
+      graphData={graphData}
+      contractChat={contractChat}
+      contractScenarios={contractScenarios}
+      tabWaits={waitsByTab}
+      onStartRun={startRunFromTab}
+      runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
+      runPlan={
+        runDialog
+          ? { keys: runDialog.ids, exclude: runDialog.exclude }
+          : null
+      }
+      trialsInPlan={planned}
+      onRunPlanKeysChange={setRunPlanKeys}
+      canRun={runnable && !runMutation.isPending}
+      runBlockedReason={runReason(
+        (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
+          blockedReason(
+            envState,
+            env,
+            backed,
+            runMutation.isPending,
+            backedScenarioCount,
+          ),
+      )}
+    />
+  );
+
   return (
     <Box
       sx={{
@@ -1208,6 +1288,7 @@ export default function EnvironmentWorkspace() {
             (building && WORKSPACE_COPY.buildingTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
+            (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
             blockedReason(
               envState,
               env,
@@ -1318,105 +1399,66 @@ export default function EnvironmentWorkspace() {
       {locked && <TemplateLockBanner onFork={onFork} />}
 
       <Box sx={{ flex: 1, minHeight: 0 }}>
-        <ChatSplitPane
-          busy={
-            chat.running || chat.inFlight || chat.waiting || chat.nudgePending
-          }
-          openKey={fixChat.activeId}
-          chat={({ collapse, open, collapseRef }) => (
-            <WorkspaceConsole
-              key={envId}
-              {...(attachable ? { envId } : {})}
-              turns={fixChat.turns}
-              running={chat.running}
-              onSend={chat.send}
-              onStop={chat.stop}
-              canStop={chat.canStop}
-              working={chat.working}
-              stopping={chat.stopping}
-              // A design build is steered from its chat while it builds.
-              frozen={(!envLive && !designBuilds) || chat.frozen}
-              frozenReason={
-                !envLive && !designBuilds
-                  ? buildFailed
-                    ? CONSOLE_COPY.stopped
-                    : CONSOLE_COPY.frozen
-                  : chat.frozenReason
-              }
-              emptyMessage={
-                !envLive && !designBuilds
-                  ? buildFailed
-                    ? CONSOLE_COPY.stopped
-                    : CONSOLE_COPY.emptyBuilding
-                  : undefined
-              }
-              answerWithOptions={chat.answerWithOptions}
-              onCollapse={collapse}
-              collapseRef={collapseRef}
-              active={open}
-            />
-          )}
-        >
-          {detailFailed ? (
-            <EmptyState
-              icon="solar:danger-triangle-linear"
-              title={WORKSPACE_COPY.detailError.title}
-              body={WORKSPACE_COPY.detailError.body}
-              action={
-                // While the retry is in flight the query is no longer in error,
-                // so the loading state below takes over from this one.
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => evalDetailQuery.refetch()}
-                >
-                  {WORKSPACE_COPY.detailError.retry}
-                </Button>
-              }
-            />
-          ) : detailLoading ? (
-            <LoadingScreen />
-          ) : (
-            <WorkspacePanels
-              env={displayEnv}
-              envState={envState}
-              serverEnvState={serverEnvState}
-              patch={patch}
-              tab={activeTab}
-              onTabChange={onTabChange}
-              locked={locked}
-              backed={source === "harness"}
-              onFork={onFork}
-              gapsByTab={gapsByTab(env, serverEnvState)}
-              counts={counts(serverEnvState, backedScenarioCount)}
-              overviewCounts={overviewCounts}
-              overviewWorld={overviewWorld}
-              graphData={graphData}
-              contractChat={contractChat}
-              contractScenarios={contractScenarios}
-              tabWaits={waitsByTab}
-              onStartRun={startRunFromTab}
-              runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
-              runPlan={
-                runDialog
-                  ? { keys: runDialog.ids, exclude: runDialog.exclude }
-                  : null
-              }
-              trialsInPlan={planned}
-              onRunPlanKeysChange={setRunPlanKeys}
-              canRun={runnable && !runMutation.isPending}
-              runBlockedReason={runReason(
-                blockedReason(
-                  envState,
-                  env,
-                  backed,
-                  runMutation.isPending,
-                  backedScenarioCount,
-                ),
-              )}
-            />
-          )}
-        </ChatSplitPane>
+        {benchmarkLocked ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              height: "100%",
+              minWidth: 0,
+              minHeight: 0,
+              bgcolor: "background.paper",
+              overflow: "hidden",
+            }}
+          >
+            {workspaceContent}
+          </Box>
+        ) : (
+          <ChatSplitPane
+            busy={
+              chat.running || chat.inFlight || chat.waiting || chat.nudgePending
+            }
+            openKey={fixChat.activeId}
+            chat={({ collapse, open, collapseRef }) => (
+              <WorkspaceConsole
+                key={envId}
+                {...(attachable ? { envId } : {})}
+                turns={fixChat.turns}
+                running={chat.running}
+                onSend={chat.send}
+                onStop={chat.stop}
+                canStop={chat.canStop}
+                working={chat.working}
+                stopping={chat.stopping}
+                // A design build is steered from its chat while it builds.
+                frozen={(!envLive && !designBuilds) || chat.frozen}
+                frozenReason={
+                  !envLive && !designBuilds
+                    ? buildFailed
+                      ? CONSOLE_COPY.stopped
+                      : CONSOLE_COPY.frozen
+                    : chat.frozenReason
+                }
+                unavailable={chat.unavailable}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
+                emptyMessage={
+                  !envLive && !designBuilds
+                    ? buildFailed
+                      ? CONSOLE_COPY.stopped
+                      : CONSOLE_COPY.emptyBuilding
+                    : undefined
+                }
+                answerWithOptions={chat.answerWithOptions}
+                onCollapse={collapse}
+                collapseRef={collapseRef}
+                active={open}
+              />
+            )}
+          >
+            {workspaceContent}
+          </ChatSplitPane>
+        )}
       </Box>
       {runDialogEl}
       {backed && (
