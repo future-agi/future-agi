@@ -5,6 +5,8 @@ These run alongside the old endpoints during transition.
 Old endpoints remain untouched until Phase 4 cutover.
 """
 
+from collections.abc import Mapping
+
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -1146,6 +1148,76 @@ class MemberListAPIView(APIView):
         return results
 
 
+_BUILTIN_ORG_LEVELS = frozenset(level for level, _ in Level.CHOICES)
+_BUILTIN_WS_LEVELS = frozenset(level for level, _ in Level.WORKSPACE_CHOICES)
+_BUILTIN_ROLE_NAMES = frozenset(
+    {
+        "owner",
+        "admin",
+        "member",
+        "viewer",
+        "workspace_admin",
+        "workspace_member",
+        "workspace_viewer",
+        "workspace admin",
+        "workspace member",
+        "workspace viewer",
+    }
+)
+
+
+def _is_custom_role_assignment(validated_data, raw_data=None) -> bool:
+    """Return True only when a role update assigns a custom (non-built-in) role.
+
+    Built-in organization roles (Owner=15, Admin=8, Member=3, Viewer=1) and
+    built-in workspace roles (Workspace Admin=8, Workspace Member=3, Workspace
+    Viewer=1) are available on every plan without the Security Pack.
+    """
+    payload = (
+        dict(validated_data) if isinstance(validated_data, Mapping) else {}
+    )
+    if isinstance(raw_data, Mapping):
+        for key in (
+            "custom_role_id",
+            "custom_role",
+            "role_id",
+            "org_level_role",
+            "org_role",
+            "ws_role",
+            "role",
+        ):
+            if key in raw_data and key not in payload:
+                payload[key] = raw_data[key]
+
+    if payload.get("custom_role_id") or payload.get("custom_role") or payload.get("role_id"):
+        return True
+    org_level = payload.get("org_level")
+    if org_level is not None and org_level not in _BUILTIN_ORG_LEVELS:
+        return True
+    ws_level = payload.get("ws_level")
+    if ws_level is not None and ws_level not in _BUILTIN_WS_LEVELS:
+        return True
+    workspace_access = payload.get("workspace_access")
+    if isinstance(workspace_access, (list, tuple)):
+        for entry in workspace_access:
+            if not isinstance(entry, Mapping):
+                continue
+            if entry.get("custom_role_id") or entry.get("custom_role"):
+                return True
+            entry_level = entry.get("level", entry.get("ws_level"))
+            if entry_level is not None and entry_level not in _BUILTIN_WS_LEVELS:
+                return True
+    for key in ("org_level_role", "org_role", "ws_role", "role"):
+        role_name = payload.get(key)
+        if (
+            isinstance(role_name, str)
+            and role_name.strip()
+            and role_name.strip().lower() not in _BUILTIN_ROLE_NAMES
+        ):
+            return True
+    return False
+
+
 class MemberRoleUpdateAPIView(APIView):
     """
     POST /accounts/organization/members/role/
@@ -1171,7 +1243,9 @@ class MemberRoleUpdateAPIView(APIView):
         data = request.validated_data
         organization = resolve_org(request)
 
-        if organization:
+        if organization and _is_custom_role_assignment(
+            data, getattr(request, "data", None)
+        ):
             from tfc.ee_gating import EEFeature, check_ee_feature
 
             check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
@@ -1760,9 +1834,11 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        from tfc.ee_gating import EEFeature, check_ee_feature
+        data = request.validated_data
+        if _is_custom_role_assignment(data, getattr(request, "data", None)):
+            from tfc.ee_gating import EEFeature, check_ee_feature
 
-        check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
+            check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
 
         # Verify workspace
         try:
