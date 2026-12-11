@@ -461,9 +461,14 @@ class TestOtherMemberSkillPromptFraming:
             )
             return author, reader, own_skill, builtin_skill, own_conv, builtin_conv
 
-        author, reader, own_skill, builtin_skill, own_conv, builtin_conv = (
-            await sync_to_async(setup)()
-        )
+        (
+            author,
+            reader,
+            own_skill,
+            builtin_skill,
+            own_conv,
+            builtin_conv,
+        ) = await sync_to_async(setup)()
 
         own_seen: list[list[dict[str, Any]]] = []
         own_loop = AgentLoop(
