@@ -125,9 +125,10 @@ def test_any_other_project_bound_is_refused(project_sql):
 def test_an_unbounded_project_keeps_its_own_refusal():
     # The allowlist runs after the existing check, so callers that treat an
     # unscoped read as unavailable keep that behaviour.
-    for build in (_predicate, _join):
-        with pytest.raises(TrajectoryHydrationUnavailable):
-            build(project_sql="1 = 1")
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        _predicate(project_sql="1 = 1")
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        _join(project_sql="1 = 1", alias="s")
 
 
 @pytest.mark.parametrize(
