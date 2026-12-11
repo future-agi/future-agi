@@ -19,7 +19,11 @@ def test_is_custom_role_assignment_allows_builtin_org_and_workspace_levels():
     assert _is_custom_role_assignment({"ws_level": Level.WORKSPACE_VIEWER}) is False
     assert (
         _is_custom_role_assignment(
-            {"workspace_access": [{"workspace_id": "w1", "level": Level.WORKSPACE_MEMBER}]}
+            {
+                "workspace_access": [
+                    {"workspace_id": "w1", "level": Level.WORKSPACE_MEMBER}
+                ]
+            }
         )
         is False
     )
@@ -42,7 +46,12 @@ def test_is_custom_role_assignment_flags_custom_roles():
 def test_security_pack_upgrade_cta_targets_business():
     from ee.usage.services.entitlements import _find_upgrade_cta
 
-    for feature in ("has_custom_roles", "custom_roles", "has_saml_sso", "has_audit_logs"):
+    for feature in (
+        "has_custom_roles",
+        "custom_roles",
+        "has_saml_sso",
+        "has_audit_logs",
+    ):
         cta = _find_upgrade_cta("org-1", feature)
         assert cta is not None
         assert cta.plan == "business"

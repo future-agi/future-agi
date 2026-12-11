@@ -1173,9 +1173,7 @@ def _is_custom_role_assignment(validated_data, raw_data=None) -> bool:
     built-in workspace roles (Workspace Admin=8, Workspace Member=3, Workspace
     Viewer=1) are available on every plan without the Security Pack.
     """
-    payload = (
-        dict(validated_data) if isinstance(validated_data, Mapping) else {}
-    )
+    payload = dict(validated_data) if isinstance(validated_data, Mapping) else {}
     if isinstance(raw_data, Mapping):
         for key in (
             "custom_role_id",
@@ -1189,7 +1187,11 @@ def _is_custom_role_assignment(validated_data, raw_data=None) -> bool:
             if key in raw_data and key not in payload:
                 payload[key] = raw_data[key]
 
-    if payload.get("custom_role_id") or payload.get("custom_role") or payload.get("role_id"):
+    if (
+        payload.get("custom_role_id")
+        or payload.get("custom_role")
+        or payload.get("role_id")
+    ):
         return True
     org_level = payload.get("org_level")
     if org_level is not None and org_level not in _BUILTIN_ORG_LEVELS:

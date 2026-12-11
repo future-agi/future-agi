@@ -288,7 +288,12 @@ class CredentialManager:
             cls.decrypt(bytes(encrypted_blob))
         except UnreadableCredentials:
             return True
-        except Exception:
+        except (
+            EncryptionKeyNotConfigured,
+            TypeError,
+            UnicodeDecodeError,
+            ValueError,
+        ):
             return False
         return False
 
