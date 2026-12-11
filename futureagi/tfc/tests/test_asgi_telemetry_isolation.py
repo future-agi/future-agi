@@ -24,7 +24,7 @@ PROBE_SQL = "SELECT pg_is_in_recovery(), current_setting('transaction_read_only'
 def test_importing_asgi_under_test_settings_leaves_no_sql_comments(
     monkeypatch, settings
 ):
-    assert settings.ASGI_TELEMETRY_ENABLED is False
+    assert settings.TESTING is True
     assert not DjangoInstrumentor().is_instrumented_by_opentelemetry
 
     async def django_app(scope, receive, send):

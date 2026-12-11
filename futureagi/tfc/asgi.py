@@ -49,7 +49,7 @@ def _init_asgi_telemetry() -> None:
 # This enables distributed tracing including LLM spans
 _init_asgi_telemetry()
 
-import django
+import django  # noqa: E402
 
 django.setup()
 

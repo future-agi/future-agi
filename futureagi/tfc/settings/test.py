@@ -40,7 +40,6 @@ from .settings import INSTALLED_APPS  # noqa: E402
 
 # Test mode indicator
 TESTING = True
-ASGI_TELEMETRY_ENABLED = False
 DEBUG = False
 MCP_RATE_LIMIT_ALLOW_LOCAL_FALLBACK = True
 
