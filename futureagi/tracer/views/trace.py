@@ -29,7 +29,6 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce, JSONObject, Round
-from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -42,6 +41,10 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from model_hub.models.score import Score
 from model_hub.utils.eval_list import derive_output_type
 from tfc.routers import primary_required
@@ -8482,8 +8485,13 @@ class UsersView(APIView):
                     cursor=None,
                     page_wall=False,
                 )
-                response = StreamingHttpResponse(
-                    manager.iter_export_csv(cursor_read=cursor_read),
+                response = IncrementalStreamingHttpResponse(
+                    # Sending stops once the requester leaves the organization.
+                    stream_while_member(
+                        manager.iter_export_csv(cursor_read=cursor_read),
+                        request,
+                        organization,
+                    ),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = "attachment"
