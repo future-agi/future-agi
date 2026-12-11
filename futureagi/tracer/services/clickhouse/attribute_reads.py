@@ -51,6 +51,7 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
 
@@ -408,6 +409,10 @@ class InvalidAttributeKey(ValueError):
     """A requested attribute key is not safe for the public picker API."""
 
 
+class ReservedAttributeKey(InvalidAttributeKey):
+    """A requested key names skill file-read evidence, whose values are never served."""
+
+
 class InvalidAttributeSearch(ValueError):
     """A requested value-search term is not safe for the public picker API."""
 
@@ -595,6 +600,17 @@ def validate_attribute_key(value: Any) -> str:
         return validate_exact_attribute_key(value)
     except ValueError as exc:
         raise InvalidAttributeKey(str(exc)) from exc
+
+
+def validate_value_attribute_key(value: Any) -> str:
+    """The key of a value read: names of skill file-read evidence, and the
+    ``fi`` and ``fi.skill`` containers that hold it, are refused.
+
+    Key names stay discoverable; the values stored under them are not served."""
+    key = validate_attribute_key(value)
+    if reserved_value_key(key):
+        raise ReservedAttributeKey(RESERVED_KEY_MESSAGE)
+    return key
 
 
 def validate_attribute_search(value: Any) -> str:
@@ -3410,7 +3426,7 @@ class AttributeReadSelector:
     ) -> AttributeValueRead:
         self._begin_value_operation()
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -5102,7 +5118,7 @@ class AttributeReadSelector:
 
         self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")
@@ -6958,6 +6974,7 @@ __all__ = [
     "IncompleteLatestStateReplay",
     "InvalidAttributeKey",
     "InvalidAttributeSearch",
+    "ReservedAttributeKey",
     "V2AttributeQueryExecutor",
     "adaptive_attribute_windows",
     "attribute_key_cursor_digest",
@@ -6966,4 +6983,5 @@ __all__ = [
     "merge_read_metadata",
     "validate_attribute_key",
     "validate_attribute_search",
+    "validate_value_attribute_key",
 ]

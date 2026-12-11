@@ -7697,14 +7697,10 @@ def _chspan_to_eval_playground_view(ch_span):
     from types import SimpleNamespace
 
     from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.utils.skill_files_read import nonspan_attributes
 
     d = CHSpanReader.to_django_dict(ch_span)
-    try:
-        resource_attributes = (
-            json.loads(ch_span.resource_attrs) if ch_span.resource_attrs else {}
-        )
-    except json.JSONDecodeError:
-        resource_attributes = {}
+    resource_attributes = nonspan_attributes(ch_span.resource_attrs)
     return SimpleNamespace(
         id=d["id"],
         trace_id=d["trace"],

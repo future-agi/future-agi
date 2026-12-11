@@ -16,12 +16,23 @@ from tracer.services.clickhouse.v2.span_reader import (
     ConflictingSpanOwnerError,
     UnscopedSpanReadError,
 )
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 logger = structlog.get_logger(__name__)
 
 CHUNK_SIZE = 500  # Process 500 spans at a time
 CH_EXPORT_READ_BATCH_SIZE = 25
 CH_CHILD_TREE_TRACE_BATCH_SIZE = 5
+
+# Raw attribute columns a mapping can name directly: the typed maps and the
+# overflow JSON hold the same attributes as ``span_attributes``.
+_STORED_ATTRIBUTE_COLUMNS = frozenset(
+    {"attributes_extra", "attrs_string", "attrs_number", "attrs_bool"}
+)
 
 # Fields to include when serializing a child span
 _CHILD_SPAN_FIELDS = [
@@ -74,7 +85,10 @@ def _chspan_field_value(span, field_name):
         extra = CHSpanReader.attributes_extra_as_dict(span)
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
     if field_name == "span_attributes":
         from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
@@ -93,22 +107,16 @@ def _chspan_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[k] = v
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
     if field_name == "metadata":
-        try:
-            return json.loads(span.metadata) if span.metadata else {}
-        except (json.JSONDecodeError, TypeError):
-            return {}
+        return nonspan_attributes(span.metadata)
     if field_name == "tags":
         try:
             return json.loads(span.tags) if span.tags else []
         except (json.JSONDecodeError, TypeError):
             return []
     if field_name == "span_events":
-        try:
-            return json.loads(span.span_events) if span.span_events else []
-        except (json.JSONDecodeError, TypeError):
-            return []
+        return stored_events(span.span_events)
     if field_name == "input":
         try:
             return json.loads(span.input) if span.input else None
@@ -119,6 +127,10 @@ def _chspan_field_value(span, field_name):
             return json.loads(span.output) if span.output else None
         except (json.JSONDecodeError, TypeError):
             return span.output
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(getattr(span, field_name, None), ch_numbers=True)
+    if field_name == "resource_attrs":
+        return nonspan_attributes(span.resource_attrs)
     return getattr(span, field_name, None)
 
 
@@ -149,7 +161,10 @@ def _export_span_field_value(span, field_name):
         extra = _json_value(span.get("attributes_extra"), default={})
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
 
     if field_name == "span_attributes":
         extra = _json_value(span.get("attributes_extra"), default={})
@@ -167,16 +182,17 @@ def _export_span_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[key] = value
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
 
-    if field_name in ("metadata", "resource_attributes"):
-        source_field = (
-            "resource_attrs" if field_name == "resource_attributes" else field_name
-        )
-        return _json_value(span.get(source_field), default={})
+    if field_name in ("metadata", "resource_attributes", "resource_attrs"):
+        source_field = "resource_attrs" if field_name != "metadata" else field_name
+        return nonspan_attributes(span.get(source_field))
 
-    if field_name in ("tags", "span_events"):
-        return _json_value(span.get(field_name), default=[])
+    if field_name == "span_events":
+        return stored_events(span.get("span_events"))
+
+    if field_name == "tags":
+        return _json_value(span.get("tags"), default=[])
 
     if field_name in ("input", "output"):
         parsed = _json_value(span.get(field_name), default=None)
@@ -187,6 +203,9 @@ def _export_span_field_value(span, field_name):
 
     if field_name == "trace":
         return span.get("trace_id")
+
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(span.get(field_name), ch_numbers=True)
 
     return span.get(field_name)
 

@@ -94,6 +94,7 @@ from tracer.services.clickhouse.attribute_reads import (
     AttributeValueRow,
     IncompleteLatestStateReplay,
     InvalidAttributeKey,
+    ReservedAttributeKey,
     V2AttributeQueryExecutor,
     _unix_microseconds,
     adaptive_attribute_windows,
@@ -116,6 +117,7 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
 PROJECT_A = "c4de3065-12b5-488c-a814-aa1c8e3f856f"
@@ -8545,6 +8547,44 @@ def test_malformed_keys_and_oversized_project_scopes_fail_before_ch():
     assert executor.calls == []
 
 
+def test_value_reads_refuse_skill_file_evidence_keys_before_ch():
+    # The values stored under the evidence names are never served, by any of
+    # the three value readers; the names stay valid keys for a key lookup.
+    from tracer.services.clickhouse.exact_attribute_detail import (
+        read_exact_attribute_detail,
+    )
+
+    executor = RecordingExecutor()
+    selector = AttributeReadSelector(executor, now=NOW)
+
+    for key in (
+        "fi.skill.files_read",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.ordinal.0",
+        # The containers hold the evidence as a nested object or JSON text.
+        "fi.skill",
+        "fi",
+    ):
+        with pytest.raises(ReservedAttributeKey) as refused:
+            selector.read_values([PROJECT_A], key)
+        assert str(refused.value) == RESERVED_KEY_MESSAGE
+        assert isinstance(refused.value, InvalidAttributeKey)
+        with pytest.raises(ReservedAttributeKey):
+            selector.read_value_cursor_page(
+                [PROJECT_A],
+                key,
+                page_size=2,
+                window_start=NOW - timedelta(days=1),
+                window_end=NOW,
+            )
+        with pytest.raises(ReservedAttributeKey):
+            read_exact_attribute_detail(
+                project_id=PROJECT_A, attribute_key=key, executor=executor
+            )
+        assert validate_attribute_key(key) == key
+    assert executor.calls == []
+
+
 def test_span_attribute_keys_contract_accepts_exact_probe_and_read_state():
     project_id = uuid.uuid4()
     query = SpanAttributeProjectQuerySerializer(
@@ -12944,6 +12984,40 @@ def test_dashboard_final_status_picker_returns_rejected_from_selector(
     assert captured["key"] == "final_status"
     assert captured["typed_only"] is True
     assert captured["json_attribute_mode"] == "arrays"
+
+
+@pytest.mark.parametrize(
+    "key", ["fi.skill.files_read", "fi.skill.files_read.name", "fi.skill", "fi"]
+)
+def test_dashboard_value_picker_refuses_skill_evidence_keys_with_the_shared_message(
+    monkeypatch, key
+):
+    from tracer.views.dashboard import DashboardViewSet
+
+    _bypass_dashboard_filter_value_pg_read(monkeypatch)
+    monkeypatch.setattr("tracer.views.dashboard.is_clickhouse_enabled", lambda: False)
+    monkeypatch.setattr(
+        "tracer.views.dashboard.project_queryset_for_request",
+        lambda _request: _ProjectScope([PROJECT_A]),
+    )
+
+    request = _authenticated_get(
+        "/tracer/dashboard/filter_values/",
+        {
+            "metric_name": key,
+            "metric_type": "custom_attribute",
+            "project_ids": PROJECT_A,
+            "source": "traces",
+        },
+    )
+    response = DashboardViewSet.as_view({"get": "filter_values"})(request)
+
+    # The selector refuses before any read; the view must keep the shared text
+    # rather than the generic invalid-key one.
+    assert response.status_code == 400
+    payload = json.dumps(response.data)
+    assert RESERVED_KEY_MESSAGE in payload
+    assert "Invalid attribute key" not in payload
 
 
 def test_dashboard_json_array_value_picker_preserves_scalar_json_types(monkeypatch):

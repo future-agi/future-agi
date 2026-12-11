@@ -1430,8 +1430,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         observation_span = {
             "id": str(row["id"]),

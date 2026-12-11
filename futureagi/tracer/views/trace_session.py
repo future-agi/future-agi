@@ -197,6 +197,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.session import get_session_navigation
+from tracer.utils.skill_files_read import stored_file_attributes
 
 # Module loggers — declared AFTER all imports (E402). Both are the same
 # structlog logger bound to this module; the two names are kept for the
@@ -561,6 +562,8 @@ def _merge_session_attribute_sources(attr_row: dict) -> dict:
     and arrays remain in ``attributes_extra``.  Every physical source can be
     populated on the same span, so merge them unconditionally.  Structured
     JSON wins on duplicate keys, matching the other direct-write read paths.
+    Skill file-read evidence is taken out of the merged attributes, as every
+    other attribute reader takes it out.
     """
 
     raw = attr_row.get("span_attributes_raw", "{}")
@@ -578,7 +581,8 @@ def _merge_session_attribute_sources(attr_row: dict) -> dict:
             if map_name == "attrs_bool":
                 value = bool(value)
             attrs.setdefault(key, value)
-    return attrs
+    merged: dict = stored_file_attributes(attrs, ch_numbers=True)
+    return merged
 
 
 def _aggregate_session_attribute_rows(rows):

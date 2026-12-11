@@ -60,7 +60,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_attributes,
     restore_promoted_in_attributes_extra,
 )
-from tracer.utils.skill_files_read import stored_events, stored_file_attributes
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -4508,10 +4512,7 @@ class CHSpanReader:
             (most cases — frontend just renders what's present) or will
             need the CH schema to add them in a future migration.
         """
-        try:
-            metadata_parsed = json.loads(span.metadata) if span.metadata else {}
-        except json.JSONDecodeError:
-            metadata_parsed = {}
+        metadata_parsed = nonspan_attributes(span.metadata)
         # span_attributes is the legacy serializer field that flattens
         # attrs_string/number/bool + attributes_extra into one dict — the
         # shape v1 consumers expect. Single source of truth: _ch_span_attributes.
@@ -4623,7 +4624,6 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
     owns the CHSpan field renames (attrs_* merge, json.loads of the string columns,
     latency→response_time, start/end→created/updated, eval_attributes={}) so the
     preview and content branches never diverge. Pure (no IO)."""
-    metadata = _ch_json_obj(span.metadata, default={})
     return {
         "type": "observation_span",
         "span_id": str(span.id),
@@ -4637,8 +4637,8 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "end_time": span.end_time,
         "input": _maybe_json(span.input),
         "output": _maybe_json(span.output),
-        "metadata": metadata if isinstance(metadata, dict) else {},
-        "events": _ch_json_obj(span.span_events, default=[]),
+        "metadata": nonspan_attributes(span.metadata),
+        "events": stored_events(span.span_events),
         "latency_ms": span.latency_ms,
         # CH has no response_time column; latency_ms is the only timing signal.
         "response_time_ms": span.latency_ms,
@@ -4652,7 +4652,7 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "status_message": span.status_message or None,
         "tags": _ch_json_obj(span.tags, default=[]),
         "span_attributes": _ch_span_attributes(span),
-        "resource_attributes": _ch_json_obj(span.resource_attrs, default={}),
+        "resource_attributes": nonspan_attributes(span.resource_attrs),
         # empty (not omitted) for PG-branch shape parity — CH has no per-eval dict
         "eval_attributes": {},
     }

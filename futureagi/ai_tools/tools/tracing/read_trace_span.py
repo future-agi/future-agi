@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -44,6 +45,11 @@ def _format_content(raw, max_len: int) -> str:
     return f"{head}\n\n... [{omitted} chars omitted] ...\n\n{tail}"
 
 
+def _json_text(value: object) -> str:
+    """JSON text as ClickHouse writes it: compact, non-ASCII kept."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
 @register_tool
 class ReadTraceSpanTool(BaseTool):
     name = "read_trace_span"
@@ -58,6 +64,7 @@ class ReadTraceSpanTool(BaseTool):
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
         # Verify trace access: the trace's project must be in the caller's
         # organization and workspace; a trace outside them answers like an
@@ -143,13 +150,15 @@ class ReadTraceSpanTool(BaseTool):
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
-        if span.metadata and str(span.metadata) != "{}":
-            formatted = _format_content(span.metadata, min(max_len, 1000))
+        metadata = nonspan_attributes(span.metadata)
+        if metadata:
+            formatted = _format_content(_json_text(metadata), min(max_len, 1000))
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
-        if span.span_events and str(span.span_events) != "[]":
-            formatted = _format_content(span.span_events, min(max_len, 1000))
+        events = stored_events(span.span_events)
+        if events:
+            formatted = _format_content(_json_text(events), min(max_len, 1000))
             content += f"\n\n### Events\n\n```\n{formatted}\n```"
 
         data = {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any, TypeGuard
 
 PREFIX = "fi.skill.files_read."
@@ -23,24 +24,82 @@ def valid_ordinals(values: Any) -> TypeGuard[list[int] | tuple[int, ...]]:
     )
 
 
-def reserved(key):
+RESERVED_KEY_MESSAGE = "Skill file-read evidence keys cannot be requested."
+
+
+def reserved(key: Any) -> bool:
     if not isinstance(key, str):
         return False
     # COPY drops NUL characters from jsonb keys: match a key as it is stored.
-    key = key.replace("\x00", "")
-    return key == "fi.skill.files_read" or key.startswith(PREFIX)
+    stored = key.replace("\x00", "")
+    return stored == "fi.skill.files_read" or stored.startswith(PREFIX)
+
+
+# The exact keys that hold the evidence namespace as a nested value: a stored
+# object (or its JSON text) under one of them can carry ``files_read`` inside.
+CONTAINER_KEYS = ("fi", "fi.skill")
+
+
+def reserved_value_key(key: Any) -> bool:
+    """Whether the values stored under ``key`` may not be read back as they are.
+
+    The evidence keys themselves, and the two container keys that hold them as
+    a nested object. Reads of values by key name refuse all of these; lists and
+    searches of key names are unaffected. A key is matched as it is stored, with
+    NUL characters removed."""
+    return reserved(key) or (
+        isinstance(key, str) and key.replace("\x00", "") in CONTAINER_KEYS
+    )
+
+
+def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
+    """The reserved evidence keys among ``keys``, in deterministic order.
+
+    A request for one of these names is refused with ``RESERVED_KEY_MESSAGE``
+    wherever attribute keys are read back, so a key name cannot be used to ask
+    for the evidence."""
+    return tuple(sorted({key for key in keys if reserved(key)}))
 
 
 def _without_file_evidence(attributes, prefix=""):
-    """Remove the reserved subtree, whether keys are dotted or expanded by CH."""
+    """Remove the reserved subtree, whether keys are dotted or expanded by CH.
+
+    A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
+    is everywhere else; text that does not decode to an object cannot be shown
+    free of evidence and is dropped. Text that repeats a key is written again
+    from what it reads as, so no earlier copy of a value stays."""
     result = attributes
     for key, value in attributes.items():
         # As stored: a container key split by NUL characters is still one.
         path = f"{prefix}{key}".replace("\x00", "")
-        if path in ("fi", "fi.skill") and isinstance(value, dict):
+        if path in CONTAINER_KEYS and isinstance(value, str):
+            decoded, repeated = _read_flagged(value)
+            cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
+            if decoded is not None and cleaned is decoded and not repeated:
+                # No evidence in it: the text stays as it was stored.
+                continue
+            if cleaned and repeated:
+                if result is attributes:
+                    result = attributes.copy()
+                result[key] = _json_text(cleaned)
+                continue
+        elif path in CONTAINER_KEYS and isinstance(value, dict):
             cleaned = _without_file_evidence(value, f"{path}.")
             if cleaned is value:
                 continue
+        elif path in CONTAINER_KEYS and isinstance(value, list):
+            # A list of objects held at a container key: each object is the
+            # container's value. Anything else in it cannot be shown free of
+            # evidence, so the list is dropped.
+            items = [
+                _without_file_evidence(item, f"{path}.")
+                if isinstance(item, dict)
+                else None
+                for item in value
+            ]
+            if all(item is old for item, old in zip(items, value, strict=True)):
+                continue
+            cleaned = None if any(item is None for item in items) else items
         elif reserved(path):
             cleaned = None
         else:

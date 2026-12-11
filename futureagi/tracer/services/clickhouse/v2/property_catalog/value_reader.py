@@ -41,6 +41,7 @@ from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_source_binding,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 from .codec import like_contains_pattern, stable_property_id
 from .cursor import validate_page_size, validate_scope
@@ -182,6 +183,11 @@ class PropertyCatalogValueReader:
         source_kind = decoded["property_kind"]
         if source_kind == "custom_attribute":
             stable_property_id(source_kind, decoded["metric_name"])
+            # The observed index lists the values under every key name; those
+            # of skill file-read evidence, or of the containers holding it,
+            # are not served.
+            if reserved_value_key(decoded["metric_name"]):
+                raise ValueError(RESERVED_KEY_MESSAGE)
         if source_kind not in {"custom_attribute", "system_attribute"}:
             raise PropertyCatalogValueNotReady("native_value_adapter")
         if (
