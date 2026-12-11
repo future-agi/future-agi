@@ -62,6 +62,7 @@ from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
+    CONTRACT_MAX_BYTES,
     approved_design_ignored,
     store_build_contract,
 )
@@ -9506,9 +9507,28 @@ def authored_contract(body: bytes) -> dict[str, Any]:
                 ),
                 None,
             )
-            handle = archive.extractfile(member) if member is not None else None
-            contract = json.load(handle) if handle is not None else {}
-    except (tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
+            if member is None:
+                return {}
+            if member.size > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    member.size,
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            handle = archive.extractfile(member)
+            if handle is None:
+                return {}
+            raw = handle.read(CONTRACT_MAX_BYTES + 1)
+            if len(raw) > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    len(raw),
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            contract = json.loads(raw)
+    except (tarfile.TarError, ValueError, OSError, TypeError):
         return {}
     return contract if isinstance(contract, dict) else {}
 
