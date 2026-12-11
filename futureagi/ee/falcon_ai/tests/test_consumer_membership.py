@@ -83,6 +83,14 @@ async def wait_until_done(task):
         await asyncio.sleep(0.02)
 
 
+async def wait_until_awaited(mock):
+    for _ in range(500):
+        if mock.await_count:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("mock was not awaited")
+
+
 def test_open_falcon_socket_closes_and_stops_its_run_when_membership_is_removed(
     falcon_environment,
 ):
@@ -291,6 +299,7 @@ def test_runs_continue_while_the_sign_in_cannot_be_checked(settings):
     clock = FakeClock()
     consumer = saml_falcon_consumer()
     outage = OperationalError("synthetic database outage")
+    validate = AsyncMock(side_effect=[None, outage, outage])
 
     async def run():
         assert await consumer._ensure_live(inbound=True)
@@ -300,7 +309,8 @@ def test_runs_continue_while_the_sign_in_cannot_be_checked(settings):
         # Frames are held back while the sign-in cannot be checked, but nothing
         # is refused, so the run keeps going.
         await consumer.send_json({"type": "stream", "data": {}})
-        await asyncio.sleep(0.1)
+        # The frame's own check has run and found the outage.
+        assert validate.await_count == 2
         assert not agent_run.done()
         consumer.close.assert_not_awaited()
 
@@ -308,7 +318,8 @@ def test_runs_continue_while_the_sign_in_cannot_be_checked(settings):
         # like any other disconnect, the run still finishes and saves.
         clock.advance(60)
         await consumer.send_json({"type": "stream", "data": {}})
-        await asyncio.sleep(0.1)
+        await wait_until_awaited(consumer.close)
+        assert validate.await_count == 3
         consumer.close.assert_awaited_once_with(code=1011)
         assert not agent_run.done()
         agent_run.cancel()
@@ -316,12 +327,7 @@ def test_runs_continue_while_the_sign_in_cannot_be_checked(settings):
 
     with (
         patch("sockets.saml_guard.time", clock.module),
-        patch.object(
-            SamlSocketGuard,
-            "_validate",
-            new_callable=AsyncMock,
-            side_effect=[None, outage, outage],
-        ),
+        patch.object(SamlSocketGuard, "_validate", validate),
     ):
         asyncio.run(run())
 
