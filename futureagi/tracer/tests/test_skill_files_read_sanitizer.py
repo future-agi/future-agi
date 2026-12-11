@@ -293,6 +293,43 @@ def test_single_span_conversion_keeps_only_contract_values(convert):
         assert PATHS[0] not in json.dumps(attrs, default=str)
 
 
+def _span_with(attributes):
+    return {
+        "span_id": "05" * 8,
+        "trace_id": "06" * 16,
+        "name": "skill.load",
+        "project_name": "test",
+        "project_type": "observe",
+        "start_time": 1792024600000000000,
+        "end_time": 1792024600000000000,
+        "status": "UNSET",
+        "attributes": attributes,
+    }
+
+
+@pytest.mark.parametrize(
+    "convert", [_convert_one, _convert_batched], ids=["single", "batch"]
+)
+def test_text_eval_attributes_keep_no_file_evidence_when_stored(convert):
+    # A text eval_attributes is decoded into an object before it is stored; the
+    # evidence in it is taken out as at the top level. Text that is not JSON and
+    # does not name the namespace is stored as sent.
+    project = SimpleNamespace(
+        id="44444444-4444-4444-8444-444444444444", trace_type="observe"
+    )
+    held = {ORDINAL_KEY: [1], "fi.skill.files_read.path": PATHS[0], "normal": "kept"}
+    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
+        decoded = convert(_span_with({"eval_attributes": json.dumps(held)}), project)
+        plain = convert(_span_with({"eval_attributes": "a plain note"}), project)
+    row = decoded["observation_span"]
+    for attrs in (row["span_attributes"], row["eval_attributes"]):
+        assert attrs["eval_attributes"] == {ORDINAL_KEY: [1], "normal": "kept"}
+        assert PATHS[0] not in json.dumps(attrs, default=str)
+    row = plain["observation_span"]
+    for attrs in (row["span_attributes"], row["eval_attributes"]):
+        assert attrs["eval_attributes"] == "a plain note"
+
+
 def test_doubly_encoded_rows_are_read_like_the_call_link_resolver():
     # A row held as quoted JSON text (a String column read through
     # toJSONString) is decoded twice at every boundary, then scrubbed.

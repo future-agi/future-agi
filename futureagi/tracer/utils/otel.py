@@ -33,6 +33,7 @@ from tracer.utils.skill_attributes import (
     drop_skill_read_markers,
 )
 from tracer.utils.skill_files_read import (
+    file_attributes_as_sent,
     nonspan_attributes,
     sanitize_skill_files_read,
     stored_events,
@@ -1098,8 +1099,10 @@ def convert_otel_span_to_observation_span(
 
         # Parse attributes once for both fields (backward compatibility)
         parsed_attributes = _parse_attributes(attributes)
-        # JSON decoding can change a value's type; check the stored form again.
-        parsed_attributes = sanitize_skill_files_read(parsed_attributes)
+        # JSON decoding can change a value's type, and turns a text
+        # eval_attributes into an object; check the stored form again,
+        # eval_attributes included.
+        parsed_attributes = file_attributes_as_sent(parsed_attributes)
 
         observation_span = {
             "id": span_id,
@@ -1793,8 +1796,9 @@ def _convert_single_span(
 
     # Parse attributes once for both fields (backward compatibility)
     parsed_attributes = _parse_attributes(attributes)
-    # JSON decoding can change a value's type; check the stored form again.
-    parsed_attributes = sanitize_skill_files_read(parsed_attributes)
+    # JSON decoding can change a value's type, and turns a text eval_attributes
+    # into an object; check the stored form again, eval_attributes included.
+    parsed_attributes = file_attributes_as_sent(parsed_attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
