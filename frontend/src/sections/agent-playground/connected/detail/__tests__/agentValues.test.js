@@ -9,6 +9,7 @@ import {
   rejectedOnSave,
   removeName,
   savedMessage,
+  setLock,
   setValue,
   stillRejected,
   summaryLines,
@@ -25,12 +26,18 @@ describe("agentValues", () => {
   it("keeps a name set or removed, never both", () => {
     let draft = setValue(emptyDraft(), "DB_URL", "pg://x");
     draft = removeName(draft, "DB_URL");
-    expect(draft).toEqual({ set: {}, remove: ["DB_URL"], files: {} });
+    expect(draft).toEqual({
+      set: {},
+      remove: ["DB_URL"],
+      files: {},
+      locks: {},
+    });
     draft = setValue(draft, "DB_URL", "pg://y");
     expect(draft).toEqual({
       set: { DB_URL: "pg://y" },
       remove: [],
       files: {},
+      locks: {},
     });
     expect(draftEmpty(undoName(draft, "DB_URL"))).toBe(true);
   });
@@ -40,10 +47,40 @@ describe("agentValues", () => {
       kind: "credentials",
       remove_names: ["A"],
     });
-    expect(changeBody(setValue(emptyDraft(), "A", "1"))).toEqual({
+    expect(changeBody(setValue(emptyDraft(), "A_KEY", "1"))).toEqual({
       kind: "credentials",
-      secret_values: { A: "1" },
+      secret_values: { A_KEY: "1" },
     });
+  });
+
+  it("lists the values sent unlocked, by the lock, the stored flag, then the name", () => {
+    const stored = [
+      { name: "OLD_MODEL", stored: true, secret: true },
+      { name: "BASE_URL", stored: true, secret: false, value: "https://a" },
+    ];
+    let draft = setValue(emptyDraft(), "LIVE_MODEL", "gemini");
+    draft = setValue(draft, "AGENTCC_API_KEY", "sk-1");
+    draft = setValue(draft, "OLD_MODEL", "gpt");
+    expect(changeBody(draft, stored).visible_names).toEqual(["LIVE_MODEL"]);
+    draft = setLock(draft, stored[0], false);
+    draft = setLock(draft, { name: "LIVE_MODEL" }, true);
+    expect(changeBody(draft, stored).visible_names).toEqual(["OLD_MODEL"]);
+  });
+
+  it("re-sends a stored visible value locked, and unlocks a stored secret only with a new value", () => {
+    const visible = {
+      name: "BASE_URL",
+      stored: true,
+      secret: false,
+      value: "https://a",
+    };
+    const locked = setLock(emptyDraft(), visible, true);
+    expect(changeBody(locked, [visible])).toEqual({
+      kind: "credentials",
+      secret_values: { BASE_URL: "https://a" },
+    });
+    const secret = { name: "OLD_MODEL", stored: true, secret: true };
+    expect(draftEmpty(setLock(emptyDraft(), secret, false))).toBe(true);
   });
 
   it("says what changes and whether the names change", () => {
@@ -74,6 +111,7 @@ describe("agentValues", () => {
       set: { A: "2", C: "3" },
       remove: ["D"],
       files: {},
+      locks: {},
     });
     expect(draftEmpty(withoutSaved(saved, saved))).toBe(true);
   });

@@ -11,14 +11,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
+import { envValueLocked } from "src/sections/agent-playground/connect/connectDraft";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
+import LockToggle from "./shared/LockToggle";
 import { ENV_ACTION_LABELS, envValuesNote } from "../../panels/preflightCopy";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const shortcutSx = {
@@ -43,6 +44,8 @@ export default function CodeEnvValues({
   onValues,
   extra,
   onExtra,
+  locks = {},
+  onLocks,
   egress,
   onEgress,
   secretFiles,
@@ -291,7 +294,7 @@ export default function CodeEnvValues({
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
         >
           {rows.map((name, i) => {
-            const secret = SECRET_NAME.test(name);
+            const secret = envValueLocked(locks, name);
             const scanned = scannedSet.has(name);
             const required = requiredSet.has(name);
             const rowMissing =
@@ -363,6 +366,17 @@ export default function CodeEnvValues({
                         "aria-label": name,
                         "aria-required": required,
                         "data-testid": `env-value-${name}`,
+                      }}
+                      InputProps={{
+                        endAdornment: onLocks && (
+                          <LockToggle
+                            name={name}
+                            locked={secret}
+                            onToggle={(locked) =>
+                              onLocks({ ...locks, [name]: locked })
+                            }
+                          />
+                        ),
                       }}
                       sx={monoInputSx}
                     />
@@ -515,6 +529,8 @@ CodeEnvValues.propTypes = {
   onValues: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,
   onExtra: PropTypes.func.isRequired,
+  locks: PropTypes.object,
+  onLocks: PropTypes.func,
   egress: PropTypes.string,
   onEgress: PropTypes.func,
   secretFiles: PropTypes.array,

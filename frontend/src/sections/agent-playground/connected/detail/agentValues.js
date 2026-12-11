@@ -1,5 +1,8 @@
-// The Values tab's pending change: values to set (new or changed) and names to
-// remove, saved together as one new version.
+import { isSecretName } from "src/pages/dashboard/harness/dotenv";
+
+// The Values tab's pending change: values to set (new or changed), names to
+// remove, and the lock a person flipped on a row, saved together as one new
+// version.
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const NAME_MAX = 128;
@@ -8,9 +11,25 @@ const GOOGLE_FILE = /^GOOGLE_APPLICATION_CREDENTIALS(_JSON)?$/;
 
 export const isCredentialFile = (name) => GOOGLE_FILE.test(name);
 
-export const emptyDraft = () => ({ set: {}, remove: [], files: {} });
+export const emptyDraft = () => ({ set: {}, remove: [], files: {}, locks: {} });
 
 const filesOf = (draft) => draft.files ?? {};
+const locksOf = (draft) => draft.locks ?? {};
+
+// Whether a row's value is a secret: the lock the person set, else the stored
+// value's own flag, else what its name suggests.
+export const isLocked = (draft, row) =>
+  locksOf(draft)[row.name] ??
+  (row.stored ? row.secret !== false : isSecretName(row.name));
+
+// Flipping the lock of a stored visible value with no new one re-sends its
+// text, so the change is saved; a stored secret only unlocks with a new value.
+export const setLock = (draft, row, locked) => {
+  const next = { ...draft, locks: { ...locksOf(draft), [row.name]: locked } };
+  return row.stored && row.value && !(row.name in draft.set)
+    ? setValue(next, row.name, row.value)
+    : next;
+};
 
 export const draftEmpty = (draft) =>
   !Object.keys(draft.set).length &&
@@ -32,13 +51,23 @@ export const setFile = (draft, name, file) => ({
 export const removeName = (draft, name) => {
   const { [name]: _dropped, ...set } = draft.set;
   const { [name]: _droppedFile, ...files } = filesOf(draft);
-  return { set, files, remove: [...new Set([...draft.remove, name])] };
+  return {
+    set,
+    files,
+    locks: locksOf(draft),
+    remove: [...new Set([...draft.remove, name])],
+  };
 };
 
 export const undoName = (draft, name) => {
   const { [name]: _dropped, ...set } = draft.set;
   const { [name]: _droppedFile, ...files } = filesOf(draft);
-  return { set, files, remove: draft.remove.filter((one) => one !== name) };
+  return {
+    set,
+    files,
+    locks: locksOf(draft),
+    remove: draft.remove.filter((one) => one !== name),
+  };
 };
 
 // The draft once `saved` went through: what was typed while it was being saved
@@ -55,6 +84,9 @@ export const withoutSaved = (draft, saved) => ({
     ),
   ),
   remove: draft.remove.filter((name) => !saved.remove.includes(name)),
+  locks: Object.fromEntries(
+    Object.entries(locksOf(draft)).filter(([name]) => !(name in saved.set)),
+  ),
 });
 
 // What is wrong with a name typed for a new value, or null.
@@ -71,15 +103,23 @@ export function newNameProblem(name, rows, madeByEnvironment = []) {
   return null;
 }
 
-// The request body for the change: values to set and names to remove.
-export const changeBody = (draft) => ({
-  kind: "credentials",
-  ...(Object.keys(draft.set).length ? { secret_values: draft.set } : {}),
-  ...(Object.keys(filesOf(draft)).length
-    ? { files: Object.values(filesOf(draft)).map((file) => file.secret_ref) }
-    : {}),
-  ...(draft.remove.length ? { remove_names: draft.remove } : {}),
-});
+// The request body for the change: values to set, the ones of them sent
+// unlocked, and names to remove. `rows` gives a stored value's own lock.
+export const changeBody = (draft, rows = []) => {
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  const visible = Object.keys(draft.set).filter(
+    (name) => !isLocked(draft, byName.get(name) ?? { name }),
+  );
+  return {
+    kind: "credentials",
+    ...(Object.keys(draft.set).length ? { secret_values: draft.set } : {}),
+    ...(visible.length ? { visible_names: visible } : {}),
+    ...(Object.keys(filesOf(draft)).length
+      ? { files: Object.values(filesOf(draft)).map((file) => file.secret_ref) }
+      : {}),
+    ...(draft.remove.length ? { remove_names: draft.remove } : {}),
+  };
+};
 
 // What the change does, by name: added, changed, removed; and whether the
 // names change, which makes each environment prepare again.
@@ -151,10 +191,6 @@ export function valuesToUpdate(version) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
-
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
-
-export const isSecretName = (name) => SECRET_NAME.test(name);
 
 const REQUIRED_FIRST = (a, b) =>
   Number(!!b.required) - Number(!!a.required) || a.name.localeCompare(b.name);

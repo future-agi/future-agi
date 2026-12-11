@@ -57,8 +57,8 @@ beforeEach(() => {
 });
 
 describe("AgentEnvValues", () => {
-  it("lists the production version's names and marks the required one with * instead of a lock icon", () => {
-    const { container } = show();
+  it("lists the production version's names and marks the required one with *", () => {
+    show();
 
     expect(state.asked).toEqual(["agent-1", "v2"]);
     const row = screen.getByTestId(`agent-env-row-${KEY}`);
@@ -75,9 +75,6 @@ describe("AgentEnvValues", () => {
       "aria-required",
       "false",
     );
-    expect(
-      container.querySelector('[data-icon*="lock"], [icon*="lock"]'),
-    ).toBeNull();
     expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveAttribute(
       "type",
       "password",
@@ -87,6 +84,43 @@ describe("AgentEnvValues", () => {
         "required-mark",
       ),
     ).toBeNull();
+  });
+
+  it("shows a stored visible value's text, never a stored secret's, and saves the unlocked ones as visible", () => {
+    state.values.data.names = [
+      { name: KEY, secret: true, value: null },
+      {
+        name: "LIVE_MODEL",
+        secret: false,
+        value: "vertex_ai/gemini-3.7-flash",
+      },
+    ];
+    show();
+
+    const model = screen.getByTestId("agent-env-value-LIVE_MODEL");
+    expect(model).toHaveValue("vertex_ai/gemini-3.7-flash");
+    expect(model).toHaveAttribute("type", "text");
+    const key = screen.getByTestId(`agent-env-value-${KEY}`);
+    expect(key).toHaveValue("");
+    expect(key).toHaveAttribute(
+      "placeholder",
+      "Stored · paste a new key to replace it",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Make ${KEY} visible` }),
+    );
+    expect(screen.queryByTestId("agent-env-save")).toBeNull();
+    typeKey("sk-new");
+    fireEvent.change(model, { target: { value: "vertex_ai/gemini-3.8" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+    expect(mutate.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [KEY]: "sk-new", LIVE_MODEL: "vertex_ai/gemini-3.8" },
+      visible_names: [KEY, "LIVE_MODEL"],
+    });
   });
 
   it("tells screen readers a required credential file row is required", () => {

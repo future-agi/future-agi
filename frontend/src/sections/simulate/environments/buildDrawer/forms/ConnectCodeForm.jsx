@@ -10,6 +10,7 @@ import {
   preflightRejectedNames,
   preflightRequiredNames,
   shownEnvValues,
+  visibleNamesField,
 } from "src/sections/agent-playground/connect/connectDraft";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import {
@@ -30,14 +31,14 @@ const connectedAgentOf = (kind, picked) =>
 
 const draftFor = (kind, picked, form, requiredNames = []) => {
   const connected = !!connectedAgentOf(kind, picked);
+  const sent = { values: form.values, extra: form.extra, locks: form.locks };
+  const names = [...(picked.envNames || []), ...requiredNames];
   const shared = {
     displayName: form.name.trim(),
-    envValues: connected
-      ? {}
-      : shownEnvValues({ values: form.values, extra: form.extra }, [
-          ...(picked.envNames || []),
-          ...requiredNames,
-        ]),
+    envValues: connected ? {} : shownEnvValues(sent, names),
+    visibleNames: connected
+      ? []
+      : visibleNamesField(sent, names).visible_names ?? [],
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
     scenarioCount: Number(form.scenarioCount) || undefined,
@@ -87,6 +88,7 @@ const formFor = (picked) => {
     name: picked.name || "",
     values: {},
     extra: [],
+    locks: {},
     egress: "",
     secretFiles: [],
     scenarioCount: DEFAULT_SCENARIOS,
@@ -310,6 +312,8 @@ export default function ConnectCodeForm({
           onValues={set("values")}
           extra={form.extra}
           onExtra={set("extra")}
+          locks={form.locks}
+          onLocks={set("locks")}
           egress={form.egress}
           onEgress={set("egress")}
           secretFiles={form.secretFiles}

@@ -1,3 +1,4 @@
+import { isSecretName } from "src/pages/dashboard/harness/dotenv";
 import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
 
@@ -50,8 +51,8 @@ export const selectionKey = (...parts) => JSON.stringify(parts);
 
 export const credentialsOf = (held, key) =>
   held?.key === key
-    ? { secretFiles: [], ...held }
-    : { key, values: {}, extra: [], secretFiles: [] };
+    ? { secretFiles: [], locks: {}, ...held }
+    : { key, values: {}, extra: [], secretFiles: [], locks: {} };
 
 export const credentialFileRefs = (secretFiles = []) =>
   (secretFiles || []).map((file) => file?.secret_ref).filter(Boolean);
@@ -63,6 +64,19 @@ export const shownEnvValues = (credentials, envNames) => {
       ([envName, value]) => value && shown.has(envName),
     ),
   );
+};
+
+// A value row's lock: the one the person set, else what its name suggests.
+export const envValueLocked = (locks, name) =>
+  (locks || {})[name] ?? isSecretName(name);
+
+// `visible_names` for a connect body: the sent values the person left
+// unlocked. Left out when there are none, so every value is a secret.
+export const visibleNamesField = (credentials, envNames) => {
+  const names = Object.keys(shownEnvValues(credentials, envNames)).filter(
+    (name) => !envValueLocked(credentials.locks, name),
+  );
+  return names.length ? { visible_names: names } : {};
 };
 
 export const preflightRequiredNames = (result) =>

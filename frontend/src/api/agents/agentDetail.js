@@ -321,16 +321,22 @@ export function useStoredAgent(agentId, versionId, { enabled = true } = {}) {
   });
 }
 
-// The names of a version's env values, never a value: each with whether the
-// reading lists it as required and whether the test environment makes it
-// itself, and the required names it has no value for.
+// The names of a version's env values: each with whether the reading lists it
+// as required, whether the test environment makes it itself, and whether it is
+// a secret. Only a value stored unlocked comes with its text; a secret never
+// does, and one without the flag counts as a secret.
 export const toVersionValues = (d) => ({
-  names: (d?.names ?? []).map((one) => ({
-    name: one.name,
-    required: !!one.required,
-    madeByEnvironment: !!one.made_by_environment,
-    providerKey: !!one.provider_key,
-  })),
+  names: (d?.names ?? []).map((one) => {
+    const secret = one.secret !== false;
+    return {
+      name: one.name,
+      required: !!one.required,
+      madeByEnvironment: !!one.made_by_environment,
+      providerKey: !!one.provider_key,
+      secret,
+      value: secret ? null : one.value ?? null,
+    };
+  }),
   missingRequired: d?.missing_required_names ?? [],
   madeByEnvironment: d?.made_by_environment ?? [],
 });

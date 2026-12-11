@@ -72,6 +72,7 @@ import {
   saveConnectDraft,
   selectionKey,
   shownEnvValues,
+  visibleNamesField,
 } from "./connectDraft";
 import { LogoTile, OptionCard, TextLink } from "./connectBits";
 import { ACTION_SX, MONO } from "./connectStyles";
@@ -926,6 +927,7 @@ export default function GitHubConnectFlow({
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...visibleNamesField(credentials, allEnvNames),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
@@ -1186,6 +1188,10 @@ export default function GitHubConnectFlow({
           extra={credentials.extra}
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
+          }
+          locks={credentials.locks}
+          onLocks={(locks) =>
+            setHeld((prev) => ({ ...credentialsOf(prev, selection), locks }))
           }
           secretFiles={credentials.secretFiles}
           onSecretFiles={(next) =>

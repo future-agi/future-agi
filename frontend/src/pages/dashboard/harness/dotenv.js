@@ -39,3 +39,10 @@ export function parseDotEnv(text) {
     throw new Error("A maximum of 256 environment variables is supported");
   return values;
 }
+
+// A name that usually holds a secret. It only sets where a value row's lock
+// starts; the person can unlock it before sending.
+const SECRET_NAME =
+  /(KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|PRIVATE|AUTH|DSN|DATABASE_URL|CONN)/i;
+
+export const isSecretName = (name) => SECRET_NAME.test(String(name || ""));

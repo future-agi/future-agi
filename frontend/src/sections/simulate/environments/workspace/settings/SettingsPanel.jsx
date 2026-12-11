@@ -350,9 +350,9 @@ function KindTag({ label }) {
 KindTag.propTypes = { label: PropTypes.string };
 
 /**
- * Flatten the two variable groups into the single key · value · kind list Vel's
+ * Flatten the variable groups into the single key · value · kind list Vel's
  * design uses. Secrets have no value returned (encrypted, addressed by name), so
- * they render masked; config carries real values. Credential files are NOT env
+ * they render masked; visible env values and config carry real values. Credential files are NOT env
  * variables — they are mounted files, so they get their own section, not a row
  * here. `kind` fills the chip slot the design has (its mock `usedBy` field is not
  * in the §6 payload, so the honest signal is which group the variable came from).
@@ -363,6 +363,12 @@ function envVarRows(groups) {
       key: name,
       kind: "Secret",
       masked: true,
+    })),
+    ...Object.entries(groups.env).map(([key, value]) => ({
+      key,
+      value: String(value),
+      kind: "Visible",
+      masked: false,
     })),
     ...Object.entries(groups.config).map(([key, value]) => ({
       key,
@@ -384,7 +390,7 @@ function configText(value) {
 }
 
 /**
- * The §11 environment-variables view (Secrets + Config only). Matches the
+ * The §11 environment-variables view (Secrets, Visible and Config). Matches the
  * design's flat list (key · value · kind chip) but read-only: no add row, no
  * delete, and no eye — a secret's value is never returned, so there is nothing
  * a reveal could show.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseDotEnv } from "./dotenv";
+import { isSecretName, parseDotEnv } from "./dotenv";
 
 describe("parseDotEnv", () => {
   it("parses common dotenv syntax without exposing or transforming secrets", () => {
@@ -36,5 +36,18 @@ describe("parseDotEnv", () => {
     expect(parseDotEnv("anthropic_key=sk-ant-dev\n")).toEqual({
       anthropic_key: "sk-ant-dev",
     });
+  });
+});
+
+describe("isSecretName", () => {
+  it("starts keys and connection strings locked, plain settings unlocked", () => {
+    expect(
+      ["AGENTCC_API_KEY", "DATABASE_URL", "db_conn", "PRIVATE_PEM"].every(
+        isSecretName,
+      ),
+    ).toBe(true);
+    expect(["LIVE_MODEL", "BASE_URL", "LOG_LEVEL"].some(isSecretName)).toBe(
+      false,
+    );
   });
 });

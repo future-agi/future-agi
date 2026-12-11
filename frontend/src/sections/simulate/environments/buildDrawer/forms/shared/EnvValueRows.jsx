@@ -9,17 +9,15 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { envValueLocked } from "src/sections/agent-playground/connect/connectDraft";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../../drawerStyles";
 import { Field, HintLine, MONO } from "../formBits";
+import LockToggle from "./LockToggle";
 import SampleTag from "./SampleTag";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/* A name that holds a secret, whatever its value looks like. */
-const SECRET_NAME =
-  /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|PRIVATE|AUTH|DSN|DATABASE_URL|CONN)/i;
-const isSecretName = (name) => SECRET_NAME.test(String(name || ""));
 
 const shortcutSx = {
   color: "text.secondary",
@@ -70,6 +68,7 @@ export default function EnvValueRows({
   sample = false,
 }) {
   const [extraNames, setExtraNames] = useState([]);
+  const [locks, setLocks] = useState({});
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
   const [note, setNote] = useState(null);
@@ -303,7 +302,7 @@ export default function EnvValueRows({
         <Box sx={ROW_BOX_SX}>
           {names.map((name, i) => {
             const v = byName.get(name);
-            const secret = isSecretName(name);
+            const secret = envValueLocked(locks, name);
             const expected = baseExpected.includes(name);
             const required = requiredSet.has(name);
             return (
@@ -359,6 +358,17 @@ export default function EnvValueRows({
                       spellCheck: false,
                       "aria-label": name,
                       "aria-required": required,
+                    }}
+                    InputProps={{
+                      endAdornment: (
+                        <LockToggle
+                          name={name}
+                          locked={secret}
+                          onToggle={(locked) =>
+                            setLocks((held) => ({ ...held, [name]: locked }))
+                          }
+                        />
+                      ),
                     }}
                     sx={INPUT_SX}
                   />

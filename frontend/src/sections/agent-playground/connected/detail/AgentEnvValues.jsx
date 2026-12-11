@@ -25,6 +25,7 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
+import LockToggle from "src/sections/simulate/environments/buildDrawer/forms/shared/LockToggle";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import { agentDetailPath } from "./agentDetailTabs";
@@ -34,13 +35,14 @@ import {
   draftSummary,
   emptyDraft,
   envValueRows,
-  isSecretName,
+  isLocked,
   leftBehindMessage,
   pasteValues,
   removeName,
   requiredCount,
   savedMessage,
   setFile,
+  setLock,
   setValue,
   summaryLines,
   undoName,
@@ -79,7 +81,18 @@ function useDraft(agentId) {
   ];
 }
 
-function ValueInput({ row, draft, editable, onValue, rejected }) {
+// The placeholder of an empty value field: a stored secret is never shown, a
+// stored secret unlocked needs its value pasted again to become visible.
+function placeholderFor(row, editable, locked) {
+  if (!editable) return row.stored ? "Stored · never shown" : "Not set";
+  if (row.stored && row.secret !== false)
+    return locked
+      ? "Stored · paste a new key to replace it"
+      : "Paste the value to make it visible";
+  return locked ? "Paste the key" : "Value";
+}
+
+function ValueInput({ row, draft, editable, onValue, onLock, rejected }) {
   if (row.file) {
     const pending = Object.values(draft.files ?? {})[0];
     return (
@@ -92,25 +105,19 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
       </Typography>
     );
   }
-  const secret = isSecretName(row.name);
-  const placeholder = !editable
-    ? row.stored
-      ? "Stored · never shown"
-      : "Not set"
-    : row.stored
-      ? "Stored · paste a new key to replace it"
-      : secret
-        ? "Paste the key"
-        : "Value";
+  const removed = draft.remove.includes(row.name);
+  const locked = isLocked(draft, row);
+  // A value stored visible shows its text until a new one is typed.
+  const shown = row.secret === false ? row.value ?? "" : "";
   return (
     <TextField
       fullWidth
       size="small"
-      type={secret ? "password" : "text"}
-      disabled={!editable || draft.remove.includes(row.name)}
-      value={draft.set[row.name] ?? ""}
+      type={locked ? "password" : "text"}
+      disabled={!editable || removed}
+      value={draft.set[row.name] ?? shown}
       onChange={(e) => onValue(row.name, e.target.value)}
-      placeholder={placeholder}
+      placeholder={placeholderFor(row, editable, locked)}
       autoComplete="new-password"
       error={rejected || (!!row.problem && !draft.set[row.name])}
       inputProps={{
@@ -118,6 +125,11 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
         "aria-label": row.name,
         "aria-required": Boolean(row.required),
         "data-testid": `agent-env-value-${row.name}`,
+      }}
+      InputProps={{
+        endAdornment: editable && !removed && (
+          <LockToggle name={row.name} locked={locked} onToggle={onLock} />
+        ),
       }}
       sx={monoInputSx}
     />
@@ -130,6 +142,7 @@ ValueInput.propTypes = {
   draft: PropTypes.object.isRequired,
   editable: PropTypes.bool,
   onValue: PropTypes.func.isRequired,
+  onLock: PropTypes.func.isRequired,
 };
 
 function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
@@ -204,6 +217,9 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
                   ? setValue(current, name, value)
                   : undoName(current, name),
               )
+            }
+            onLock={(locked) =>
+              setDraft((current) => setLock(current, row, locked))
             }
           />
         </Box>
@@ -330,6 +346,8 @@ ValueRow.propTypes = {
     problem: PropTypes.string,
     providerKey: PropTypes.bool,
     madeByEnvironment: PropTypes.bool,
+    secret: PropTypes.bool,
+    value: PropTypes.string,
   }).isRequired,
   draft: PropTypes.object.isRequired,
   editable: PropTypes.bool,
@@ -543,7 +561,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     const saved = draft;
     setSaveError(null);
     setRejected(null);
-    change.mutate(changeBody(saved), {
+    change.mutate(changeBody(saved, rows), {
       onSuccess: (data) => {
         setDraft((current) => withoutSaved(current, saved));
         setNote(null);
@@ -634,7 +652,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
       <Typography component="div" sx={{ ...noteSx, mb: 1 }}>
         <HintLine
           text="What this agent's code reads. Test credentials only, never a production key."
-          hint="Values are stored encrypted and never shown again. Saving a change makes a new version, and that version is checked."
+          hint="Secrets are stored encrypted and never shown again; visible values show as text. Saving a change makes a new version, and that version is checked."
         />
       </Typography>
 

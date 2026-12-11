@@ -45,6 +45,7 @@ import {
   saveConnectDraft,
   selectionKey,
   shownEnvValues,
+  visibleNamesField,
 } from "./connectDraft";
 import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX } from "./connectStyles";
@@ -349,6 +350,7 @@ export default function UploadConnectFlow({
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...visibleNamesField(credentials, allEnvNames),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
@@ -522,6 +524,10 @@ export default function UploadConnectFlow({
           extra={credentials.extra}
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
+          }
+          locks={credentials.locks}
+          onLocks={(locks) =>
+            setHeld((prev) => ({ ...credentialsOf(prev, selection), locks }))
           }
           secretFiles={credentials.secretFiles}
           onSecretFiles={(next) =>

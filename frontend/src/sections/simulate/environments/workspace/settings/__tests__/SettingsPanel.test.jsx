@@ -39,6 +39,7 @@ const DETAIL = {
         "GOOGLE_APPLICATION_CREDENTIALS_JSON",
       ],
       secrets: ["DEEPGRAM_API_KEY", "LIVEKIT_API_KEY"],
+      env: { LIVE_MODEL: "vertex_ai/gemini-3.7-flash" },
       credential_files: [
         { environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON" },
       ],
@@ -79,14 +80,16 @@ describe("SettingsPanel — layout", () => {
 });
 
 describe("SettingsPanel — environment variables (§11, read-only)", () => {
-  it("renders secrets + config in the flat env-vars list with a kind chip", () => {
+  it("renders secrets, visible values and config in the flat env-vars list with a kind chip", () => {
     renderPanel();
     expect(screen.getByText("DEEPGRAM_API_KEY")).toBeInTheDocument();
     expect(screen.getByText("agent_name")).toBeInTheDocument();
     expect(screen.getByText("my-agent")).toBeInTheDocument();
+    expect(screen.getByText("vertex_ai/gemini-3.7-flash")).toBeInTheDocument();
 
-    // Env-vars chips: two secrets, two config. Credential files are NOT here.
+    // Env-vars chips: two secrets, one visible, two config. No files here.
     expect(screen.getAllByText("Secret")).toHaveLength(2);
+    expect(screen.getAllByText("Visible")).toHaveLength(1);
     expect(screen.getAllByText("Config")).toHaveLength(2);
   });
 

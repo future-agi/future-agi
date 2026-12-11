@@ -792,6 +792,43 @@ describe("GitHubConnectFlow", () => {
     );
   });
 
+  it("sends the values left unlocked as visible_names, keys starting locked", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    fireEvent.change(screen.getByTestId("env-value-X_KEY"), {
+      target: { value: "sk-x" },
+    });
+    fireEvent.change(screen.getByTestId("env-name-draft"), {
+      target: { value: "LIVE_MODEL" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Add a value/ }));
+    fireEvent.change(screen.getByTestId("env-value-LIVE_MODEL"), {
+      target: { value: "vertex_ai/gemini-3.7-flash" },
+    });
+    const key = screen.getByTestId("env-value-X_KEY");
+    expect(key).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Make X_KEY visible" }));
+    expect(key).toHaveAttribute("type", "text");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Make LIVE_MODEL a secret" }),
+    );
+
+    const body = connectBody();
+    expect(body.env_values).toEqual({
+      X_KEY: "sk-x",
+      LIVE_MODEL: "vertex_ai/gemini-3.7-flash",
+    });
+    expect(body.visible_names).toEqual(["X_KEY"]);
+  });
+
   it("keeps the values and name of one agent away from another", () => {
     scanState.data = TWO_AGENTS;
     startAt({
