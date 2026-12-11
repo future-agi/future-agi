@@ -28,14 +28,14 @@ except ImportError:
     pass
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from asgiref.sync import sync_to_async
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from ee.voice.exceptions import (
-    VapiApiError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
 )
@@ -56,6 +56,207 @@ from simulate.temporal.types.activities import (
     MonitorCallOutput,
     PersistResultInput,
 )
+
+_OUTBOUND_DIAL_MARKER_KEY = "outbound_dial_trigger"
+_DIAL_STATE_IN_FLIGHT = "dialing"
+_DIAL_STATE_DIALED = "dialed"
+
+
+def _outbound_dial_run_key(input: InitiateCallInput) -> str:
+    """Identify the workflow run owning this outbound dial attempt.
+
+    Activity retries within one workflow run share the same key, whereas a
+    rerun that reuses the CallExecution row starts a fresh workflow run and
+    gets its own key.
+    """
+    try:
+        info: object = activity.info()
+    except RuntimeError:
+        info = None
+    run_id: object = getattr(info, "workflow_run_id", None)
+    if isinstance(run_id, str) and run_id:
+        return run_id
+    workflow_id: object = (input.metadata or {}).get("workflow_id")
+    if isinstance(workflow_id, str) and workflow_id:
+        return workflow_id
+    return str(input.call_id)
+
+
+def _extract_active_outbound_marker(
+    raw_metadata: object, run_key: str
+) -> dict[str, Any] | None:
+    if not isinstance(raw_metadata, dict):
+        return None
+    marker = raw_metadata.get(_OUTBOUND_DIAL_MARKER_KEY)
+    if (
+        isinstance(marker, dict)
+        and marker.get("run_key") == run_key
+        and marker.get("state") in (_DIAL_STATE_IN_FLIGHT, _DIAL_STATE_DIALED)
+    ):
+        return {str(k): v for k, v in marker.items()}
+    return None
+
+
+def _read_outbound_dial_marker(call_id: str, run_key: str) -> dict[str, Any] | None:
+    """Read an active outbound dial marker for this call and workflow run."""
+    close_old_connections()
+    call = CallExecution.objects.only("call_metadata").get(id=call_id)
+    return _extract_active_outbound_marker(call.call_metadata, run_key)
+
+
+def _claim_outbound_dial(
+    *,
+    call_id: str,
+    run_key: str,
+    client_provider: str,
+    assistant_id: str | None,
+    phone_number: str | None,
+) -> dict[str, Any] | None:
+    """Atomically claim the outbound dial slot before calling the provider.
+
+    Returns None when the claim succeeds and the caller may trigger the
+    provider POST. Returns the existing active marker dict when another
+    attempt in the same workflow run has already claimed or placed the call.
+    """
+    close_old_connections()
+    with transaction.atomic():
+        call = CallExecution.objects.select_for_update().get(id=call_id)
+        existing = _extract_active_outbound_marker(call.call_metadata, run_key)
+        if existing is not None:
+            return existing
+        raw_metadata: object = call.call_metadata
+        metadata: dict[str, Any] = (
+            dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+        )
+        metadata[_OUTBOUND_DIAL_MARKER_KEY] = {
+            "state": _DIAL_STATE_IN_FLIGHT,
+            "run_key": run_key,
+            "client_provider": client_provider,
+            "assistant_id": assistant_id,
+            "phone_number": phone_number,
+        }
+        call.call_metadata = metadata
+        call.save(update_fields=["call_metadata"])
+    return None
+
+
+def _record_outbound_dial_result(
+    *,
+    call_id: str,
+    run_key: str,
+    client_provider: str,
+    provider_call_id: str,
+    assistant_id: str | None,
+    phone_number: str | None,
+) -> None:
+    """Persist the provider call ID once the outbound trigger succeeds."""
+    close_old_connections()
+    with transaction.atomic():
+        call = CallExecution.objects.select_for_update().get(id=call_id)
+        raw_metadata: object = call.call_metadata
+        metadata: dict[str, Any] = (
+            dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+        )
+        existing = metadata.get(_OUTBOUND_DIAL_MARKER_KEY)
+        if isinstance(existing, dict):
+            existing_run_key = existing.get("run_key")
+            if existing_run_key not in (None, run_key):
+                return
+        metadata[_OUTBOUND_DIAL_MARKER_KEY] = {
+            "state": _DIAL_STATE_DIALED,
+            "run_key": run_key,
+            "client_provider": client_provider,
+            "provider_call_id": provider_call_id,
+            "assistant_id": assistant_id,
+            "phone_number": phone_number,
+        }
+        call.call_metadata = metadata
+        call.customer_call_id = provider_call_id
+        call.save(update_fields=["call_metadata", "customer_call_id"])
+
+
+def _clear_outbound_dial_claim(call_id: str, run_key: str) -> None:
+    """Remove an in-flight claim after a confirmed pre-dial rejection."""
+    close_old_connections()
+    with transaction.atomic():
+        call = CallExecution.objects.select_for_update().get(id=call_id)
+        raw_metadata: object = call.call_metadata
+        metadata: dict[str, Any] = (
+            dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+        )
+        marker = metadata.get(_OUTBOUND_DIAL_MARKER_KEY)
+        if (
+            isinstance(marker, dict)
+            and marker.get("run_key") == run_key
+            and marker.get("state") == _DIAL_STATE_IN_FLIGHT
+        ):
+            metadata.pop(_OUTBOUND_DIAL_MARKER_KEY, None)
+            call.call_metadata = metadata
+            call.save(update_fields=["call_metadata"])
+
+
+def _is_confirmed_pre_dial_rejection(exc: BaseException) -> bool:
+    """Return True only when the error proves the provider did not dial.
+
+    HTTP 4xx responses other than 408 (request timeout) confirm the provider
+    rejected the trigger without placing a call. Network timeouts, 5xx
+    responses, missing call IDs, and unknown errors are ambiguous and keep
+    the marker so Temporal retries cannot double-dial.
+    """
+    status_code: object = getattr(exc, "status_code", None)
+    if status_code is None:
+        response: object = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+    if not isinstance(status_code, int):
+        return False
+    return 400 <= status_code < 500 and status_code != 408
+
+
+def _resolve_existing_outbound_dial_marker(
+    call_id: str,
+    fallback_phone_number: str | None,
+    marker: dict[str, Any],
+) -> InitiateCallOutput:
+    """Short-circuit on a recorded call or block a duplicate in-flight dial."""
+    raw_call_id = marker.get("provider_call_id")
+    if (
+        marker.get("state") == _DIAL_STATE_DIALED
+        and isinstance(raw_call_id, str)
+        and raw_call_id
+    ):
+        raw_assistant_id = marker.get("assistant_id")
+        assistant_id = raw_assistant_id if isinstance(raw_assistant_id, str) else None
+        raw_phone = marker.get("phone_number")
+        phone_number = (
+            raw_phone
+            if isinstance(raw_phone, str) and raw_phone
+            else fallback_phone_number
+        )
+        activity.logger.info(
+            "Outbound call %s already initiated (provider_call_id=%s); "
+            "reusing recorded call on retry",
+            call_id,
+            raw_call_id,
+        )
+        return InitiateCallOutput(
+            success=True,
+            provider_call_id=raw_call_id,
+            provider_data={
+                "assistant_id": assistant_id,
+                "phone_number": phone_number,
+                "trigger_response": {"id": raw_call_id},
+            },
+        )
+
+    activity.logger.warning(
+        "Outbound call %s already has an in-flight dial attempt; "
+        "skipping duplicate provider trigger",
+        call_id,
+    )
+    raise RuntimeError(
+        f"Outbound call initiation already in progress for call {call_id}; "
+        "skipping duplicate dial"
+    )
 
 
 @activity.defn(name="initiate_call")
@@ -194,6 +395,15 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         f"Missing required fields for outbound call: {', '.join(missing_fields)}"
                     )
 
+                run_key = _outbound_dial_run_key(input)
+                existing_marker = await sync_to_async(_read_outbound_dial_marker)(
+                    input.call_id, run_key
+                )
+                if existing_marker is not None:
+                    return _resolve_existing_outbound_dial_marker(
+                        input.call_id, system_phone_number, existing_marker
+                    )
+
                 # Step 1: System-side setup (polymorphic — VAPI or LiveKit)
                 from ee.voice.services.types.voice import OutboundCallInput
 
@@ -215,22 +425,48 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         f"Outbound call setup failed: {setup_result.error or 'System-side setup failed'}"
                     )
 
+                dial_phone_number = setup_result.phone_number or system_phone_number
+
                 # Step 2: Trigger the customer's agent to dial from their own
                 # provider account — the data plane for SIP outbound. The engine
                 # is selected from the registry by client_provider (prepare_call
-                # already restricts SIP outbound to supported providers), so VAPI
-                # and Bland dispatch through one call. Each engine's
+                # already restricts SIP outbound to supported providers), so VAPI,
+                # Bland, and Retell dispatch through one call. Each engine's
                 # create_outbound_call returns a payload with an "id" key.
-                from tracer.models.observability_provider import ProviderChoices
                 from tracer.services.simulation_mark import (
                     simulation_provider_metadata,
                 )
 
-                try:
-                    user_vsm = VoiceServiceManager(
-                        api_key=user_api_key,
-                        system_voice_provider=ProviderChoices(input.client_provider),
+                user_vsm = VoiceServiceManager(
+                    api_key=user_api_key,
+                    system_voice_provider=ProviderChoices(input.client_provider),
+                )
+                trigger_metadata = {
+                    **metadata,
+                    "test_type": "outbound_simulation",
+                    "call_id": input.call_id,
+                    **simulation_provider_metadata(
+                        call_execution_id=str(input.call_id)
+                    ),
+                }
+
+                # Persist an in-flight dial claim atomically before the provider
+                # POST so a worker crash or overlapping retry never double-dials.
+                claimed_existing = await sync_to_async(_claim_outbound_dial)(
+                    call_id=input.call_id,
+                    run_key=run_key,
+                    client_provider=input.client_provider,
+                    assistant_id=setup_result.assistant_id,
+                    phone_number=dial_phone_number,
+                )
+                if claimed_existing is not None:
+                    return _resolve_existing_outbound_dial_marker(
+                        input.call_id,
+                        dial_phone_number,
+                        claimed_existing,
                     )
+
+                try:
                     trigger_response = await sync_to_async(
                         user_vsm.engine.create_outbound_call,
                         thread_sensitive=False,
@@ -238,14 +474,7 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         assistant_id=user_assistant_id,
                         from_phone_number=user_phone,
                         to_phone_number=setup_result.phone_number,
-                        metadata={
-                            **metadata,
-                            "test_type": "outbound_simulation",
-                            "call_id": input.call_id,
-                            **simulation_provider_metadata(
-                                call_execution_id=str(input.call_id)
-                            ),
-                        },
+                        metadata=trigger_metadata,
                     )
                     provider_call_id = trigger_response.get("id")
 
@@ -254,15 +483,36 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                             "No call ID returned from customer's provider account"
                         )
 
+                    provider_call_id_str = str(provider_call_id)
+                    try:
+                        await sync_to_async(_record_outbound_dial_result)(
+                            call_id=input.call_id,
+                            run_key=run_key,
+                            client_provider=input.client_provider,
+                            provider_call_id=provider_call_id_str,
+                            assistant_id=setup_result.assistant_id,
+                            phone_number=dial_phone_number,
+                        )
+                    except Exception as persist_err:  # noqa: BLE001 - post-dial save
+                        # The pre-dial claim is already persisted so retries
+                        # still cannot double-dial; return the live call ID.
+                        activity.logger.exception(
+                            "Failed to record outbound dial result for %s: %s",
+                            input.call_id,
+                            persist_err,
+                        )
+
                     activity.logger.info(
-                        f"Successfully initiated outbound call {input.call_id}, "
-                        f"provider_call_id={provider_call_id}, "
-                        f"acquired_phone={setup_result.phone_number}"
+                        "Successfully initiated outbound call %s, "
+                        "provider_call_id=%s, acquired_phone=%s",
+                        input.call_id,
+                        provider_call_id_str,
+                        setup_result.phone_number,
                     )
 
                     return InitiateCallOutput(
                         success=True,
-                        provider_call_id=provider_call_id,
+                        provider_call_id=provider_call_id_str,
                         provider_data={
                             "assistant_id": setup_result.assistant_id,
                             "phone_number": setup_result.phone_number,
@@ -270,11 +520,19 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         },
                     )
 
-                except VapiApiError as e:
-                    activity.logger.exception(f"Failed to create outbound call: {e}")
-                    raise
-                except Exception as e:
-                    activity.logger.exception(f"Failed to create outbound call: {e}")
+                except Exception as e:  # noqa: BLE001 - provider trigger boundary
+                    if _is_confirmed_pre_dial_rejection(e):
+                        try:
+                            await sync_to_async(_clear_outbound_dial_claim)(
+                                input.call_id, run_key
+                            )
+                        except Exception as clear_err:  # noqa: BLE001 - best-effort
+                            activity.logger.warning(
+                                "Failed to clear outbound dial claim for %s: %s",
+                                input.call_id,
+                                clear_err,
+                            )
+                    activity.logger.exception("Failed to create outbound call: %s", e)
                     raise
 
         except Exception as e:
