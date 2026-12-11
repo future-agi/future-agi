@@ -69,6 +69,7 @@ from simulate.services.hosted_harness_gateway import _scenario_token
 from simulate.services.hosted_harness_ingress import _public_base_url
 from simulate.temporal.constants import AGENT_FIX_VARIATIONS_WRITE_MINUTES
 from simulate.temporal.types.agent_fix import Observation, VariationsStep
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -254,6 +255,8 @@ def _advance(fix_run_id: str) -> VariationsStep:
             )
 
             invalidate_live_snapshots_for_fix_run(fix_run.id)
+            fix_run.step = FixStep.VARIATIONS.value
+            schedule_epoch_update(fix_run, event="stage_changed")
     if fix_run.suite_version_id is None:
         return _write(fix_run)
     variations = written_variations(fix_run.suite_version)

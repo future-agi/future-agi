@@ -82,6 +82,9 @@ def _fake_fix_run_and_candidate():
     candidates_mgr.all.return_value = [candidate]
     fix_run = SimpleNamespace(
         id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        environment_id=uuid.uuid4(),
+        workspace_id=None,
         state=AgentFixRun.State.RUNNING,
         stage="verify",
         step="verify",
@@ -120,6 +123,7 @@ def _run_score(
         patch.object(AgentFixRun, "no_workspace_objects", locked_qs),
         patch(f"{SERVICE}.notify_fix_run_completed") as notify_mock,
         patch("simulate.selectors.live_epoch.invalidate_live_snapshots_for_fix_run"),
+        patch(f"{SERVICE}.schedule_epoch_update"),
     ):
         done = _score_and_finish(fix_run, source_run, check_run, req)
     return SimpleNamespace(

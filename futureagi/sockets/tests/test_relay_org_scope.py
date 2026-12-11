@@ -196,7 +196,9 @@ def test_removed_member_socket_is_refused_before_joining_former_org(
 ):
     settings.CHANNEL_LAYERS = IN_MEMORY_CHANNEL_LAYERS
     _, user = _member_with_legacy_fk(membership_active=False)
-    assert _connect(consumer, user, query) == (False, 4002)
+    # SimulationUpdateConsumer accepts solely to deliver close code 4002 to the browser.
+    expected_accepted = consumer is SimulationUpdateConsumer
+    assert _connect(consumer, user, query) == (expected_accepted, 4002)
 
 
 @pytest.mark.django_db(transaction=True)

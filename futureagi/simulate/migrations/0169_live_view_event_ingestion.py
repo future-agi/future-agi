@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0167_agentfixrun_queue_admission_indexes"),
+        ("simulate", "0168_rl_certify_data"),
     ]
 
     operations = [
