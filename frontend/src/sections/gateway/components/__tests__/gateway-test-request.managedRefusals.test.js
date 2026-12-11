@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   parseEvents,
   sendGatewayTest,
-  streamGatewayTest,
 } from "../gateway-test-request";
 import {
   readTryResult,
-  readStreamResult,
 } from "../../models/detail/modelFacts";
 
 import { CONTRACT_CASES } from "../../utils/__tests__/managedRefusalContractCases";
@@ -64,31 +62,6 @@ describe("request transport carries managed refusal state without replay", () =>
   );
 
   it.each(PAIRS)(
-    "maps one streamed request for %i / %s",
-    async (status, code, category) => {
-      const data = `event: result\ndata: ${JSON.stringify(resultFor(status, code))}\n\n`;
-      const onEvents = vi.fn();
-      post.mockImplementation(async (_url, _body, options) => {
-        options.onDownloadProgress({
-          event: { target: { responseText: data } },
-        });
-        return { data };
-      });
-      const events = await streamGatewayTest(
-        "gw-1",
-        { prompt: "Hi" },
-        { onEvents },
-      );
-      expect(events[0].data.refusal.category).toBe(category);
-      expect(onEvents.mock.calls[0][0][0].data.refusal.category).toBe(category);
-      expect(
-        readStreamResult(events, { finished: true }).refusal.category,
-      ).toBe(category);
-      expect(post).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it.each(PAIRS)(
     "does not replay an outer HTTP refusal for %i / %s",
     async (status, code) => {
       const failure = { statusCode: status, ...resultFor(status, code).body };
@@ -96,18 +69,6 @@ describe("request transport carries managed refusal state without replay", () =>
       await expect(sendGatewayTest("gw-1", { prompt: "Hi" })).rejects.toBe(
         failure,
       );
-      expect(post).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it.each(PAIRS)(
-    "does not replay a streamed HTTP refusal for %i / %s",
-    async (status, code) => {
-      const failure = { statusCode: status, ...resultFor(status, code).body };
-      post.mockRejectedValue(failure);
-      await expect(
-        streamGatewayTest("gw-1", { prompt: "Hi" }, {}),
-      ).rejects.toBe(failure);
       expect(post).toHaveBeenCalledTimes(1);
     },
   );

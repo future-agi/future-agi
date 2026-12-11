@@ -35,6 +35,12 @@ vi.mock("src/utils/axios", () => ({
     },
   },
 }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({
+    user: { id: "user-1", email: "alice@acme.test" },
+    authenticated: true,
+  }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("ag-grid-react", async () => {
   const { forwardRef } = await import("react");
@@ -133,6 +139,7 @@ beforeEach(() => {
   h.post.mockImplementation(async (url, body) => {
     const row = {
       id: `fb-${h.saved.length + 1}`,
+      created_by: "user-1",
       updated_at: "2026-10-21T10:00:00Z",
       ...body,
     };
@@ -146,7 +153,7 @@ beforeEach(() => {
   });
 });
 
-describe("NG-40: Edit changes the saved answer", () => {
+describe("Guardrail feedback: Edit changes the saved answer", () => {
   it("False Positive, Edit, Correct: 1 POST and 1 PATCH; reopening shows the answer and posts nothing", async () => {
     const user = userEvent.setup();
     const { rerenderWith } = renderDrawer({ logId: "log-1", open: true });
@@ -194,7 +201,7 @@ describe("NG-40: Edit changes the saved answer", () => {
   });
 });
 
-describe("NG-40: the widget loads the saved answer", () => {
+describe("Guardrail feedback: the widget loads the saved answer", () => {
   function renderWidget() {
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
@@ -212,6 +219,7 @@ describe("NG-40: the widget loads the saved answer", () => {
         check_name: "pii_detection",
         feedback: "unsure",
         comment: "looks like a test number",
+        created_by: "user-1",
         updated_at: "2026-10-20T09:00:00Z",
       },
     ];
@@ -240,6 +248,7 @@ describe("NG-40: the widget loads the saved answer", () => {
         check_name: "pii_detection",
         feedback: "false_positive",
         comment: "",
+        created_by: "user-1",
         updated_at: "2026-10-19T09:00:00Z",
       },
       {
@@ -248,6 +257,7 @@ describe("NG-40: the widget loads the saved answer", () => {
         check_name: "pii_detection",
         feedback: "correct",
         comment: "",
+        created_by: "user-1",
         updated_at: "2026-10-20T09:00:00Z",
       },
     ];
@@ -278,7 +288,7 @@ describe("NG-40: the widget loads the saved answer", () => {
   });
 });
 
-describe("NG-40: the summary card adds up", () => {
+describe("Guardrail feedback: the summary card adds up", () => {
   it("shows Unsure, so Total equals the four answer counts", async () => {
     h.get.mockImplementation(async () => ({
       data: {

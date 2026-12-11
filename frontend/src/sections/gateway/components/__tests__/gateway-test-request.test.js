@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import modelTryIt from "../../models/detail/ModelTryIt.jsx?raw";
 import guardrailTestTab from "../../guardrails/test/GuardrailTestTab.jsx?raw";
 import { gatewayTestBody, sendGatewayTest } from "../gateway-test-request";
 
@@ -57,11 +56,11 @@ describe("the gateway test request", () => {
     ).resolves.toMatchObject({ status_code: 403 });
   });
 
-  it.each([
-    ["Try it on the model page", modelTryIt],
-    ["the Guardrails Test tab", guardrailTestTab],
-  ])("%s sends it through the shared request", (_name, source) => {
-    expect(source).toMatch(/gateway-test-request/);
-    expect(source).not.toMatch(/testPlayground\(/);
-  });
+  it.each([["the Guardrails Test tab", guardrailTestTab]])(
+    "%s sends it through the shared request",
+    (_name, source) => {
+      expect(source).toMatch(/gateway-test-request/);
+      expect(source).not.toMatch(/testPlayground\(/);
+    },
+  );
 });

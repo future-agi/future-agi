@@ -140,12 +140,22 @@ CheckAvatar.propTypes = {
   size: PropTypes.number,
 };
 
+const STAGE_STATUS_ROLE = {
+  secondary: "discovery",
+  warning: "warning",
+  info: "info",
+  error: "danger",
+  success: "success",
+};
+
 function StagePill({ entry }) {
   const theme = useTheme();
   const meta = stageMetaFor(entry);
+  const isDark = theme.palette.mode === "dark";
+  const statusRole = STAGE_STATUS_ROLE[meta.tone] || "info";
+  const statusTokens = theme.palette.status?.[statusRole];
   const paletteColor =
     theme.palette[meta.tone]?.main || theme.palette.info.main;
-  const isDark = theme.palette.mode === "dark";
 
   return (
     <Box
@@ -160,10 +170,11 @@ function StagePill({ entry }) {
         fontWeight: 600,
         lineHeight: 1.4,
         letterSpacing: "0.01em",
-        color: isDark ? theme.palette[meta.tone]?.light || paletteColor : paletteColor,
-        bgcolor: alpha(paletteColor, isDark ? 0.16 : 0.09),
+        color: statusTokens?.fg || (isDark ? "text.primary" : paletteColor),
+        bgcolor: statusTokens?.bg || alpha(paletteColor, isDark ? 0.16 : 0.09),
         border: "1px solid",
-        borderColor: alpha(paletteColor, isDark ? 0.3 : 0.18),
+        borderColor:
+          statusTokens?.border || alpha(paletteColor, isDark ? 0.3 : 0.18),
       }}
     >
       {meta.pill}
@@ -313,6 +324,7 @@ function CheckCatalogCard({ entry, onSelect }) {
         {isFirstParty && (
           <Box
             component="span"
+            data-testid="first-party-badge"
             sx={{
               display: "inline-flex",
               alignItems: "center",
@@ -322,14 +334,14 @@ function CheckCatalogCard({ entry, onSelect }) {
               fontSize: 11,
               fontWeight: 600,
               lineHeight: 1.4,
-              color: isDark ? "common.white" : "primary.main",
+              color:
+                theme.palette.status?.discovery?.fg ||
+                (isDark ? "text.primary" : "primary.dark"),
               border: "1px solid",
-              borderColor: isDark
-                ? alpha(theme.palette.common.white, 0.24)
-                : alpha(theme.palette.primary.main, 0.24),
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.14)
-                : alpha(theme.palette.primary.main, 0.1),
+              borderColor:
+                theme.palette.status?.discovery?.border || "divider",
+              bgcolor:
+                theme.palette.status?.discovery?.bg || "action.selected",
             }}
           >
             First-party
@@ -505,20 +517,54 @@ function ActionSelectorCards({
           gap: 1.25,
         }}
       >
-        {choices.map((choice) => {
+        {choices.map((choice, index) => {
           const selected = value === choice.value;
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
             theme.palette[toneKey]?.main || theme.palette.primary.main;
+          const enabledChoices = choices.filter((c) => !disabled && !c.disabled);
+          const firstEnabledValue = enabledChoices[0]?.value;
+          const tabIndex =
+            selected || (!choices.some((c) => c.value === value) && choice.value === firstEnabledValue)
+              ? 0
+              : -1;
+
+          const handleRadioKeyDown = (event) => {
+            if (disabled || enabledChoices.length === 0) return;
+            const currentPos = enabledChoices.findIndex((c) => c.value === choice.value);
+            if (currentPos < 0) return;
+            let nextPos = null;
+            if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+              nextPos = (currentPos + 1) % enabledChoices.length;
+            } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+              nextPos = (currentPos - 1 + enabledChoices.length) % enabledChoices.length;
+            } else if (event.key === "Home") {
+              nextPos = 0;
+            } else if (event.key === "End") {
+              nextPos = enabledChoices.length - 1;
+            }
+            if (nextPos === null) return;
+            event.preventDefault();
+            const targetChoice = enabledChoices[nextPos];
+            onChange(targetChoice.value);
+            const group = event.currentTarget.parentElement;
+            const targetBtn = group?.querySelector(
+              `[data-action-radio="${targetChoice.value}"]`,
+            );
+            targetBtn?.focus();
+          };
 
           return (
             <ButtonBase
               key={choice.value}
+              data-action-radio={choice.value}
               role="radio"
               aria-checked={selected}
               aria-label={choice.label}
+              tabIndex={choice.disabled || disabled ? -1 : tabIndex}
               disabled={disabled || choice.disabled}
               onClick={() => onChange(choice.value)}
+              onKeyDown={handleRadioKeyDown}
               sx={{
                 p: 1.5,
                 borderRadius: 1.25,
@@ -953,27 +999,53 @@ export default function AddCheckDialog({
                 "&::-webkit-scrollbar": { display: "none" },
               }}
             >
-              <Chip
-                size="small"
-                clickable
-                label={`All (${categoryCounts.all})`}
-                color={activeFilter === "all" ? "primary" : "default"}
-                variant={activeFilter === "all" ? "filled" : "outlined"}
-                onClick={() => setActiveFilter("all")}
-                sx={{ flexShrink: 0 }}
-              />
-              {CATEGORY_GROUPS.map((group) => (
-                <Chip
-                  key={group.id}
-                  size="small"
-                  clickable
-                  label={`${group.shortLabel || group.label} (${categoryCounts[group.id] || 0})`}
-                  color={activeFilter === group.id ? "primary" : "default"}
-                  variant={activeFilter === group.id ? "filled" : "outlined"}
-                  onClick={() => setActiveFilter(group.id)}
-                  sx={{ flexShrink: 0 }}
-                />
-              ))}
+              {[
+                { id: "all", label: `All (${categoryCounts.all})` },
+                ...CATEGORY_GROUPS.map((group) => ({
+                  id: group.id,
+                  label: `${group.shortLabel || group.label} (${categoryCounts[group.id] || 0})`,
+                })),
+              ].map((tabItem, idx, allTabs) => {
+                const isSelected = activeFilter === tabItem.id;
+                const handleTabKeyDown = (event) => {
+                  let nextIdx = null;
+                  if (event.key === "ArrowRight") {
+                    nextIdx = (idx + 1) % allTabs.length;
+                  } else if (event.key === "ArrowLeft") {
+                    nextIdx = (idx - 1 + allTabs.length) % allTabs.length;
+                  } else if (event.key === "Home") {
+                    nextIdx = 0;
+                  } else if (event.key === "End") {
+                    nextIdx = allTabs.length - 1;
+                  }
+                  if (nextIdx === null) return;
+                  event.preventDefault();
+                  const target = allTabs[nextIdx];
+                  setActiveFilter(target.id);
+                  const tablist = event.currentTarget.parentElement;
+                  const targetEl = tablist?.querySelector(
+                    `[data-category-tab="${target.id}"]`,
+                  );
+                  targetEl?.focus();
+                };
+                return (
+                  <Chip
+                    key={tabItem.id}
+                    data-category-tab={tabItem.id}
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    size="small"
+                    clickable
+                    label={tabItem.label}
+                    color={isSelected ? "primary" : "default"}
+                    variant={isSelected ? "filled" : "outlined"}
+                    onClick={() => setActiveFilter(tabItem.id)}
+                    onKeyDown={handleTabKeyDown}
+                    sx={{ flexShrink: 0 }}
+                  />
+                );
+              })}
             </Box>
           )}
         </Box>
@@ -1304,20 +1376,23 @@ export default function AddCheckDialog({
                     {group.badge && (
                       <Box
                         component="span"
+                        data-testid={`group-badge-${group.id}`}
                         sx={{
                           px: 0.9,
                           py: 0.15,
                           borderRadius: 99,
-                          fontSize: 10.5,
+                          fontSize: 11,
                           fontWeight: 600,
-                          color: isDark ? "common.white" : "primary.main",
+                          color:
+                            theme.palette.status?.discovery?.fg ||
+                            (isDark ? "text.primary" : "primary.dark"),
                           border: "1px solid",
-                          borderColor: isDark
-                            ? alpha(theme.palette.common.white, 0.24)
-                            : alpha(theme.palette.primary.main, 0.24),
-                          bgcolor: isDark
-                            ? alpha(theme.palette.common.white, 0.14)
-                            : alpha(theme.palette.primary.main, 0.1),
+                          borderColor:
+                            theme.palette.status?.discovery?.border ||
+                            "divider",
+                          bgcolor:
+                            theme.palette.status?.discovery?.bg ||
+                            "action.selected",
                         }}
                       >
                         {group.badge}

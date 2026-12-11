@@ -101,25 +101,3 @@ export function parseEvents(text) {
   });
   return events;
 }
-
-/**
- * The streamed test. `onEvents(events)` gets every event read so far each
- * time more arrives; the promise resolves with all of them. `signal` stops
- * the request (the server then revokes its key).
- */
-export async function streamGatewayTest(gatewayId, body, { onEvents, signal }) {
-  const { data } = await axios.post(
-    endpoints.gateway.testPlaygroundStream(gatewayId),
-    body,
-    {
-      timeout: TEST_TIMEOUT_MS,
-      signal,
-      // The browser's request keeps what has arrived in responseText.
-      onDownloadProgress: (progress) => {
-        const text = progress?.event?.target?.responseText;
-        if (typeof text === "string") onEvents?.(parseEvents(text));
-      },
-    },
-  );
-  return parseEvents(typeof data === "string" ? data : "");
-}

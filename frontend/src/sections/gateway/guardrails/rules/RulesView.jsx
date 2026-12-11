@@ -120,13 +120,28 @@ export default function RulesView({ gatewayId }) {
   const kpis = useGuardrailKpis({ ...week, granularity: "day" });
   const { overview, rules: ruleStats } = kpis;
   const feedback = useGuardrailFeedbackSummary();
-  const actions = useRuleActions({ gatewayId, saved });
+  const actions = useRuleActions({
+    gatewayId,
+    saved,
+    orgConfig: orgConfig.data,
+  });
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [picking, setPicking] = useState(false);
   // {row} for an existing rule, {meta} for a new one from the catalog.
   const [open, setOpen] = useState(null);
+
+  const ruleStatsState = ruleStats.isError
+    ? "error"
+    : ruleStats.isLoading
+      ? "loading"
+      : "ready";
+  const feedbackState = feedback.isError
+    ? "error"
+    : feedback.isLoading
+      ? "loading"
+      : "ready";
 
   // A partner check is listed only once its account is configured
   // (isShownCheck); one stored without it stays stored, unlisted.
@@ -136,6 +151,8 @@ export default function RulesView({ gatewayId }) {
         ruleStats: ruleStats.data,
         feedback: feedback.data,
         asMap,
+        ruleStatsState,
+        feedbackState,
       })
         .map((row) =>
           STORED_ONLY_CHECKS.has(row.id)
@@ -151,7 +168,7 @@ export default function RulesView({ gatewayId }) {
         )
         .filter((row) => isShownCheck(catalogEntry(row.id), row.check))
         .map((row) => ({ ...row, label: readableLabel(row) })),
-    [saved, asMap, ruleStats.data, feedback.data],
+    [saved, asMap, ruleStats.data, feedback.data, ruleStatsState, feedbackState],
   );
 
   const shown = useMemo(() => {
@@ -384,11 +401,16 @@ export default function RulesView({ gatewayId }) {
         row={open?.row || null}
         asMap={asMap}
         canEdit={canEdit}
+        canRemove={actions.canRemoveRule}
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}
         onSave={save}
         onRemove={open?.row ? () => actions.removeRule(open.row) : undefined}
+        onRetryStats={() => {
+          ruleStats.refetch();
+          feedback.refetch();
+        }}
       />
     </>
   );

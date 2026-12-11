@@ -6,10 +6,17 @@ import userEvent from "@testing-library/user-event";
 import { renderPage } from "./helpers";
 import FeedbackWidget from "../FeedbackWidget";
 
-const { get, post, patch } = vi.hoisted(() => ({
+const { get, post, patch, currentUser } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
+  currentUser: { current: { id: "user-1", email: "alice@acme.test" } },
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({
+    user: currentUser.current,
+    authenticated: Boolean(currentUser.current),
+  }),
 }));
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
@@ -23,6 +30,7 @@ const SAVED = {
   check_name: "keyword-blocklist",
   feedback: "false_positive",
   comment: "Order email, should not block",
+  created_by: "user-1",
 };
 
 // An edit used to POST a second review and the widget never loaded
@@ -79,6 +87,39 @@ describe("guardrail feedback on a matched request", () => {
       feedback: "correct",
       comment: "",
     });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("never labels a colleague's review as Your review and creates a new review instead of overwriting", async () => {
+    const user = userEvent.setup();
+    get.mockResolvedValue({
+      data: {
+        result: [
+          {
+            id: "fb-colleague",
+            request_log: "log-1",
+            check_name: "keyword-blocklist",
+            feedback: "false_positive",
+            comment: "Colleague note",
+            created_by: "user-2",
+            created_by_email: "bob@acme.test",
+          },
+        ],
+      },
+    });
+    renderPage(
+      <FeedbackWidget requestLogId="log-1" checkName="keyword-blocklist" />,
+    );
+    expect(await screen.findByText("Was this match right?")).toBeInTheDocument();
+    expect(screen.queryByText("Your review")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("team-guardrail-reviews")).toHaveTextContent(
+      /Team review \(read-only\)/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Correct" }));
+    await user.click(screen.getByRole("button", { name: "Save review" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(patch).not.toHaveBeenCalled();
   });
 });

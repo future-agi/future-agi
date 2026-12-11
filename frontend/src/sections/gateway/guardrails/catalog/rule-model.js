@@ -211,8 +211,16 @@ const statsByName = (list, key) =>
  */
 export function ruleRows(
   normalized,
-  { ruleStats, feedback, asMap = false } = {},
+  {
+    ruleStats,
+    feedback,
+    asMap = false,
+    ruleStatsState = "ready",
+    feedbackState = "ready",
+  } = {},
 ) {
+  const statsAvailable = ruleStatsState === "ready";
+  const feedbackAvailable = feedbackState === "ready";
   const stats = statsByName(ruleStats, "rule");
   const reviews = statsByName(feedback, "check_name");
   return Object.entries(normalized?.checks || {}).map(
@@ -242,10 +250,13 @@ export function ruleRows(
         // A stored threshold that stops a fixed-score check, said where the
         // threshold is not shown.
         thresholdNote: fixedScoreNote(meta, thresholdOf(check, { asMap })),
-        triggers: Number(stat.trigger_count || 0),
-        blocked: Number(stat.block_count || 0),
-        warned: Number(stat.warn_count || 0),
+        statsState: ruleStatsState,
+        feedbackState,
+        triggers: statsAvailable ? Number(stat.trigger_count || 0) : null,
+        blocked: statsAvailable ? Number(stat.block_count || 0) : null,
+        warned: statsAvailable ? Number(stat.warn_count || 0) : null,
         accuracy:
+          feedbackAvailable &&
           review &&
           review.correct_rate !== undefined &&
           review.correct_rate !== null

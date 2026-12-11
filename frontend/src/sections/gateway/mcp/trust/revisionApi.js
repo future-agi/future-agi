@@ -18,6 +18,12 @@ const result = (data) => {
   }
   return data.result;
 };
+const REVISIONS_API = Object.freeze({
+  list: () => "/agentcc/mcp/revisions/",
+  decide: (id, action) =>
+    `/agentcc/mcp/revisions/${encodeURIComponent(id)}/${action}/`,
+});
+
 export async function listRevisions(
   organizationId,
   signal,
@@ -25,7 +31,7 @@ export async function listRevisions(
 ) {
   const data = result(
     (
-      await axios.get("/agentcc/mcp/revisions/", {
+      await axios.get(REVISIONS_API.list(), {
         ...options(organizationId),
         params: { status },
         signal,
@@ -59,9 +65,7 @@ export async function decideRevision(action, row, organizationId) {
   const data = result(
     (
       await axios.post(
-        action === "approve"
-          ? `/agentcc/mcp/revisions/${encodeURIComponent(row.id)}/approve/`
-          : `/agentcc/mcp/revisions/${encodeURIComponent(row.id)}/reject/`,
+        REVISIONS_API.decide(row.id, action),
         {},
         options(organizationId),
       )

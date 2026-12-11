@@ -68,9 +68,11 @@ export default function RuleDrawer({
   onClose,
   onSave,
   onRemove,
+  onRetryStats,
   draft = false,
   asMap = false,
   canEdit = true,
+  canRemove = true,
   enforced = true,
   allowTry = false,
 }) {
@@ -81,9 +83,11 @@ export default function RuleDrawer({
   const [unapplied, setUnapplied] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const saving = useRef(false);
+  const sessionRef = useRef(0);
   const hasSample = Boolean(exampleForCheck(row?.id || meta?.name));
 
   useEffect(() => {
+    sessionRef.current += 1;
     if (!open) return;
     setValues(
       formValuesFor(
@@ -100,16 +104,25 @@ export default function RuleDrawer({
   }, [open, meta, row, asMap]);
 
   // A save the gateway did not apply was stored: the drawer stays open and
-  // says so, as every gateway config dialog does.
+  // says so, as every gateway config dialog does. Completion is bound to the
+  // drawer session that initiated it so switching rules never closes another
+  // rule's drawer or drops its draft.
   const finish = (action) => {
     if (saving.current || !canEdit) return;
+    const session = sessionRef.current;
     saving.current = true;
     setBusy(true);
     setUnapplied(null);
     Promise.resolve()
       .then(action)
-      .then(onClose)
+      .then(() => {
+        if (sessionRef.current !== session) return;
+        saving.current = false;
+        setBusy(false);
+        onClose();
+      })
       .catch((err) => {
+        if (sessionRef.current !== session) return;
         setUnapplied(
           isSavedButNotApplied(err)
             ? err.message
@@ -118,6 +131,11 @@ export default function RuleDrawer({
         saving.current = false;
         setBusy(false);
       });
+  };
+
+  const handleClose = () => {
+    if (busy) return;
+    onClose();
   };
 
   const complete = values ? formIsComplete(meta, values) : false;
@@ -131,7 +149,7 @@ export default function RuleDrawer({
     <>
       <GatewayDetailDrawer
         open={open && !confirmRemove}
-        onClose={onClose}
+        onClose={handleClose}
         title={label}
         subtitle={`${KIND_LABELS[kind]} check · ${STAGE_LABELS[stage]}`}
         width={480}
@@ -164,16 +182,46 @@ export default function RuleDrawer({
                 borderRadius: 1,
               }}
             >
-              <Stat label="Matches (7d)" value={row.triggers} />
-              <Stat label="Blocked" value={row.blocked} />
+              <Stat
+                label="Matches (7d)"
+                value={
+                  row.statsState === "error"
+                    ? "Not available"
+                    : row.statsState === "loading"
+                      ? "Loading…"
+                      : row.triggers
+                }
+              />
+              <Stat
+                label="Blocked"
+                value={
+                  row.statsState === "error"
+                    ? "Not available"
+                    : row.statsState === "loading"
+                      ? "Loading…"
+                      : row.blocked
+                }
+              />
               <Stat
                 label="Feedback accuracy"
                 value={
-                  row.accuracy === null
-                    ? "No reviews"
-                    : `${Math.round(row.accuracy)}%`
+                  row.feedbackState === "error"
+                    ? "Not available"
+                    : row.feedbackState === "loading"
+                      ? "Loading…"
+                      : row.accuracy === null
+                        ? "No reviews"
+                        : `${Math.round(row.accuracy)}%`
                 }
               />
+              {(row.statsState === "error" || row.feedbackState === "error") &&
+                onRetryStats && (
+                  <Box sx={{ gridColumn: "1 / -1" }}>
+                    <Button size="small" onClick={onRetryStats}>
+                      Retry activity
+                    </Button>
+                  </Box>
+                )}
             </Box>
           )}
 
@@ -240,7 +288,12 @@ export default function RuleDrawer({
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   color="error"
-                  disabled={busy || !canEdit}
+                  disabled={busy || !canEdit || !canRemove}
+                  title={
+                    !canRemove
+                      ? "Managed by a guardrail policy — remove from the Policies tab."
+                      : undefined
+                  }
                   onClick={() => setConfirmRemove(true)}
                 >
                   Remove
@@ -248,6 +301,11 @@ export default function RuleDrawer({
               </GatewayAdminOnly>
             )}
             <Box sx={{ flex: 1 }} />
+            {row && onRemove && !canRemove && (
+              <Typography typography="s3" color="text.secondary">
+                Managed by a policy — remove from the Policies tab.
+              </Typography>
+            )}
             {missing && (
               <Typography typography="s2" color="text.secondary" role="status">
                 {missing}
@@ -255,7 +313,7 @@ export default function RuleDrawer({
             )}
             {
               <>
-                <Button onClick={onClose} disabled={busy}>
+                <Button onClick={handleClose} disabled={busy}>
                   Cancel
                 </Button>
                 <GatewayAdminOnly allowed={canEdit}>
@@ -310,6 +368,7 @@ RuleDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
   onRemove: PropTypes.func,
+  onRetryStats: PropTypes.func,
   // In the org-config editor: edits only the draft, so no activity or links.
   draft: PropTypes.bool,
   // The section is stored as a checks map: a check stored without an action
@@ -317,6 +376,8 @@ RuleDrawer.propTypes = {
   asMap: PropTypes.bool,
   // Owner or Admin (useGatewayAdmin): only they may save or remove a rule.
   canEdit: PropTypes.bool,
+  // False for array-shaped policy-synced checks (removed on Policies tab).
+  canRemove: PropTypes.bool,
   // False while the gateway runs no check (guardrails off in its config):
   // the drawer says so and promises no refusal.
   enforced: PropTypes.bool,
