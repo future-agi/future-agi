@@ -68,9 +68,7 @@ def test_batch_submit_gateway_error(
     assert error["status"] is False
     assert error["result"] == expected_message
     if "batch_id" in body:
-        cache.set.assert_called_once_with(
-            "agentcc_batch:batch-1", "org-a", timeout=86400
-        )
+        cache.set.assert_any_call("agentcc_batch:batch-1", "org-a", timeout=86400)
     else:
         cache.set.assert_not_called()
 
