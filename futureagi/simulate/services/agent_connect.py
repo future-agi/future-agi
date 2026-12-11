@@ -707,6 +707,7 @@ def connect_checked_source(
     project_selection: ProductionProjectSelection | None = None,
     required_names: Iterable[str] | None = None,
     found_checked: bool = False,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -768,6 +769,7 @@ def connect_checked_source(
                     activate=queue_check,
                     source_fingerprint=source_fingerprint,
                     required_names=required_names,
+                    required_choices=required_choices,
                 )
                 if project_selection is not None and project_selection.has_any:
                     apply_production_project_selection(
@@ -893,6 +895,7 @@ def connect_agent(
     secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
     required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -935,6 +938,7 @@ def connect_agent(
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
         required_names=required_names,
+        required_choices=required_choices,
     )
 
 

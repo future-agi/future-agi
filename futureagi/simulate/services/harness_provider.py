@@ -32,7 +32,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
 
-from simulate.credential_validation import filter_user_environment_names
+from simulate.credential_validation import (
+    filter_user_environment_names,
+    user_env_choices,
+)
 from simulate.models import (
     AgentDefinition,
     AgentScan,
@@ -2695,6 +2698,7 @@ def _environment_agent_maker(
     source_fingerprint=None,
     admitted=None,
     form_required_names=(),
+    form_required_choices=(),
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -2731,12 +2735,18 @@ def _environment_agent_maker(
         )
     )
 
-    if check.required_variable_names is not None and form_required_names:
+    if check.required_variable_names is not None and (
+        form_required_names or form_required_choices
+    ):
+        required = sorted({*check.required_variable_names, *form_required_names})
         check = CreationCheck(
             report=check.report,
-            required_variable_names=sorted(
-                {*check.required_variable_names, *form_required_names}
-            ),
+            required_variable_names=required,
+            required_variable_choices=user_env_choices(
+                [*(check.required_variable_choices or []), *form_required_choices],
+                required,
+            )
+            or check.required_variable_choices,
         )
 
     if (payload.get("metadata") or {}).get("adaptation"):
@@ -3581,6 +3591,7 @@ class HostedHarnessProvider:
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
         form_required_names = payload.pop("required_env_names", None) or []
+        form_required_choices = payload.pop("required_env_choices", None) or []
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
         selection = payload.pop("source_selection", None)
@@ -3973,6 +3984,7 @@ class HostedHarnessProvider:
                         source_fingerprint=source_fingerprint,
                         admitted=admitted,
                         form_required_names=form_required_names,
+                        form_required_choices=form_required_choices,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)

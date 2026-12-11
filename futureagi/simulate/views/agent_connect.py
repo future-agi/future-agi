@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from simulate.credential_validation import user_agent_env_names
+from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
@@ -97,6 +97,9 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                 **found,
                 "env_names": env_names,
                 "required_env_names": required_env_names,
+                "required_env_choices": user_env_choices(
+                    found.get("required_env_choices") or (), required_env_names
+                ),
                 "connected_agent_id": (
                     connected[0].id if connected is not None else None
                 ),
@@ -233,6 +236,7 @@ class AgentConnectView(_ConnectView):
         name = data.pop("name")
         env_values = data.pop("env_values", None)
         required_names = data.pop("required_env_names", None)
+        required_choices = data.pop("required_env_choices", None)
         staged = data.pop("files", None)
         secret_files = None
         if staged:
@@ -253,6 +257,7 @@ class AgentConnectView(_ConnectView):
             secret_files=secret_files,
             project_selection=project_selection,
             required_names=required_names,
+            required_choices=required_choices,
         )
         body = {
             "agent_id": connected.definition.id,

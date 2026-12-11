@@ -1372,6 +1372,26 @@ class TestFormRequiredNames:
             )
         ]
 
+    def test_the_forms_choices_are_kept_beside_the_names(self, made, user, workspace):
+        self._make(
+            user,
+            workspace,
+            ["A_KEY"],
+            form_required_choices=[
+                ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
+                ["A_KEY", "B_KEY"],
+                ["ONLY_KEY"],
+            ],
+        )
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["A_KEY", "DB_URL"],
+                required_variable_choices=[["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+            )
+        ]
+
     def test_no_form_names_leave_the_check_as_it_was(self, made, user, workspace):
         self._make(user, workspace, [])
 

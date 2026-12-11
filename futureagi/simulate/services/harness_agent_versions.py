@@ -26,7 +26,11 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.credential_validation import is_reserved_environment_name
+from simulate.credential_validation import (
+    choice_label,
+    is_reserved_environment_name,
+    user_env_choices,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -243,6 +247,19 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     return sorted({str(name) for name in runtime.required_variable_names or []} - held)
 
 
+def missing_required_choices(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> list[list[str]]:
+    if runtime is None or not runtime.required_variable_choices:
+        return []
+    held = set(version_credential_names(runtime))
+    return [
+        names
+        for names in user_env_choices(runtime.required_variable_choices)
+        if not held & set(names)
+    ]
+
+
 def values_gate(
     runtime: HarnessAgentVersionRuntime | None,
     *,
@@ -277,7 +294,9 @@ def values_to_warn_of(
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
         names |= set(version_credential_names(production))
-    missing = sorted(names - set(version_credential_names(runtime)))
+    missing = sorted(names - set(version_credential_names(runtime))) + [
+        choice_label(choice) for choice in missing_required_choices(runtime)
+    ]
     return missing if missing and own_credential_set(runtime) else []
 
 
@@ -503,6 +522,12 @@ def merge_required_names(
     if mark is False:
         return sorted(written), None
     return sorted(written), {**payload, REQUIRED_NAMES_FROM_PARENT: False}
+
+
+def merged_choices(
+    runtime: HarnessAgentVersionRuntime, choices: Iterable[Iterable[str]]
+) -> list[list[str]]:
+    return user_env_choices([*(runtime.required_variable_choices or []), *choices])
 
 
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
@@ -1430,6 +1455,7 @@ def create_agent_version(
     copy_parent_preflight: bool = False,
     raise_on_promotion_error: bool = False,
     required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -1752,6 +1778,11 @@ def create_agent_version(
                 copy.deepcopy(parent_runtime.required_variable_names)
                 if parent_runtime is not None
                 else seeded
+            ),
+            required_variable_choices=(
+                copy.deepcopy(parent_runtime.required_variable_choices)
+                if parent_runtime is not None
+                else user_env_choices(required_choices or (), seeded or ()) or None
             ),
             preflight_status=(
                 parent_runtime.preflight_status
@@ -3672,6 +3703,7 @@ class CreationCheck:
     # None when the check did not run (an environment built from a connected agent):
     # it has no answer, so it writes nothing.
     required_variable_names: list[str] | None
+    required_variable_choices: list[list[str]] | None = None
 
 
 def environment_owned(definition_id: Any) -> bool:
@@ -4293,13 +4325,22 @@ def check_creation_credentials(
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
     met_by_config = names_met_by_config(agent)
+    choices = user_env_choices(
+        [
+            [name for option in choice.get("options") or () for name in option]
+            for choice in readiness["report"].get("credential_choices") or ()
+            if choice.get("id") == "model_provider"
+        ]
+    )
     required = {
         str(item["environment_name"])
         for item in readiness["report"]["requirements"]
         if item.get("required")
-    }
+    } - {name for names in choices for name in names}
     return CreationCheck(
-        report=report, required_variable_names=sorted(required - met_by_config)
+        report=report,
+        required_variable_names=sorted(required - met_by_config),
+        required_variable_choices=choices or None,
     )
 
 
@@ -5209,6 +5250,10 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
+    if check.required_variable_choices:
+        finished["required_variable_choices"] = merged_choices(
+            runtime, check.required_variable_choices
+        )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
     )
@@ -5549,6 +5594,10 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
+        if check.required_variable_choices:
+            finished["required_variable_choices"] = merged_choices(
+                runtime, check.required_variable_choices
+            )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
     )
