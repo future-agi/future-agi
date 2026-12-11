@@ -99689,6 +99689,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/LangfuseIngestionEvent",
           },
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     LangfuseIngestionResponse: {
@@ -153856,6 +153861,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         timestamp: {
           title: "Timestamp",
           type: "string",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },

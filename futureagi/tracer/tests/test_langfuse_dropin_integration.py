@@ -143,6 +143,12 @@ class TestLangfuseDropInIngestion:
         score_id = f"lf-score-{uuid.uuid4().hex[:8]}"
 
         payload = {
+            "metadata": {
+                "sdk_integration": "default",
+                "sdk_name": "python",
+                "sdk_version": "2.60.0",
+                "public_key": key.api_key,
+            },
             "batch": [
                 {
                     "id": "evt-trace",
@@ -188,13 +194,10 @@ class TestLangfuseDropInIngestion:
                         "dataType": "NUMERIC",
                     },
                 },
-            ]
+            ],
         }
 
-        with mock.patch(
-            "tracer.utils.langfuse_upsert.insert_spans_to_clickhouse", return_value=None
-        ):
-            response = api_client.post(INGESTION_URL, payload, format="json")
+        response = api_client.post(INGESTION_URL, payload, format="json")
 
         assert response.status_code == 207, response.content
         body = response.json()
@@ -213,3 +216,89 @@ class TestLangfuseDropInIngestion:
             organization=organization,
             project=project,
         ).exists()
+
+    def test_persist_failure_reports_500_error_instead_of_201(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        Project.no_workspace_objects.create(
+            name="Langfuse Persist Failure Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        trace_id = f"lf-fail-{uuid.uuid4().hex[:8]}"
+        payload = {
+            "metadata": {"sdk_name": "python", "sdk_version": "2.60.0"},
+            "batch": [
+                {
+                    "id": "evt-fail-trace",
+                    "type": "trace-create",
+                    "body": {"id": trace_id, "name": "failing-trace"},
+                },
+                {
+                    "id": "evt-fail-gen",
+                    "type": "generation-create",
+                    "body": {
+                        "id": f"gen-{uuid.uuid4().hex[:8]}",
+                        "traceId": trace_id,
+                        "name": "failing-gen",
+                    },
+                },
+            ],
+        }
+
+        with mock.patch(
+            "tracer.views.langfuse_ingestion.upsert_langfuse_trace",
+            side_effect=RuntimeError("db write failed"),
+        ):
+            response = api_client.post(INGESTION_URL, payload, format="json")
+
+        assert response.status_code == 207, response.content
+        body = response.json()
+        assert body["successes"] == []
+        assert len(body["errors"]) == 2
+        assert {e["id"] for e in body["errors"]} == {"evt-fail-trace", "evt-fail-gen"}
+        assert all(e["status"] == 500 for e in body["errors"])
+
+    def test_unresolvable_project_reports_500_error_instead_of_201(
+        self, api_client, organization, workspace
+    ):
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        payload = {
+            "batch": [
+                {
+                    "id": "evt-noproj",
+                    "type": "trace-create",
+                    "body": {"id": f"lf-noproj-{uuid.uuid4().hex[:8]}", "name": "no-proj"},
+                }
+            ]
+        }
+
+        with mock.patch(
+            "tracer.views.langfuse_ingestion._resolve_project",
+            return_value=None,
+        ):
+            response = api_client.post(INGESTION_URL, payload, format="json")
+
+        assert response.status_code == 207, response.content
+        body = response.json()
+        assert body["successes"] == []
+        assert len(body["errors"]) == 1
+        assert body["errors"][0]["id"] == "evt-noproj"
+        assert body["errors"][0]["status"] == 500

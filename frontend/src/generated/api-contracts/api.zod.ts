@@ -11300,8 +11300,10 @@ export const ApiPublicIngestionCreateBody = zod.object({
       type: zod.string().min(1),
       body: zod.object({}).passthrough().optional(),
       timestamp: zod.string().optional(),
+      metadata: zod.object({}).passthrough().optional(),
     }),
   ),
+  metadata: zod.object({}).passthrough().optional(),
 });
 
 /**
