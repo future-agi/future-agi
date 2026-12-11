@@ -265,6 +265,9 @@ class PromptOptimizer:
                     if eval_template.config.get("eval_type_id") in futureagi_eval_types
                     else False
                 )
+                if self.dataset is None:
+                    raise ValueError("Dataset is required for optimization evaluation.")
+                dataset = self.dataset
                 runner = EvaluationRunner(
                     "eval_type_id",
                     format_output=True,
@@ -272,8 +275,8 @@ class PromptOptimizer:
                     source="optimization",
                     source_id=eval_metric.id,
                     source_configs=user_eval_metric_config["mapping"],
-                    organization_id=self.dataset.organization_id,
-                    workspace_id=self.dataset.workspace_id,
+                    organization_id=dataset.organization_id,
+                    workspace_id=dataset.workspace_id,
                 )
                 runner.eval_template = eval_template
                 # Get the evaluation class and run evaluation
@@ -300,9 +303,9 @@ class PromptOptimizer:
 
                 cols = Column.objects.filter(
                     id__in=user_eval_metric_config["mapping"].values(),
-                    dataset=self.dataset,
-                    dataset__organization_id=self.dataset.organization_id,
-                    dataset__workspace_id=self.dataset.workspace_id,
+                    dataset=dataset,
+                    dataset__organization_id=dataset.organization_id,
+                    dataset__workspace_id=dataset.workspace_id,
                     dataset__deleted=False,
                 ).values("id", "data_type")
                 col_map = {str(col["id"]): col["data_type"] for col in cols}
@@ -314,12 +317,12 @@ class PromptOptimizer:
                 }
                 config = {"mappings": run_params, "input_data_types": input_types}
                 api_call_log_row = log_api_call(
-                    organization=self.dataset.organization,
+                    organization=dataset.organization,
                     api_call_type=APICallTypeChoices.OPTIMISATION_EVALUATION.value,
                     source="optimization",
                     source_id=eval_metric.template.id,
                     config=config,
-                    workspace=self.dataset.workspace,
+                    workspace=dataset.workspace,
                 )
 
                 if not api_call_log_row:

@@ -241,7 +241,7 @@ class RankingEvaluator(LLM):
         )
         # Read straight after the summary completion: run_batch shares this
         # instance across threads, and a later completion replaces it.
-        answered_model = self.answered_model
+        answered_model = getattr(self, "answered_model", None)
 
         formatted_summary = []
         if summary_judgement:

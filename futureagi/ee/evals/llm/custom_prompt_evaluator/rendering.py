@@ -12,7 +12,7 @@ def render_prompt(prompt, template_context, template_format, env):
     import re
 
     safe_context = dict(template_context)
-    spaced_values = {}
+    spaced_values: dict[str, str] = {}
 
     def replace_spaced_variable(match):
         name = match.group(1).strip()

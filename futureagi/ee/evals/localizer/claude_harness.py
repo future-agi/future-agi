@@ -150,7 +150,8 @@ class LocalizationCase:
             modality, data = self._source(key)
             if not _is_chunkable(modality, data):
                 raise ValueError(f"Input type {modality!r} cannot be localized")
-            if modality == "audio" and self.localizer.simulation_audio is not None:
+            sim_audio = getattr(self.localizer, "simulation_audio", None)
+            if modality == "audio" and sim_audio is not None:
                 from ee.evals.localizer.conversation_audio import (
                     create_utterance_segments,
                 )
@@ -158,7 +159,7 @@ class LocalizationCase:
                 units, blocks, dims = await asyncio.to_thread(
                     create_utterance_segments,
                     data,
-                    self.localizer.simulation_audio.get(key, []),
+                    sim_audio.get(key, []),
                 )
             else:
                 units, blocks, dims = await asyncio.to_thread(
@@ -283,7 +284,7 @@ class LocalizationCase:
         if key not in self.inputs or not entries:
             raise ValueError("Inspect the selected input and supply findings first")
         modality, data, units, _, dims = self.inputs[key]
-        if self.localizer.simulation_audio is not None:
+        if getattr(self.localizer, "simulation_audio", None) is not None:
             if modality != "audio" or args["outcome"] != "localized":
                 raise ValueError(
                     "Simulation findings require tested-agent audio utterances"

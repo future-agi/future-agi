@@ -615,6 +615,8 @@ def _bind(verdict: dict[str, Any], trace, shown) -> tuple[str | None, list[str]]
                 return "not_in_cited_field", []
             checked.append(passage if passage is not None else lines[0][0])
             continue
+        if passage is None:
+            return "not_in_cited_field", []
         if name == _TOOLS_FIELD:
             names = _shown_tool_names(shown)
             if not names:

@@ -289,6 +289,8 @@ def compare_runs(current: dict, previous: dict) -> dict | None:
         p = fisher_exact(
             [[count, total - count], [prev_count, prev_total - prev_count]]
         ).pvalue
+        if category is None:
+            continue
         rows.append(
             {
                 "category_id": category["id"],

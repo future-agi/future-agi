@@ -239,7 +239,7 @@ class VoiceServiceBlueprint(ABC):
                 total_timeout=timeout,
                 allowed_schemes=("https",),
             )
-            return resp.status_code < 400
+            return bool(resp.status_code < 400)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[BG] URL check failed for {url}: {e}")
             return False
