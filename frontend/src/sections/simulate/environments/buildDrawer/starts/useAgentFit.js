@@ -56,6 +56,6 @@ export function useFit(choice) {
     reading:
       query.isError && fitStillReading(query.error, query.errorUpdateCount),
     error: query.isError ? query.error : null,
-    retry: query.retryReading || query.refetch,
+    retry: query.retryReading,
   };
 }

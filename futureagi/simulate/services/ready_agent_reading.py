@@ -8,6 +8,7 @@ and a failed reading waits for an explicit retry.
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+import structlog
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -16,9 +17,10 @@ from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.services.harness_code_agents import code_runtime
 from simulate.services.hosted_harness import HostedHarnessError
 
-NOTE = "ready_environment_reading"
+NOTE = "_ready_environment_reading"
 PENDING = "agent_reading_pending"
 FAILED = "agent_reading_failed"
+logger = structlog.get_logger(__name__)
 
 
 def _pending() -> HostedHarnessError:
@@ -37,14 +39,17 @@ def _save(runtime, note):
 
 def ensure_ready_agent_contract(version: AgentVersion, *, retry: bool = False) -> None:
     """Called only by scoped, writable fit/adaptation requests, before matching."""
-    from simulate.services.agent_contracts import stored_version_contract
+    from simulate.services.agent_contracts import (
+        has_tool_reading,
+        stored_version_contract,
+    )
 
     runtime = code_runtime(version)
     if runtime is None:
         return
     contract = stored_version_contract(version.id)
     # A correctly read agent with zero tools is a valid result, not work to retry.
-    if isinstance(contract, dict) and isinstance(contract.get("tools"), list):
+    if has_tool_reading(contract):
         return
     from simulate.tasks.harness_agent_versions import DESIGN_READING_DEADLINE_SECONDS
 
@@ -110,6 +115,9 @@ def _schedule(version_id: str, attempt: str) -> None:
     try:
         schedule_agent_contract_reading(version_id, preparation_id=attempt)
     except Exception:  # noqa: BLE001 - surface dispatch failures to the waiting user
+        logger.warning(
+            "ready_agent_reading_dispatch_failed", version_id=version_id, exc_info=True
+        )
         finish_ready_agent_reading(
             version_id,
             attempt,

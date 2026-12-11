@@ -99,7 +99,9 @@ DESIGN_READING_ATTEMPTS = 2
 DESIGN_READING_DEADLINE_SECONDS = (
     READING_ACTIVITY_TIMEOUT_SECONDS * DESIGN_READING_ATTEMPTS + 300
 )
-_CRASHED_MESSAGE = "Reading the agent stopped before it finished. Build again."
+_CRASHED_MESSAGE = (
+    "Reading the agent stopped before it finished. Retry to read it again."
+)
 
 
 def _retries_left(info) -> bool:

@@ -76,6 +76,21 @@ describe("ready agent preparation", () => {
     expect(axios.post.mock.calls[2][1].retry_reading).toBeUndefined();
     unmount();
   });
+
+  it("caps pending polling and resumes only on an explicit retry", async () => {
+    axios.post.mockRejectedValue({ error: "agent_reading_pending" });
+    const { result, unmount } = setup();
+    await act(() => vi.advanceTimersByTimeAsync(700000));
+    expect(axios.post).toHaveBeenCalledTimes(60);
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(axios.post).toHaveBeenCalledTimes(60);
+    await act(() => result.current.retryReading());
+    expect(axios.post.mock.calls[60][1].retry_reading).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10100));
+    expect(axios.post).toHaveBeenCalledTimes(62);
+    expect(axios.post.mock.calls[61][1].retry_reading).toBeUndefined();
+    unmount();
+  });
 });
 
 describe("approveHarnessAdaptation", () => {

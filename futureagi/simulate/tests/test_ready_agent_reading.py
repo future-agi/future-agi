@@ -216,6 +216,34 @@ def test_a_valid_reading_with_zero_tools_does_not_loop(auth_client, suite, old_a
     assert scheduled == []
 
 
+@pytest.mark.parametrize("tools", [None, "omitted"])
+def test_completed_reading_without_tools_is_not_read_again(
+    auth_client, suite, old_agent, tools
+):
+    version, available, scheduled = old_agent
+    contract = {**CONTRACT, "reading_inputs": {"version": 1}}
+    if tools == "omitted":
+        contract.pop("tools", None)
+    else:
+        contract["tools"] = tools
+    available["contract"] = contract
+    assert agent_of(version)["tools"] == []
+    assert _fit(auth_client, suite, version, retry_reading=True).status_code == 200
+    assert scheduled == []
+
+
+def test_preparation_details_are_not_public(auth_client, suite, old_agent):
+    from simulate.services.harness_agent_versions import public_preflight_report
+
+    version, _, _ = old_agent
+    _fit(auth_client, suite, version)
+    runtime, note = _note(version)
+    assert note["attempt"]
+    assert public_preflight_report(runtime.preflight_report) == {
+        "checks": [{"name": "existing", "status": "ok"}]
+    }
+
+
 def test_contract_reading_workflow_deduplicates_each_attempt(monkeypatch):
     from unittest.mock import Mock
 
