@@ -171,24 +171,38 @@ def stored_file_attributes(value, *, ch_numbers=False):
 
 # The dotted and the expanded form of a file-read key both hold this.
 _NAMESPACE_MARK = "files_read"
-# A JSON escape of one character, however many times the text is encoded.
-_UNICODE_ESCAPE = re.compile(r"\\+u([0-9a-fA-F]{4})")
+# One JSON string escape: ``\uXXXX``, or a backslash before any one character.
+# A left-to-right pass resolves one layer of encoding, so an escaped backslash
+# leaves the next layer's escape whole.
+_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(.))", re.DOTALL)
 _MAX_UNESCAPES = 16
+# Text with escapes is resolved only up to this length, so the check stays
+# bounded; longer text counts as naming the namespace.
+_MAX_ESCAPED_LENGTH = 1 << 20
 
 
 def _unescape(match):
-    return chr(int(match.group(1), 16))
+    code, char = match.groups()
+    return char if code is None else chr(int(code, 16))
 
 
 def _text_names_namespace(text):
-    """Whether *text* holds the mark, as written or once its ``\\uXXXX`` escapes
-    are resolved, at every encoding depth. Text that still changes after many
-    passes counts as one that does."""
+    """Whether *text* holds the mark, as written or with its JSON escapes
+    resolved one layer per pass, at every encoding depth. An escaped character
+    other than ``\\uXXXX`` reads as itself, which can only find the mark more
+    often. Text with escapes that is too long to resolve, or that still holds
+    escapes after many passes, counts as one that does."""
+    if _NAMESPACE_MARK in text:
+        return True
+    if "\\" not in text:
+        return False
+    if len(text) > _MAX_ESCAPED_LENGTH:
+        return True
     for _ in range(_MAX_UNESCAPES):
-        if _NAMESPACE_MARK in text:
+        resolved = _JSON_ESCAPE.sub(_unescape, text)
+        if _NAMESPACE_MARK in resolved:
             return True
-        resolved = _UNICODE_ESCAPE.sub(_unescape, text)
-        if resolved == text:
+        if "\\" not in resolved or resolved == text:
             return False
         text = resolved
     return True

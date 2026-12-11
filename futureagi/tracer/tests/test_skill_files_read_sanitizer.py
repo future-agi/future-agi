@@ -1,6 +1,7 @@
 """File evidence keeps bounded integers, never names or emitter strings."""
 
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -392,6 +393,24 @@ def test_bulk_checks_write_text_with_an_escaped_key_and_a_repeated_key_again():
     assert file_attributes_as_sent(legacy) == {"eval_attributes": '{"fi": 1}'}
 
 
+def _encoded_again(segment):
+    """*segment* as it is written one more layer of JSON text down."""
+    return json.dumps(segment)[1:-1]
+
+
+# The mark's first letter escaped by a layer whose own "u", or whose own
+# backslash, is escaped by the layer above; then encoded up to twice more.
+ESCAPED_ESCAPES = [
+    segment
+    for first in ("\\\\\\u00750066iles_read", "\\u005cu0066iles_read")
+    for segment in (first, _encoded_again(first), _encoded_again(_encoded_again(first)))
+]
+
+
+def _dotted_with(segment):
+    return '{"fi.skill.' + segment + '.path": "' + PATHS[0] + '"}'
+
+
 # Text that does not read as its container and names the namespace with a
 # JSON escape: cut short, or encoded more times than the checks decode.
 ESCAPED_UNREAD = [
@@ -400,6 +419,8 @@ ESCAPED_UNREAD = [
     json.dumps(json.dumps(ESCAPED_DOTTED)),
     json.dumps(json.dumps(json.dumps(ESCAPED_DOTTED))),
     "[" + ESCAPED_DOTTED,
+    *(_dotted_with(segment)[:-2] for segment in ESCAPED_ESCAPES),
+    *(json.dumps(json.dumps(_dotted_with(segment))) for segment in ESCAPED_ESCAPES),
 ]
 
 
@@ -422,12 +443,30 @@ def test_bulk_checks_store_unread_text_with_an_escaped_key_empty(value):
         '{"kept": "val\\u0041',
         '{"kept": "files\\u005fre',
         json.dumps(json.dumps('{"kept": "fi\\u005fle')),
+        '{"kept": "C:\\\\dir\\\\file',
+        '{"kept": "ends with a backslash\\',
     ],
 )
 def test_unread_text_without_the_mark_is_kept_whatever_its_escapes(value):
     assert nonspan_attributes_as_sent(value) is value
     assert file_attributes_as_sent(value) is value
     assert events_as_sent(value) is value
+
+
+def test_a_long_backslash_run_is_checked_in_bounded_time():
+    """Each pass over unread text is linear, and the passes are bounded: text
+    still holding escapes after them, or too long to resolve, is stored empty."""
+    run = "\\" * 200_000
+    values = [
+        '{"kept": "' + run + "x",
+        '{"kept": "' + run + "u",
+        '{"kept": "\\n' + "x" * (1 << 20),
+    ]
+    started = time.perf_counter()
+    for value in values:
+        assert nonspan_attributes_as_sent(value) == {}
+        assert events_as_sent(value) == []
+    assert time.perf_counter() - started < 10
 
 
 def test_bulk_checks_keep_text_as_text_when_evidence_goes():

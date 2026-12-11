@@ -1752,6 +1752,13 @@ ESCAPED_CUT_SHORT = "{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH
 ESCAPED_OVER_ENCODED = json.dumps(
     json.dumps("{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH + '"}')
 )
+# The mark's first letter escaped two layers down, with that escape's own "u"
+# escaped by the layer above it.
+ESCAPED_ESCAPE_KEY = '"fi.skill.\\\\\\u00750066iles_read.path"'
+ESCAPED_ESCAPE_CUT_SHORT = "{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH
+ESCAPED_ESCAPE_OVER_ENCODED = json.dumps(
+    json.dumps("{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH + '"}')
+)
 EVENT_HEAD = '[{"name": "read", "attributes": '
 
 
@@ -1778,6 +1785,13 @@ EVENT_HEAD = '[{"name": "read", "attributes": '
             [{"name": "read", "attributes": {}}],
         ),
         (ESCAPED_OVER_ENCODED, ESCAPED_OVER_ENCODED, {}, []),
+        (ESCAPED_ESCAPE_CUT_SHORT, EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, {}, []),
+        (
+            ESCAPED_ESCAPE_OVER_ENCODED,
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_OVER_ENCODED}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
     ],
 )
 def test_an_escaped_file_evidence_key_is_not_stored_when_not_redacting(
@@ -1799,6 +1813,27 @@ def test_an_escaped_file_evidence_key_is_not_stored_when_not_redacting(
     span = _stored("bulk-pii-escaped")
     assert span.span_attributes == kept_attributes
     assert span.span_events == kept_events
+    assert FILE_PATH not in _stored_text(span)
+
+
+def test_a_doubly_escaped_file_evidence_key_is_not_stored_when_redacting(
+    auth_client, project, trace
+):
+    """Text that does not read as its container is checked before the scrub,
+    so a project that redacts stores it empty as one that does not."""
+    _redaction(project, True)
+    sent = {
+        **_span(project, trace, "bulk-pii-escaped-escape"),
+        "span_attributes": ESCAPED_ESCAPE_CUT_SHORT,
+        "span_events": EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-escaped-escape")
+    assert span.span_attributes == {}
+    assert span.span_events == []
     assert FILE_PATH not in _stored_text(span)
 
 
@@ -1905,6 +1940,12 @@ def test_rest_span_unreadable_events_naming_file_evidence_are_stored_empty(
             [{"name": "read", "attributes": {}}],
         ),
         (ESCAPED_OVER_ENCODED, []),
+        (EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, []),
+        (
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_CUT_SHORT}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_ESCAPE_OVER_ENCODED, []),
     ],
 )
 def test_rest_span_events_with_an_escaped_file_evidence_key_are_not_stored(
