@@ -725,9 +725,9 @@ export default function EnvironmentWorkspace() {
     const pendingEnv = {
       ...env,
       buildingLabel:
-        pending.runState === "queued" ? pending.statusLabel : undefined,
+        pending.runState === "booting" ? pending.statusLabel : undefined,
       buildingTooltip: pending.statusReason,
-      status: pending.runState === "queued" ? "building" : pending.runState,
+      status: pending.runState === "booting" ? "building" : pending.runState,
       buildStatus: ["failed", "cancelled"].includes(pending.runState)
         ? "failed"
         : "building",
