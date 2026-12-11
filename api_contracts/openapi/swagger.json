@@ -11331,7 +11331,8 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Save the org's MCP guardrail settings.",
+                "description": "Text the config cannot store is refused before anything is written:\na NUL character, or text that is not valid UTF-8 (a lone surrogate),\nin a key or a value.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12325,7 +12326,7 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload could not be built, so the gateway keeps their last good config.\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -15034,7 +15035,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
+                "description": "Public deployment mode, host update status capability and, off production\nFuture AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):\nthe first run screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -19577,6 +19578,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -21190,6 +21197,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueAnnotateDetailResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "400": {
@@ -59158,7 +59171,7 @@
         "/model-hub/skills/publish/": {
             "post": {
                 "operationId": "model-hub_skills_publish_create",
-                "description": "",
+                "description": "Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
                 "parameters": [
                     {
                         "name": "data",
@@ -59221,7 +59234,7 @@
                     "422": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/SkillsChecksError"
+                            "$ref": "#/definitions/SkillsUnprocessableError"
                         }
                     },
                     "201": {
@@ -59233,7 +59246,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/SkillsPushResultResponse"
+                            "$ref": "#/definitions/SkillsPushOutcomeResponse"
                         }
                     },
                     "default": {
@@ -73262,7 +73275,7 @@
                     {
                         "name": "state",
                         "in": "query",
-                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -73761,7 +73774,7 @@
         "/simulate/api/agent-fix-runs/{id}/continue/": {
             "post": {
                 "operationId": "simulate_api_agent-fix-runs_continue_run",
-                "description": "Continue an out-of-budget Epoch with a higher total lineage budget.",
+                "description": "Resume a paused Epoch in place with added credits or time.",
                 "parameters": [
                     {
                         "name": "data",
@@ -87308,7 +87321,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -87328,6 +87341,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -88396,7 +88420,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
                 "parameters": [
                     {
                         "name": "search",
@@ -88416,6 +88440,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
@@ -128181,8 +128216,7 @@
                 },
                 "traces_url": {
                     "title": "Traces url",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -165194,6 +165228,23 @@
                     "title": "Reason",
                     "type": "string",
                     "minLength": 1
+                },
+                "latest_digest": {
+                    "title": "Latest digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "candidate_digest": {
+                    "title": "Candidate digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expected_head_digest": {
+                    "title": "Expected head digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "additionalProperties": false
@@ -179265,6 +179316,129 @@
                     "title": "Acknowledge warnings",
                     "type": "boolean",
                     "default": false
+                },
+                "expected_head_version": {
+                    "title": "Expected head version",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "expected_head_digest": {
+                    "title": "Expected head digest",
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "SkillsHubUnprocessableDetail": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubCheck"
+                    }
+                },
+                "summary": {
+                    "$ref": "#/definitions/SkillsHubCheckSummary"
+                },
+                "tokens": {
+                    "$ref": "#/definitions/SkillsHubTokens"
+                },
+                "frontmatter": {
+                    "title": "Frontmatter",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false,
+            "x-anyOf": [
+                {
+                    "$ref": "#/definitions/SkillsHubChecksResult"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "maxProperties": 0
+                }
+            ]
+        },
+        "SkillsUnprocessableError": {
+            "required": [
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "$ref": "#/definitions/SkillsHubUnprocessableDetail"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
                 }
             }
         },
@@ -179409,6 +179583,374 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SkillsHubPushResult"
+                }
+            }
+        },
+        "SkillsHubPushPreview": {
+            "required": [
+                "dry_run",
+                "action",
+                "name",
+                "skill_id",
+                "head_version",
+                "head_digest",
+                "release_revision",
+                "candidate_digest",
+                "next_version",
+                "labels",
+                "tags",
+                "file_count",
+                "total_bytes",
+                "changes",
+                "checks"
+            ],
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean"
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "create",
+                        "publish",
+                        "unchanged"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "head_version": {
+                    "title": "Head version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "head_digest": {
+                    "title": "Head digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "candidate_digest": {
+                    "title": "Candidate digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "next_version": {
+                    "title": "Next version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "file_count": {
+                    "title": "File count",
+                    "type": "integer"
+                },
+                "total_bytes": {
+                    "title": "Total bytes",
+                    "type": "integer"
+                },
+                "changes": {
+                    "required": [
+                        "added",
+                        "removed",
+                        "modified",
+                        "unchanged"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "added": {
+                            "title": "Added",
+                            "type": "integer"
+                        },
+                        "removed": {
+                            "title": "Removed",
+                            "type": "integer"
+                        },
+                        "modified": {
+                            "title": "Modified",
+                            "type": "integer"
+                        },
+                        "unchanged": {
+                            "title": "Unchanged",
+                            "type": "integer"
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "checks": {
+                    "$ref": "#/definitions/SkillsHubChecksResult"
+                }
+            }
+        },
+        "SkillsHubPushOutcome": {
+            "type": "object",
+            "properties": {
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "evidence": {
+                    "required": [
+                        "run_id",
+                        "currentness",
+                        "validity"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "run_id": {
+                            "title": "Run id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "currentness": {
+                            "$ref": "#/definitions/SkillsHubEvidenceCurrentness"
+                        },
+                        "validity": {
+                            "title": "Validity",
+                            "type": "string",
+                            "enum": [
+                                "reviewed",
+                                "diagnostic"
+                            ]
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "skill": {
+                    "$ref": "#/definitions/SkillsHubSkillSummary"
+                },
+                "version": {
+                    "required": [
+                        "id",
+                        "number",
+                        "digest",
+                        "note",
+                        "created_at",
+                        "created_by",
+                        "file_count",
+                        "total_bytes",
+                        "source"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "number": {
+                            "title": "Number",
+                            "type": "integer"
+                        },
+                        "digest": {
+                            "title": "Digest",
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "note": {
+                            "title": "Note",
+                            "type": "string"
+                        },
+                        "created_at": {
+                            "title": "Created at",
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "created_by": {
+                            "required": [
+                                "id",
+                                "name"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "id": {
+                                    "title": "Id",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "name": {
+                                    "title": "Name",
+                                    "type": "string"
+                                }
+                            },
+                            "x-nullable": true
+                        },
+                        "file_count": {
+                            "title": "File count",
+                            "type": "integer"
+                        },
+                        "total_bytes": {
+                            "title": "Total bytes",
+                            "type": "integer"
+                        },
+                        "labels": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "readOnly": true
+                        },
+                        "source": {
+                            "title": "Source",
+                            "type": "object"
+                        }
+                    }
+                },
+                "unchanged": {
+                    "title": "Unchanged",
+                    "type": "boolean"
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean"
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "create",
+                        "publish",
+                        "unchanged"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "head_version": {
+                    "title": "Head version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "head_digest": {
+                    "title": "Head digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "candidate_digest": {
+                    "title": "Candidate digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "next_version": {
+                    "title": "Next version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "file_count": {
+                    "title": "File count",
+                    "type": "integer"
+                },
+                "total_bytes": {
+                    "title": "Total bytes",
+                    "type": "integer"
+                },
+                "changes": {
+                    "required": [
+                        "added",
+                        "removed",
+                        "modified",
+                        "unchanged"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "added": {
+                            "title": "Added",
+                            "type": "integer"
+                        },
+                        "removed": {
+                            "title": "Removed",
+                            "type": "integer"
+                        },
+                        "modified": {
+                            "title": "Modified",
+                            "type": "integer"
+                        },
+                        "unchanged": {
+                            "title": "Unchanged",
+                            "type": "integer"
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "checks": {
+                    "$ref": "#/definitions/SkillsHubChecksResult"
+                }
+            },
+            "additionalProperties": false,
+            "x-anyOf": [
+                {
+                    "$ref": "#/definitions/SkillsHubPushResult"
+                },
+                {
+                    "$ref": "#/definitions/SkillsHubPushPreview"
+                }
+            ]
+        },
+        "SkillsPushOutcomeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubPushOutcome"
                 }
             }
         },
@@ -188864,6 +189406,36 @@
             },
             "x-nullable": true
         },
+        "AgentTracingSetup": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "title": "Entry",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "instrumentor_packages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "github_write_access": {
+                    "title": "Github write access",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentDefinitionDetailResponse": {
             "type": "object",
             "properties": {
@@ -189211,6 +189783,9 @@
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentMustPassSummary"
+                },
+                "tracing_setup": {
+                    "$ref": "#/definitions/AgentTracingSetup"
                 }
             }
         },
@@ -192561,7 +193136,7 @@
                 }
             }
         },
-        "EvalTemplateSummary": {
+        "EvalBindingSummary": {
             "required": [
                 "name",
                 "id",
@@ -192573,7 +193148,7 @@
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "minLength": 1
+                    "x-nullable": true
                 },
                 "id": {
                     "title": "Id",
@@ -192587,6 +193162,61 @@
                 "output": {
                     "title": "Output",
                     "type": "object"
+                },
+                "avg_score": {
+                    "title": "Avg score",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalTemplateSummary": {
+            "required": [
+                "name",
+                "id",
+                "output_type",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalBindingSummary"
+                    }
+                },
+                "total_pass_rate": {
+                    "title": "Total pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_avg": {
+                    "title": "Total avg",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_choices_avg": {
+                    "title": "Total choices avg",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -194508,6 +195138,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -194550,6 +195181,11 @@
                 },
                 "stopped_at_budget": {
                     "$ref": "#/definitions/AgentFixStoppedAtBudget"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -194729,6 +195365,7 @@
                 "step",
                 "failure_code",
                 "retryable",
+                "continuable",
                 "limited_validation",
                 "pull_request_url"
             ],
@@ -194774,6 +195411,10 @@
                 },
                 "retryable": {
                     "title": "Retryable",
+                    "type": "boolean"
+                },
+                "continuable": {
+                    "title": "Continuable",
                     "type": "boolean"
                 },
                 "limited_validation": {
@@ -196548,6 +197189,42 @@
             },
             "x-nullable": true
         },
+        "AgentFixQueue": {
+            "required": [
+                "position",
+                "ahead",
+                "reason",
+                "estimated_wait_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "ahead": {
+                    "title": "Ahead",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "org_limit",
+                        "platform_capacity"
+                    ]
+                },
+                "estimated_wait_seconds": {
+                    "title": "Estimated wait seconds",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessVersionPerson": {
             "required": [
                 "id",
@@ -196639,6 +197316,59 @@
                 }
             }
         },
+        "AgentFixVariationsProgress": {
+            "required": [
+                "phase",
+                "target_count",
+                "submitted_count",
+                "written_count",
+                "checked_count",
+                "check_total",
+                "elapsed_seconds"
+            ],
+            "type": "object",
+            "properties": {
+                "phase": {
+                    "title": "Phase",
+                    "type": "string",
+                    "enum": [
+                        "writing",
+                        "checking"
+                    ]
+                },
+                "target_count": {
+                    "title": "Target count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "submitted_count": {
+                    "title": "Submitted count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "written_count": {
+                    "title": "Written count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "checked_count": {
+                    "title": "Checked count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "check_total": {
+                    "title": "Check total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "elapsed_seconds": {
+                    "title": "Elapsed seconds",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixOverride": {
             "required": [
                 "allowed",
@@ -196692,6 +197422,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -196832,6 +197567,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -196912,6 +197648,9 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
+                },
                 "notify_me": {
                     "title": "Notify me",
                     "type": "boolean",
@@ -196982,6 +197721,9 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "variations_progress": {
+                    "$ref": "#/definitions/AgentFixVariationsProgress"
                 },
                 "candidates": {
                     "type": "array",
@@ -197715,6 +198457,65 @@
             },
             "x-nullable": true
         },
+        "AgentFixOrgQuotas": {
+            "description": "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+            "required": [
+                "running",
+                "max_running",
+                "queued",
+                "max_queued",
+                "monthly_runs_used",
+                "monthly_runs_limit",
+                "monthly_spend_credits",
+                "monthly_spend_limit_credits",
+                "remaining_spend_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "running": {
+                    "title": "Running",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_running": {
+                    "title": "Max running",
+                    "type": "integer"
+                },
+                "queued": {
+                    "title": "Queued",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_queued": {
+                    "title": "Max queued",
+                    "type": "integer"
+                },
+                "monthly_runs_used": {
+                    "title": "Monthly runs used",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "monthly_runs_limit": {
+                    "title": "Monthly runs limit",
+                    "type": "integer"
+                },
+                "monthly_spend_credits": {
+                    "title": "Monthly spend credits",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "monthly_spend_limit_credits": {
+                    "title": "Monthly spend limit credits",
+                    "type": "integer"
+                },
+                "remaining_spend_credits": {
+                    "title": "Remaining spend credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixMustPassSummary": {
             "required": [
                 "total",
@@ -197821,8 +198622,17 @@
                 "agent_constraints": {
                     "$ref": "#/definitions/AgentEpochConstraints"
                 },
+                "quotas": {
+                    "$ref": "#/definitions/AgentFixOrgQuotas"
+                },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentFixMustPassSummary"
+                },
+                "excluded_without_sub_goal_count": {
+                    "title": "Excluded without sub goal count",
+                    "description": "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -197848,6 +198658,11 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 2000
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -198072,6 +198887,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "display_number": {
+                    "title": "Display number",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "agent_version_id": {
                     "title": "Agent version id",
                     "type": "string",
@@ -198293,6 +199113,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -198373,6 +199194,9 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "queue": {
+                    "$ref": "#/definitions/AgentFixQueue"
+                },
                 "notify_me": {
                     "title": "Notify me",
                     "type": "boolean",
@@ -198443,6 +199267,9 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "variations_progress": {
+                    "$ref": "#/definitions/AgentFixVariationsProgress"
                 },
                 "candidates": {
                     "type": "array",
@@ -198548,16 +199375,21 @@
             }
         },
         "AgentFixContinue": {
-            "required": [
-                "budget_credits"
-            ],
             "type": "object",
             "properties": {
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
                     "maximum": 50000,
-                    "minimum": 1
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "extra_minutes": {
+                    "title": "Extra minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
                 },
                 "notify_me": {
                     "title": "Notify me",
@@ -198682,6 +199514,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -198707,6 +199540,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -231451,6 +232285,39 @@
                 }
             }
         },
+        "RlEvaluationPerTask": {
+            "required": [
+                "task_id",
+                "trials",
+                "passed",
+                "failed",
+                "ungraded"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "ungraded": {
+                    "title": "Ungraded",
+                    "type": "integer"
+                }
+            }
+        },
         "RlReleaseRef": {
             "required": [
                 "name",
@@ -231504,6 +232371,7 @@
                 "running",
                 "waiting",
                 "ungraded_by",
+                "per_task",
                 "pass_rate",
                 "pass_rate_wilson_95",
                 "coverage_too_low",
@@ -231595,6 +232463,12 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "integer"
+                    }
+                },
+                "per_task": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlEvaluationPerTask"
                     }
                 },
                 "pass_rate": {
@@ -231823,6 +232697,17 @@
                     "default": 1,
                     "maximum": 20,
                     "minimum": 1
+                },
+                "lock_id": {
+                    "title": "Lock id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "release_digest": {
+                    "title": "Release digest",
+                    "type": "string",
+                    "maxLength": 160,
+                    "x-nullable": true
                 },
                 "parallelism": {
                     "title": "Parallelism",

@@ -2984,6 +2984,13 @@ def rerun_calls_in_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # An explicit rerun clears a prior certification failure so this run can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
@@ -3270,6 +3277,13 @@ def resume_run(
                 "updated_at",
             ]
         )
+        if job.assembled_bundle_id is not None:
+            from simulate.services.harness_versioning.assembly import (
+                reset_failed_bundle_id,
+            )
+
+            # Resuming a failed run clears a prior certification failure so it can certify again.
+            reset_failed_bundle_id(job.assembled_bundle_id)
 
         exec_metadata = dict(execution.execution_metadata or {})
         exec_metadata[RESUMES] = [
@@ -4316,12 +4330,30 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    _hide_run_test(job)
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
     job.deleted = True
     job.deleted_at = timezone.now()
     job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    _hide_run_test(job)
+
+
+def _hide_run_test(job: HostedHarnessJob) -> None:
+    """Hide the run test of a deleted environment, and so its runs in Simulate.
+
+    Run and child jobs share the environment's run test, so only the environment
+    job itself may hide it.
+    """
+    if job.environment_id is not None or job.run_test_id is None:
+        return
+    from simulate.models.run_test import RunTest
+
+    now = timezone.now()
+    RunTest.no_workspace_objects.filter(id=job.run_test_id).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
 
 
 def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
@@ -4333,6 +4365,7 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
         return []
     job.deleted = True
     job.deleted_at = timezone.now()
+    _hide_run_test(job)
     return ["deleted", "deleted_at"]
 
 
