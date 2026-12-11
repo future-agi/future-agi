@@ -719,9 +719,7 @@ class ScoreRecordingGate:
                 }
             served_value = self.serve_value(target, row["value"])
             val_key = (
-                str(served_value)
-                if not isinstance(served_value, str)
-                else served_value
+                str(served_value) if not isinstance(served_value, str) else served_value
             )
             values_map: dict[str, int] = label_dist[lid]["values"]
             values_map[val_key] = values_map.get(val_key, 0) + 1

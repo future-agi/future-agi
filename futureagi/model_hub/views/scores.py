@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 import structlog
 from django.db import transaction
@@ -859,7 +861,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
             .select_related("label", "annotator", "queue_item__queue")
             .order_by("label__name", "-created_at")
         )
-        serialized_scores = ScoreSerializer(scores, many=True).data
+        serialized_scores = cast(
+            Sequence[Mapping[str, Any]],
+            ScoreSerializer(scores, many=True).data,
+        )
         score_targets = [ScoreRecordingGate.target_for_score(s) for s in scores]
 
         if source_type == "observation_span":
