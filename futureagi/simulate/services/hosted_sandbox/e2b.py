@@ -38,6 +38,8 @@ _COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
 _COMMAND_LOG_OVER_CEILING = (
     f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
 )
+# An exit status is a few digits.
+_EXIT_FILE_CAP_BYTES = 32
 
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
@@ -259,23 +261,23 @@ class E2BProcess:
         pid, token = self._command_parts(command_id)
         exit_path = f"{self._COMMAND_DIR}/{token}.exit"
         try:
-            value = self._sandbox.files.read(
+            # Capped, as the guest can write it; through this adapter's exec, so the
+            # read runs as the sandbox user, in the caller's time or exec's 60 s.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 exit_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                request_timeout or 60,
+                _EXIT_FILE_CAP_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                pass
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
+        except SandboxFileNotFoundError:
+            pass
         else:
+            if body is None:
+                # No exit status is this long: it fails as a malformed marker does.
+                raise ValueError(f"E2B command {command_id!r} exit marker is too long")
             return SandboxCommand(
                 cmd_id=command_id,
-                exit_code=int(str(value).strip()),
+                exit_code=int(body.decode("utf-8", errors="replace").strip()),
                 status="finished",
             )
         processes = _call(self._sandbox.commands.list, request_timeout=request_timeout)
