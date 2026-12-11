@@ -333,7 +333,7 @@ class DirectEvaluator:
                 return await self._evaluate_single_input_impl(idx, input_data)
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - external eval boundary
                 # A refused input is not measured; scoring it 0.0 would steer
                 # the optimiser with a grade nobody gave, and raising it would
                 # fail the whole pass into a retry that grades every row again.
@@ -432,7 +432,7 @@ class DirectEvaluator:
                     eval_scores.append((score, reason))
                 except EvaluationDenied:
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - eval boundary
                     refused = input_too_large_refusal(e)
                     if refused:
                         entry = {
@@ -502,7 +502,7 @@ class DirectEvaluator:
 
         except EvaluationDenied:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external eval boundary
             refused = input_too_large_refusal(e)
             if refused:
                 return self._row_not_measured(input_data, refused)

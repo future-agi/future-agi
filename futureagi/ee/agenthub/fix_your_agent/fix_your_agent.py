@@ -191,7 +191,7 @@ class SimulationEvaluator(Evaluator):
             resolved = EvalTemplate.objects.get(id=template_id_str)
             self._eval_template_cache[template_id_str] = resolved
             return resolved
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - best-effort DB cache
             logger.debug(
                 f"[RUN_EVAL] Could not resolve EvalTemplate id={template_id_str} from DB: {e}"
             )
@@ -1545,7 +1545,7 @@ class FixYourAgent:
             )
             logger.warning("optimization_evaluation_denied", code=denial.code)
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - top-level run boundary
             reason = neutral_provider_error_reason(exc, default="optimization failed")
             logger.error(
                 "Optimization failed",
