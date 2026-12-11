@@ -152,3 +152,37 @@ export function getRequestErrorMessage(
 
   return extractedMessage || fallback;
 }
+
+export function getThrottledMessage(error) {
+  const responseData = error?.response?.data || {};
+  const statusCode = Number(
+    error?.response?.status ||
+      responseData?.statusCode ||
+      error?.status ||
+      error?.statusCode,
+  );
+  const code = responseData?.code || error?.code;
+  if (statusCode !== 429 || code !== "throttled") return null;
+  const message = pickMessage(
+    responseData?.message,
+    responseData?.detail,
+    responseData?.error,
+    responseData?.result,
+    error?.result,
+  ).trim();
+  const showable =
+    Boolean(message) &&
+    message.length <= 240 &&
+    !/[\r\n]/.test(message) &&
+    !INTERNAL_ERROR_MARKERS.test(message) &&
+    !SQL_QUERY_MARKER.test(message);
+  return showable ? message : withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
+}
+
+export function getInlineLoadErrorMessage(error, fallback) {
+  return getSafeActionErrorMessage(error, fallback);
+}
+
+export function getInlineActionErrorMessage(error, fallback) {
+  return getSafeActionErrorMessage(error, fallback);
+}
