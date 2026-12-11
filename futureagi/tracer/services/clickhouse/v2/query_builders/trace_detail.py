@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
+    from tracer.services.simulation_recordings import SpanEvidence
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -191,6 +192,9 @@ def _withhold_trace_recordings(
     span_map: dict[str, dict[str, Any]],
     trace_data: dict[str, Any] | None,
     *,
+    resource_json_by_span: dict[str, str],
+    span_evidence: tuple[SpanEvidence, ...] = (),
+    evidence_strict: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
 ) -> dict[str, Any] | None:
@@ -199,7 +203,13 @@ def _withhold_trace_recordings(
     Ingestion marks only the span of the pulled call, so where any span of
     the trace, or the metadata of its Postgres trace row, is linked to a
     simulation call whose run keeps no recordings, every span of the trace
-    is served without them. A run or call the request names
+    is served without them. The gate also checks the runs named by each
+    origin-marked span, including marks and run references held only in its
+    resource attributes. ``span_evidence`` holds what every stored version of
+    the trace's spans names, those not served included (the trace lists read
+    the same rows), and ``evidence_strict`` is set where that read found the
+    trace over its bounds: the trace is then served in strict mode. A run or
+    call the request names
     (``test_execution_id`` / ``call_execution_id``) is asked too, in the
     caller's organization: it can only withhold more, never serve a trace
     another link withholds. Where the organization is unknown, a provider
@@ -242,16 +252,21 @@ def _withhold_trace_recordings(
     spans = [entry["observation_span"] for entry in entries]
     span_attributes = [span.get("span_attributes") for span in spans]
     span_metadata = [span.get("metadata") for span in spans]
+    # The gate decodes each resource as a JSON object when reading the mark.
+    span_resources = [resource_json_by_span.get(str(span.get("id"))) for span in spans]
     if trace_data is not None:
         # The Postgres trace row's own metadata may link the call too, as
         # the trace list reads it: one more row with no attributes.
         span_attributes.append({})
         span_metadata.append(trace_data.get("metadata"))
+        span_resources.append(None)
     recording_gate = PageRecordingGate(
         organization,
         span_attributes,
         extra_call_ids=(call_execution_id,),
         span_metadata=span_metadata,
+        span_resources=span_resources,
+        span_evidence=span_evidence,
     )
     with recording_lookups():
         named_run_kept = execution_recordings_kept(test_execution_id, organization)
@@ -259,8 +274,14 @@ def _withhold_trace_recordings(
     # call (``resolve_provider_call_ids`` answers none), so the gate cannot
     # decide a trace that names one: it is served in strict mode, as the
     # trace lists serve it.
-    strict_mode = organization is None and _names_a_provider_call_id(
-        span_attributes, span_metadata
+    # An unknown organization also withholds a trace with any evidence, as the
+    # trace lists do.
+    strict_mode = evidence_strict or (
+        organization is None
+        and (
+            bool(span_evidence)
+            or _names_a_provider_call_id(span_attributes, span_metadata)
+        )
     )
     if named_run_kept and not recording_gate.withholds_any and not strict_mode:
         return trace_data
@@ -358,9 +379,13 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
+        TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
+        TraceDetailReadUnavailable,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -417,6 +442,7 @@ def retrieve_trace_detail_ch(
         authorized_eval_configs.update({str(config.id): config for config in configs})
         return tuple(authorized_eval_configs)
 
+    read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
     try:
         detail_read = read_trace_detail(
             analytics=analytics,
@@ -432,6 +458,24 @@ def retrieve_trace_detail_ch(
             "scope_searched" if any(authorized_project_ids) else "scope_empty"
         ) from None
     project_id = detail_read.project_id
+    span_evidence: tuple[SpanEvidence, ...] = ()
+    evidence_strict = False
+    if detail_read.has_unserved_span_rows:
+        # A superseded or deleted row can still decide the recording verdict
+        # the trace lists reach. Read its evidence, not its content, under
+        # what is left of the detail's wall.
+        key = simulation_recordings.trace_evidence_key(project_id, trace_id)
+        try:
+            evidence = simulation_recordings.read_trace_evidence(
+                [key],
+                execute=simulation_recordings.evidence_execute,
+                deadline=read_deadline,
+            )
+        except simulation_recordings.TraceEvidenceUnavailable as exc:
+            raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
+        evidence_strict = key in evidence.strict
+        if not evidence_strict:
+            span_evidence = evidence.elements.get(key, ())
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
@@ -794,6 +838,9 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
+        resource_json_by_span=detail_read.resource_json_by_span,
+        span_evidence=span_evidence,
+        evidence_strict=evidence_strict,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
     )
@@ -826,10 +873,14 @@ def retrieve_trace_detail_ch(
     # span so the response shape matches the PG serializer.
     if trace_data is None:
         root_obs = (root_spans[0].get("observation_span") if root_spans else {}) or {}
+        # The trace's session is the root span's session; when the root has
+        # none, the first span (in read order) that carries one.
         session_id = None
-        if span_rows:
-            _sid = span_rows[0].get("trace_session_id")
-            session_id = str(_sid) if _sid else None
+        for _row in [r for r in span_rows if not r.get("parent_span_id")] + span_rows:
+            _sid = _row.get("trace_session_id")
+            if _sid and str(_sid) != "00000000-0000-0000-0000-000000000000":
+                session_id = str(_sid)
+                break
         trace_data = {
             "id": str(trace_id),
             "project": str(project_id),

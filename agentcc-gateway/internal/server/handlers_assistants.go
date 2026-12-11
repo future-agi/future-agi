@@ -24,9 +24,13 @@ const openAIProviderID = "openai"
 
 // resolveOpenAIProvider returns the org's own "openai" provider when it has
 // one configured, and otherwise the global one, which keys limited to their
-// org's providers may not use.
+// org's providers may not use. An org whose config could not be built gets
+// neither (unbuiltOrgError).
 func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		if pcfg := orgCfg.Providers[openAIProviderID]; pcfg != nil && pcfg.Enabled && pcfg.HasCredentials() {
 			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, openAIProviderID, pcfg.APIKey, pcfg)

@@ -41,6 +41,11 @@ class RerunCoordinatorInput:
     # All call IDs seen so far (for continue-as-new, preserving cancellation list)
     all_call_ids: Optional[list[str]] = None
 
+    # Per-call eval_only flags for call_execution_ids, aligned by index.
+    # Set on continue-as-new so calls merged with a different mode keep it.
+    # None (or a different length) means every call uses `eval_only`.
+    call_eval_only: list[bool] | None = None
+
 
 @dataclass
 class RerunCoordinatorState:

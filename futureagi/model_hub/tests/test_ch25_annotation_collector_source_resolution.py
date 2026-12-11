@@ -1069,9 +1069,13 @@ def test_collector_trace_preview_renders_from_ch(organization, workspace, user):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_collector_trace_content_renders_from_ch(organization, workspace, user):
     """Content of a collector trace returns type=trace with the CH-resolved
-    root_span_id (the non-voice render focus) and the root span's fields."""
+    root_span_id (the non-voice render focus) and the root span's fields.
+
+    Trace content is also decided by the recording gate, which reads the
+    evidence of the trace; the store holds rows that name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     queue = _queue(
         organization=organization, workspace=workspace, user=user, project=project
@@ -1262,10 +1266,14 @@ def test_for_items_read_count_is_bounded_by_projects_not_items():
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_trace_content_includes_project_source(organization, workspace, user):
     """A trace item in a voice (simulator-source) project carries ``project_source``
     so the FE renders the voice call UI instead of the raw trace tree. FAILS on
-    revert — the CH-native cutover dropped this key and regressed voice calls."""
+    revert — the CH-native cutover dropped this key and regressed voice calls.
+
+    The recording gate reads the evidence of the trace; the store holds rows that
+    name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     project.source = ProjectSourceChoices.SIMULATOR.value
     project.save(update_fields=["source"])
@@ -1292,13 +1300,17 @@ def test_trace_content_includes_project_source(organization, workspace, user):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_trace_content_project_source_none_when_project_unset(
     organization, workspace, user
 ):
     """A trace item with no denormalized project (NULL soft FK — e.g. a pre-backfill
     row or a CH-outage add) degrades to ``project_source=None``. The lookup must
     never raise: ``resolve_source_content`` wraps every branch in one try/except, so
-    a throw would collapse the whole item to the error sentinel."""
+    a throw would collapse the whole item to the error sentinel.
+
+    The recording gate reads the evidence of the trace; the store holds rows that
+    name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     trace_id = str(uuid.uuid4())
     span = _make_chspan(project_id=project.id, trace_id=trace_id, parent_span_id="")

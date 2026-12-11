@@ -963,6 +963,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,
@@ -1309,6 +1316,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="tracer_eval_logger and traces",
         ),
+        "DashboardQueryBuilder._eval_root_rows": _DASHBOARD_SOURCE,
+        "DashboardQueryBuilder._eval_root_witnesses": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._spans_source": _DASHBOARD_SOURCE,
         "_resolved_spans_source": _DASHBOARD_SOURCE,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
@@ -1781,6 +1790,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.query_builders.dashboard": {
         "DashboardQueryBuilderV2._build_custom_attr_query": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(

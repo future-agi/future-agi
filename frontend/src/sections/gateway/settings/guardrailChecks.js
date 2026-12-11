@@ -131,6 +131,22 @@ export const hasDuplicateCheckIdentity = (checks) => {
   const names = checks.map((check) => canonicalCheckName(check.name));
   return new Set(names).size !== names.length;
 };
+// The key a checks map stores a catalog check under. A map can use a rule-name
+// alias (pii-detector for pii-detection); a key equal to the catalog name wins.
+export const storedCheckKey = (checks, name) => {
+  if (Object.hasOwn(checks, name)) return name;
+  const alias = Object.keys(checks).find(
+    (key) => canonicalCheckName(key) === name,
+  );
+  return alias ?? name;
+};
+
+// The actions the gateway runs. It treats any other action, including Mask,
+// as Log, so Mask is shown only on a rule that already has it.
+export const CHECK_ACTIONS = ["block", "warn", "log"];
+export const MASK_ACTION_WARNING =
+  "The gateway treats the Mask action as Log. This action does not mask content.";
+
 export const hasBuiltinConfigEditor = (name) =>
   Object.hasOwn(BUILTIN_CONFIG_HELP, canonicalCheckName(name));
 export const builtinConfigHelp = (name) => {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -117,6 +117,15 @@ const renderHome = (route) => {
 describe("EnvironmentsHome", () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  // This tree's first render is slow on a busy runner; tests check behaviour, not its speed.
+  beforeAll(async () => {
+    resetEnvironmentsStore();
+    listHarnessEnvironments.mockResolvedValue(HARNESS_ENVS);
+    renderHome("/dashboard/simulate/environments");
+    await screen.findByText("Billing Chat Agent", {}, { timeout: 20000 });
+    cleanup();
   });
 
   beforeEach(() => {

@@ -32,6 +32,10 @@ import {
   SAML_AUTH_GENERATION_KEY,
   SESSION_KEYS_TO_CLEAR,
 } from "src/auth/saml-bootstrap";
+import {
+  bootstrapCurrentUser,
+  isSessionReplaced,
+} from "src/auth/bootstrap-current-user";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -102,6 +106,21 @@ const reducer = (state, action) => {
 
 const STORAGE_KEY = "accessToken";
 
+// Read the signed-in user for the stored session. The read asks for the tab's
+// pinned organization, so the backend does not answer for whichever org was
+// last switched to in another tab. When the stored session changes during the
+// read (another sign-in, a sign-out, or a renewed token), that answer is set
+// aside and the session stored then is read once more.
+async function readStoredSession(accessToken) {
+  try {
+    return await bootstrapCurrentUser(accessToken);
+  } catch (error) {
+    if (!isSessionReplaced(error)) throw error;
+    const storedNow = localStorage.getItem(STORAGE_KEY);
+    return storedNow ? bootstrapCurrentUser(storedNow) : null;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const queryClient = useQueryClient();
@@ -114,20 +133,13 @@ export function AuthProvider({ children }) {
 
   const initialize = useCallback(async () => {
     try {
-      const accessToken = localStorage.getItem(STORAGE_KEY);
+      const storedToken = localStorage.getItem(STORAGE_KEY);
+      const current = storedToken ? await readStoredSession(storedToken) : null;
 
-      if (accessToken) {
-        // Without this the backend answers for whichever org was last switched
-        // to in any tab.
-        const storedOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
-        const response = await axios.get(endpoints.auth.me, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            ...(storedOrgId ? { "X-Organization-Id": storedOrgId } : {}),
-          },
-        });
-
-        const user = response.data;
+      if (current) {
+        // The token the answer belongs to: after a renewed token it is the
+        // renewed one, never the expired one read at the start.
+        const { user, accessToken } = current;
 
         // Org-less user (removed from org) — still authenticated but flagged
         if (user?.requires_org_setup) {
@@ -172,6 +184,19 @@ export function AuthProvider({ children }) {
         });
       }
     } catch (error) {
+      if (isSessionReplaced(error)) {
+        // The stored session changed again during the second read. The
+        // session stored now is kept as it is (no sign-out); this tab shows as
+        // signed out and does not adopt an answer read for an earlier session.
+        dispatch({
+          type: "INITIAL",
+          payload: {
+            user: null,
+          },
+        });
+        return;
+      }
+
       // Only clear session for authentication errors (401, 403) or specific user_not_found error
       // Don't clear session for network errors (no response) or server errors (5xx)
       if (
