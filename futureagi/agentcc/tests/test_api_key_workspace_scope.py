@@ -5,12 +5,13 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from tfc.constants.levels import Level
@@ -496,3 +497,165 @@ class TestAgentccAPIKeyNoWorkspaceRule:
         assert list_resp.status_code == status.HTTP_200_OK
         assert list_resp.data["result"] == []
         assert detail_resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+def _jwt_client(user, organization, workspace=None):
+    """Sign in via /accounts/token/ so real APIKeyAuthentication and middleware run."""
+    clear_workspace_context()
+    client = APIClient()
+    login = client.post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123"},
+        format="json",
+    )
+    assert login.status_code == status.HTTP_200_OK, login.json()
+    headers = {
+        "HTTP_AUTHORIZATION": f"Bearer {login.data['access']}",
+        "HTTP_X_ORGANIZATION_ID": str(organization.id),
+    }
+    if workspace is not None:
+        headers["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
+    client.credentials(**headers)
+    return client
+
+
+def _json_gateway_ids(response):
+    return {row["gateway_key_id"] for row in response.json()["result"]}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestAgentccAPIKeyWorkspaceScopeHTTP:
+    """Real-user HTTP tests through /accounts/token/, APIKeyAuthentication, and URLs."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_context(self):
+        clear_workspace_context()
+        yield
+        clear_workspace_context()
+
+    def test_workspace_member_list_and_detail_scoped_through_real_http(
+        self, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, workspace_b = two_workspaces
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        client = _jwt_client(member, organization, workspace_a)
+
+        list_resp = client.get(API_KEYS_URL)
+        assert list_resp.status_code == status.HTTP_200_OK, list_resp.json()
+        assert _json_gateway_ids(list_resp) == {"gw-org", "gw-ws-a", "gw-proj-a"}
+
+        for visible_name in ("key_a", "project_a_key", "org_key"):
+            key = scoped_keys[visible_name]
+            detail_resp = client.get(f"{API_KEYS_URL}{key.id}/")
+            assert detail_resp.status_code == status.HTTP_200_OK, detail_resp.json()
+            assert detail_resp.json()["result"]["id"] == str(key.id)
+
+        for hidden_name in (
+            "key_b",
+            "project_b_key",
+            "default_key",
+            "other_org_key",
+            "deleted_key",
+        ):
+            key = scoped_keys[hidden_name]
+            detail_resp = client.get(f"{API_KEYS_URL}{key.id}/")
+            assert detail_resp.status_code == status.HTTP_404_NOT_FOUND, hidden_name
+
+        # Requesting workspace_b directly via header is denied by real auth.
+        other_ws_client = _jwt_client(member, organization, workspace_b)
+        denied_resp = other_ws_client.get(API_KEYS_URL)
+        assert denied_resp.status_code == status.HTTP_403_FORBIDDEN, denied_resp.json()
+
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_workspace_member_mutations_scoped_through_real_http(
+        self, mock_bridge, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, _ = two_workspaces
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        client = _jwt_client(member, organization, workspace_a)
+
+        for hidden_name in ("key_b", "project_b_key"):
+            key = scoped_keys[hidden_name]
+            detail_url = f"{API_KEYS_URL}{key.id}/"
+            resp = client.patch(detail_url, {"name": "renamed"}, format="json")
+            assert resp.status_code == status.HTTP_404_NOT_FOUND
+            resp = client.put(detail_url, {"name": "renamed"}, format="json")
+            assert resp.status_code == status.HTTP_404_NOT_FOUND
+            resp = client.post(f"{detail_url}revoke/")
+            assert resp.status_code == status.HTTP_404_NOT_FOUND
+            resp = client.delete(detail_url)
+            assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+            stored = AgentccAPIKey._base_manager.get(id=key.id)
+            assert stored.deleted is False
+            assert stored.status == AgentccAPIKey.ACTIVE
+
+        mock_bridge.update_key.assert_not_called()
+        mock_bridge.revoke_key.assert_not_called()
+
+        own_key = scoped_keys["key_a"]
+        mock_bridge.update_key.return_value = own_key
+        mock_bridge.revoke_key.return_value = (own_key, False)
+
+        patch_resp = client.patch(
+            f"{API_KEYS_URL}{own_key.id}/",
+            {"name": "updated_name"},
+            format="json",
+        )
+        revoke_resp = client.post(f"{API_KEYS_URL}{own_key.id}/revoke/")
+
+        assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.json()
+        assert revoke_resp.status_code == status.HTTP_200_OK, revoke_resp.json()
+        assert patch_resp.json()["result"]["id"] == str(own_key.id)
+        assert revoke_resp.json()["result"]["id"] == str(own_key.id)
+        mock_bridge.update_key.assert_called_once()
+        mock_bridge.revoke_key.assert_called_once_with(own_key)
+
+    def test_default_workspace_member_and_admin_switch_scoped_through_real_http(
+        self, organization, workspace, two_workspaces, scoped_keys
+    ):
+        workspace_a, workspace_b = two_workspaces
+        default_member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace]
+        )
+        default_client = _jwt_client(default_member, organization, workspace)
+
+        default_list = default_client.get(API_KEYS_URL)
+        assert default_list.status_code == status.HTTP_200_OK, default_list.json()
+        assert _json_gateway_ids(default_list) == {"gw-org", "gw-default"}
+        resp = default_client.get(f"{API_KEYS_URL}{scoped_keys['key_a'].id}/")
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+        resp = default_client.get(f"{API_KEYS_URL}{scoped_keys['default_key'].id}/")
+        assert resp.status_code == status.HTTP_200_OK
+
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+        admin_ws_a = _jwt_client(admin, organization, workspace_a)
+        resp_a = admin_ws_a.get(API_KEYS_URL)
+        assert resp_a.status_code == status.HTTP_200_OK, resp_a.json()
+        assert _json_gateway_ids(resp_a) == {"gw-org", "gw-ws-a", "gw-proj-a"}
+        resp = admin_ws_a.get(f"{API_KEYS_URL}{scoped_keys['key_b'].id}/")
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+        admin_ws_b = _jwt_client(admin, organization, workspace_b)
+        resp_b = admin_ws_b.get(API_KEYS_URL)
+        assert resp_b.status_code == status.HTTP_200_OK, resp_b.json()
+        assert _json_gateway_ids(resp_b) == {"gw-org", "gw-ws-b", "gw-proj-b"}
+        resp = admin_ws_b.get(f"{API_KEYS_URL}{scoped_keys['key_a'].id}/")
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_seatless_member_denied_through_real_http(self, organization, scoped_keys):
+        seatless = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+        client = _jwt_client(seatless, organization, workspace=None)
+
+        list_resp = client.get(API_KEYS_URL)
+        detail_resp = client.get(f"{API_KEYS_URL}{scoped_keys['org_key'].id}/")
+
+        assert list_resp.status_code == status.HTTP_403_FORBIDDEN, list_resp.json()
+        assert list_resp.json()["code"] == NO_WORKSPACE_ACCESS_CODE
+        assert detail_resp.status_code == status.HTTP_403_FORBIDDEN, detail_resp.json()
+        assert detail_resp.json()["code"] == NO_WORKSPACE_ACCESS_CODE
