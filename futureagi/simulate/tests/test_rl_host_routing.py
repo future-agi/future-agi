@@ -145,13 +145,17 @@ def test_rl_host_routes_root_urls_with_same_auth_and_throttles(
     assert create_resp.status_code == 200
 
     # Same view classes and throttle_classes as /simulate/api/rl/v1/
-    root_match = resolve("/create_session", urlconf="simulate.rl_root_urls")
-    prefixed_match = resolve("/simulate/api/rl/v1/create_session")
-    assert root_match.func.view_class is prefixed_match.func.view_class
-    assert (
-        root_match.func.view_class.throttle_classes
-        == prefixed_match.func.view_class.throttle_classes
-    )
+    for root_path, prefixed_path in (
+        ("/create_session", "/simulate/api/rl/v1/create_session"),
+        ("/training_runs/finish", "/simulate/api/rl/v1/training_runs/finish"),
+    ):
+        root_match = resolve(root_path, urlconf="simulate.rl_root_urls")
+        prefixed_match = resolve(prefixed_path)
+        assert root_match.func.view_class is prefixed_match.func.view_class
+        assert (
+            root_match.func.view_class.throttle_classes
+            == prefixed_match.func.view_class.throttle_classes
+        )
 
 
 @override_settings(
@@ -192,7 +196,10 @@ def test_non_rl_paths_return_404_on_rl_host_and_normal_host_unaffected(
     )
 
 
-@pytest.mark.parametrize("route", ["create_session", "runs", "evaluations", "create"])
+@pytest.mark.parametrize(
+    "route",
+    ["create_session", "runs", "evaluations", "training_runs/finish", "create"],
+)
 @override_settings(
     ALLOWED_HOSTS=["api.example.com", "rl.example.com"],
     RL_API_HOSTS=["rl.example.com"],

@@ -167,7 +167,9 @@ class AgentFixWorkflow:
                 return launch.observation
             observation = await self._watch(
                 AgentFixWatchInput(
-                    fix_run_id=input.fix_run_id, command_id=launch.command_id
+                    fix_run_id=input.fix_run_id,
+                    command_id=launch.command_id,
+                    segment=input.segment,
                 )
             )
             if observation != Observation.ENGINE_GONE:
@@ -260,7 +262,11 @@ class AgentFixWorkflow:
         await workflow.execute_activity(
             "close_agent_fix_run",
             AgentFixCloseInput(
-                fix_run_id=input.fix_run_id, state=state, code=code, message=message
+                fix_run_id=input.fix_run_id,
+                state=state,
+                code=code,
+                message=message,
+                segment=input.segment,
             ),
             task_queue=QUEUE_RUNNER,
             start_to_close_timeout=timedelta(minutes=1),

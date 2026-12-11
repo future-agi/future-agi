@@ -143,7 +143,8 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 // Errors that are not timeouts keep the types they had.
 func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 	// Native responses report provider refusals in the gateway's own words.
-	// A stream refused at startup keeps its gateway error status.
+	// A stream refused at startup reports the provider's status, as a
+	// non-streaming request does.
 	rejections := []struct {
 		route      streamRoute
 		wantStatus int
@@ -151,7 +152,7 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 		wantCode   string
 	}{
 		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
-		{nativeRoute, http.StatusBadGateway, "api_error", "provider_429"},
+		{nativeRoute, http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
 		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", ""},
 		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", ""},
 	}

@@ -1,5 +1,5 @@
-from datetime import timedelta
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -1582,6 +1582,45 @@ def test_shared_issue_trace_returns_trace_detail_for_member_trace(
     assert result["trace"]["project_id"] == str(error_issue.project_id)
     scoped_request = fake_trace_detail.call_args.args[1]
     assert scoped_request.organization == error_issue.project.organization
+    assert fake_trace_detail.call_args.kwargs["cluster_id"] == "E-SHARE01"
+    assert fake_trace_detail.call_args.kwargs["restrict_to_cluster"] is True
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_filters_unrelated_issues_from_response(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from unittest.mock import patch
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    trace_id = _member_trace_id(error_issue)
+
+    def _detail_with_multiple_issues(
+        view, request, tid, analytics, *, project_id=None, **_
+    ):
+        return {
+            "trace": {"id": str(tid), "project_id": project_id},
+            "issues": [
+                {"cluster_id": "E-OTHER", "title": "Private issue"},
+                {"cluster_id": "E-SHARE01", "title": "Shared issue"},
+            ],
+            "active_cluster_id": "E-OTHER",
+        }
+
+    with patch(
+        "tracer.services.clickhouse.v2.query_builders.trace_detail."
+        "retrieve_trace_detail_ch",
+        side_effect=_detail_with_multiple_issues,
+    ):
+        response = api_client.get(
+            f"/tracer/shared/{token}/traces/{trace_id}/",
+            {"cluster_id": "E-OTHER"},
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert [item["cluster_id"] for item in result["issues"]] == ["E-SHARE01"]
+    assert result["active_cluster_id"] == "E-SHARE01"
 
 
 @pytest.mark.django_db

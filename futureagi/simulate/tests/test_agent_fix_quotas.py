@@ -548,10 +548,11 @@ def test_retry_and_continue_quotas_and_spend_rules(
     assert exc.value.code == "fix_start_rate_limited"
     assert exc.value.status_code == 429
 
-    # Raise start rate -> continuation succeeds.
+    # Raise start rate -> in-place continuation succeeds on the same row.
     settings.AGENT_FIX_START_RATE_PER_HOUR = 5
     cont = continue_fix_run(oob, budget_credits=700, user=user)
-    assert cont.retried_from_id == oob.id
+    assert cont.id == oob.id
+    assert cont.state == AgentFixRun.State.QUEUED
 
 
 def test_verify_change_and_recheck_enforce_spend_and_rate_and_do_not_consume_engine_slots(

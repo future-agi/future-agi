@@ -2392,6 +2392,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Queue of exact analytics, which a dedicated single-slot worker serves."
 
     [[part.section.row]]
+    keys = ["DASHBOARD_V1_REFRESH_WORKERS_READY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Lets the backend hand dashboard chart refreshes that need the newer ordered, source-scoped or grouped-filter formats to the exact-analytics worker. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release; while it is off, those charts are read inline."
+
+    [[part.section.row]]
     keys = ["TEMPORAL_EXCLUDED_QUEUES"]
     default = "`simulation_runner`"
     setups = ["S", "D", "H"]
@@ -2706,7 +2712,7 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     keys = ["PROPERTY_CATALOG_KAFKA_RETENTION_MS", "PROPERTY_CATALOG_KAFKA_RETENTION_HOURS"]
     default = "`259200000`, `72`"
     setups = ["D"]
-    text = "Topic retention and the broker's log retention."
+    text = "Topic retention and the broker's log retention. The catalog consumer reads the milliseconds value as `FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS` to log its lag as a share of retention (`0` or unset: unknown)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_CPUS", "PROPERTY_CATALOG_KAFKA_MEMORY", "PROPERTY_CATALOG_KAFKA_HEAP_OPTS"]

@@ -623,13 +623,18 @@ class TestHeldBackSplit:
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
 
+    from simulate.pydantic_schemas.agent_fix import (
+        VARIATIONS_PER_CASE_MAX,
+        variations_per_case_for,
+    )
     from simulate.selectors.agent_fix import verified_cases_min
 
-    def most_held_cases(count):
+    def most_held_cases(count, *, cap=None):
         """The most distinct cases any split holds back, over every way the count's
         cases can keep their variations, at the default floor of twelve."""
         best = 0
-        for kept in product(range(4), repeat=count):
+        per_case = cap if cap is not None else variations_per_case_for(count, 12)
+        for kept in product(range(per_case + 1), repeat=count):
             failing, parents = {}, {}
             for case, variations in enumerate(kept):
                 failing[f"s{case}"] = ["refunded"]
@@ -644,7 +649,7 @@ def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
         return best
 
     assert verified_cases_min() == 6
-    assert most_held_cases(5) < 4
+    assert most_held_cases(5, cap=VARIATIONS_PER_CASE_MAX) < 4
     assert most_held_cases(6) == 4
 
 
@@ -1938,6 +1943,7 @@ class TestRetry:
             State.READY,
             State.NO_IMPROVEMENT,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
         ],
     )
@@ -3972,6 +3978,7 @@ class TestReport:
             (Ending.NO_IMPROVEMENT, State.NO_IMPROVEMENT),
             (Ending.NOT_REPRODUCED, State.NOT_REPRODUCED),
             (Ending.OUT_OF_BUDGET, State.OUT_OF_BUDGET),
+            (Ending.OUT_OF_TIME, State.OUT_OF_TIME),
             (Ending.FAILED, State.FAILED),
         ],
     )
@@ -6595,3 +6602,87 @@ def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refus
         )
     assert "This version is Candidate 2 of Epoch 1" in exc.value.message
     assert "Candidate 102" not in exc.value.message
+
+
+class TestDynamicVariationOversampling:
+    @pytest.mark.parametrize(
+        ("failing_cases", "floor", "expected"),
+        [
+            (-1, 12, 0),
+            (0, 12, 0),
+            (1, 12, 6),
+            (2, 12, 6),
+            (3, 12, 6),
+            (4, 12, 5),
+            (5, 12, 4),
+            (6, 12, 3),
+            (7, 12, 3),
+            (8, 12, 3),
+            (9, 12, 3),
+            (10, 12, 3),
+            (11, 12, 3),
+            (12, 12, 0),
+            (15, 12, 0),
+            (1, 4, 6),
+            (2, 4, 3),
+            (3, 4, 3),
+            (4, 4, 0),
+            (1, 2, 3),
+            (1, 1, 0),
+        ],
+    )
+    def test_variations_per_case_for_formula(self, failing_cases, floor, expected):
+        from simulate.pydantic_schemas.agent_fix import variations_per_case_for
+
+        assert variations_per_case_for(failing_cases, floor) == expected
+
+    def test_scenarios_min_and_verified_min_remain_unchanged_at_default_floor(
+        self, settings
+    ):
+        from simulate.selectors.agent_fix import (
+            fewest_failing_cases,
+            verified_cases_min,
+        )
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        assert fewest_failing_cases() == 3
+        assert verified_cases_min() == 6
+
+    @pytest.mark.parametrize(
+        ("failing_cases", "expected_added", "expected_total"),
+        [
+            (3, 18, 21),
+            (4, 20, 24),
+            (5, 20, 25),
+            (6, 18, 24),
+        ],
+    )
+    def test_require_variation_room_accounts_for_oversampling(
+        self, settings, failing_cases, expected_added, expected_total
+    ):
+        from simulate.services.agent_fix_runs import require_variation_room
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total
+        largest = 10
+
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+                largest + expected_added - 1,
+            ),
+            pytest.raises(HostedHarnessError) as too_many,
+        ):
+            require_variation_room(largest, failing_cases)
+        assert too_many.value.code == "scenario_limit_exceeded"
+
+        with patch(
+            "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+            largest + expected_added,
+        ):
+            require_variation_room(largest, failing_cases)
+
+            settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total - 1
+            with pytest.raises(HostedHarnessError) as too_large:
+                require_variation_room(largest, failing_cases)
+            assert too_large.value.code == "run_too_large"

@@ -25,6 +25,7 @@ from simulate.views.rl_front_door import (
     TasksView,
     TaskView,
     ToolsView,
+    TrainingRunFinishView,
 )
 
 _RL_ENV = r"(?:(?P<env_name>[^/]+)/)?"
@@ -56,6 +57,11 @@ def build_rl_urlpatterns(prefix: str) -> list[URLPattern]:
             prefix + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
             RlEvaluationView.as_view(),
             name="rl-evaluation",
+        ),
+        re_path(
+            prefix + r"training_runs/finish/?$",
+            TrainingRunFinishView.as_view(),
+            name="rl-training-run-finish",
         ),
         re_path(
             prefix + r"runs/(?P<run_id>[^/]+)/cancel/?$",
