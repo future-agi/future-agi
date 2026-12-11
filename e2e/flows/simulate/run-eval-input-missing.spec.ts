@@ -56,11 +56,11 @@ const getOf = (path: string) => (response: Response) =>
   response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-098: a person reads a finished run\'s eval table and sees a call whose eval input was empty counted as input missing, not as could not run',
+  'SIM-E2E-099: a person reads a finished run\'s eval table and sees a call whose eval input was empty counted as input missing, not as could not run',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-098',
+      id: 'SIM-E2E-099',
       area: 'simulate',
       userGoal:
         'A person signs in, opens a finished run\'s Analytics tab and reads its eval table: a call whose eval had no input to grade is counted under "Input missing", outside "Passed / evaluated" and "Could not run". Not claimed: the graders\' write of that result (the stack runs no simulation runner; the backend tests cover it).',
