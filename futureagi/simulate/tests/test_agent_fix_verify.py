@@ -213,6 +213,7 @@ class TestStartVerifyChange:
                 "source_run_id": str(locked_run.test_execution_id),
                 "agent_version_id": str(v2.id),
                 "summary": "Check locked split",
+                "notify_me": True,
             },
             format="json",
         )
@@ -220,6 +221,7 @@ class TestStartVerifyChange:
         body = response.json()
         assert body["request"]["held_back_scenario_keys"] == [KEYS[1]]
         assert body["plan"]["held_back"] == 1
+        assert body["notify_me"] is True
         close_fix_run(body["id"], AgentFixRun.State.STOPPED)
 
         # Unlocked split with 3+ scenarios: deterministic pick_held_back holds ~1/3 back.

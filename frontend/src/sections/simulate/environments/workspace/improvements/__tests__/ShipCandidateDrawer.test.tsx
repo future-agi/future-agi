@@ -157,4 +157,53 @@ describe("ShipCandidateDrawer", () => {
       "Known flaky scenario, safe to ship",
     );
   });
+
+  it.each([true, false])(
+    "uses sequential display number for relaunched winner candidate (display_number=%s)",
+    async (withDisplayNumber) => {
+      const user = userEvent.setup();
+      const baseFix = structuredClone(
+        fixtureFixRun("fix-ready-archive"),
+      ) as AgentFixRunDetailApi;
+      const attempts = [1, 102, 104];
+      const candidates = baseFix.candidates!.map((c, idx) => ({
+        ...c,
+        attempt: attempts[idx],
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      }));
+      const fix = {
+        ...baseFix,
+        candidates,
+      } as AgentFixRunDetailApi;
+      const winner = candidates.find((c) => c.outcome === "winner")!;
+
+      renderDrawer(
+        <ShipCandidateDrawer
+          fix={fix}
+          winner={winner}
+          open
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+        />,
+      );
+
+      const drawer = screen.getByTestId("ship-candidate-drawer");
+      expect(within(drawer).getByText("Ship Candidate 3")).toBeInTheDocument();
+      expect(
+        within(drawer).getByText(
+          "Makes Candidate 3's version the environment's default.",
+        ),
+      ).toBeInTheDocument();
+      expect(within(drawer).queryByText(/Candidate 104/)).toBeNull();
+
+      await user.click(
+        within(drawer).getByRole("button", { name: "Download patch" }),
+      );
+      await waitFor(() => expect(patchApi.download).toHaveBeenCalledTimes(1));
+      expect(patchApi.download).toHaveBeenCalledWith(
+        `fix-${fix.id}-attempt-104.patch`,
+        SAMPLE_DIFF,
+      );
+    },
+  );
 });

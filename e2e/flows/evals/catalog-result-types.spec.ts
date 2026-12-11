@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { request, type Request, type Response } from '@playwright/test';
+import { request, type BrowserContext, type Page, type Request, type Response } from '@playwright/test';
 import { ApiError } from '../../lib/api-client';
+import { authInitScript } from '../../lib/auth';
 import { test, expect } from '../../lib/mock-model-fixtures';
 import { sendTrace, type SeededTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
@@ -158,7 +159,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       'invalid judge output is visibly errored and cannot masquerade as a successful typed result',
     ],
   }),
-}, async ({ page, actor, probe, mockModel }, testInfo) => {
+}, async ({ browser, page, actor, probe, mockModel }, testInfo) => {
   test.setTimeout(3_780_000);
   // Approved ceiling: source 30 + valid task 90 + CDC 180 + UI edit 60 +
   // 5*(discovery + 2 detail inspections + 4 filters)*60 + graph selection 120 +
@@ -167,6 +168,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
   // inspections = 780) + setup/source-invalid headroom 60.
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
+  let extraContext: BrowserContext | undefined;
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const prefix = `e2e-eval3-${suffix}`;
   const verdict = `e2e-typed-verdict-${suffix}`;
@@ -244,7 +246,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
   });
   const traceURL = () => `/dashboard/observe/${projectId}/llm-tracing?selectedTab=trace`;
   const spanURL = () => `/dashboard/observe/${projectId}/llm-tracing?selectedTab=spans`;
-  const traceCells = page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
+  const traceCellsOf = (targetPage: Page) => targetPage.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]');
   const instructions = `Reply with exactly this JSON: {"result": {{answer}}, "explanation": "${verdict} saw {{marker}}"}`;
   const createConfig = async (templateId: string, name: string, mapping: Record<string, string>) =>
     (await actor.api.post<Created>(CONFIGS, { project: projectId, eval_template: templateId,
@@ -306,31 +308,33 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
     const waitForSeedsSettled = async () => {
       const sourceStrings = idBindings(seeds.map(s => s.traceId), 'String');
       const sourceUUIDs = idBindings(seeds.map(s => s.traceId), 'UUID');
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
-        `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
-        sourceStrings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
-        .toEqual(seeds.flatMap(s => s.spanIds).sort());
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
-        `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
-        sourceUUIDs.params)).map(r => r.id), POLL.SPAN_VISIBLE)
-        .toEqual(seeds.map(s => s.traceId).sort());
+      await Promise.all([
+        expect.poll(async () => (await probe.ch<{ id: string }>(
+          `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
+          sourceStrings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          .toEqual(seeds.flatMap(s => s.spanIds).sort()),
+        expect.poll(async () => (await probe.ch<{ id: string }>(
+          `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
+          sourceUUIDs.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          .toEqual(seeds.map(s => s.traceId).sort()),
+      ]);
       const projects = await probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
         'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [prefix]);
       expect(projects).toHaveLength(1);
       expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
       projectId = projects[0].id;
       // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
-      for (let i = 0; i < seeds.length; i++) {
+      await Promise.all(seeds.map(async (seed, i) => {
         const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
           'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE trace_id={id:String} ORDER BY id',
-          { id: seeds[i].traceId });
-        expect(sources.map(r => r.id).sort()).toEqual([...seeds[i].spanIds].sort());
-        for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seeds[i].traceId });
-        const attrs = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[1])!.attributes);
+          { id: seed.traceId });
+        expect(sources.map(r => r.id).sort()).toEqual([...seed.spanIds].sort());
+        for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seed.traceId });
+        const attrs = JSON.parse(sources.find(r => r.id === seed.spanIds[1])!.attributes);
         expect(attrs).toMatchObject({ ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] });
-        const root = JSON.parse(sources.find(r => r.id === seeds[i].spanIds[0])!.attributes);
+        const root = JSON.parse(sources.find(r => r.id === seed.spanIds[0])!.attributes);
         for (const family of families) expect(root).not.toHaveProperty(family.attribute);
-      }
+      }));
     };
     const createTemplate = async (f: Family) => {
       await mockModel.assertReady();
@@ -398,23 +402,25 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
     });
 
     await test.step('backend check 1: exact definition, task and source/config scope', async () => {
-      for (const f of families) {
-        const defs = await probe.pg<{ id: string; organization_id: string; workspace_id: string; model: string;
-          multi_choice: boolean; choice_scores: Record<string, number> | null; config: Record<string, unknown> }>(
-          'SELECT id, organization_id, workspace_id, model, multi_choice, choice_scores, config FROM model_hub_evaltemplate WHERE id=$1', [f.templateId]);
+      await runPool(families, 4, async f => {
+        const [defs, configs] = await Promise.all([
+          probe.pg<{ id: string; organization_id: string; workspace_id: string; model: string;
+            multi_choice: boolean; choice_scores: Record<string, number> | null; config: Record<string, unknown> }>(
+            'SELECT id, organization_id, workspace_id, model, multi_choice, choice_scores, config FROM model_hub_evaltemplate WHERE id=$1', [f.templateId]),
+          probe.pg<{ id: string; project_id: string; eval_template_id: string; model: string;
+            mapping: Record<string, string>; config: { mapping: Record<string, string> }; error_localizer: boolean }>(
+            'SELECT id, project_id, eval_template_id, model, mapping, config, error_localizer FROM tracer_custom_eval_config WHERE id=$1', [f.configId]),
+        ]);
         expect(defs).toHaveLength(1);
         expect(defs[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId,
           model: mockModel.model, multi_choice: f.key === 'multi', choice_scores: f.choiceScores,
           config: { eval_type_id: 'CustomPromptEvaluator', rule_prompt: instructions, check_internet: false,
             error_localizer_enabled: false } });
-        const configs = await probe.pg<{ id: string; project_id: string; eval_template_id: string; model: string;
-          mapping: Record<string, string>; config: { mapping: Record<string, string> }; error_localizer: boolean }>(
-          'SELECT id, project_id, eval_template_id, model, mapping, config, error_localizer FROM tracer_custom_eval_config WHERE id=$1', [f.configId]);
         expect(configs).toHaveLength(1);
         expect(configs[0]).toMatchObject({ id: f.configId, project_id: projectId, eval_template_id: f.templateId,
           model: mockModel.model, mapping: { answer: f.attribute, marker: 'eval3_marker' },
           config: { mapping: { answer: f.attribute, marker: 'eval3_marker' } }, error_localizer: false });
-      }
+      });
       const id = await createTask('valid', families.map(f => f.configId), seeds);
       const task = await probe.pg<{ id: string; project_id: string; status: string; row_type: string }>(
         'SELECT id, project_id, status, row_type FROM tracer_eval_task WHERE id=$1', [id]);
@@ -454,13 +460,25 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       await clusteringEvidence('after-valid');
     });
 
-    let currentDetail: { spanId: string; body: DetailBody } | undefined;
+    // Second isolated browser context for 2-lane UI checks (within the 4-browser
+    // backend ceiling across 2 CI workers), keeping Observe localStorage separate.
+    extraContext = await browser.newContext({ baseURL: E2E.appUrl });
+    await extraContext.addInitScript(authInitScript, {
+      access: actor.tokens.access,
+      refresh: actor.tokens.refresh,
+      organizationId: actor.organizationId,
+      workspaceId: actor.workspaceId,
+    });
+    const extraPage = await extraContext.newPage();
+    extraPage.setDefaultTimeout(UI_READY);
+
+    const openDetails = new WeakMap<Page, { spanId: string; body: DetailBody }>();
     let detailNavigation = 0;
-    const inspectDetail = async (f: Family, seed: SeededTrace, childName: string, expected: TypedValue | null,
+    const inspectDetail = async (targetPage: Page, f: Family, seed: SeededTrace, childName: string, expected: TypedValue | null,
       explanation: string | null, soft = false, reuseOpenDetail = false) => {
       const check = soft ? expect.soft : expect;
       if (!reuseOpenDetail) {
-        currentDetail = undefined;
+        openDetails.delete(targetPage);
         const label = `native-span-${f.configId}-${seed.spanIds[1]}-${++detailNavigation}`;
         const target = { family: f.key, configId: f.configId, projectId, traceId: seed.traceId, spanId: seed.spanIds[1] };
         const detailPath = `/tracer/trace/${seed.traceId}/`;
@@ -521,14 +539,14 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           expect(read.scope).toEqual({ organizationId: actor.organizationId, workspaceId: actor.workspaceId, authorized: true });
           return body;
         };
-        page.on('request', onRequest);
-        page.on('requestfailed', onFailed);
+        targetPage.on('request', onRequest);
+        targetPage.on('requestfailed', onFailed);
         try {
           // Both branches have rejection consumers; a 503 is captured before a row wait.
           const [list] = await Promise.all([
-            page.waitForResponse(r => matches(r, SPAN_LIST, actionAt), { timeout: UI_READY })
+            targetPage.waitForResponse(r => matches(r, SPAN_LIST, actionAt), { timeout: UI_READY })
               .then(r => capture(r, 'list')),
-            page.goto(spanURL(), { waitUntil: 'domcontentloaded' }),
+            targetPage.goto(spanURL(), { waitUntil: 'domcontentloaded' }),
           ]);
           const body = list as SpanListBody;
           expect(body.status).toBe(true);
@@ -541,14 +559,14 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           }
           stage = detailPath; actionAt = Date.now();
           const [detail] = await Promise.all([
-            page.waitForResponse(r => matches(r, detailPath, actionAt), { timeout: UI_READY })
+            targetPage.waitForResponse(r => matches(r, detailPath, actionAt), { timeout: UI_READY })
               .then(r => capture(r, 'detail')),
-            page.locator('.clean-data-table:visible .ag-row [col-id="span_name"]').getByText(childName, { exact: true }).click(),
+            targetPage.locator('.clean-data-table:visible .ag-row [col-id="span_name"]').getByText(childName, { exact: true }).click(),
           ]);
           const detailBody = detail as DetailBody;
           expect(detailBody.result.trace.id).toBe(seed.traceId);
           expect(Array.isArray(detailBody.result.observation_spans)).toBe(true);
-          currentDetail = { spanId: seed.spanIds[1], body: detailBody };
+          openDetails.set(targetPage, { spanId: seed.spanIds[1], body: detailBody });
         } catch (error) {
           try { await attach(`${label}-failure`, { target, stage, actionAt,
             state: [...reads.values()].some(r => r.path === stage && r.startedAt >= actionAt)
@@ -556,10 +574,11 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           finally { throw error; }
         } finally {
           active = false;
-          page.off('request', onRequest);
-          page.off('requestfailed', onFailed);
+          targetPage.off('request', onRequest);
+          targetPage.off('requestfailed', onFailed);
         }
       }
+      const currentDetail = openDetails.get(targetPage);
       expect(currentDetail?.spanId).toBe(seed.spanIds[1]);
       const body = currentDetail!.body;
       const entry = selectedEntry(body.result.observation_spans, seed.spanIds[1]);
@@ -580,9 +599,9 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       } else {
         check(actual).toMatchObject({ score: null, score_items: null, score_label: null, result: null });
       }
-      await page.getByRole('tab', { name: 'Evals', exact: true }).click();
-      await page.getByPlaceholder('Search evals...', { exact: true }).fill(f.name);
-      const name = page.getByText(f.name, { exact: true });
+      await targetPage.getByRole('tab', { name: 'Evals', exact: true }).click();
+      await targetPage.getByPlaceholder('Search evals...', { exact: true }).fill(f.name);
+      const name = targetPage.getByText(f.name, { exact: true });
       await check(name).toBeVisible({ timeout: UI_READY });
       // EvalsTabView row > name cell (also holds the "Removed" chip) > name Typography.
       const row = name.locator('xpath=../..');
@@ -596,13 +615,13 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       }
       // On a reused detail drawer, prove the prior family's expanded explanation
       // unmounted under the new Evals search before expanding this family's row.
-      if (expected && reuseOpenDetail) await check(page.getByText(explanation!, { exact: true })).toBeHidden({ timeout: UI_READY });
+      if (expected && reuseOpenDetail) await check(targetPage.getByText(explanation!, { exact: true })).toBeHidden({ timeout: UI_READY });
       await name.click();
-      if (expected) await check(page.getByText(explanation!, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await testInfo.attach(`detail-ui-${f.configId}-${seed.spanIds[1]}`, { body: await page.screenshot(), contentType: 'image/png' });
+      if (expected) await check(targetPage.getByText(explanation!, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await testInfo.attach(`detail-ui-${f.configId}-${seed.spanIds[1]}`, { body: await targetPage.screenshot(), contentType: 'image/png' });
     };
 
-    const verifyGraph = async (response: Response, f: Family, selection: Selection) => {
+    const verifyGraph = async (targetPage: Page, response: Response, f: Family, selection: Selection) => {
       expect(response.status()).toBe(200);
       const wire = response.request().postDataJSON();
       expect(wire).toMatchObject({ project_id: projectId, property: 'average', req_data_config: {
@@ -633,34 +652,35 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       } else {
         expect(body.result.data.filter(p => p.value !== null && p.value !== 0)).toEqual([]);
       }
-      await expect(page.getByTestId('graph-metric-picker-trigger')).toHaveText(f.name, { timeout: UI_READY });
-      await expect(page.locator('.apexcharts-canvas').first()).toBeVisible({ timeout: UI_READY });
+      await expect(targetPage.getByTestId('graph-metric-picker-trigger')).toHaveText(f.name, { timeout: UI_READY });
+      await expect(targetPage.locator('.apexcharts-canvas').first()).toBeVisible({ timeout: UI_READY });
       // Real rendered chart/tooltip, not Apex's internal series state. PrimaryGraph
       // tooltip's first series uses toFixed(2); UUID eval metrics have unit="".
       // These source-pinned Apex DOM locators still require author's live proof.
       if (positive.length) {
-        const bars = page.locator('.apexcharts-bar-series .apexcharts-bar-area');
+        const bars = targetPage.locator('.apexcharts-bar-series .apexcharts-bar-area');
         const visibleValues: string[] = [];
         for (const bar of await bars.all()) {
           if (Number(await bar.getAttribute('val')) <= 0) continue;
           await bar.hover();
-          const tooltip = page.locator('.apexcharts-tooltip.apexcharts-active .apexcharts-tooltip-text-y-value').first();
+          const tooltip = targetPage.locator('.apexcharts-tooltip.apexcharts-active .apexcharts-tooltip-text-y-value').first();
           await expect(tooltip).toBeVisible({ timeout: UI_READY });
           visibleValues.push((await tooltip.innerText()).trim());
         }
         expect(visibleValues.sort()).toEqual(positive.map(p => p.value!.toFixed(2)).sort());
       }
-      await testInfo.attach(`graph-ui-${f.key}-${selection.label}`, { body: await page.screenshot(), contentType: 'image/png' });
+      await testInfo.attach(`graph-ui-${f.key}-${selection.label}`, { body: await targetPage.screenshot(), contentType: 'image/png' });
     };
 
     // Native picker/filter driver scoped to this domain. No manufactured browser
     // requests: match the real wire, then replay that exact read for API parity.
-    const applySelection = async (f: Family, selection: Selection, graph: boolean, soft = false) => {
+    const applySelection = async (targetPage: Page, f: Family, selection: Selection, graph: boolean, soft = false) => {
       const check = soft ? expect.soft : expect;
-      await page.getByRole('button', { name: 'Filter', exact: true }).click();
-      await page.getByRole('button', { name: 'Property', exact: true }).first().click();
-      await page.getByPlaceholder('Search properties...').fill(f.name);
-      await page.locator(`[data-filter-property-option="${f.configId}"]`).click();
+      const targetTraceCells = traceCellsOf(targetPage);
+      await targetPage.getByRole('button', { name: 'Filter', exact: true }).click();
+      await targetPage.getByRole('button', { name: 'Property', exact: true }).first().click();
+      await targetPage.getByPlaceholder('Search properties...').fill(f.name);
+      await targetPage.locator(`[data-filter-property-option="${f.configId}"]`).click();
       const wanted = { col_type: 'EVAL_METRIC', filter_type: f.catalogType === 'SCORE' ? 'number' : 'text',
         filter_op: selection.op, filter_value: selection.value };
       const matches = (outgoing: Request) => {
@@ -668,36 +688,36 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         return filter?.filter_config.filter_op === selection.op &&
           JSON.stringify(filter.filter_config.filter_value) === JSON.stringify(selection.value);
       };
-      const listReady = page.waitForResponse(r => new URL(r.url()).pathname === LIST &&
+      const listReady = targetPage.waitForResponse(r => new URL(r.url()).pathname === LIST &&
         r.request().method() !== 'OPTIONS' && matches(r.request()), { timeout: UI_READY });
-      const graphReady = graph ? page.waitForResponse(async r => new URL(r.url()).pathname === GRAPH &&
+      const graphReady = graph ? targetPage.waitForResponse(async r => new URL(r.url()).pathname === GRAPH &&
         r.request().method() === 'POST' && r.request().postDataJSON().req_data_config.id === f.configId &&
         matches(r.request()) && r.ok() && (await r.json()).result.query_complete === true, { timeout: UI_READY }) : null;
       if (f.catalogType === 'SCORE') {
-        const operator = page.getByRole('combobox').filter({ hasText: 'equals' });
+        const operator = targetPage.getByRole('combobox').filter({ hasText: 'equals' });
         if (selection.op !== 'equals') {
           await operator.click();
-          await page.getByRole('option', { name: selection.op === 'between' ? 'between' : 'greater than', exact: true }).click();
+          await targetPage.getByRole('option', { name: selection.op === 'between' ? 'between' : 'greater than', exact: true }).click();
         }
         if (selection.op === 'between') {
-          await page.getByPlaceholder('Min', { exact: true }).fill(String((selection.value as number[])[0]));
-          await page.getByPlaceholder('Max', { exact: true }).fill(String((selection.value as number[])[1]));
-        } else await page.getByPlaceholder('Value', { exact: true }).fill(String(selection.value));
+          await targetPage.getByPlaceholder('Min', { exact: true }).fill(String((selection.value as number[])[0]));
+          await targetPage.getByPlaceholder('Max', { exact: true }).fill(String((selection.value as number[])[1]));
+        } else await targetPage.getByPlaceholder('Value', { exact: true }).fill(String(selection.value));
       } else {
-        await page.locator(`[data-filter-value-trigger="${f.configId}"]`).click();
-        await expect.poll(async () => (await page.locator('[data-filter-value-option][role="checkbox"]').allTextContents())
+        await targetPage.locator(`[data-filter-value-trigger="${f.configId}"]`).click();
+        await expect.poll(async () => (await targetPage.locator('[data-filter-value-option][role="checkbox"]').allTextContents())
           .map(t => t.trim()).sort(), { timeout: UI_READY }).toEqual([...f.choices].sort());
         for (const value of selection.value as string[]) {
-          await page.getByPlaceholder('Search values...', { exact: true }).fill(value);
+          await targetPage.getByPlaceholder('Search values...', { exact: true }).fill(value);
           const role = f.choices.includes(value) ? '[role="checkbox"]' : '';
           // TraceFilterPanel.showCustomValueRow supports a minted zero-match value.
-          await page.locator(`[data-filter-value-option="${value}"]${role}`).click();
+          await targetPage.locator(`[data-filter-value-option="${value}"]${role}`).click();
         }
-        await page.keyboard.press('Escape');
-        await expect(page.getByPlaceholder('Search values...')).toBeHidden({ timeout: UI_READY });
+        await targetPage.keyboard.press('Escape');
+        await expect(targetPage.getByPlaceholder('Search values...')).toBeHidden({ timeout: UI_READY });
       }
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+      await targetPage.keyboard.press('Escape');
+      await expect(targetPage.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
       const response = await listReady;
       check(response.status()).toBe(200);
       const body = await response.json() as ListBody;
@@ -708,147 +728,171 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       const expectedIds = selection.indexes.map(i => seeds[i].traceId).sort();
       complete(body, soft);
       check(body.result.table.map(r => r.trace_id).sort()).toEqual(expectedIds);
-      const replay = await observeParityReplay(
-        () => actor.api.post<ListBody>(LIST, params),
-        phase => `parity-${f.key}-${selection.label}-${phase}`,
-        attach,
-        () => {
-          const outgoing = response.request(), headers = outgoing.headers();
-          const timing = outgoing.timing(), url = new URL(outgoing.url());
-          // Public TestActor credentials only, compared in memory. ApiClient does
-          // not expose its sent headers or successful response status/request ID;
-          // actor equality is NOT evidence of replay wire-header equality.
-          const scope = (value: string | undefined, expected: string) => ({
-            // Request.headers() is a public but potentially incomplete view.
-            present: value === undefined ? null : Boolean(value),
-            equalsActor: value === undefined ? null : value === expected,
-          });
-          const payloadHash = createHash('sha256').update(canonicalParityJSON(params)).digest('hex');
-          return {
-            payloadSHA256: payloadHash, replayPayloadSHA256: payloadHash,
-            payloadEqualityBasis: 'same_params_object_passed_to_ApiClient_post',
-            method: 'POST', path: LIST,
-            origin: new URL(actor.api.baseURL).origin === new URL(E2E.apiUrl).origin ? 'configured_api' : 'other',
-            browser: {
-              method: outgoing.method(), path: url.pathname === LIST ? LIST : 'unexpected_path',
-              origin: url.origin === new URL(E2E.apiUrl).origin ? 'configured_api' : 'other',
-              requestStartWallMs: timing.startTime >= 0 ? timing.startTime : null,
-              responseEndOffsetMs: timing.responseEnd >= 0 ? timing.responseEnd : null,
-              observedWallMs: Date.now(), observedMonotonicMs: performance.now(),
-              status: response.status(),
-              requestId: null, requestIdObservation: 'not_collected_header_values_omitted',
-              scope: { authorization: scope(headers.authorization, `Bearer ${actor.tokens.access}`),
-                organization: scope(headers['x-organization-id'], actor.organizationId),
-                workspace: scope(headers['x-workspace-id'], actor.workspaceId) },
-              ...parityResult(body, seeds.map(s => s.traceId)),
-            },
-            replayWire: { scopeEquality: 'unknown', status: null, requestId: null,
-              instrumentationNeeded: 'ApiClient public send observation of status, request ID and in-memory scope equality; no private-header access' },
-            // Only fixture-owned identities and the already checked selection.
-            // Unknown values are omitted, never persisted from arbitrary wire data.
-            syntheticRequest: {
-              project_id: params.project_id === projectId ? projectId : null,
-              page_number: Number.isSafeInteger(Number(params.page_number)) ? Number(params.page_number) : null,
-              page_size: Number.isSafeInteger(Number(params.page_size)) ? Number(params.page_size) : null,
-              cursorPresent: Boolean(params.cursor),
-              filters: requestFilters(outgoing).filter(item => item.column_id === f.configId).map(item => ({
-                column_id: f.configId,
-                property_id: item.property_id === `eval_config:${f.configId}` ? item.property_id : null,
-                filter_config: JSON.stringify(item.filter_config) === JSON.stringify(wanted) ? wanted : {
-                  col_type: item.filter_config.col_type === wanted.col_type ? wanted.col_type : null,
-                  filter_type: item.filter_config.filter_type === wanted.filter_type ? wanted.filter_type : null,
-                  filter_op: item.filter_config.filter_op === selection.op ? selection.op : null,
-                  filter_value: JSON.stringify(item.filter_config.filter_value) === JSON.stringify(selection.value) ? selection.value : null,
-                },
-              })),
-              source: params.source === 'traces' ? 'traces' : null,
-            },
-            expectedIds,
-          };
-        },
-        result => parityResult(result, seeds.map(s => s.traceId)),
-      );
+      const [replay, , graphResponse] = await Promise.all([
+        observeParityReplay(
+          () => actor.api.post<ListBody>(LIST, params),
+          phase => `parity-${f.key}-${selection.label}-${phase}`,
+          attach,
+          () => {
+            const outgoing = response.request(), headers = outgoing.headers();
+            const timing = outgoing.timing(), url = new URL(outgoing.url());
+            // Public TestActor credentials only, compared in memory. ApiClient does
+            // not expose its sent headers or successful response status/request ID;
+            // actor equality is NOT evidence of replay wire-header equality.
+            const scope = (value: string | undefined, expected: string) => ({
+              // Request.headers() is a public but potentially incomplete view.
+              present: value === undefined ? null : Boolean(value),
+              equalsActor: value === undefined ? null : value === expected,
+            });
+            const payloadHash = createHash('sha256').update(canonicalParityJSON(params)).digest('hex');
+            return {
+              payloadSHA256: payloadHash, replayPayloadSHA256: payloadHash,
+              payloadEqualityBasis: 'same_params_object_passed_to_ApiClient_post',
+              method: 'POST', path: LIST,
+              origin: new URL(actor.api.baseURL).origin === new URL(E2E.apiUrl).origin ? 'configured_api' : 'other',
+              browser: {
+                method: outgoing.method(), path: url.pathname === LIST ? LIST : 'unexpected_path',
+                origin: url.origin === new URL(E2E.apiUrl).origin ? 'configured_api' : 'other',
+                requestStartWallMs: timing.startTime >= 0 ? timing.startTime : null,
+                responseEndOffsetMs: timing.responseEnd >= 0 ? timing.responseEnd : null,
+                observedWallMs: Date.now(), observedMonotonicMs: performance.now(),
+                status: response.status(),
+                requestId: null, requestIdObservation: 'not_collected_header_values_omitted',
+                scope: { authorization: scope(headers.authorization, `Bearer ${actor.tokens.access}`),
+                  organization: scope(headers['x-organization-id'], actor.organizationId),
+                  workspace: scope(headers['x-workspace-id'], actor.workspaceId) },
+                ...parityResult(body, seeds.map(s => s.traceId)),
+              },
+              replayWire: { scopeEquality: 'unknown', status: null, requestId: null,
+                instrumentationNeeded: 'ApiClient public send observation of status, request ID and in-memory scope equality; no private-header access' },
+              // Only fixture-owned identities and the already checked selection.
+              // Unknown values are omitted, never persisted from arbitrary wire data.
+              syntheticRequest: {
+                project_id: params.project_id === projectId ? projectId : null,
+                page_number: Number.isSafeInteger(Number(params.page_number)) ? Number(params.page_number) : null,
+                page_size: Number.isSafeInteger(Number(params.page_size)) ? Number(params.page_size) : null,
+                cursorPresent: Boolean(params.cursor),
+                filters: requestFilters(outgoing).filter(item => item.column_id === f.configId).map(item => ({
+                  column_id: f.configId,
+                  property_id: item.property_id === `eval_config:${f.configId}` ? item.property_id : null,
+                  filter_config: JSON.stringify(item.filter_config) === JSON.stringify(wanted) ? wanted : {
+                    col_type: item.filter_config.col_type === wanted.col_type ? wanted.col_type : null,
+                    filter_type: item.filter_config.filter_type === wanted.filter_type ? wanted.filter_type : null,
+                    filter_op: item.filter_config.filter_op === selection.op ? selection.op : null,
+                    filter_value: JSON.stringify(item.filter_config.filter_value) === JSON.stringify(selection.value) ? selection.value : null,
+                  },
+                })),
+                source: params.source === 'traces' ? 'traces' : null,
+              },
+              expectedIds,
+            };
+          },
+          result => parityResult(result, seeds.map(s => s.traceId)),
+        ),
+        (soft ? expect.soft : expect).poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(),
+          { timeout: UI_READY }).toEqual(selection.indexes.map(i => rootNames[i]).sort()),
+        graphReady ?? Promise.resolve(null),
+      ]);
       complete(replay, soft);
       check(replay.result.table.map(r => r.trace_id).sort()).toEqual(expectedIds);
-      await (soft ? expect.soft : expect).poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(),
-        { timeout: UI_READY }).toEqual(selection.indexes.map(i => rootNames[i]).sort());
       await attach(`filter-${f.key}-${selection.label}`, { params, body, replay, expectedIds });
-      if (graphReady) await verifyGraph(await graphReady, f, selection);
-      await testInfo.attach(`filter-ui-${f.key}-${selection.label}`, { body: await page.screenshot(), contentType: 'image/png' });
-      await page.getByRole('button', { name: 'Filter', exact: true }).click();
-      await page.getByRole('button', { name: 'Clear all', exact: true }).click();
-      await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+      if (graphResponse) await verifyGraph(targetPage, graphResponse, f, selection);
+      await testInfo.attach(`filter-ui-${f.key}-${selection.label}`, { body: await targetPage.screenshot(), contentType: 'image/png' });
+      await targetPage.getByRole('button', { name: 'Filter', exact: true }).click();
+      await targetPage.getByRole('button', { name: 'Clear all', exact: true }).click();
+      await expect(targetPage.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
       return params;
     };
 
     // Every family's evaluation sits on the same two spans, and the native detail response carries
-    // all of them. Open each span's detail once and inspect every family on it (the Evals tab search
-    // unmounts the previous family's row, so an expanded explanation never carries over); only the
-    // first inspection of a span loads its pages and records the list/detail receipts.
-    for (const i of [0, 1]) for (const [index, f] of families.entries()) {
-      // Each navigation loads the spans page itself, so each gets its own UI_READY.
-      // (CI cut both inspections' single 60 s step at exactly 60.0 s, in the second screenshot.)
-      await test.step(`UI: ${childNames[i]} shows ${f.key} native result`, () =>
-        inspectDetail(f, seeds[i], childNames[i], f.expected[i], `${verdict} saw ${markers[i]}`, false, index > 0),
-        { timeout: UI_READY });
-    }
+    // all of them. Open each span's detail once (one span per browser lane in parallel) and inspect
+    // every family on it; the Evals tab search unmounts the prior family's row cleanly.
+    await settleTuple([0, 1].map(async i => {
+      const lanePage = i === 0 ? page : extraPage;
+      for (const [index, f] of families.entries()) {
+        await test.step(`UI: ${childNames[i]} shows ${f.key} native result`, () =>
+          inspectDetail(lanePage, f, seeds[i], childNames[i], f.expected[i], `${verdict} saw ${markers[i]}`, false, index > 0),
+          { timeout: UI_READY });
+      }
+    }));
 
-    const positiveRequests: { family: Family; params: Record<string, string | number>; ids: string[] }[] = [];
-    for (const [familyIndex, f] of families.entries()) {
-      await test.step(`backend check 3: ${f.key} current discovery`, async () => {
-        const catalog = await actor.api.post<CatalogBody>(METRICS, { source: 'traces', project_ids: projectId,
-          cursor_mode: true, per_eval_config: true, category: 'eval_metric', search: f.name, page_size: 25 });
-        expect(catalog.result).toMatchObject({ has_more: false, next_cursor: null, query_complete: true, query_status: 'complete' });
-        expect(catalog.result.metrics.map(m => ({ property_id: m.property_id, name: m.name,
-          display_name: m.display_name, output_type: m.output_type }))).toEqual([{ property_id: `eval_config:${f.configId}`,
-          name: f.configId, display_name: f.name, output_type: f.catalogType }]);
-        const values = await actor.api.post<ValuesBody>(VALUES, { source: 'traces', project_ids: projectId,
-          property_id: `eval_config:${f.configId}`, page_size: 25 });
-        expect(values.result).toMatchObject({ has_more: false, next_cursor: null, query_complete: true, query_status: 'complete' });
-        expect(values.result.values.map(v => v.value).sort()).toEqual([...f.choices].sort());
-        await attach(`catalog-${f.key}`, { catalog, values });
-      }, { timeout: UI_READY });
-      // Family 0 navigates from the spans detail page to traceURL(). Every
-      // later family starts right after the previous family's page.reload()
-      // of traceURL() and unfiltered root-names poll (PrimaryGraph keeps no
-      // URL or storage persistence), so every family starts on a fresh load.
-      if (familyIndex === 0) {
-        await page.goto(traceURL(), { waitUntil: 'domcontentloaded' });
-        await expect.poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
+    // Run all five families' independent read-only catalog + filter-values
+    // discovery checks upfront in one bounded 4-slot pool.
+    await test.step('backend check 3: current catalog and values discovery', async () => {
+      const discoveryCatalog = new Map<FamilyKey, CatalogBody>();
+      const discoveryValues = new Map<FamilyKey, ValuesBody>();
+      await runPool(families.flatMap(f => [
+        async () => {
+          const catalog = await actor.api.post<CatalogBody>(METRICS, { source: 'traces', project_ids: projectId,
+            cursor_mode: true, per_eval_config: true, category: 'eval_metric', search: f.name, page_size: 25 });
+          expect(catalog.result).toMatchObject({ has_more: false, next_cursor: null, query_complete: true, query_status: 'complete' });
+          expect(catalog.result.metrics.map(m => ({ property_id: m.property_id, name: m.name,
+            display_name: m.display_name, output_type: m.output_type }))).toEqual([{ property_id: `eval_config:${f.configId}`,
+            name: f.configId, display_name: f.name, output_type: f.catalogType }]);
+          discoveryCatalog.set(f.key, catalog);
+        },
+        async () => {
+          const values = await actor.api.post<ValuesBody>(VALUES, { source: 'traces', project_ids: projectId,
+            property_id: `eval_config:${f.configId}`, page_size: 25 });
+          expect(values.result).toMatchObject({ has_more: false, next_cursor: null, query_complete: true, query_status: 'complete' });
+          expect(values.result.values.map(v => v.value).sort()).toEqual([...f.choices].sort());
+          discoveryValues.set(f.key, values);
+        },
+      ]), 4, task => task());
+      for (const f of families) {
+        await attach(`catalog-${f.key}`, { catalog: discoveryCatalog.get(f.key), values: discoveryValues.get(f.key) });
+      }
+    }, { timeout: UI_READY });
+
+    // Split the five families across two isolated browser contexts: SCORE
+    // families (with graph verification) on page, choice/pass-fail families on
+    // extraPage. Separate contexts keep Observe localStorage isolated so every
+    // family still verifies no-persistence via its own page.reload() cleanly.
+    const positiveByKey = new Map<FamilyKey, { family: Family; params: Record<string, string | number>; ids: string[] }>();
+    const runFamilyLane = async (targetPage: Page, laneFamilies: Family[]) => {
+      const targetTraceCells = traceCellsOf(targetPage);
+      await targetPage.goto(traceURL(), { waitUntil: 'domcontentloaded' });
+      await expect.poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
+        .toEqual([...rootNames].sort());
+      for (const f of laneFamilies) {
+        if (f.catalogType === 'SCORE') {
+          await test.step(`UI: select ${f.key} as the real graph metric`, async () => {
+            const ready = targetPage.waitForResponse(async r => new URL(r.url()).pathname === GRAPH && r.request().method() === 'POST' &&
+              r.request().postDataJSON().req_data_config.id === f.configId && r.ok() &&
+              (await r.json()).result.query_complete === true, { timeout: UI_READY });
+            await targetPage.getByTestId('graph-metric-picker-trigger').click();
+            await targetPage.getByPlaceholder('Search metrics...').fill(f.name);
+            await targetPage.getByRole('button', { name: f.name, exact: true }).click();
+            await verifyGraph(targetPage, await ready, f, { label: 'unfiltered', op: '', value: [], indexes: [0, 1] });
+          }, { timeout: UI_READY });
+        }
+        const selections: Selection[] = f.catalogType === 'SCORE' ? [
+          { label: 'A', op: 'equals', value: 20, indexes: [0] },
+          { label: 'B', op: 'greater_than', value: 50, indexes: [1] },
+          { label: 'both', op: 'between', value: [20, 80], indexes: [0, 1] },
+          { label: 'none', op: 'equals', value: 50, indexes: [] },
+        ] : [
+          { label: 'A', op: 'in', value: [f.key === 'pf' ? 'Passed' : alpha], indexes: [0] },
+          { label: 'B', op: 'in', value: [f.key === 'pf' ? 'Failed' : gamma], indexes: [1] },
+          { label: 'both', op: 'in', value: f.key === 'pf' ? ['Passed', 'Failed'] : [alpha, gamma], indexes: [0, 1] },
+          { label: 'none', op: 'in', value: [f.key === 'choice' ? beta : missing], indexes: [] },
+        ];
+        for (const selection of selections) await test.step(`backend check 3: ${f.key} ${selection.label} exact native matches`, async () => {
+          const params = await applySelection(targetPage, f, selection, f.catalogType === 'SCORE');
+          if (selection.label === 'both') positiveByKey.set(f.key, { family: f, params, ids: seeds.map(s => s.traceId).sort() });
+        }, { timeout: UI_READY });
+        // Clear, then reload: no filter persistence claim, and resets the trace
+        // tab cleanly (including graph metric state) before the next family.
+        await targetPage.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
           .toEqual([...rootNames].sort());
       }
-      if (f.catalogType === 'SCORE') {
-        await test.step(`UI: select ${f.key} as the real graph metric`, async () => {
-          const ready = page.waitForResponse(async r => new URL(r.url()).pathname === GRAPH && r.request().method() === 'POST' &&
-            r.request().postDataJSON().req_data_config.id === f.configId && r.ok() &&
-            (await r.json()).result.query_complete === true, { timeout: UI_READY });
-          await page.getByTestId('graph-metric-picker-trigger').click();
-          await page.getByPlaceholder('Search metrics...').fill(f.name);
-          await page.getByRole('button', { name: f.name, exact: true }).click();
-          await verifyGraph(await ready, f, { label: 'unfiltered', op: '', value: [], indexes: [0, 1] });
-        }, { timeout: UI_READY });
-      }
-      const selections: Selection[] = f.catalogType === 'SCORE' ? [
-        { label: 'A', op: 'equals', value: 20, indexes: [0] },
-        { label: 'B', op: 'greater_than', value: 50, indexes: [1] },
-        { label: 'both', op: 'between', value: [20, 80], indexes: [0, 1] },
-        { label: 'none', op: 'equals', value: 50, indexes: [] },
-      ] : [
-        { label: 'A', op: 'in', value: [f.key === 'pf' ? 'Passed' : alpha], indexes: [0] },
-        { label: 'B', op: 'in', value: [f.key === 'pf' ? 'Failed' : gamma], indexes: [1] },
-        { label: 'both', op: 'in', value: f.key === 'pf' ? ['Passed', 'Failed'] : [alpha, gamma], indexes: [0, 1] },
-        { label: 'none', op: 'in', value: [f.key === 'choice' ? beta : missing], indexes: [] },
-      ];
-      for (const selection of selections) await test.step(`backend check 3: ${f.key} ${selection.label} exact native matches`, async () => {
-        const params = await applySelection(f, selection, f.catalogType === 'SCORE');
-        if (selection.label === 'both') positiveRequests.push({ family: f, params, ids: seeds.map(s => s.traceId).sort() });
-      }, { timeout: UI_READY });
-      // Clear, then reload: no filter persistence claim, and resets the trace
-      // tab cleanly (including graph metric state) before the next family.
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect.poll(async () => (await traceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
-        .toEqual([...rootNames].sort());
-    }
+    };
+    await settleTuple([
+      runFamilyLane(page, families.filter(f => f.catalogType === 'SCORE')),
+      runFamilyLane(extraPage, families.filter(f => f.catalogType !== 'SCORE')),
+    ]);
+    const positiveRequests = families.map(f => positiveByKey.get(f.key)!);
 
     await test.step('backend check 4: malformed and every semantic-invalid family are terminal errors', async () => {
       // Same public executor, no manufactured output and no API substitute for UI.
@@ -885,7 +929,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
           invalidBindings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
           .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
-        for (const i of [0, 1]) {
+        await Promise.all([0, 1].map(async i => {
           const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(
             'SELECT project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE id={id:String} AND project_id={p:UUID}',
             { id: invalidSeeds[i].spanIds[1], p: projectId });
@@ -893,7 +937,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           expect(source[0].trace_id).toBe(invalidSeeds[i].traceId);
           expect(JSON.parse(source[0].attributes)).toMatchObject({
             ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])), eval3_marker: `invalid-${i}-${suffix}` });
-        }
+        }));
         return createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
       };
       const [{ malformedTemplate, malformedConfig, malformedTask }, semanticTask] =
@@ -918,24 +962,11 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       await attach('invalid-clickhouse-actual', await readCH([malformedTask, semanticTask]));
       await clusteringEvidence('after-invalid');
 
-      // The detail inspection and the trace filter are two page loads, so two UI_READY steps.
-      const malformed: Family = { ...families[0], key: 'pf', name: `${prefix}-malformed`,
-        templateId: malformedTemplate, configId: malformedConfig };
-      await test.step('UI: malformed Error', () =>
-        inspectDetail(malformed, seeds[0], childNames[0], null, null, true), { timeout: UI_READY });
-      await test.step('UI: no successful malformed filter match', async () => {
-        await page.goto(traceURL(), { waitUntil: 'domcontentloaded' });
-        await applySelection(malformed, { label: 'malformed-no-success', op: 'in', value: ['Passed', 'Failed'], indexes: [] }, false, true);
-      }, { timeout: UI_READY });
-      await test.step('UI/API: every invalid family is Error and excluded from successful matches', async () => {
+      await test.step('API: invalid traces never enter a former valid result set', async () => {
         // Reuse the exact union/range requests captured from supported native UI.
         // New invalid trace IDs may NEVER enter the former valid result set.
-        // Keep the existing shared UI_READY ceiling. Each family's two independent
-        // reads inspect the already-terminal CDC results; issue the pair together
-        // rather than serializing ten network round trips inside that ceiling.
-        // Families remain sequential, bounding concurrency at two API reads.
-        await test.step('API: invalid traces never enter a former valid result set', async () => {
-        for (const saved of positiveRequests) {
+        // Flatten all 10 read-only exclusion reads into one bounded 4-slot pool.
+        const exclusionTasks = positiveRequests.flatMap(saved => {
           // TraceFilterPanel STRING_OPS/NUMBER_OPS + query_builders/filters.py:
           // the public is_not_null predicate covers ANY successful typed value,
           // including an invalid scored choice incorrectly coerced to zero.
@@ -945,31 +976,53 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
             filter.column_id === saved.family.configId ? { ...filter, filter_config: {
               ...filter.filter_config, filter_op: 'is_not_null', filter_value: null } } : filter);
           const broadParams = { ...saved.params, filters: JSON.stringify(broadFilters) };
-          const [replay, broad] = await Promise.all([
-            actor.api.post<ListBody>(LIST, saved.params),
-            actor.api.post<ListBody>(LIST, broadParams),
-          ]);
-          complete(replay, true);
-          expect.soft(replay.result.table.map(r => r.trace_id).sort(), saved.family.key).toEqual(saved.ids);
-          await attach(`invalid-exclusion-${saved.family.key}`, { params: saved.params, replay, expectedIds: saved.ids });
-          complete(broad, true);
-          expect.soft(broad.result.table.map(r => r.trace_id).sort(), `${saved.family.key}: no successful invalid value of ANY magnitude`)
-            .toEqual(saved.ids);
-          await attach(`invalid-nonnull-exclusion-${saved.family.key}`, { provenance: 'source-pinned API predicate',
-            params: broadParams, body: broad, expectedIds: saved.ids });
-        }
-        }, { timeout: UI_READY });
-        for (const i of [0, 1]) for (const [index, f] of families.entries()) {
-          await test.step(`UI: ${invalidNames[i]} shows ${f.key} as Error`, () =>
-            inspectDetail(f, invalidSeeds[i], invalidNames[i], null, null, true, index > 0), { timeout: UI_READY });
-        }
-      });
+          return [
+            async () => {
+              const replay = await actor.api.post<ListBody>(LIST, saved.params);
+              complete(replay, true);
+              expect.soft(replay.result.table.map(r => r.trace_id).sort(), saved.family.key).toEqual(saved.ids);
+              await attach(`invalid-exclusion-${saved.family.key}`, { params: saved.params, replay, expectedIds: saved.ids });
+            },
+            async () => {
+              const broad = await actor.api.post<ListBody>(LIST, broadParams);
+              complete(broad, true);
+              expect.soft(broad.result.table.map(r => r.trace_id).sort(), `${saved.family.key}: no successful invalid value of ANY magnitude`)
+                .toEqual(saved.ids);
+              await attach(`invalid-nonnull-exclusion-${saved.family.key}`, { provenance: 'source-pinned API predicate',
+                params: broadParams, body: broad, expectedIds: saved.ids });
+            },
+          ];
+        });
+        await runPool(exclusionTasks, 4, task => task());
+      }, { timeout: UI_READY });
+
+      // Run the malformed UI lane (page) and the semantic-invalid detail lane
+      // (extraPage) concurrently on their isolated browser contexts.
+      const malformed: Family = { ...families[0], key: 'pf', name: `${prefix}-malformed`,
+        templateId: malformedTemplate, configId: malformedConfig };
+      await settleTuple([
+        (async () => {
+          await test.step('UI: malformed Error', () =>
+            inspectDetail(page, malformed, seeds[0], childNames[0], null, null, true), { timeout: UI_READY });
+          await test.step('UI: no successful malformed filter match', async () => {
+            await page.goto(traceURL(), { waitUntil: 'domcontentloaded' });
+            await applySelection(page, malformed, { label: 'malformed-no-success', op: 'in', value: ['Passed', 'Failed'], indexes: [] }, false, true);
+          }, { timeout: UI_READY });
+        })(),
+        (async () => {
+          for (const i of [0, 1]) for (const [index, f] of families.entries()) {
+            await test.step(`UI: ${invalidNames[i]} shows ${f.key} as Error`, () =>
+              inspectDetail(extraPage, f, invalidSeeds[i], invalidNames[i], null, null, true, index > 0), { timeout: UI_READY });
+          }
+        })(),
+      ]);
     });
   } finally {
     // Preserve background evidence even if a native UI assertion stops the flow.
     // An unavailable read is itself evidence, not an excuse to claim no dispatch.
     try { await clusteringEvidence('final'); }
     catch (error) { await attach('clustering-evidence-unavailable', { error: String(error), qualified: false }); }
+    await Promise.allSettled([extraContext?.close()]);
     await req.dispose();
   }
 });
