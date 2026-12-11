@@ -16094,6 +16094,12 @@ export interface SkillsHubConflictDetailApi {
   retry_at?: string | null;
   /** @minLength 1 */
   reason?: string;
+  /** @minLength 1 */
+  latest_digest?: string | null;
+  /** @minLength 1 */
+  candidate_digest?: string;
+  /** @minLength 1 */
+  expected_head_digest?: string | null;
 }
 
 export type SkillsHubCheckApiSeverity =
@@ -21422,6 +21428,14 @@ export interface SkillsHubPushRequestApi {
   /** @maxItems 20 */
   tags?: string[];
   acknowledge_warnings?: boolean;
+  /** @minimum 1 */
+  expected_head_version?: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_head_digest?: string | null;
+  dry_run?: boolean;
 }
 
 export type SkillsHubPushResultApiEvidence = {
@@ -21459,9 +21473,93 @@ export interface SkillsHubPushResultApi {
   unchanged: boolean;
 }
 
+export type SkillsHubPushPreviewApiAction =
+  (typeof SkillsHubPushPreviewApiAction)[keyof typeof SkillsHubPushPreviewApiAction];
+
+export const SkillsHubPushPreviewApiAction = {
+  create: "create",
+  publish: "publish",
+  unchanged: "unchanged",
+} as const;
+
+export type SkillsHubPushPreviewApiChanges = {
+  added: number;
+  removed: number;
+  modified: number;
+  unchanged: number;
+} | null;
+
+export interface SkillsHubPushPreviewApi {
+  dry_run: boolean;
+  action: SkillsHubPushPreviewApiAction;
+  /** @minLength 1 */
+  name: string;
+  skill_id: string | null;
+  head_version: number | null;
+  /** @minLength 1 */
+  head_digest: string | null;
+  release_revision: number;
+  /** @minLength 1 */
+  candidate_digest: string;
+  next_version: number | null;
+  labels: string[];
+  tags: string[];
+  file_count: number;
+  total_bytes: number;
+  changes: SkillsHubPushPreviewApiChanges;
+  checks: SkillsHubChecksResultApi;
+}
+
+export type SkillsHubPushOutcomeApi =
+  | SkillsHubPushResultApi
+  | SkillsHubPushPreviewApi;
+
+export interface SkillsPushOutcomeResponseApi {
+  status: boolean;
+  result: SkillsHubPushOutcomeApi;
+}
+
 export interface SkillsPushResultResponseApi {
   status: boolean;
   result: SkillsHubPushResultApi;
+}
+
+export type SkillsUnprocessableErrorApiType =
+  | (typeof SkillsUnprocessableErrorApiType)[keyof typeof SkillsUnprocessableErrorApiType]
+  | null;
+
+export const SkillsUnprocessableErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
+
+export type SkillsHubUnprocessableDetailApi =
+  | SkillsHubChecksResultApi
+  | { [key: string]: unknown };
+
+export interface SkillsUnprocessableErrorApi {
+  status?: boolean;
+  type?: SkillsUnprocessableErrorApiType;
+  code?: string | null;
+  detail: SkillsHubUnprocessableDetailApi;
+  result?: string | null;
+  message?: string | null;
+  error?: string | null;
+  attr?: string | null;
+  details?: SkillsUnprocessableErrorApiDetails;
 }
 
 export type SkillsContextAuthoredItemApiSubjectKind =
@@ -27602,27 +27700,9 @@ export interface AgentFixCheckRunCreatedApi {
   run_id: string;
 }
 
-export type AgentFixEngineReportApiStep =
-  (typeof AgentFixEngineReportApiStep)[keyof typeof AgentFixEngineReportApiStep];
-
-export const AgentFixEngineReportApiStep = {
-  variations: "variations",
-  reproduce: "reproduce",
-  search: "search",
-  verify: "verify",
-  done: "done",
-} as const;
-
-export type AgentFixEngineReportApiEnding =
-  (typeof AgentFixEngineReportApiEnding)[keyof typeof AgentFixEngineReportApiEnding];
-
-export const AgentFixEngineReportApiEnding = {
-  ready: "ready",
-  no_improvement: "no_improvement",
-  not_reproduced: "not_reproduced",
-  out_of_budget: "out_of_budget",
-  failed: "failed",
-} as const;
+export type AgentFixEngineReportApiCheckpoint = {
+  [key: string]: unknown;
+} | null;
 
 export interface AgentFixPlanApi {
   /** @minimum 0 */
@@ -27762,19 +27842,27 @@ export interface AgentFixEngineReportApi {
    * @maxLength 32
    */
   stage: string;
-  step?: AgentFixEngineReportApiStep;
-  plan?: AgentFixPlanApi;
-  diagnosis?: AgentFixDiagnosisApi;
+  step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
+  plan?: AgentFixPlanApi | null;
+  diagnosis?: AgentFixDiagnosisApi | null;
   candidates?: AgentFixCandidateUpdateApi[];
-  ending?: AgentFixEngineReportApiEnding;
+  ending?:
+    | "ready"
+    | "no_improvement"
+    | "not_reproduced"
+    | "out_of_budget"
+    | "out_of_time"
+    | "failed"
+    | null;
   summary?: string;
-  failure?: AgentFixEngineFailureApi;
-  winner_candidate_id?: string;
+  failure?: AgentFixEngineFailureApi | null;
+  winner_candidate_id?: string | null;
   flaky_protected?: AgentFixFlakyProtectedApi[];
   /** @maxItems 50 */
   lost_models?: string[];
-  last_error?: string;
-  stopped_at_budget?: AgentFixStoppedAtBudgetApi;
+  last_error?: string | null;
+  stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
+  checkpoint?: AgentFixEngineReportApiCheckpoint;
 }
 
 export interface AgentFixEngineStateApi {
@@ -27861,6 +27949,7 @@ export interface AgentFixIssueEpochApi {
   step: "variations" | "reproduce" | "search" | "verify" | "done" | null;
   failure_code: string | null;
   retryable: boolean;
+  continuable: boolean;
   limited_validation: boolean;
   pull_request_url: string | null;
 }
@@ -28453,6 +28542,7 @@ export const AgentFixRunApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -28576,6 +28666,30 @@ export interface AgentFixCheckRunApi {
   readonly cost_credits?: number | null;
 }
 
+export type AgentFixVariationsProgressApiPhase =
+  (typeof AgentFixVariationsProgressApiPhase)[keyof typeof AgentFixVariationsProgressApiPhase];
+
+export const AgentFixVariationsProgressApiPhase = {
+  writing: "writing",
+  checking: "checking",
+} as const;
+
+export interface AgentFixVariationsProgressApi {
+  phase: AgentFixVariationsProgressApiPhase;
+  /** @minimum 0 */
+  target_count: number;
+  /** @minimum 0 */
+  submitted_count: number;
+  /** @minimum 0 */
+  written_count: number;
+  /** @minimum 0 */
+  checked_count: number;
+  /** @minimum 0 */
+  check_total: number;
+  /** @minimum 0 */
+  elapsed_seconds: number;
+}
+
 export type AgentFixCandidateApiOutcome =
   (typeof AgentFixCandidateApiOutcome)[keyof typeof AgentFixCandidateApiOutcome];
 
@@ -28661,6 +28775,7 @@ export interface AgentFixRunApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateApi[];
   started_at?: string | null;
   finished_at?: string | null;
@@ -28909,6 +29024,25 @@ export interface AgentFixLaunchBlockedApi {
   cluster_id: string | null;
 }
 
+/**
+ * Organization-wide Epoch concurrency, monthly quota, and spend cap usage.
+ */
+export interface AgentFixOrgQuotasApi {
+  /** @minimum 0 */
+  running: number;
+  max_running: number;
+  /** @minimum 0 */
+  queued: number;
+  max_queued: number;
+  /** @minimum 0 */
+  monthly_runs_used: number;
+  monthly_runs_limit: number;
+  /** @minimum 0 */
+  monthly_spend_credits: number;
+  monthly_spend_limit_credits: number;
+  remaining_spend_credits: number | null;
+}
+
 export interface AgentFixMustPassSummaryApi {
   /** @minimum 0 */
   total: number;
@@ -28933,7 +29067,13 @@ export interface AgentFixLaunchOptionsApi {
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
+  quotas?: AgentFixOrgQuotasApi | null;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
+  /**
+   * Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.
+   * @minimum 0
+   */
+  excluded_without_sub_goal_count?: number;
 }
 
 export interface AgentFixVerifyCreateApi {
@@ -29002,6 +29142,7 @@ export const AgentFixRunDetailApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29128,6 +29269,7 @@ export interface AgentFixRunDetailApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  variations_progress?: AgentFixVariationsProgressApi | null;
   readonly candidates?: readonly AgentFixCandidateDetailApi[];
   started_at?: string | null;
   finished_at?: string | null;
@@ -29155,11 +29297,8 @@ export interface AgentFixPullRequestApi {
 }
 
 export interface AgentFixContinueApi {
-  /**
-   * @minimum 1
-   * @maximum 50000
-   */
-  budget_credits: number;
+  budget_credits?: number | null;
+  extra_minutes?: number | null;
   notify_me?: boolean;
 }
 
@@ -29190,6 +29329,7 @@ export const AgentFixAttemptVerdictApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29222,6 +29362,7 @@ export interface AgentFixAttemptVerdictApi {
     | "no_improvement"
     | "not_reproduced"
     | "out_of_budget"
+    | "out_of_time"
     | "failed"
     | null;
   failure: AgentFixFailureApi | null;
@@ -66811,7 +66952,7 @@ export type SimulateApiAgentFixRunsListParams = {
    */
   limit?: number;
   /**
-   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
+   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.
    * @minLength 1
    */
   state?: string;

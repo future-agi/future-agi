@@ -3648,6 +3648,7 @@ def build_epoch_sandbox_logs(
         AgentFixRun.State.NO_IMPROVEMENT,
         AgentFixRun.State.NOT_REPRODUCED,
         AgentFixRun.State.OUT_OF_BUDGET,
+        AgentFixRun.State.OUT_OF_TIME,
         AgentFixRun.State.TOO_FEW_CASES,
     }
     outcome, status_line = _outcome_and_status_line(
