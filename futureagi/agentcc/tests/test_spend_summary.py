@@ -260,3 +260,59 @@ class TestSpendSummary:
         response = admin_client.get("/agentcc/spend-summary/?period=daily")
         data = response.json()
         assert data["result"]["orgs"] == {}
+
+    def test_cache_hit_logs_excluded_from_all_aggregates(
+        self, admin_client, request_logs, organization, workspace, now, db
+    ):
+        """Cache-hit rows are excluded from total, key, user, and model spend."""
+        from accounts.models.organization import Organization
+
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-cache-shared",
+            model="gpt-4o",
+            api_key_id="key-1",
+            metadata={"auth_key_name": "build-service"},
+            user_id="alice",
+            cost=Decimal("50.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-cache-only-scope",
+            model="cached-model",
+            api_key_id="key-cache-only",
+            metadata={"auth_key_name": "cached-service"},
+            user_id="charlie",
+            cost=Decimal("30.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+        cache_only_org = Organization.objects.create(name="Cache Only Org")
+        AgentccRequestLog.objects.create(
+            organization=cache_only_org,
+            request_id="req-cache-only-org",
+            model="gpt-4o",
+            metadata={"auth_key_name": "cache-org-key"},
+            user_id="dana",
+            cost=Decimal("25.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+
+        response = admin_client.get("/agentcc/spend-summary/")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+
+        assert str(cache_only_org.id) not in orgs
+        org_data = orgs[str(organization.id)]
+        assert org_data["total_spend"] == pytest.approx(40.0, abs=0.01)
+        assert org_data["per_key"] == {"build-service": 15.75, "batch-service": 24.25}
+        assert org_data["per_user"] == {"alice": 15.75, "bob": 24.25}
+        assert org_data["per_model"] == {"gpt-4o": 20.0, "claude-3": 20.0}

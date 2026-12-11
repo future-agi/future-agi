@@ -185,11 +185,12 @@ func main() {
 	// apply whether or not the global budgets are enabled, and the plugin
 	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
+	var budgetTracker *budgetpkg.Tracker
 	var startupRestore *budgetplugin.StartupRestore
 	{
-		tracker := budgetpkg.NewTracker(cfg.Budgets)
+		budgetTracker = budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+		budgetPlugin = budgetplugin.New(budgetTracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
@@ -206,48 +207,9 @@ func main() {
 			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
 		}
 
-		// Seed budget counters from historical spend in Postgres (with retry).
-		// Org budgets need it even when global budgets are off.
+		// Org budgets need startup spend seeding even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
 			startupRestore = budgetPlugin.NewStartupRestore()
-			go func() {
-				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
-				load := func(period string) *tenant.SpendSummary {
-					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-				}
-				// loadSpendSummary retries with backoff and returns nil once
-				// retries are exhausted; Restore(nil) then releases the waiting
-				// orgs with counters at zero. Restore runs once, before any
-				// second load, so tenant restores are not delayed by it.
-				summary := load(period)
-				// Tenant counters (including Redis) wait for config in startupRestore.
-				startupRestore.Restore(summary)
-				// The global levels are seeded only when they are enabled, so
-				// no second summary is loaded for them otherwise.
-				if !cfg.Budgets.Enabled {
-					return
-				}
-				// The global org level is one counter for all orgs: seed it with
-				// their summed spend over its own period. seedGlobalOrgSpend skips
-				// a nil summary and one that is not for the current window.
-				if org := cfg.Budgets.Org; org != nil {
-					globalPeriod, globalSummary := period, summary
-					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
-						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
-						globalSummary = load(globalPeriod)
-					}
-					// The tracker keys the org level by its configured period
-					// name, with the same fallbacks as NewTracker.
-					levelPeriod := org.Period
-					if levelPeriod == "" {
-						levelPeriod = cfg.Budgets.DefaultPeriod
-					}
-					if levelPeriod == "" {
-						levelPeriod = "monthly"
-					}
-					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
-				}
-			}()
 		}
 	}
 
@@ -657,6 +619,12 @@ func main() {
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
+		// Seed budget counters from historical spend in Postgres per period
+		// (default period eagerly, plus any distinct tenant budget periods as
+		// org configs load).
+		startStartupSpendSeed(syncCtxBg, cfg.Budgets, budgetTracker, startupRestore, func(ctx context.Context, period string) *tenant.SpendSummary {
+			return loadSpendSummary(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+		})
 		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
 			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore)
 	}
