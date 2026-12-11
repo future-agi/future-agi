@@ -1018,11 +1018,15 @@ def render_template(
             ) from exc
         except SpacedPlaceholderUnclassifiableError:
             # A template Jinja cannot read is sent as plain text with the
-            # values filled in, never compiled.
+            # values filled in, never compiled. It is held to the same size
+            # as a rendered template.
             processed, bindings = bind_spaced_placeholders_as_text(
                 template_str, safe_ctx
             )
-            return replace_placeholders_literally(processed, safe_ctx, bindings)
+            rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
+            if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+                raise PromptRenderLimitError()
+            return rendered
         remaining = _MAX_JINJA_RENDER_CHARS
         chunks = []
         for chunk in _jinja2_env.from_string(processed).generate(

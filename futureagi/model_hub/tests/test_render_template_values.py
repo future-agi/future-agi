@@ -96,3 +96,12 @@ class TestJinjaSpacedNames:
         context = {"Field Name": "{{ other }}", "other": "O"}
         out = render_template(template, context, "jinja2")
         assert out == "{% raw %}{{ other }} O"
+
+    def test_template_sent_as_text_is_held_to_the_render_limit(self, monkeypatch):
+        monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 12)
+        # An unclosed raw block: Jinja cannot tokenize the template.
+        template = "{% raw %}{{Field Name}}"
+        out = render_template(template, {"Field Name": "abc"}, "jinja2")
+        assert out == "{% raw %}abc"
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {"Field Name": "abcd"}, "jinja2")
