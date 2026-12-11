@@ -85,7 +85,8 @@ from tracer.services.clickhouse.v2 import get_reader
 
 # Type alias for the streaming-events callback the caller can pass in.
 # Callable[(event_type: str, payload: dict)] → None
-EventCallback = Callable[[str, dict], None]
+# A tool_call callback may return False to decline dispatch of that step.
+EventCallback = Callable[[str, dict], bool | None]
 
 
 # Default model — Vertex Gemini 3.6 Flash, routed through agentcc-gateway.
@@ -870,6 +871,15 @@ class ClusterAnalysisAgent:
     # PUBLIC ENTRY
     # ------------------------------------------------------------------------
 
+    def _stop_requested(self) -> bool:
+        return self._stop_event is not None and self._stop_event.is_set()
+
+    def _step_allowed(self, tool: str, args: dict, turn: int) -> bool:
+        if self._stop_requested():
+            return False
+        checked = self.on_event("tool_call", {"tool": tool, "args": args, "turn": turn})
+        return checked is not False and not self._stop_requested()
+
     def run(self) -> ClusterAnalysisResult:
         """Run the agentic investigation loop and return the aggregated result."""
         logger.info(
@@ -1025,14 +1035,9 @@ class ClusterAnalysisAgent:
                         workspace_ended = True
                         break
 
-                    self.on_event(
-                        "tool_call",
-                        {
-                            "tool": tool_name,
-                            "args": tool_args,
-                            "turn": turn + 1,
-                        },
-                    )
+                    if not self._step_allowed(tool_name, tool_args, turn + 1):
+                        terminated_reason = "stopped"
+                        break
                     result = self._execute_tool(tool_name, tool_args)
                     self.on_event(
                         "tool_result",
@@ -1057,6 +1062,8 @@ class ClusterAnalysisAgent:
                     )
                     break
 
+                if terminated_reason == "stopped":
+                    break
                 self._compact_old_tool_results(messages)
 
                 if self._investigation_complete:
@@ -1106,18 +1113,22 @@ class ClusterAnalysisAgent:
         # Resource-class termination backstop: a run must never end on dead-air.
         # If the loop exhausted its budget (or the model stopped) without a
         # synthesis, force one so the stream always closes on an answer.
-        if self.synthesis is None and terminated_reason in (
+        if self._stop_requested():
+            terminated_reason = "stopped"
+        elif self.synthesis is None and terminated_reason in (
             "max_turns",
             "stop",
             "converged",
             "error",
             "cost_ceiling",
         ):
-            self._force_synthesis(messages, turn + 1)
+            forced = self._force_synthesis(messages, turn + 1)
             if self._workspace_refused:
                 # The workspace check refused the forced synthesis: the run
                 # ends as one the check stopped mid-loop does.
                 terminated_reason = "workspace_unavailable"
+            elif forced is False:
+                terminated_reason = "stopped"
             elif self.synthesis is not None and terminated_reason != "error":
                 # Keep terminated_reason="error" even when synthesis was
                 # salvaged, so consumers still see the run failed
@@ -1147,7 +1158,7 @@ class ClusterAnalysisAgent:
             synthesis_is_last_resort=self._synthesis_is_last_resort,
         )
 
-    def _force_synthesis(self, messages: list[dict], turn: int) -> None:
+    def _force_synthesis(self, messages: list[dict], turn: int) -> bool:
         """Force a terminal synthesis when the loop ended without one.
 
         The Gemini path does not honor tool_choice, so we force the close by
@@ -1159,10 +1170,13 @@ class ClusterAnalysisAgent:
         The workspace check runs before the forced call and before either
         synthesis is written. When it fails nothing is written, not even the
         fallback, and ``_workspace_refused`` tells ``run()`` why.
+
+        Returns False when the run was asked to end or the workspace check
+        refused; ``run()`` then reports that reason instead of a forced one.
         """
         if not self._workspace_allows():
             self._workspace_refused = True
-            return
+            return False
         self.on_event(
             "reasoning",
             {
@@ -1195,6 +1209,8 @@ class ClusterAnalysisAgent:
             }
             if self.thinking_budget:
                 create_kwargs["extra_body"] = {"thinking_budget": self.thinking_budget}
+            if self._stop_requested():
+                return False
             _result = call_llm_raw(self._gateway_client, **create_kwargs)
             self.total_cost_usd += _result.cost_usd
             response = _result.response
@@ -1210,11 +1226,9 @@ class ClusterAnalysisAgent:
                     # No synthesis, not even the fallback: the workspace can
                     # no longer be used, and the bridge reports that instead.
                     self._workspace_refused = True
-                    return
-                self.on_event(
-                    "tool_call",
-                    {"tool": TERMINAL_TOOL_NAME, "args": tool_args, "turn": turn},
-                )
+                    return False
+                if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
+                    return False
                 result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
                 self.on_event(
                     "tool_result",
@@ -1226,13 +1240,16 @@ class ClusterAnalysisAgent:
                 "cluster_rca_force_synthesis_failed", cluster_id=self.cluster_id
             )
 
+        if self._stop_requested():
+            return False
         if self.synthesis is None:
             # Access can end during the forced call, and the fallback is a
             # synthesis too: check again before writing it.
             if not self._workspace_allows():
                 self._workspace_refused = True
-                return
+                return False
             self._fallback_synthesis()
+        return True
 
     def _fallback_synthesis(self) -> None:
         """Deterministic last resort: synthesize from findings without an LLM

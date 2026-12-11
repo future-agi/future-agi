@@ -34,6 +34,7 @@ import {
 } from "src/hooks/use-delete-api-key";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ProviderKeyAuthBanner from "src/sections/settings/ai-providers/ProviderKeyAuthBanner";
 
 const normalizeCustomModel = (model = {}) => {
   const userModelId =
@@ -272,6 +273,9 @@ const ConfigureProviders = () => {
     <Box sx={containerStyles}>
       <ShowComponent condition={!isLoading}>
         <Box sx={outerBoxStyles}>
+          {/* Unsearched list: a search or ?provider= link can't hide it */}
+          <ProviderKeyAuthBanner providers={data} />
+
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
               {filterOptions.map((button, index) => {

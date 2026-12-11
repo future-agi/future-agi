@@ -9,7 +9,7 @@ import structlog
 from django.conf import settings
 from jinja2.exceptions import UndefinedError
 
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import SpacedPlaceholderPositionError
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -580,7 +580,7 @@ class CustomPromptEvaluator(LLM):
                     check_internet=self.check_internet,
                     detected_media_types=detected_media_types,
                 )
-                if not chat_completion_response:
+                if is_blank(chat_completion_response):
                     raise EmptyCompletionError()
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)

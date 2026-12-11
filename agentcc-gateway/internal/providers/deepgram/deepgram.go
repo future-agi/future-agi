@@ -72,6 +72,9 @@ type Provider struct {
 
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	cfg.APIFormat = vendorDeepgram
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		cfg.BaseURL = "https://api.deepgram.com"
+	}
 	speechProvider, err := speech.New(id, cfg)
 	if err != nil {
 		return nil, err
@@ -102,7 +105,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 	return &Provider{
 		Provider: speechProvider,
-		baseURL:  strings.TrimRight(cfg.BaseURL, "/"),
+		baseURL:  speechProvider.BaseURL(),
 		apiKey:   cfg.APIKey,
 		httpClient: &http.Client{
 			Transport: transport,

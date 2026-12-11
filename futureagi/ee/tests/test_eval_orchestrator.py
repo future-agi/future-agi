@@ -367,6 +367,53 @@ class TestOrchestratorMaxEvalGuard(unittest.TestCase):
         self.assertIn("Maximum eval calls", result["error"])
 
 
+class TestOrchestratorEmptyJudgeReply(unittest.TestCase):
+    """An empty or whitespace judge reply is an error, never the first choice."""
+
+    def test_blank_reply_is_not_a_verdict(self):
+        replies = ("", " \n\t ", '{"result": " "}', "{}", '{"result": null}')
+        for reply in replies:
+            with self.subTest(reply=reply):
+                orch = _make_orchestrator()
+                with patch(
+                    "ee.agenthub.eval_orchestrator.orchestrator.TuringClient"
+                ) as client:
+                    client.return_value.chat_completion.return_value = reply
+                    client.return_value.token_usage = {
+                        "prompt_tokens": 7,
+                        "completion_tokens": 3,
+                    }
+                    result = orch._tool_run_eval(
+                        criteria="Is it polite?",
+                        data="Hello there!",
+                        choices=["Passed", "Failed"],
+                        model="small",
+                    )
+                client.return_value.chat_completion.assert_called_once()
+                self.assertNotIn("result", result)
+                self.assertIn("Empty response from model", result["error"])
+                self.assertEqual(orch._eval_calls, 0)
+                self.assertEqual(orch._eval_token_usage["completion_tokens"], 0)
+
+    def test_non_blank_reply_still_parses(self):
+        orch = _make_orchestrator()
+        reply = '{"result": "Failed", "confidence": 0.9, "explanation": "rude"}'
+        with patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient") as client:
+            client.return_value.chat_completion.return_value = reply
+            client.return_value.token_usage = {
+                "prompt_tokens": 7,
+                "completion_tokens": 3,
+            }
+            result = orch._tool_run_eval(
+                criteria="Is it polite?",
+                data="Hello there!",
+                choices=["Passed", "Failed"],
+                model="small",
+            )
+        self.assertEqual(result["result"], "Failed")
+        self.assertEqual(orch._eval_calls, 1)
+
+
 class TestOrchestratorParseToolCall(unittest.TestCase):
     """_parse_tool_call_from_response extracts correctly."""
 

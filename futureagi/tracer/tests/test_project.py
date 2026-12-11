@@ -618,6 +618,47 @@ class TestProjectCreateAPI:
         assert project.name == "New Project"
         assert project.trace_type == "experiment"
 
+    def test_create_experiment_project_publishes_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating an Experiment project publishes exactly one invalidation."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Experiment Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "experiment",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        project_id = get_result(response)["project_id"]
+        publish.assert_called_once_with([project_id])
+
+    def test_create_observe_project_publishes_no_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating a non-Experiment project publishes nothing."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Observe No Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "observe",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
     def test_create_project_with_metadata(self, auth_client, workspace, organization):
         """Create project with metadata."""
         response = auth_client.post(

@@ -2242,6 +2242,24 @@ class TestMediaFetch:
         ):
             assert not in_scope(key, PROJECT), key
 
+    def test_simulate_vapi_recording_keys_stay_in_their_own_project(self):
+        from simulate.temporal.utils.async_storage import (
+            _rehost_object_key,
+            _rehost_object_key_base,
+        )
+
+        def vapi_key(project):
+            base = _rehost_object_key_base(
+                "exec-1", "recording", str(project), "vapi", "vapi-call"
+            )
+            return _rehost_object_key(base, "wav")
+
+        key = vapi_key(OTHER_PROJECT)
+        # The key keeps the five-segment shape whose second part is the project.
+        assert len(key.split("/")) == evidence._REHOSTED_RECORDING_PARTS
+        assert evidence.own_storage_in_scope(vapi_key(PROJECT), PROJECT)
+        assert not evidence.own_storage_in_scope(key, PROJECT)
+
     def test_the_platform_storage_read_stops_at_the_byte_cap(self, monkeypatch):
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
 

@@ -1,3 +1,4 @@
+import math
 import re
 
 from model_hub.models.metric import Metric
@@ -127,9 +128,12 @@ def _scalar_list(values):
 
 def _numeric_operand(value):
     try:
-        return float(value)
-    except (TypeError, ValueError) as exc:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise PerformanceFilterError("Filter value must be a number.") from exc
+    if not math.isfinite(result):
+        raise PerformanceFilterError("Filter value must be a number.")
+    return result
 
 
 def _is_metric_id(value):

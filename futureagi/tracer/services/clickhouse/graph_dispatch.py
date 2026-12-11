@@ -974,6 +974,12 @@ def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
     """An old worker must not publish a price-only payload under a new cache key."""
+    if namespace == "observe-eval-chart-series":
+        # The eval chart caches one series per choice as a list and carries no
+        # money, so a list of series dicts is covered.
+        return isinstance(payload, list) and all(
+            isinstance(series, dict) for series in payload
+        )
     if not isinstance(payload, dict):
         return False
     if namespace == "observe-agent-graph":

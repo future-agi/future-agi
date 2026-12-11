@@ -54,6 +54,8 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=backend
+      - ID_TOKEN_SECRET=${ID_TOKEN_SECRET:-}
+      - FI_REQUIRE_ID_TOKEN_SECRET=${FI_REQUIRE_ID_TOKEN_SECRET:-false}
       - DOCS_AGENT_URL=${DOCS_AGENT_URL}
       - DOCS_AGENT_API_KEY=${DOCS_AGENT_API_KEY:-falcon-docs-secret-key-change-in-prod}
       - TEMPORAL_HOST=temporal:7233
@@ -394,6 +396,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_CH_URL: http://clickhouse:8123
       FI_CH_DATABASE: ${CH25_DATABASE:-futureagi}
       FI_GRPC_ADDR: ":4317"

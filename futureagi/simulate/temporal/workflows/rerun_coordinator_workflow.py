@@ -60,6 +60,10 @@ with workflow.unsafe.imports_passed_through():
 # Batch size for launching child workflows
 LAUNCH_BATCH_SIZE = 50
 
+# Patch ids for replay compatibility with histories recorded before each change
+MERGE_FIRST_TASK_SIGNALS_PATCH = "rerun-coordinator-merge-first-task-signals"
+PER_CALL_EVAL_ONLY_PATCH = "rerun-coordinator-per-call-eval-only"
+
 
 @workflow.defn
 class RerunCoordinatorWorkflow:
@@ -115,11 +119,44 @@ class RerunCoordinatorWorkflow:
         self._org_id = input.org_id
         self._workspace_id = input.workspace_id
 
+        # Signal handlers can run before this body (first task of a run), so
+        # what they recorded must be kept rather than overwritten.
+        if workflow.patched(MERGE_FIRST_TASK_SIGNALS_PATCH):
+            self._initialize_keeping_signals(input)
+        else:
+            self._initialize_from_input(input)
+
+        try:
+            return await self._run_rerun(input)
+
+        except asyncio.CancelledError:
+            # Handle Temporal cancellation (from handle.cancel())
+            workflow.logger.info(
+                f"RerunCoordinatorWorkflow cancelled: {input.test_execution_id}"
+            )
+            return await self._handle_cancellation(input)
+
+        except Exception as e:
+            workflow.logger.warning(f"RerunCoordinatorWorkflow failed: {str(e)}")
+            return await self._fail(input, str(e))
+
+    @staticmethod
+    def _pairs_from_input(input: RerunCoordinatorInput) -> list[tuple[str, bool]]:
+        """Pair each call id with its eval_only flag.
+
+        Uses the per-call flags carried across continue-as-new when present
+        and aligned with the ids; otherwise every call uses input.eval_only.
+        """
+        flags = input.call_eval_only
+        if flags is not None and len(flags) == len(input.call_execution_ids):
+            return list(zip(input.call_execution_ids, flags, strict=True))
+        return [(call_id, input.eval_only) for call_id in input.call_execution_ids]
+
+    def _initialize_from_input(self, input: RerunCoordinatorInput) -> None:
+        """Set up tracking from the input, replacing anything set earlier."""
         # Convert call IDs to tuples with their eval_only flag
         # (done for both initial and restored runs)
-        self._pending_calls = [
-            (call_id, input.eval_only) for call_id in input.call_execution_ids
-        ]
+        self._pending_calls = self._pairs_from_input(input)
         # Restore full call ID list from continue-as-new, or initialize from input
         if input.all_call_ids:
             self._all_call_ids = input.all_call_ids.copy()
@@ -137,19 +174,54 @@ class RerunCoordinatorWorkflow:
             # Initial run - set up tracking
             self._total_calls = len(input.call_execution_ids)
 
-        try:
-            return await self._run_rerun(input)
+    def _initialize_keeping_signals(self, input: RerunCoordinatorInput) -> None:
+        """Set up tracking from the input, then add what signal handlers
+        recorded before the run body started.
 
-        except asyncio.CancelledError:
-            # Handle Temporal cancellation (from handle.cancel())
+        Merged calls that the input does not already know are appended to the
+        pending list with their own eval_only flag and counted once; completion
+        counts are added on top of the restored counts.
+        """
+        signal_pending = self._pending_calls
+        signal_completed = self._completed_calls
+        signal_failed = self._failed_calls
+
+        self._pending_calls = self._pairs_from_input(input)
+        if input.all_call_ids:
+            self._all_call_ids = input.all_call_ids.copy()
+        else:
+            self._all_call_ids = input.call_execution_ids.copy()
+
+        total = len(input.call_execution_ids)
+        completed = 0
+        failed = 0
+        if input.state:
+            state = input.state
+            total = state.total_calls
+            completed = state.completed_calls
+            failed = state.failed_calls
+            self._launched_calls = state.launched_calls
+            if state.all_call_ids:
+                self._all_call_ids = state.all_call_ids.copy()
             workflow.logger.info(
-                f"RerunCoordinatorWorkflow cancelled: {input.test_execution_id}"
+                "Restored from checkpoint: launched=%s, completed=%s, failed=%s",
+                self._launched_calls,
+                completed,
+                failed,
             )
-            return await self._handle_cancellation(input)
 
-        except Exception as e:
-            workflow.logger.warning(f"RerunCoordinatorWorkflow failed: {str(e)}")
-            return await self._fail(input, str(e))
+        known = set(self._all_call_ids)
+        for call_id, eval_only in signal_pending:
+            if call_id in known:
+                continue
+            known.add(call_id)
+            self._pending_calls.append((call_id, eval_only))
+            self._all_call_ids.append(call_id)
+            total += 1
+
+        self._total_calls = total
+        self._completed_calls = completed + signal_completed
+        self._failed_calls = failed + signal_failed
 
     async def _run_rerun(self, input: RerunCoordinatorInput) -> RerunCoordinatorOutput:
         """Run the rerun workflow - launches child workflows for all calls."""
@@ -504,8 +576,7 @@ class RerunCoordinatorWorkflow:
     async def _checkpoint(self, input: RerunCoordinatorInput) -> RerunCoordinatorOutput:
         """Checkpoint state and continue-as-new.
 
-        Note: On continue-as-new, remaining calls use input.eval_only for their mode.
-        This is a simplification - in practice, most reruns won't hit the checkpoint threshold.
+        Remaining calls keep their own eval_only flag across the restart.
         """
         workflow.logger.info(
             f"Checkpointing rerun: events={self._event_count}, "
@@ -523,6 +594,9 @@ class RerunCoordinatorWorkflow:
 
         # Extract call_ids from pending tuples for continue-as-new
         remaining_call_ids = [call_id for call_id, _ in self._pending_calls]
+        call_eval_only: list[bool] | None = None
+        if workflow.patched(PER_CALL_EVAL_ONLY_PATCH):
+            call_eval_only = [eval_only for _, eval_only in self._pending_calls]
 
         # Continue with preserved state
         workflow.continue_as_new(
@@ -536,6 +610,7 @@ class RerunCoordinatorWorkflow:
                 state=state,
                 # Also pass all_call_ids at input level for initial restoration
                 all_call_ids=self._all_call_ids.copy(),
+                call_eval_only=call_eval_only,
             )
         )
 

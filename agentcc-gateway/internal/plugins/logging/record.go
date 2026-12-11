@@ -336,6 +336,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.RequestBody = rc.Request
 		rec.ResponseBody = rc.Response
 		rec.RequestBodyJSON, rec.ResponseBodyJSON = payloads.ForEndpoint(rc)
+		if rc.EndpointType == "responses" && rec.StatusCode >= http.StatusBadRequest {
+			// A failed Responses call contributes metrics, not a response body.
+			rec.ResponseBody, rec.ResponseBodyJSON = nil, nil
+		}
 		if rc.RequestHeaders != nil {
 			rec.RequestHeaders = sanitizeHeaders(rc.RequestHeaders)
 		}

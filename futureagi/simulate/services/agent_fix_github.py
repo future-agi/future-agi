@@ -25,6 +25,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTierPart,
 )
 from simulate.selectors.agent_fix import (
+    candidate_display_number,
     eval_review,
     github_ship_source,
     held_back_cases,
@@ -592,7 +593,7 @@ def _notes_section(candidate: AgentFixCandidate) -> str:
         return ""
     return (
         "<details><summary>Notes from Epoch on the last change of Candidate"
-        f" {candidate.attempt}</summary>\n\n{_lines(summary)}\n\n</details>"
+        f" {candidate_display_number(candidate)}</summary>\n\n{_lines(summary)}\n\n</details>"
     )
 
 

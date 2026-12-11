@@ -99,3 +99,8 @@ def _resolve_legacy_socket_organization(user):
     if org_or_id is None:
         return None
     return getattr(org_or_id, "id", org_or_id)
+
+
+def epoch_updates_group(organization_id) -> str:
+    """Return the Channels group name carrying Epoch updates for ``organization_id``."""
+    return f"epoch_updates_{organization_id}"

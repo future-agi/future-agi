@@ -19,6 +19,7 @@ import {
 import { SnackbarProvider } from "notistack";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import {
   cleanup,
   fireEvent,
@@ -51,6 +52,9 @@ let queryClient;
 let completeCheck;
 let healthRequests;
 
+// Requests go through the real axios client, whose contract check would
+// otherwise load the contract on the first request and delay it.
+beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 afterEach(() => {

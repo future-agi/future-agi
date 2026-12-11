@@ -31,6 +31,11 @@ class RevokeApiKeyTool(BaseTool):
             can_switch_key,
             is_organization_admin,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user

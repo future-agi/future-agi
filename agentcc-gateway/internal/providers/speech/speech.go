@@ -106,6 +106,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// BaseURL returns the provider's configured base URL with trailing slashes removed.
+func (p *Provider) BaseURL() string { return p.baseURL }
+
 // Vendor is the vendor whose API this provider serves, and the first segment of its routes.
 func (p *Provider) Vendor() string { return p.vendor }
 

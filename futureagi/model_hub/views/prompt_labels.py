@@ -17,6 +17,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.permissions import IsAuthenticated
 
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.prompt_label import (
     LabelTypeChoices,
     PromptLabel,
@@ -100,6 +101,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if isinstance(exc, NotAuthenticated):
             return self.gm.unauthorized_response()
         if isinstance(exc, PermissionDenied):
+            # The refusal of a caller with no workspace seat keeps the common
+            # envelope and its code, as on every other route
+            # (accounts.no_workspace_access).
+            if exc.get_codes() == NO_WORKSPACE_ACCESS_CODE:
+                return super().handle_exception(exc)
             return self.gm.forbidden_response(_exception_detail_to_text(exc.detail))
         if isinstance(exc, Http404):
             return self.gm.not_found("Prompt label resource not found")

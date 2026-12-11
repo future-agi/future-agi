@@ -13,7 +13,11 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
+from tracer.utils.attribute_text import text_attribute
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import normalize_span
+from tracer.utils.skill_attributes import NATIVE_AVAILABILITY, drop_skill_read_markers
 
 logger = structlog.get_logger(__name__)
 
@@ -55,6 +59,10 @@ class BaseTraceAdapter(ABC):
         """Remap foreign attribute keys to fi.* convention. Returns modified dict."""
         ...
 
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """Normalize one parsed span; override when its name or status matters."""
+        return self.normalize(span_data["attributes"])
+
 
 # ---------------------------------------------------------------------------
 # Shared utilities — used by multiple adapters
@@ -84,7 +92,7 @@ def parse_json_attr(value: Any) -> Any:
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return value
     return value
 
@@ -97,9 +105,10 @@ def first_not_none(*values: Any) -> Any:
     return None
 
 
-def guess_provider(model: str) -> str:
-    """Guess LLM provider from model name using MODEL_PROVIDER_MAP."""
-    model_lower = model.lower()
+def guess_provider(model: Any) -> str:
+    """Guess LLM provider from model name using MODEL_PROVIDER_MAP. A model name
+    that is not text (``text_attribute``) has no provider."""
+    model_lower = text_attribute(model).lower()
     for prefix, provider in MODEL_PROVIDER_MAP.items():
         if model_lower.startswith(prefix):
             return provider
@@ -121,6 +130,11 @@ def set_io_value(
     """
     Set input.value or output.value with appropriate MIME type.
 
+    A dict or list is written as JSON text with null for each float in it that
+    is not finite (``sanitize_nonfinite_floats``): ``json.dumps`` writes such a
+    float as a bare ``NaN`` or ``Infinity`` token, which is not JSON, so the
+    stored input or output would be that text instead of the object.
+
     Args:
         attributes: The attributes dict to modify.
         key: Either "input" or "output".
@@ -129,7 +143,9 @@ def set_io_value(
     if value is None:
         return
     if isinstance(value, (dict, list)):
-        attributes[f"{key}.value"] = json.dumps(value, default=str)
+        attributes[f"{key}.value"] = json.dumps(
+            sanitize_nonfinite_floats(value), default=str
+        )
         attributes[f"{key}.mime_type"] = "application/json"
     else:
         attributes[f"{key}.value"] = str(value)
@@ -322,10 +338,24 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
             continue
         _mark_summary_usage(span_data)
         attributes = normalize_span(span_data)
+        drop_skill_read_markers(attributes)
+
+        # Availability can decorate an OTel execution without making it a
+        # Langfuse observation. Keep the metadata but dispatch on the execution.
+        if (
+            NATIVE_AVAILABILITY in attributes
+            and "gen_ai.tool.name" in attributes
+            and not any(
+                k.startswith("langfuse.") and k != NATIVE_AVAILABILITY
+                for k in attributes
+            )
+        ):
+            native = attributes.pop(NATIVE_AVAILABILITY)
+            attributes.update(normalize_langfuse_skills({NATIVE_AVAILABILITY: native}))
 
         adapter = _detect_adapter(attributes)
         if adapter is not None:
-            span_data["attributes"] = adapter.normalize(attributes)
+            span_data["attributes"] = adapter.normalize_span_data(span_data)
 
         normalize_span(span_data)  # legacy adapters must not restore summary aliases
 

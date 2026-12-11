@@ -47,6 +47,9 @@ class CreateWorkspaceTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
+        if not params.name.strip():
+            return ToolResult.validation_error("Workspace name cannot be blank.")
+
         try:
             workspace = Workspace(
                 name=params.name,

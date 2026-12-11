@@ -27,7 +27,10 @@ from tracer.utils.adapters.base import (
     register_adapter,
     set_io_value,
 )
+from tracer.utils.adapters.skill_reads import otel_genai_skill_read
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import has_io_alias
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
 from tracer.utils.semantic_conventions import AttributeRegistry
@@ -158,10 +161,16 @@ def _system_message(value: Any) -> dict[str, Any] | None:
 
 def _set_tool_io(attributes: dict[str, Any], key: str, value: Any) -> None:
     """Tool arguments or result as ``{key}.value``. Non-strings, such as
-    ``false`` or ``0``, are JSON-encoded so they decode to the same value."""
+    ``false`` or ``0``, are JSON-encoded so they decode to the same value. A
+    float that is not finite is encoded as null (``sanitize_nonfinite_floats``),
+    as the bare ``NaN``/``Infinity`` token ``json.dumps`` writes is not JSON."""
     if value is None:
         return
-    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = (
+        value
+        if isinstance(value, str)
+        else json.dumps(sanitize_nonfinite_floats(value), default=str)
+    )
     is_json = isinstance(parse_json_attr(text), dict | list)
     attributes[f"{key}.value"] = text
     attributes[f"{key}.mime_type"] = "application/json" if is_json else "text/plain"
@@ -231,10 +240,24 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         # Match standard OTEL GenAI spans (gen_ai.*) that are NOT OpenLLMetry
         return any(k.startswith("gen_ai.") for k in attributes)
 
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """normalize(), plus the unverified skill-read marker for a tool read.
+
+        The marker needs the resolved span kind, so it is computed after
+        normalize(). A marker the span arrived with is dropped: only the adapter
+        sets one.
+        """
+        attributes = self.normalize(span_data["attributes"])
+        read = otel_genai_skill_read(
+            attributes, span_name=span_data.get("name"), status=span_data.get("status")
+        )
+        attributes.update(read)
+        return attributes
+
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         # --- Extract values (gen_ai.* keys are PRESERVED, not stripped) ---
 
-        operation_name = attributes.get("gen_ai.operation.name", "").lower()
+        operation_name = text_attribute(attributes.get("gen_ai.operation.name")).lower()
 
         # Model (response model takes priority)
         model = first_not_none(
@@ -243,9 +266,11 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         )
 
         # Provider
-        system = first_not_none(
-            attributes.get("gen_ai.system"),
-            attributes.get("gen_ai.provider.name"),
+        system = text_attribute(
+            first_not_none(
+                attributes.get("gen_ai.system"),
+                attributes.get("gen_ai.provider.name"),
+            )
         )
         if system:
             system = system.lower()
@@ -266,18 +291,20 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         output_messages = _extract_indexed_messages(attributes, _COMPLETION_RE)
 
         # --- Determine span kind ---
-        span_kind = next(
-            (
-                attributes[k]
-                for k in (
-                    "fi.span.kind",
-                    "gen_ai.span.kind",
-                    "llm.request.type",
-                    "openinference.span.kind",
-                )
-                if attributes.get(k)
-            ),
-            "",
+        span_kind = text_attribute(
+            next(
+                (
+                    attributes[k]
+                    for k in (
+                        "fi.span.kind",
+                        "gen_ai.span.kind",
+                        "llm.request.type",
+                        "openinference.span.kind",
+                    )
+                    if attributes.get(k)
+                ),
+                "",
+            )
         )
         if not span_kind and operation_name in _OPERATION_KIND_MAP:
             span_kind = _OPERATION_KIND_MAP[operation_name]

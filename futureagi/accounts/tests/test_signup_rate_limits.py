@@ -73,9 +73,9 @@ def capped(no_outbound_email, settings):
     with (
         patch.dict(os.environ, {"ENV_TYPE": "test", "ALLOW_ANY_EMAIL": "true"}),
         patch("accounts.views.signup.is_oss", return_value=False),
-        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch("accounts.views.signup.verify_recaptcha", return_value=True) as verified,
     ):
-        yield
+        yield verified
 
 
 @pytest.fixture
@@ -242,7 +242,11 @@ class TestSignupDomainCap:
             assert _user_exists(email)
         assert cache.get(_domain_key("gmail.com")) == 6
 
-    @pytest.mark.parametrize("domain", ["icloud.com", "proton.me"])
+    @pytest.mark.usefixtures("listed_example_provider")
+    @pytest.mark.parametrize(
+        "domain",
+        ["icloud.com", "proton.me", "provider.example.invalid"],
+    )
     def test_other_shared_providers_use_the_free_mail_cap(self, db, api_client, domain):
         cache.set(_domain_key(domain), 5, 60)
 
@@ -251,14 +255,30 @@ class TestSignupDomainCap:
         assert response.status_code == status.HTTP_200_OK
         assert cache.get(_domain_key(domain)) == 6
 
-    def test_disposable_domain_keeps_the_general_cap(self, db, api_client):
-        cache.set(_domain_key("mailinator.com"), 5, 60)
+    @pytest.mark.parametrize(
+        "domain",
+        ["mailinator.com", "inbox.mailinator.com", "example.com"],
+    )
+    def test_disposable_and_test_domains_keep_the_general_cap(
+        self, db, api_client, capped, monkeypatch, domain
+    ):
+        from tfc.constants import email
 
-        response = _signup(api_client, "sixth@mailinator.com", ip=OTHER_IPS[0])
+        monkeypatch.setattr(
+            email,
+            "SHARED_MAIL_PROVIDER_DOMAINS",
+            email.SHARED_MAIL_PROVIDER_DOMAINS | {domain},
+        )
+        cache.set(_domain_key(domain), 5, 60)
+        address = f"sixth@{domain}"
 
+        response = _signup(api_client, address, ip=OTHER_IPS[0])
+
+        capped.assert_called_once_with("token", action="signup")
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
-        assert cache.get(_domain_key("mailinator.com")) == 5
+        assert cache.get(_domain_key(domain)) == 5
+        assert not _user_exists(address)
 
     # A look-alike of a shared provider is a different domain: IDNA keeps a
     # Cyrillic letter as punycode (xn--gmil-63d.com), which is not in
@@ -280,16 +300,29 @@ class TestSignupDomainCap:
         assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
         assert cache.get(_domain_key("xn--gmil-63d.com")) == 5
 
-    def test_custom_domain_refuses_sixth_signup(self, db, api_client):
-        cache.set(_domain_key(), 4, 60)
-        assert _signup(api_client, f"fifth@{DOMAIN}").status_code == status.HTTP_200_OK
+    @pytest.mark.parametrize("domain", [DOMAIN, "team.icloud.com", "zoho.com"])
+    def test_general_cap_refuses_sixth_signup(self, db, api_client, domain):
+        cache.set(_domain_key(domain), 4, 60)
+        assert _signup(api_client, f"fifth@{domain}").status_code == status.HTTP_200_OK
 
-        response = _signup(api_client, f"sixth@{DOMAIN}")
+        response = _signup(api_client, f"sixth@{domain}")
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
-        assert not _user_exists(f"sixth@{DOMAIN}")
-        assert cache.get(_domain_key()) == 5
+        assert not _user_exists(f"sixth@{domain}")
+        assert cache.get(_domain_key(domain)) == 5
+
+    def test_company_cap_counts_idna_label_separators(self, db, api_client):
+        key = _domain_key("xn--caf-dma.example.invalid")
+        cache.set(key, 5, 60)
+        address = "sixth@café\N{IDEOGRAPHIC FULL STOP}example.invalid"
+
+        response = _signup(api_client, address)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert cache.get(key) == 5
+        assert not _user_exists(address)
 
     @pytest.mark.parametrize(
         "domain",

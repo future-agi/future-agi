@@ -235,11 +235,9 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
     )
     mutating_branch = startup_block.index("    else\n", mutation_free_branch)
     for mutation in (
+        "bootstrap_postgres",
         "create_cache_table",
         "run_migrations",
-        "seed_system_evals",
-        "seed_system_personas",
-        "seed_ready_environments",
     ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
         assert mutation in startup_block[mutating_branch:]
@@ -260,24 +258,117 @@ def test_entrypoint_guard_defaults_by_environment_without_loose_expansion():
 def test_entrypoint_exposes_one_shot_bootstrap_service():
     source = ENTRYPOINT.read_text()
 
-    assert '"backend"|"worker"|"beat"|"grpc"|"bootstrap")' in source
-    assert (
-        'if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then'
-        in source
-    )
+    assert '"backend"|"worker"|"beat"|"grpc")' in source
+    assert 'if [ "$SERVICE_TYPE" = "bootstrap" ]; then' in source
+    assert 'python manage.py bootstrap_postgres "${bootstrap_args[@]}"' in source
     assert (
         '"bootstrap")\n        echo "One-shot database bootstrap completed successfully"'
         in source
     )
-    assert "python manage.py seed_system_evals" in source
-    assert "python manage.py seed_system_personas" in source
-    assert "python manage.py seed_ready_environments --lock" in source
-    # Personas come after evals and before the advisory ready environments.
-    assert (
-        source.index("python manage.py seed_system_evals")
-        < source.index("python manage.py seed_system_personas")
-        < source.index("python manage.py seed_ready_environments")
+    # Single-process bootstrap runs wait, cache table, migrate, seeds, and
+    # optional checks/schedules inside one Django process, never ephemeral
+    # collectstatic or duplicate schedule registration.
+    block = source[
+        source.index("bootstrap_registered_schedules=false") : source.index(
+            "# Start the appropriate service"
+        )
+    ]
+    completed = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=45\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
     )
+    assert completed.returncode == 0, completed.stderr
+    calls = [line for line in completed.stdout.splitlines() if line.startswith("CALL:")]
+    assert calls == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 45 --with-temporal-schedules"
+    ]
+
+    # When REGISTER_TEMPORAL_SCHEDULES=false, no --with-temporal-schedules flag
+    # is passed and no follow-up register_temporal_schedules runs.
+    completed_no_sched = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=prod\n"
+            "DB_WAIT_TIMEOUT=60\n"
+            "REGISTER_TEMPORAL_SCHEDULES=false\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_no_sched.returncode == 0, completed_no_sched.stderr
+    calls_no_sched = [
+        line
+        for line in completed_no_sched.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_no_sched == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 60 --validate-deploy"
+    ]
+
+    # When NO_STARTUP_DB_MUTATIONS=true and FAST_STARTUP=false, bootstrap
+    # still waits for the database without running any mutation command.
+    completed_guarded = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=true\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=30\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_guarded.returncode == 0, completed_guarded.stderr
+    calls_guarded = [
+        line
+        for line in completed_guarded.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_guarded == ["CALL:wait_for_db"]
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
@@ -739,3 +830,96 @@ def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
     # Stopped at the deadline (2 s, counted in whole seconds), well before the
     # stub would have finished on its own (15 s).
     assert 1 <= elapsed < 8
+
+
+def _collect_static_source() -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("collect_static() {")
+    end = source.index("# Function to validate Django settings", start)
+    return source[start:end]
+
+
+def _run_collect_static(
+    *,
+    marker: Path,
+    static_dir: Path,
+    python_exit: int = 0,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            f'STATIC_COLLECTED_MARKER="{marker}"\n'
+            f'STATIC_ROOT_DIR="{static_dir}"\n'
+            f'python() {{ echo "CALL:python $*"; return {python_exit}; }}\n'
+            f"{_collect_static_source()}\n"
+            "collect_static\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_collect_static_skips_when_marker_and_nonempty_static_dir_exist(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "admin.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "skipping collectstatic" in completed.stdout
+    assert "CALL:python" not in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_empty_despite_marker(tmp_path):
+    # Fail-safe for an empty volume or bind mount placed over STATIC_ROOT.
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_missing_despite_marker(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "missing-static"
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_marker_is_missing_even_if_static_dir_populated(
+    tmp_path,
+):
+    marker = tmp_path / "missing-marker"
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "stale.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
+    dockerfile = (ENTRYPOINT.parent / "Dockerfile.oss").read_text()
+
+    assert 'if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then' in dockerfile
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in dockerfile
+    assert "python manage.py collectstatic --noinput --clear -v 0" in dockerfile
+    assert "touch /etc/futureagi/static-collected" in dockerfile
+    assert "find tfc/logs logs -mindepth 1 -delete" in dockerfile
+    assert "chown -R appuser:appuser static" in dockerfile

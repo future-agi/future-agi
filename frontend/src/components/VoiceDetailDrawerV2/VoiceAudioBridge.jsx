@@ -29,10 +29,12 @@ const VoiceAudioBridge = ({ data }) => {
   const setCurrentTime = useVoiceAudioStore((s) => s.setCurrentTime);
   const setDuration = useVoiceAudioStore((s) => s.setDuration);
   const setIsPlaying = useVoiceAudioStore((s) => s.setIsPlaying);
-  const reset = useVoiceAudioStore((s) => s.reset);
+  const clearInstance = useVoiceAudioStore((s) => s.clearInstance);
+  const setCallId = useVoiceAudioStore((s) => s.setCallId);
 
   const stopPolling = useCallback(() => {
-    if (rafRef.current) {
+    // 0 is a valid frame id, so only null means "not polling".
+    if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
@@ -71,15 +73,32 @@ const VoiceAudioBridge = ({ data }) => {
     }
   }, []);
 
+  // Let go of the player this bridge holds: stop reading it, stop fitting it,
+  // and take it out of the store unless the store already holds another one.
+  // Anything else, including no player at all, is left as it is, so calling
+  // this twice for one player is harmless.
+  const releaseInstance = useCallback(
+    (multitrack) => {
+      if (!multitrack || multitrackRef.current !== multitrack) return;
+      stopPolling();
+      disconnectResizeObserver();
+      multitrackRef.current = null;
+      durationRef.current = 0;
+      lastAppliedZoomRef.current = 0;
+      clearInstance(multitrack);
+    },
+    [clearInstance, stopPolling, disconnectResizeObserver],
+  );
+
   const handleInstance = useCallback(
     ({ multitrack, wavesurfers }) => {
       stopPolling();
       disconnectResizeObserver();
       multitrackRef.current = multitrack;
       lastAppliedZoomRef.current = 0;
-      setInstance({ multitrack, wavesurfers });
 
-      // Seed duration from the longest wavesurfer.
+      // Seed duration from the longest wavesurfer. It reaches the store before
+      // the player does, so a seek queued for this player runs with it known.
       let maxDur = 0;
       try {
         (wavesurfers || []).forEach((ws) => {
@@ -91,6 +110,7 @@ const VoiceAudioBridge = ({ data }) => {
       }
       durationRef.current = maxDur;
       if (maxDur > 0) setDuration(maxDur);
+      setInstance({ multitrack, wavesurfers });
 
       // Initial fit. Run on the next frame so the container has settled its
       // layout after the loading placeholder is removed.
@@ -128,8 +148,12 @@ const VoiceAudioBridge = ({ data }) => {
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
+
+      // The player calls this when it tears this instance down.
+      return () => releaseInstance(multitrack);
     },
     [
+      releaseInstance,
       setInstance,
       setCurrentTime,
       setDuration,
@@ -140,16 +164,22 @@ const VoiceAudioBridge = ({ data }) => {
     ],
   );
 
+  // Unmounting lets go of the player as well. The player's own teardown then
+  // finds nothing held.
   useEffect(() => {
-    return () => {
-      stopPolling();
-      disconnectResizeObserver();
-      multitrackRef.current = null;
-      durationRef.current = 0;
-      lastAppliedZoomRef.current = 0;
-      reset();
-    };
-  }, [reset, stopPolling, disconnectResizeObserver]);
+    return () => releaseInstance(multitrackRef.current);
+  }, [releaseInstance]);
+
+  // Tell the store which call is on screen, so a seek queued while its
+  // recording loads stays with that call: shown another call in place, or
+  // remounted on one, the store drops it. Null while unmounted, so a seek made
+  // before the recording mounts goes to the first call shown and lands once
+  // its player is ready. Same identity the drawer uses: id, else trace id.
+  const callId = data?.id ?? data?.trace_id ?? null;
+  useEffect(() => {
+    setCallId(callId);
+    return () => setCallId(null);
+  }, [callId, setCallId]);
 
   return (
     <Box ref={containerRef} sx={{ width: "100%", minWidth: 0 }}>

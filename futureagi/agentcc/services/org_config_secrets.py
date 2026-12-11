@@ -822,3 +822,7 @@ def clear_mcp_secrets(mcp):
         elif kind == UNREADABLE:
             slot.delete()
     return clear
+
+
+OrgConfigSecretMissing = SecretNotKept
+OrgConfigTextRefused = OrgConfigRejected

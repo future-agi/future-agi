@@ -63,5 +63,116 @@ class InsightsProxyTests(unittest.TestCase):
         self.assertIn('proxy_set_header Connection "upgrade";', body)
 
 
+class EpochModelProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.template = TEMPLATE.read_text()
+        self.model = re.search(
+            r'location ~ "(?P<route>\^/simulate/api/agent-fix-engine/[^"\n]+)" \{(?P<body>.*?)\n    \}',
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.model)
+        self.route = re.compile(self.model["route"])
+
+    def test_only_the_exact_uuid_epoch_model_route_receives_the_longer_read_timeout(self):
+        self.assertIsNotNone(
+            self.route.fullmatch(
+                f"/simulate/api/agent-fix-engine/{RUN}/v1/chat/completions"
+            )
+        )
+        for path in (
+            f"/simulate/api/agent-fix-engine/{RUN}/brief/",
+            f"/simulate/api/agent-fix-engine/{RUN}/report/",
+            f"/simulate/api/agent-fix-engine/{RUN}/v1/chat/completions/",
+            f"/simulate/api/agent-fix-engine/{RUN}/v1/chat/completions/extra",
+            "/simulate/api/agent-fix-engine/not-a-uuid/v1/chat/completions",
+            "/simulate/api/agent-fix-engine/",
+            "/v1/traces",
+        ):
+            with self.subTest(path=path):
+                self.assertIsNone(self.route.fullmatch(path))
+        self.assertIn("proxy_read_timeout 960s;", self.model["body"])
+        self.assertEqual(self.template.count("proxy_read_timeout 960s;"), 1)
+        self.assertEqual(
+            self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
+            2,
+        )
+
+    def test_preserves_other_deadlines_and_never_replays_paid_epoch_model_post(self):
+        body = self.model["body"]
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};", body)
+        self.assertIn("proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};", body)
+        self.assertIn("proxy_next_upstream off;", body)
+        self.assertIn("proxy_set_header Host $host;", body)
+        self.assertNotIn("proxy_set_header Authorization", body)
+
+
+class WebSocketProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.template = TEMPLATE.read_text()
+        self.ws = re.search(
+            r"location \^~ /ws/ \{(?P<body>.*?)\n    \}",
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.ws)
+        self.default_location = re.search(
+            r"location / \{(?P<body>.*?)\n    \}",
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.default_location)
+
+    def test_ws_prefix_location_upgrades_only_websockets_with_long_timeouts(self):
+        upgrade_map = re.search(
+            r"map \$http_upgrade \$dev_ws_upgrade \{(?P<body>.*?)\n\}",
+            self.template,
+            re.DOTALL,
+        )
+        conn_map = re.search(
+            r"map \$http_upgrade \$dev_ws_connection \{(?P<body>.*?)\n\}",
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(upgrade_map)
+        self.assertIsNotNone(conn_map)
+        self.assertRegex(upgrade_map["body"], r"~\*\^websocket\$\s+websocket;")
+        self.assertRegex(upgrade_map["body"], r'default\s+"";')
+        self.assertRegex(conn_map["body"], r"~\*\^websocket\$\s+upgrade;")
+        self.assertRegex(conn_map["body"], r"default\s+close;")
+
+        body = self.ws["body"]
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};", body)
+        self.assertIn("proxy_read_timeout 3600s;", body)
+        self.assertIn("proxy_send_timeout 3600s;", body)
+        self.assertIn("proxy_next_upstream off;", body)
+        self.assertIn("proxy_http_version 1.1;", body)
+        self.assertIn("proxy_set_header Upgrade $dev_ws_upgrade;", body)
+        self.assertIn("proxy_set_header Connection $dev_ws_connection;", body)
+        self.assertEqual(self.template.count("proxy_read_timeout 3600s;"), 1)
+        self.assertEqual(self.template.count("proxy_send_timeout 3600s;"), 1)
+        self.assertEqual(
+            self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
+            2,
+        )
+        self.assertNotIn("proxy_set_header Upgrade", self.default_location["body"])
+
+    def test_ws_location_preserves_proxy_and_subprotocol_headers(self):
+        body = self.ws["body"]
+        self.assertIn("proxy_set_header Host $host;", body)
+        self.assertIn("proxy_set_header X-Real-IP $remote_addr;", body)
+        self.assertIn(
+            "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+            body,
+        )
+        self.assertIn("proxy_set_header X-Forwarded-Proto $scheme;", body)
+        self.assertNotIn("proxy_set_header Sec-WebSocket-Protocol", body)
+        self.assertNotIn("proxy_hide_header Sec-WebSocket-Protocol", body)
+        self.assertNotIn("proxy_pass_request_headers off", body)
+        self.assertNotIn("proxy_set_header Authorization", body)
+
+
 if __name__ == "__main__":
     unittest.main()

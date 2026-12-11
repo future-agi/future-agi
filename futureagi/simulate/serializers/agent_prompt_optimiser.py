@@ -183,6 +183,13 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "result",
             "configuration",
         ]
+        read_only_fields = (
+            "agent_optimiser",
+            "agent_optimiser_run",
+            "test_execution",
+            "status",
+            "result",
+        )
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):

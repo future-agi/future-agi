@@ -58,6 +58,59 @@ from tracer.tests.test_trace_root_physical_replay import (
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 START = datetime(2025, 1, 1)
 END = START + timedelta(days=365)
+_DISPLAY_TRACE_NAME = "coalesce(nullIf(trace_name, ''), name, '')"
+
+
+def _no_simulation_calls(organization: Any, memo: dict | None = None) -> bool:
+    """``organization_has_calls`` of an organization with no simulation call:
+    ``True`` only where the organization is unknown, as the lookup itself
+    answers without asking."""
+    return organization is None
+
+
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The list views ask whether the request's organization has a simulation
+    call, which decides whether a page's traces are read for the recording
+    gate. The organizations here have no database behind them, so the lookup
+    answers as for one with no call."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        _no_simulation_calls,
+    )
+
+
+def _no_evidence_execute(sent: list[tuple[Any, ...]] | None = None) -> Any:
+    """Stands in for ``simulation_recordings.evidence_execute``: the size probe
+    finds one row of each trace it lists, and the evidence statement finds
+    nothing in it, so every trace of the page is served as stored. Each
+    statement is recorded in ``sent`` when given."""
+
+    def execute(
+        sql: str,
+        params: dict[str, Any],
+        statement_settings: dict[str, Any],
+        timeout_ms: int,
+    ) -> list[dict[str, Any]]:
+        if sent is not None:
+            sent.append((sql, params, statement_settings, timeout_ms))
+        keys = [(project, trace) for project, trace in params["ev_pairs"] if trace]
+        if "AS ev_rows" in sql:
+            return [
+                {"ev_project_id": project, "ev_trace_id": trace, "ev_rows": 1}
+                for project, trace in keys
+            ]
+        return [
+            {
+                "ev_project_id": project,
+                "ev_trace_id": trace,
+                "evidence_rows": 0,
+                "evidence": [],
+            }
+            for project, trace in keys
+        ]
+
+    return execute
 
 
 def test_bounded_selector_operational_limits_are_settings_backed():
@@ -3846,9 +3899,9 @@ def test_trace_mixed_root_and_any_span_filters_keep_distinct_scopes() -> None:
     )
     match_sql, params = builder.build_filter_match_query(["trace-a"])
 
-    assert "lowerUTF8(toString(trace_name))" not in seed_sql
+    assert "latest_filter_param_0" not in seed_sql
     assert "has(span_attr_str.keys, %(latest_filter_key_1)s)" in seed_sql
-    assert "argMax(trace_name, _peerdb_version)" in match_sql
+    assert f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)" in match_sql
     assert "mapContains(span_attr_str, %(latest_filter_key_1)s)" in match_sql
     assert params["latest_filter_param_0"] == "café"
     assert params["latest_filter_param_1"] == "rejected"
@@ -4819,7 +4872,7 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     match_sql, match_params = builder.build_filter_match_query(["trace-a"])
 
     literal_seed = (
-        "positionUTF8(lowerUTF8(toString(trace_name)), "
+        f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME})), "
         "lowerUTF8(toString(%(latest_filter_param_0)s))) > 0"
     )
     literal_latest = (
@@ -4828,7 +4881,8 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     )
     assert literal_seed in seed_sql
     assert literal_latest in match_sql
-    assert "argMax(trace_name, _peerdb_version) AS latest_column_value_0" in match_sql
+    latest_value = f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)"
+    assert f"{latest_value} AS latest_column_value_0" in match_sql
     assert seed_params["latest_filter_param_0"] == "100%_D"
     assert match_params["latest_filter_param_0"] == "100%_D"
     assert "ILIKE" not in seed_sql + match_sql
@@ -4862,7 +4916,7 @@ def test_trace_search_and_any_span_filter_share_bounded_classifier() -> None:
     # a root predicate, so it belongs in the ordered-root seed and classifier.
     assert "has(span_attr_str.keys, %(latest_filter_key_0)s)" in anchor_sql
     assert "latest_filter_param_1" not in anchor_params
-    assert "positionUTF8(lowerUTF8(toString(trace_name))" in ordered_sql
+    assert f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME}))" in ordered_sql
     assert ordered_params["latest_filter_param_1"] == "SyntheticAgent"
     assert "latest_attr_value_0" in match_sql
     assert "latest_column_value_1" in match_sql
@@ -5133,6 +5187,13 @@ def _check_page_enrichments(
         TraceView,
     )
 
+    # The page's organization below has no database behind it, so its
+    # simulation-call lookup answers as for one with no call; callers in
+    # other modules do not have this module's fixture.
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        _no_simulation_calls,
+    )
     time_filters = [_short_time_filter()] if time_filters is None else time_filters
     lower, upper = BaseQueryBuilder.parse_time_range(time_filters, strict=True)
     started = END - timedelta(minutes=1)
@@ -6047,7 +6108,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6060,9 +6121,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
             return_value=bounded,
         ) as bounded_read,
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         omitted_status, omitted_payload = view._list_traces_clickhouse(
             request,
@@ -6227,7 +6286,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
 
     analytics = CapturingAnalytics()
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6240,9 +6299,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
             return_value=bounded,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         status_name, payload = view._list_traces_clickhouse(
             request,
@@ -6306,7 +6363,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6316,9 +6373,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
             return_value=incomplete,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,
@@ -6576,7 +6631,7 @@ def test_non_observe_span_list_uses_direct_v2_builder_without_dispatch() -> None
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "SPAN_LIST"},
 )
 def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
-    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.services import simulation_recordings
     from tracer.views.observation_span import (
         SPAN_LIST_CANDIDATE_DEADLINE_MS,
         SPAN_LIST_ENRICHMENT_TIMEOUT_MS,
@@ -6649,6 +6704,7 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
         organization=organization,
         user=SimpleNamespace(organization=organization),
     )
+    sent: list[tuple[Any, ...]] = []
 
     with (
         mock.patch("tracer.views.observation_span.CustomEvalConfig") as eval_config,
@@ -6660,11 +6716,15 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded,
         ) as bounded_read,
-        # An organization with simulation calls, so the spans of the page's
-        # trace are read for the recording gate.
+        # An organization with simulation calls, so the page's trace is read
+        # for the recording gate; the trace store finds nothing in it.
         mock.patch(
             "simulate.utils.recording_visibility.organization_has_calls",
             return_value=True,
+        ),
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(sent),
         ),
     ):
         eval_config.objects.filter.return_value.select_related.return_value = []
@@ -6690,7 +6750,9 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert payload["table"][0]["_version"] == "1"
     assert payload["table"][0]["observation_type"] == "llm"
     assert payload["table"][0]["service_name"] == "test-service"
-    assert payload["metadata"]["query_count"] == 3
+    # The page read, its content, and the evidence read's size probe and
+    # evidence statement.
+    assert payload["metadata"]["query_count"] == 4
     assert 0 <= payload["metadata"]["query_elapsed_ms"] < SPAN_LIST_WALL_DEADLINE_MS
     assert (
         bounded_read.call_args.kwargs["deadline_ms"] <= SPAN_LIST_CANDIDATE_DEADLINE_MS
@@ -6698,22 +6760,26 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert bounded_read.call_args.kwargs.get("retry_wide_read_budget", False) is False
     assert SPAN_LIST_CANDIDATE_DEADLINE_MS <= SPAN_LIST_WALL_DEADLINE_MS
     assert SPAN_LIST_ENRICHMENT_TIMEOUT_MS <= SPAN_LIST_WALL_DEADLINE_MS
-    # The page content, and the spans of the page's trace that the recording
-    # gate reads, both under the list's read deadline and read settings.
-    assert len(analytics.calls) == 2
-    for _params, timeout_ms, _settings in analytics.calls:
-        assert 0 < timeout_ms <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-    [content] = [call for call in analytics.calls if "tids" not in call[0]]
-    [trace_read] = [call for call in analytics.calls if "tids" in call[0]]
+    # The page content, under the list's read deadline and read settings.
+    [content] = analytics.calls
+    assert 0 < content[1] <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
     assert content[2] == SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
-    assert trace_read[0] == {"tids": ("trace-a",), "pid": PROJECT_ID}
-    # Its own result row limit, for the one trace's bounded spans, over the
-    # list's.
-    assert trace_read[2] == {
-        **SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-        "use_skip_indexes_if_final": 1,
-        "max_result_rows": trace_detail_reads._MAX_PHYSICAL_SPANS + 1,
-    }
+    # The page's trace, read for the recording gate in its own statements: a
+    # size probe, then the evidence statement, each listing the one trace,
+    # with their own settings, under what is left of the list's wall.
+    assert [sql for sql, *_ in sent] == [
+        simulation_recordings.probe_statement(),
+        simulation_recordings.evidence_statement(simulation_recordings.EVIDENCE_CAP),
+    ]
+    own_settings = simulation_recordings.evidence_statement_settings(1)
+    for _sql, params, statement_settings, timeout_ms in sent:
+        assert params == {
+            "ev_projects": (PROJECT_ID,),
+            "ev_traces": ("trace-a",),
+            "ev_pairs": ((PROJECT_ID, "trace-a"), ("", "")),
+        }
+        assert statement_settings == own_settings
+        assert 0 < timeout_ms <= SPAN_LIST_WALL_DEADLINE_MS
 
 
 @override_settings(
@@ -8239,6 +8305,21 @@ def test_numbered_page_budget_can_reserve_a_speculative_anchor_query() -> None:
         )
         is True
     )
+
+
+def test_voice_delegate_filters_the_stored_trace_name() -> None:
+    builder = VoiceCallListQueryBuilder(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=30,
+        filters=[_time_filter()],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    )
+
+    delegate = builder._bounded_delegate()
+
+    assert delegate._use_display_trace_name is False
 
 
 def test_voice_numbered_page_ceiling_is_deterministic() -> None:
@@ -10111,6 +10192,12 @@ def test_voice_first_page_explicit_sample_hydrates_only_proven_rows() -> None:
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded_page,
         ) as bounded_reader,
+        # The request names no organization, so the page's traces are read
+        # for the recording gate; the trace store finds nothing in them.
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(),
+        ),
     ):
         response = view._list_voice_calls_clickhouse(
             SimpleNamespace(query_params={"allow_sampled": "true"}),
@@ -10218,6 +10305,12 @@ def test_voice_page_size_500_hydrates_content_in_bounded_batches() -> None:
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded_page,
+        ),
+        # The request names no organization, so the page's traces are read
+        # for the recording gate; the trace store finds nothing in them.
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(),
         ),
     ):
         response = view._list_voice_calls_clickhouse(
@@ -10570,6 +10663,226 @@ def test_voice_content_hydration_rejects_equal_count_identity_mismatch(
     assert response[1][0] == 503
     analytics.execute_ch_query.assert_called_once()
     process_raw_logs.assert_not_called()
+
+
+def _trace_list_content(
+    query: str, params: dict[str, Any] | None = None, **_kwargs: Any
+) -> Any:
+    """The content of each trace a trace list hydrates; nothing for its other
+    reads."""
+    params = params or {}
+    identities = params.get("content_root_identities") or ()
+    rows = [
+        {
+            "trace_id": identity[1],
+            "input": "in",
+            "output": "out",
+            "trace_tags": [],
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+            "attributes_extra": "{}",
+            "metadata": "{}",
+        }
+        for identity in identities
+    ]
+    data = mock_content_rows(rows, params) if identities else []
+    return QueryResult(data, len(data), "clickhouse", 0.0)
+
+
+def _trace_list_page(surface: str) -> Any:
+    """One page holding the trace ``trace-gated`` from a trace list: the
+    traces of a session (``list_traces_of_session``) or of a project version
+    (``list_traces``)."""
+    from tracer.views.trace import TraceView
+
+    view = TraceView.__new__(TraceView)
+    view._gm = SimpleNamespace(
+        success_response=lambda payload: ("ok", payload),
+        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+    )
+    organization = SimpleNamespace(id="org-a")
+    request = SimpleNamespace(
+        organization=organization,
+        # An organization Admin: with no workspace selected, the request reads
+        # the project versions of every workspace in its organization.
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda org: True,
+        ),
+        query_params={},
+    )
+    view.request = request
+    page = replace(
+        _complete_empty_page(),
+        rows=[
+            complete_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": "trace-gated",
+                    "root_span_id": "root-gated",
+                    "start_time": END - timedelta(minutes=1),
+                },
+                project_id=PROJECT_ID,
+            )
+        ],
+        rows_returned=1,
+        total_rows_lower_bound=1,
+        query_count=1,
+    )
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.side_effect = _trace_list_content
+    with (
+        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=page,
+        ),
+    ):
+        project_version.objects.get.return_value = SimpleNamespace(
+            project_id=PROJECT_ID
+        )
+        in_scope = project_version.no_workspace_objects.filter.return_value
+        in_scope.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        if surface == "traces_of_session":
+            return view._list_traces_of_session_clickhouse(
+                request,
+                project_id=PROJECT_ID,
+                validated_data={
+                    "filters": [
+                        _short_time_filter(),
+                        _attribute_filter("final_status", "Rejected"),
+                    ],
+                    "page_number": 0,
+                    "page_size": 25,
+                    "allow_sampled": True,
+                },
+                analytics=analytics,
+                org_project_ids=None,
+                org=organization,
+            )
+        return view._list_traces_clickhouse(
+            request,
+            "00000000-0000-4000-8000-000000000099",
+            analytics,
+            {
+                "filters": [
+                    _time_filter(),
+                    _attribute_filter("final_status", "Rejected"),
+                ],
+                "sort_params": [],
+                "page_number": 0,
+                "page_size": 25,
+                "allow_sampled": True,
+            },
+        )
+
+
+@override_settings(
+    CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
+)
+@pytest.mark.parametrize("surface", ["traces_of_session", "project_version"])
+@pytest.mark.parametrize(
+    "lookup", ["organization_has_calls", "resolve_provider_call_ids"]
+)
+def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
+    surface: str, lookup: str, monkeypatch
+) -> None:
+    """A recording lookup of the page's gate that fails (whether the
+    organization has a simulation call, or which calls the page's rows name)
+    leaves the page with no recording verdict: the list answers 503 and
+    serves no row."""
+    from django.db import OperationalError
+
+    asked = []
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        asked.append(lookup)
+        raise OperationalError("recording lookup timed out")
+
+    monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    response = _trace_list_page(surface)
+
+    assert asked == [lookup]
+    assert response[0] == "error"
+    assert response[1][0] == 503
+    assert response[2] == {"code": "service_unavailable"}
+    assert "trace-gated" not in repr(response)
+
+
+@pytest.mark.parametrize(
+    ("lookup", "failing_call"),
+    [
+        ("organization_has_calls", 1),
+        ("resolve_provider_call_ids", 1),
+        ("resolve_provider_call_ids", 2),
+    ],
+    ids=["organization", "trace-gate", "row-gate"],
+)
+def test_voice_list_is_unavailable_where_a_recording_lookup_fails(
+    lookup: str, failing_call: int, monkeypatch
+) -> None:
+    """A recording lookup that fails, the conversation trace gate's or each
+    call's own gate's, leaves the page with no recording verdict: the voice
+    list answers 503 and serves no call."""
+    from django.db import OperationalError
+
+    asked = []
+
+    def lookup_stand_in(*_args: Any, **_kwargs: Any) -> Any:
+        asked.append(lookup)
+        if len(asked) == failing_call:
+            raise OperationalError("recording lookup timed out")
+        return {}
+
+    monkeypatch.setattr(
+        f"simulate.utils.recording_visibility.{lookup}", lookup_stand_in
+    )
+    page_rows = _voice_hydration_rows(2)
+    row_by_span_id = {row["span_id"]: row for row in page_rows}
+
+    def hydrate(_query, params, **_kwargs):
+        rows = [
+            _voice_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": row_by_span_id[identity[2]]["trace_id"],
+                    "span_id": identity[2],
+                    "start_time": row_by_span_id[identity[2]]["start_time"],
+                    "span_attributes": "{}",
+                    "attrs_string": {},
+                    "attrs_number": {},
+                    "attrs_bool": {},
+                    "provider": "vapi",
+                }
+            )
+            for identity in params["content_root_identities"]
+        ]
+        return QueryResult(
+            data=rows,
+            row_count=len(rows),
+            backend_used="clickhouse",
+            query_time_ms=1.0,
+        )
+
+    response, _analytics, _process_raw_logs = _run_voice_hydration_case(
+        page_rows, hydrate
+    )
+
+    assert asked == [lookup] * failing_call
+    assert response[0] == "error"
+    assert response[1][0] == 503
+    assert response[2] == {"code": "service_unavailable"}
+    assert not any(row["trace_id"] in repr(response) for row in page_rows)
 
 
 def test_voice_content_hydration_does_not_split_a_later_timeout() -> None:
@@ -10925,7 +11238,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -10935,9 +11248,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
             return_value=_page_depth_exceeded_page(),
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,

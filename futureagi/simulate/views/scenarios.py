@@ -194,6 +194,18 @@ def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
 
+ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
+    "This scenario belongs to an RL environment and cannot be changed from Simulate."
+)
+
+
+def _environment_owned(scenario) -> bool:
+    """True when a live RL environment registration points at the scenario."""
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
+
+
 def _request_workspace(request):
     # Prefer auth-populated request context; the canonical header fallback checks
     # organization, active state and membership. A rejected header never falls back.
@@ -1000,6 +1012,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },
@@ -1012,6 +1025,9 @@ class DeleteScenarioView(APIView):
         try:
             # Get the scenario
             scenario = get_object_or_404(_scenario_queryset(request), id=scenario_id)
+
+            if _environment_owned(scenario):
+                return self._gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             with transaction.atomic():
                 scenario.delete()
@@ -1068,6 +1084,9 @@ class EditScenarioView(APIView):
         try:
             # Get the scenario
             scenario = get_object_or_404(_scenario_queryset(request), id=scenario_id)
+
+            if _environment_owned(scenario):
+                return self.gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             validated_data = request.validated_data
 

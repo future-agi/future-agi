@@ -301,7 +301,8 @@ jobs:
         continue-on-error: true
         run: yarn type-check
 
-  # The whole Vitest suite, split by file over the shards (`vitest --shard`).
+  # The whole Vitest suite, split by file over the shards (`vitest --shard`,
+  # by the recorded file times in frontend/.vitest-durations.json).
   # One job ran it in 44 to 51 minutes. vitest-count proves that the shards
   # together ran every discovered test file once.
   #
@@ -402,6 +403,20 @@ jobs:
           set -euo pipefail
           echo "### Vitest shards" >> "$GITHUB_STEP_SUMMARY"
           node frontend/scripts/ci-vitest-shards.mjs check "$RUNNER_TEMP"/vitest/vitest-inventory-* | tee -a "$GITHUB_STEP_SUMMARY"
+      # The shards split by frontend/.vitest-durations.json. When the file
+      # time per shard above drifts apart, replace that file with this
+      # artifact from a recent merge-group run. Not from a push run: coverage
+      # slows the largest files unevenly, and the split then misses on pull
+      # requests and merge groups, which run without it.
+      - name: Record each test file's time
+        run: node frontend/scripts/ci-vitest-shards.mjs durations "$RUNNER_TEMP/vitest-durations.json" "$RUNNER_TEMP"/vitest/vitest-inventory-*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vitest-durations
+          path: ${{ runner.temp }}/vitest-durations.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # Build validation, in parallel with the tests: neither needs the other.
   build-check:

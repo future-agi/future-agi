@@ -295,7 +295,7 @@ def test_all_target_unexpected_handlers_preserve_sanitized_400_contract():
             for node in ast.walk(statement)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "exception"
+            and node.func.attr in {"exception", "error"}
         )
         assert any(keyword.arg == "error_type" for keyword in logger_call.keywords)
 

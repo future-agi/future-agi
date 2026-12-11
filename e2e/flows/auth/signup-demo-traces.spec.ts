@@ -75,7 +75,7 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
       }
     }, { timeout: UI_READY });
     await test.step('reach the registration form', async () => {
-      const signUp = page.getByRole('link', { name: 'Sign up', exact: true });
+      const signUp = page.getByRole('link', { name: 'Create an account', exact: true });
       await expect(fullName.or(signUp)).toBeVisible({ timeout: UI_READY });
       if (await signUp.isVisible()) await signUp.click();
       await expect(fullName).toBeVisible({ timeout: UI_READY });
@@ -83,20 +83,20 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
 
     await test.step('submit a fresh password signup', async () => {
       await page.getByLabel(/Full Name/i).fill(`E2E Demo ${suffix}`);
-      await page.getByLabel(/Email ID/i).fill(email);
-      await page.getByLabel('Set Password', { exact: true }).fill(password);
-      await page.getByLabel('Confirm Password', { exact: true }).fill(password);
+      await page.getByLabel('Email address', { exact: true }).fill(email);
+      await page.getByLabel('Set password', { exact: true }).fill(password);
+      await page.getByLabel('Confirm password', { exact: true }).fill(password);
       const onboarding = page.waitForRequest(r => new URL(r.url()).pathname === ONBOARDING &&
         r.method() === 'GET', { timeout: UI_READY });
       const signup = page.waitForResponse(r => new URL(r.url()).pathname === SIGNUP &&
         r.request().method() === 'POST', { timeout: UI_READY });
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
+      await page.getByRole('button', { name: 'Create account', exact: true }).click();
       expect((await signup).status()).toBe(200);
       await onboarding;
     }, { timeout: UI_READY });
 
     await test.step('wait for the initial profile read', async () => {
-      await expect(page.getByRole('progressbar', { name: 'Loading your profile' })).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByRole('status').filter({ hasText: 'Loading your profile' })).toBeVisible({ timeout: UI_READY });
       await expect(page.getByPlaceholder('Tell us about your role')).toHaveCount(0, { timeout: UI_READY });
       await expect(page.getByRole('radio')).toHaveCount(0, { timeout: UI_READY });
       await expect(page.getByRole('checkbox')).toHaveCount(0, { timeout: UI_READY });
@@ -111,8 +111,8 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
     await test.step('save the chosen role and one-click goal selection', async () => {
       await page.getByText(ROLE, { exact: true }).click();
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      // FormCheckboxField's custom card has separate text and a checkbox named "controlled".
-      const goalCard = page.locator('.MuiFormControl-root').filter({ has: page.getByText(GOAL, { exact: true }) });
+      // Each goal card is a <label> holding its checkbox, title and description.
+      const goalCard = page.locator('label').filter({ has: page.getByText(GOAL, { exact: true }) });
       await expect(goalCard.getByRole('checkbox')).not.toBeChecked({ timeout: UI_READY });
       await page.getByText(GOAL, { exact: true }).click();
       await expect(goalCard.getByRole('checkbox')).toBeChecked({ timeout: UI_READY });

@@ -30,6 +30,7 @@ from accounts.key_scopes import SCOPE_OBSERVE_READ
 from accounts.models import OrgApiKey, User
 from accounts.models.workspace import WorkspaceMembership
 from accounts.permissions import (
+    RefusesSupportSession,
     RefusesWorkspaceBoundKey,
     RequiresIndependentAuth,
     RequiresPersonalKeySession,
@@ -137,6 +138,7 @@ class GetKeysView(APIView):
         IsNotViewer,
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
     ]
     viewer_denied_action = "see API keys"
 
@@ -205,6 +207,11 @@ class GetKeysView(APIView):
         )
 
 
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -230,6 +237,8 @@ class SecretKeyAPIViewSet(ViewSet):
         # session: a key never widens itself or another key.
         if self.action in ("generate_secret_key", "set_key_scope"):
             permissions += [RequiresIndependentAuth, RequiresPersonalKeySession]
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permissions.append(RefusesSupportSession)
         return [permission() for permission in permissions]
 
     def _keys(self, request, *, own=False):

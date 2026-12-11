@@ -1973,7 +1973,8 @@ class TestResultIngest:
 @pytest.mark.api
 @pytest.mark.django_db
 class TestRecordingUpload:
-    def test_multipart_upload_persists_recording(self, auth_client, run_test):
+    @pytest.mark.parametrize("route", ["recording/", "recording.json"])
+    def test_multipart_upload_persists_recording(self, auth_client, run_test, route):
         _, call_ids = _start_and_batch(auth_client, run_test)
         call_id = call_ids[0]
 
@@ -1997,7 +1998,7 @@ class TestRecordingUpload:
             ),
         ):
             resp = auth_client.post(
-                f"{ALK_BASE}/call-executions/{call_id}/recording/",
+                f"{ALK_BASE}/call-executions/{call_id}/{route}",
                 {"file": audio, "filename": "combined.wav"},
                 format="multipart",
             )
@@ -2011,6 +2012,149 @@ class TestRecordingUpload:
         assert call.recording_available is True
         # Bytes were written to the upload bucket via the storage client.
         fake_client.put_object.assert_called_once()
+
+    @pytest.mark.django_db(transaction=True)
+    # Spellings Django routes to the recording view: it removes the mount
+    # from the path exactly as given, so under "/mounted/" the route keeps
+    # its own leading slash.
+    @pytest.mark.parametrize(
+        ("mount", "prefix"),
+        [("/mounted", "/mounted"), ("/mounted/", "/mounted/")],
+    )
+    def test_mounted_upload_reaches_storage_without_a_tracing_body_read(
+        self, auth_client, run_test, settings, monkeypatch, mount, prefix
+    ):
+        import asyncio
+        from unittest.mock import ANY, AsyncMock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.core.handlers.asgi import ASGIHandler
+        from django.test import AsyncRequestFactory
+
+        from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit
+        from tfc.telemetry.middleware import OTelContextMiddleware
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        route = f"{ALK_BASE}/call-executions/{call_ids[0]}/recording/"
+        audio = b"RIFFsample"
+        settings.INTERNAL_API_SECRET = "recording-test"
+        settings.OTEL_CAPTURE_REQUEST_BODY = True
+        settings.MIDDLEWARE = ["tfc.telemetry.middleware.OTelContextMiddleware"]
+        request = AsyncRequestFactory(root_path=mount).post(
+            prefix + route,
+            {"file": SimpleUploadedFile("call.wav", audio)},
+            headers={"Authorization": "Bearer recording-test"},
+        )
+        events = asyncio.Queue()
+        events.put_nowait({"type": "http.request", "body": request.read()})
+        send = AsyncMock()
+        captured = []
+        capture = OTelContextMiddleware._capture_request
+
+        def observe_capture(middleware, span, incoming):
+            capture(middleware, span, incoming)
+            captured.append((incoming.path_info, incoming._read_started))
+
+        monkeypatch.setattr(OTelContextMiddleware, "_capture_request", observe_capture)
+        stored = []
+
+        def put_object(*, data, length, **kwargs):
+            stored.append(data.read(length))
+
+        with (
+            patch("opentelemetry.trace.get_current_span") as current_span,
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client"
+            ) as get_client,
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.test/call.wav",
+            ),
+        ):
+            span = current_span.return_value
+            span.is_recording.return_value = True
+            get_client.return_value.put_object.side_effect = put_object
+            app = RecordingBodyLimit(ASGIHandler())
+            asyncio.run(app(request.scope, events.get, send))
+
+        assert captured == [(route, False)]
+        span.set_attribute.assert_any_call("http.request.headers", ANY)
+        assert send.await_args_list[0].args[0]["status"] == 200
+        assert stored == [audio]
+        assert request.scope["root_path"] == mount
+        assert request.scope["path"] == prefix + route
+
+    def test_file_limit_still_applies_within_the_framing_allowance(
+        self, auth_client, run_test, monkeypatch
+    ):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        monkeypatch.setenv("ALK_MAX_RECORDING_UPLOAD_MB", "0")
+        target = "simulate.views.alk_simulate_ingestion.store_alk_recording"
+        with patch(target) as store:
+            response = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"abc")},
+                format="multipart",
+            )
+        assert response.status_code == 400
+        assert "0 MB limit" in str(response.json())
+        store.assert_not_called()
+
+    def test_hashes_in_chunks_then_stores_the_rewound_file(
+        self, auth_client, run_test, monkeypatch
+    ):
+        import hashlib
+        from unittest.mock import Mock
+
+        from django.core.files.uploadedfile import (
+            SimpleUploadedFile,
+            TemporaryUploadedFile,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        chunk_size = 1024**2
+        content = b"r" * chunk_size + b"end"
+        reads = []
+
+        def read_chunk(upload, size=-1):
+            assert size == chunk_size
+            data = upload.file.read(size)
+            reads.append((upload, len(data)))
+            return data
+
+        def put_object(*, data, length, **kwargs):
+            assert data is reads[0][0]
+            assert isinstance(data, TemporaryUploadedFile)
+            assert length == len(content) and data.tell() == 0
+            assert data.file.read(length) == content
+
+        monkeypatch.setattr(TemporaryUploadedFile, "read", read_chunk)
+        storage = Mock()
+        storage.put_object.side_effect = put_object
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.test/call.wav",
+            ),
+        ):
+            response = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/recording/",
+                {
+                    "file": SimpleUploadedFile("call.wav", content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                },
+                format="multipart",
+            )
+
+        assert response.status_code == 200, response.content
+        assert [count for _, count in reads if count] == [chunk_size, 3]
+        storage.put_object.assert_called_once()
 
     def test_recording_checksum_is_verified_and_duplicate_upload_is_idempotent(
         self, auth_client, run_test
@@ -2981,6 +3125,8 @@ class TestFinishedCallsRefuseSdkWrites:
         locked one, so a result that finished the call in between still wins."""
         from unittest.mock import MagicMock
 
+        from django.core.files.base import ContentFile
+
         from simulate.services.alk_simulate_ingestion import (
             ALKSimulateFinishedCallError,
             ingest_alk_sim_result,
@@ -3018,7 +3164,9 @@ class TestFinishedCallsRefuseSdkWrites:
                 refuse_finished=True,
             )
             with pytest.raises(ALKSimulateFinishedCallError):
-                store_alk_recording(stale, b"RIFFaudio", refuse_finished=True)
+                store_alk_recording(
+                    stale, ContentFile(b"RIFFaudio"), refuse_finished=True
+                )
 
         assert retried.eval_dispatched is False
         deduct.assert_not_called()
@@ -8137,6 +8285,7 @@ _NEWLY_DENIED_CHILD_ENV = [
     "INTEGRATION_ENCRYPTION_KEY",
     "AGENTCC_INTERNAL_API_KEY",
     "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_ADMIN_TOKEN_PREVIOUS",
     "AGENTCC_WEBHOOK_SECRET",
     "AGENTCC_HARNESS_API_KEY",
     "PROPERTY_CATALOG_CH_PASSWORD",
@@ -8552,6 +8701,33 @@ class TestHostedChatTargetKey:
         assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
         assert "INTERNAL_API_SECRET" not in child_env
 
+    @pytest.mark.parametrize(
+        ("purpose", "source"),
+        [
+            ("internal_api_secret", "AGENTCC_ADMIN_TOKEN"),
+            ("internal_api_secret", "AGENTCC_ADMIN_TOKEN_PREVIOUS"),
+            ("api_key", "FI_SECRET_KEY"),
+        ],
+    )
+    def test_sink_ref_requires_its_own_source_before_spawn(
+        self, monkeypatch, tmp_path, purpose, source
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        job = _chat_job({})
+        job["sink"]["secret_refs"] = {
+            purpose: {"manager": "env", "key": source, "purpose": purpose}
+        }
+        exec_calls = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "sink_secret_ref_refused"
+        assert excinfo.value.non_retryable
+        _assert_no_partial_state(state, exec_calls)
+
     @pytest.mark.parametrize("manager", ["env", "setting", None])
     def test_target_ref_with_other_manager_is_refused(self, monkeypatch, manager):
         from temporalio.exceptions import ApplicationError
@@ -8592,6 +8768,12 @@ class TestHostedChatTargetKey:
         assert excinfo.value.type == "target_secret_ref_refused"
         assert excinfo.value.non_retryable
         _assert_no_partial_state(state, exec_calls)
+
+    def test_admin_token_names_are_denied_exactly(self):
+        from simulate.temporal.activities.hosted_runner import _CHILD_ENV_DENY_EXACT
+
+        assert "AGENTCC_ADMIN_TOKEN" in _CHILD_ENV_DENY_EXACT
+        assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" in _CHILD_ENV_DENY_EXACT
 
     @pytest.mark.parametrize("name", _NEWLY_DENIED_CHILD_ENV)
     def test_denied_worker_value_is_not_inherited(self, monkeypatch, name):
@@ -8758,6 +8940,16 @@ class TestHostedChatTargetKey:
             {"key": "SIM_VALUE", "manager": "env", "source": "PG_SOMETHING"},
             {"key": "FI_API_KEY", "manager": "env"},
             {"key": "AGENTCC_ADMIN_TOKEN", "manager": "env"},
+            {
+                "key": "SIM_VALUE",
+                "manager": "env",
+                "source": "AGENTCC_ADMIN_TOKEN_PREVIOUS",
+            },
+            {
+                "key": "AGENTCC_ADMIN_TOKEN_PREVIOUS",
+                "manager": "env",
+                "source": "LIVEKIT_API_KEY",
+            },
             {"key": "SIM_VALUE", "manager": "setting", "setting": "CH_PASSWORD"},
             {"key": "SIM_VALUE", "manager": "setting", "setting": "CHANNEL_REDIS_URL"},
             {"key": "SIM_VALUE", "manager": "setting", "setting": "SECRET_KEY"},
@@ -8791,7 +8983,10 @@ class TestHostedChatTargetKey:
 
         assert excinfo.value.type == "secret_env_source_refused"
         assert excinfo.value.non_retryable
-        assert "synthetic-denied-value" not in str(excinfo.value)
+        message = str(excinfo.value)
+        assert "synthetic-denied-value" not in message
+        if ref.get("source") == "AGENTCC_ADMIN_TOKEN_PREVIOUS":
+            assert f"source {ref['source']!r} names a backend-only" in message
 
     def test_denied_source_is_refused_before_any_credential_resolves(self, monkeypatch):
         import asyncio

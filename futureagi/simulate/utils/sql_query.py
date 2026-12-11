@@ -191,19 +191,89 @@ def get_combined_call_executions_and_snapshots_count_query(
     return count_query, params
 
 
-def _reversed_eval_ids(test_execution_id):
-    """Eval config ids whose stored score reads as 1 - raw, as in run results."""
-    from simulate.models import SimulateEvalConfig
-    from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
+def get_kpi_metrics_query(test_execution_id):
+    """
+    Aggregate all KPI metrics for a test execution in a single SQL query.
 
-    configs = SimulateEvalConfig.objects.filter(
-        run_test__executions__id=test_execution_id
-    ).select_related("eval_template")
-    return [
-        str(config.id)
-        for config in configs
-        if resolve_eval_scoring_spec(config).reverse_output
-    ]
+    Returns counts, averages for voice metrics (direct columns), and
+    averages for chat metrics (from conversation_metrics_data JSON field).
+
+    Returns:
+        tuple: (query, params)
+    """
+    query = """
+    SELECT
+        -- Counts
+        COUNT(*) AS total_calls,
+        COUNT(*) FILTER (WHERE status = 'pending') AS pending_calls,
+        -- 'queued' is the stored value of CallExecution.CallStatus.REGISTERED
+        COUNT(*) FILTER (WHERE status = 'queued') AS queued_calls,
+        COUNT(*) FILTER (WHERE status = 'failed') AS failed_calls,
+        COUNT(*) FILTER (WHERE status = 'completed') AS completed_calls,
+        COUNT(*) FILTER (WHERE duration_seconds > 0) AS connected_voice_calls,
+
+        -- Common metrics
+        ROUND(AVG(overall_score)::numeric, 1) AS avg_score,
+        ROUND(AVG(response_time_ms)::numeric) AS avg_response,
+        COALESCE(SUM(duration_seconds), 0) AS total_duration,
+
+        -- Voice metrics (direct columns)
+        ROUND(AVG(avg_agent_latency_ms)::numeric) AS avg_agent_latency,
+        ROUND(AVG(user_interruption_count)::numeric, 1) AS avg_user_interruption_count,
+        ROUND(AVG(user_interruption_rate)::numeric, 2) AS avg_user_interruption_rate,
+        ROUND(AVG(user_wpm)::numeric, 1) AS avg_user_wpm,
+        ROUND(AVG(bot_wpm)::numeric, 1) AS avg_bot_wpm,
+        ROUND(AVG(talk_ratio)::numeric, 2) AS avg_talk_ratio,
+        ROUND(AVG(ai_interruption_count)::numeric, 1) AS avg_ai_interruption_count,
+        ROUND(AVG(ai_interruption_rate)::numeric, 2) AS avg_ai_interruption_rate,
+        ROUND(AVG(avg_stop_time_after_interruption_ms)::numeric) AS avg_stop_time,
+
+        -- Chat metrics (from JSON field)
+        ROUND(AVG((conversation_metrics_data->>'total_tokens')::integer)::numeric) AS avg_total_tokens,
+        ROUND(AVG((conversation_metrics_data->>'input_tokens')::integer)::numeric) AS avg_input_tokens,
+        ROUND(AVG((conversation_metrics_data->>'output_tokens')::integer)::numeric) AS avg_output_tokens,
+        ROUND(AVG((conversation_metrics_data->>'avg_latency_ms')::numeric), 1) AS avg_chat_latency_ms,
+        ROUND(AVG(COALESCE(
+            (conversation_metrics_data->>'turn_count')::numeric,
+            (conversation_metrics_data->>'bot_message_count')::numeric
+        ))) AS avg_turn_count,
+        ROUND(AVG((conversation_metrics_data->>'csat_score')::numeric), 2) AS avg_csat_score
+    FROM simulate_call_execution
+    WHERE test_execution_id = %s
+      AND deleted = false
+    """
+    params = [str(test_execution_id)]
+    return query, params
+
+
+def get_grouped_call_execution_metrics_query(
+    *, select_clause: str, where_clause: str, group_by_clause: str
+):
+    """
+    Build the grouped call execution metrics query used for grouped/aggregated execution tables.
+
+    Note: This intentionally accepts pre-built SQL fragments, as the caller builds dynamic grouping
+    columns/filters (including dataset-cell subqueries). Keep behavior identical to the previous
+    inline f-string query in `test_execution_utils.py`.
+    """
+    query = f"""
+    SELECT {select_clause},
+            COUNT(simulate_call_execution.id) as count,
+            AVG(simulate_call_execution.overall_score) as avg_overall_score,
+            AVG(simulate_call_execution.response_time_ms) as avg_response_time,
+            -- Chat metrics from conversation_metrics_data JSONField
+            AVG((simulate_call_execution.conversation_metrics_data->>'total_tokens')::integer) as total_tokens,
+            AVG((simulate_call_execution.conversation_metrics_data->>'input_tokens')::integer) as input_tokens,
+            AVG((simulate_call_execution.conversation_metrics_data->>'output_tokens')::integer) as output_tokens,
+            AVG((simulate_call_execution.conversation_metrics_data->>'avg_latency_ms')::integer) as avg_latency_ms,
+            AVG((simulate_call_execution.conversation_metrics_data->>'turn_count')::integer) as turn_count,
+            AVG((simulate_call_execution.conversation_metrics_data->>'csat_score')::numeric) as csat_score
+    FROM simulate_call_execution
+    LEFT JOIN simulate_scenarios ON simulate_call_execution.scenario_id = simulate_scenarios.id
+    WHERE {where_clause}
+    GROUP BY {group_by_clause}
+    """
+    return query
 
 
 def get_kpi_eval_metrics_query(test_execution_id):
@@ -396,86 +466,3 @@ def get_kpi_eval_metrics_query(test_execution_id):
     params = [_reversed_eval_ids(test_execution_id), str(test_execution_id)]
     return query, params
 
-
-def get_kpi_metrics_query(test_execution_id):
-    """
-    Aggregate all KPI metrics for a test execution in a single SQL query.
-
-    Returns counts, averages for voice metrics (direct columns), and
-    averages for chat metrics (from conversation_metrics_data JSON field).
-
-    Returns:
-        tuple: (query, params)
-    """
-    query = """
-    SELECT
-        -- Counts
-        COUNT(*) AS total_calls,
-        COUNT(*) FILTER (WHERE status = 'pending') AS pending_calls,
-        COUNT(*) FILTER (WHERE status = 'registered') AS queued_calls,
-        COUNT(*) FILTER (WHERE status = 'failed') AS failed_calls,
-        COUNT(*) FILTER (WHERE status = 'completed') AS completed_calls,
-        COUNT(*) FILTER (WHERE duration_seconds > 0) AS connected_voice_calls,
-
-        -- Common metrics
-        ROUND(AVG(overall_score)::numeric, 1) AS avg_score,
-        ROUND(AVG(response_time_ms)::numeric) AS avg_response,
-        COALESCE(SUM(duration_seconds), 0) AS total_duration,
-
-        -- Voice metrics (direct columns)
-        ROUND(AVG(avg_agent_latency_ms)::numeric) AS avg_agent_latency,
-        ROUND(AVG(user_interruption_count)::numeric, 1) AS avg_user_interruption_count,
-        ROUND(AVG(user_interruption_rate)::numeric, 2) AS avg_user_interruption_rate,
-        ROUND(AVG(user_wpm)::numeric, 1) AS avg_user_wpm,
-        ROUND(AVG(bot_wpm)::numeric, 1) AS avg_bot_wpm,
-        ROUND(AVG(talk_ratio)::numeric, 2) AS avg_talk_ratio,
-        ROUND(AVG(ai_interruption_count)::numeric, 1) AS avg_ai_interruption_count,
-        ROUND(AVG(ai_interruption_rate)::numeric, 2) AS avg_ai_interruption_rate,
-        ROUND(AVG(avg_stop_time_after_interruption_ms)::numeric) AS avg_stop_time,
-
-        -- Chat metrics (from JSON field)
-        ROUND(AVG((conversation_metrics_data->>'total_tokens')::integer)::numeric) AS avg_total_tokens,
-        ROUND(AVG((conversation_metrics_data->>'input_tokens')::integer)::numeric) AS avg_input_tokens,
-        ROUND(AVG((conversation_metrics_data->>'output_tokens')::integer)::numeric) AS avg_output_tokens,
-        ROUND(AVG((conversation_metrics_data->>'avg_latency_ms')::numeric), 1) AS avg_chat_latency_ms,
-        ROUND(AVG(COALESCE(
-            (conversation_metrics_data->>'turn_count')::numeric,
-            (conversation_metrics_data->>'bot_message_count')::numeric
-        ))) AS avg_turn_count,
-        ROUND(AVG((conversation_metrics_data->>'csat_score')::numeric), 2) AS avg_csat_score
-    FROM simulate_call_execution
-    WHERE test_execution_id = %s
-      AND deleted = false
-    """
-    params = [str(test_execution_id)]
-    return query, params
-
-
-def get_grouped_call_execution_metrics_query(
-    *, select_clause: str, where_clause: str, group_by_clause: str
-):
-    """
-    Build the grouped call execution metrics query used for grouped/aggregated execution tables.
-
-    Note: This intentionally accepts pre-built SQL fragments, as the caller builds dynamic grouping
-    columns/filters (including dataset-cell subqueries). Keep behavior identical to the previous
-    inline f-string query in `test_execution_utils.py`.
-    """
-    query = f"""
-    SELECT {select_clause},
-            COUNT(simulate_call_execution.id) as count,
-            AVG(simulate_call_execution.overall_score) as avg_overall_score,
-            AVG(simulate_call_execution.response_time_ms) as avg_response_time,
-            -- Chat metrics from conversation_metrics_data JSONField
-            AVG((simulate_call_execution.conversation_metrics_data->>'total_tokens')::integer) as total_tokens,
-            AVG((simulate_call_execution.conversation_metrics_data->>'input_tokens')::integer) as input_tokens,
-            AVG((simulate_call_execution.conversation_metrics_data->>'output_tokens')::integer) as output_tokens,
-            AVG((simulate_call_execution.conversation_metrics_data->>'avg_latency_ms')::integer) as avg_latency_ms,
-            AVG((simulate_call_execution.conversation_metrics_data->>'turn_count')::integer) as turn_count,
-            AVG((simulate_call_execution.conversation_metrics_data->>'csat_score')::numeric) as csat_score
-    FROM simulate_call_execution
-    LEFT JOIN simulate_scenarios ON simulate_call_execution.scenario_id = simulate_scenarios.id
-    WHERE {where_clause}
-    GROUP BY {group_by_clause}
-    """
-    return query

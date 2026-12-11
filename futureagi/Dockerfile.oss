@@ -312,8 +312,23 @@ COPY . .
 # BASE_DIR) the log directory the settings create on import, SAML metadata
 # and logs, and dataset-compare scratch files. Helm mounts an emptyDir on
 # each (deploy/helm/futureagi/templates/_env.tpl, futureagi.python.writablePaths).
+# Static files for /admin and /docs with DEBUG off on the standard image. Skip
+# on IMAGE_VARIANT=slim to keep future-agi-slim within its compressed size
+# budget (deploy/standalone/Dockerfile runs collectstatic when assembling
+# futureagi/standalone). Clear any build-time logs so root-owned files never
+# remain under tfc/logs for --user 1000:1000 runs.
 RUN chmod +x entrypoint.sh \
     && mkdir -p tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
+    && if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then \
+        if ENV_TYPE=local FUTURE_AGI_TELEMETRY_DISABLED=true FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9 \
+            timeout 600 python manage.py collectstatic --noinput --clear -v 0; then \
+            mkdir -p /etc/futureagi && touch /etc/futureagi/static-collected; \
+        else \
+            echo "collectstatic deferred to runtime"; \
+        fi; \
+    fi \
+    && find tfc/logs logs -mindepth 1 -delete \
+    && chown -R appuser:appuser static \
     && chown appuser:appuser . logs media static \
         tfc/logs tfc/saml_logs tfc/metadata tfc/compare
 

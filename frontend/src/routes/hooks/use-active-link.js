@@ -31,3 +31,11 @@ export function useActiveLink(path, _deep = true, excludes = undefined) {
   // return deep ? deepActive : normalActive;
   return pathname.startsWith(path);
 }
+
+// An item can claim, or give up, pages outside its own path: `activeMatch`
+// makes it active on matching paths, `inactiveMatch` makes it inactive.
+export function withActiveMatch(active, item, pathname) {
+  if (item.activeMatch?.test(pathname)) return true;
+  if (item.inactiveMatch?.test(pathname)) return false;
+  return active;
+}

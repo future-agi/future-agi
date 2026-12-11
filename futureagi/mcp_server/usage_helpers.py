@@ -227,6 +227,36 @@ def _secret_param(key: object) -> bool:
     )
 
 
+def _is_uuid_string(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _plain_identifier_or_count(key: object, value: object) -> bool:
+    """Whether a name Sentry treats as sensitive holds an ordinary MCP value.
+
+    Token counts, candidate ids and the version-id map of a candidate pair are
+    not credentials, but only when the value has the expected shape.
+    """
+    name = _param_name(key)
+    if name in ("max_tokens", "min_tokens"):
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "candidate_id":
+        return _is_uuid_string(value)
+    if name == "candidates":
+        return (
+            isinstance(value, dict)
+            and bool(value)
+            and all(_is_uuid_string(item) for item in value.values())
+        )
+    return False
+
+
 def _value_map_param(key: object) -> bool:
     # One rule for usage records and Sentry, so neither keeps what the other drops.
     from tfc.logging.sentry import is_value_map_key
@@ -250,7 +280,7 @@ def redact_params(value: object) -> object:
                     if isinstance(item, dict)
                     else REDACTED
                 )
-            elif _secret_param(key):
+            elif _secret_param(key) and not _plain_identifier_or_count(key, item):
                 redacted[key] = REDACTED
             else:
                 redacted[key] = redact_params(item)

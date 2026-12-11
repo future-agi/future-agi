@@ -1,3 +1,4 @@
+import math
 import operator
 import uuid
 from datetime import datetime, timedelta
@@ -12,6 +13,50 @@ from django.utils.dateparse import parse_datetime as django_parse_datetime
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.helper import extract_date
+
+
+def _finite_float(value):
+    """Return ``value`` as a finite float.
+
+    Raises ``ValueError``, ``TypeError`` or ``OverflowError`` for text that is
+    not a number, an integer too large for a float, or inf/nan.
+    """
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
+_SQL_NUMERIC_COLUMNS = frozenset({"avg_score", "avg_latency", "avg_cost"})
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+
+
+def _latency_ms_operands(value):
+    """Return ``value`` (a float or list of floats) as int milliseconds.
+
+    Returns ``None`` when any operand is not whole or does not fit the
+    integer latency column.
+    """
+    items = value if isinstance(value, list) else [value]
+    result = []
+    for item in items:
+        if not item.is_integer() or not _INT32_MIN <= item <= _INT32_MAX:
+            return None
+        result.append(int(item))
+    return result if isinstance(value, list) else result[0]
+
+
+def _out_of_range_number(value):
+    """True when ``value`` reads as a number that is huge or not finite."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return not math.isfinite(float(value))
+    except OverflowError:
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def _parse_datetime_value(val):
@@ -360,10 +405,13 @@ class FilterEngine:
                 if filter_op in ["between", "not_between"]:
                     if not (isinstance(filter_value, list) and len(filter_value) == 2):
                         return False, None
-                    return True, [float(filter_value[0]), float(filter_value[1])]
+                    return True, [
+                        _finite_float(filter_value[0]),
+                        _finite_float(filter_value[1]),
+                    ]
                 if filter_op in ("is_null", "is_not_null"):
                     return True, None
-                return True, float(filter_value)
+                return True, _finite_float(filter_value)
             elif filter_type == "boolean":
                 if filter_op in ("is_null", "is_not_null"):
                     return True, None
@@ -375,7 +423,7 @@ class FilterEngine:
                 return True, filter_value
             else:
                 return True, filter_value
-        except (ValueError, TypeError, IndexError):
+        except (ValueError, TypeError, IndexError, OverflowError):
             return False, None
 
     @staticmethod
@@ -820,10 +868,16 @@ class FilterEngine:
 
             # Handle duration fields — convert numeric seconds to timedelta
             if column_id == "duration" and filter_type == "number":
-                if isinstance(filter_value, (list, tuple)):
-                    filter_value = [timedelta(seconds=float(v)) for v in filter_value]
-                else:
-                    filter_value = timedelta(seconds=float(filter_value))
+                try:
+                    if isinstance(filter_value, (list, tuple)):
+                        filter_value = [
+                            timedelta(seconds=_finite_float(v)) for v in filter_value
+                        ]
+                    else:
+                        filter_value = timedelta(seconds=_finite_float(filter_value))
+                except (TypeError, ValueError, OverflowError):
+                    # Not a number, not finite, or beyond what a timedelta holds.
+                    continue
 
             # Handle datetime filter type - extract only date part
             if filter_type == "datetime":
@@ -1106,9 +1160,38 @@ class FilterEngine:
             if not sql_operator:
                 continue
 
-            # Values are passed as parameters. They are bound as text so the
+            # Numeric columns are always checked as finite numbers, whatever
+            # filter_type the client sent, and bind the converted number.
+            bind_number = column_id in _SQL_NUMERIC_COLUMNS and filter_op != "contains"
+            if bind_number:
+                is_valid, filter_value = (
+                    FilterEngine._validate_and_convert_filter_value(
+                        filter_value, "number", filter_op
+                    )
+                )
+                if not is_valid:
+                    continue
+                if column_id == "avg_latency":
+                    filter_value = _latency_ms_operands(filter_value)
+                    if filter_value is None:
+                        continue
+            elif filter_type == "number" and filter_op != "contains":
+                is_valid, _converted = FilterEngine._validate_and_convert_filter_value(
+                    filter_value, filter_type, filter_op
+                )
+                if not is_valid:
+                    continue
+
+            # Other values are passed as parameters bound as text so the
             # database sees the same quoted literal it received before.
-            if filter_op in [
+            if bind_number:
+                if filter_op in ["between", "not_between"]:
+                    conditions.append(f"{sql_column} {sql_operator} %s AND %s")
+                    params.extend(filter_value)
+                else:
+                    conditions.append(f"{sql_column} {sql_operator} %s")
+                    params.append(filter_value)
+            elif filter_op in [
                 "equals",
                 "greater_than",
                 "less_than",
@@ -1400,10 +1483,13 @@ class FilterEngine:
         try:
             if filter_op in ("between", "not_between"):
                 if isinstance(filter_value, list | tuple) and len(filter_value) == 2:
-                    return [float(filter_value[0]), float(filter_value[1])]
+                    return [
+                        _finite_float(filter_value[0]),
+                        _finite_float(filter_value[1]),
+                    ]
                 return None
-            return [float(filter_value)]
-        except (TypeError, ValueError):
+            return [_finite_float(filter_value)]
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod
@@ -1644,6 +1730,14 @@ class FilterEngine:
                 _fv = filter_value
                 if isinstance(_fv, (list, tuple)):
                     _fv = _fv[0] if len(_fv) > 0 and _fv[0] not in (None, "") else _fv
+                if filter_op in ("between", "not_between") and isinstance(
+                    filter_value, list | tuple
+                ):
+                    _operands = list(filter_value[:2])
+                else:
+                    _operands = [_fv]
+                if any(_out_of_range_number(_v) for _v in _operands):
+                    continue
                 try:
                     _fv = float(_fv) if not isinstance(_fv, (int, float)) else _fv
                 except (ValueError, TypeError):

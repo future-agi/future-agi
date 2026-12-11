@@ -9,7 +9,11 @@ from rest_framework.views import APIView
 
 from accounts.authentication import allows_no_workspace
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth, RequiresPersonalSignIn
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -44,6 +48,7 @@ class PasskeyRegisterOptionsView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -69,6 +74,7 @@ class PasskeyRegisterVerifyView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -154,6 +160,7 @@ class PasskeyDetailView(APIView):
         if self.request.method in {"PATCH", "DELETE"}:
             permission_classes.append(RequiresIndependentAuth)
             permission_classes.append(RequiresPersonalSignIn)
+            permission_classes.append(RequiresUserSignIn)
         return [permission() for permission in permission_classes]
 
     @validated_request(

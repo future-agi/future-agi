@@ -48,6 +48,11 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.models.score import Score
+from model_hub.tests.annotation_queue_auth import (
+    create_workspace_member,
+    create_workspace_viewer,
+    jwt_workspace_client,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -1803,6 +1808,86 @@ def _export_url(qid):
 
 def _export_to_dataset_url(qid):
     return f"{QUEUE_URL}{qid}/export-to-dataset/"
+
+
+@pytest.mark.django_db
+def test_only_queue_managers_can_change_labels(
+    auth_client, organization, workspace, queue, numeric_label
+):
+    auth_client.stop_workspace_injection()
+    member = create_workspace_member(organization, workspace, email_prefix="member")
+    manager = create_workspace_member(organization, workspace, email_prefix="manager")
+    AnnotationQueueAnnotator.objects.create(
+        queue_id=queue, user=manager, role=AnnotatorRole.MANAGER.value
+    )
+    member_client = jwt_workspace_client(member, organization, workspace)
+    manager_client = jwt_workspace_client(manager, organization, workspace)
+    payload = {"label_id": str(numeric_label.pk)}
+    binding = AnnotationQueueLabel.objects.filter(
+        queue_id=queue, label=numeric_label, deleted=False
+    )
+    for endpoint, authorized_state in (
+        (_add_label_url, True),
+        (_remove_label_url, False),
+    ):
+        response = member_client.post(endpoint(queue), payload, format="json")
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        assert binding.exists() is not authorized_state
+
+        response = manager_client.post(endpoint(queue), payload, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert binding.exists() is authorized_state
+
+
+@pytest.mark.django_db
+def test_a_viewer_with_a_manager_row_cannot_configure_the_queue(
+    auth_client, organization, workspace, queue, numeric_label
+):
+    # A default queue gives every active requester a manager row, a workspace
+    # viewer included; changing the queue also needs workspace write access.
+    auth_client.stop_workspace_injection()
+    viewer = create_workspace_viewer(organization, workspace, email_prefix="viewer")
+    writer = create_workspace_member(organization, workspace, email_prefix="writer")
+    for user in (viewer, writer):
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue, user=user, role=AnnotatorRole.MANAGER.value
+        )
+    viewer_client = jwt_workspace_client(viewer, organization, workspace)
+    writer_client = jwt_workspace_client(writer, organization, workspace)
+    payload = {"label_id": str(numeric_label.pk)}
+    binding = AnnotationQueueLabel.objects.filter(
+        queue_id=queue, label=numeric_label, deleted=False
+    )
+
+    response = viewer_client.post(_add_label_url(queue), payload, format="json")
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert not binding.exists()
+    response = writer_client.post(_add_label_url(queue), payload, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert binding.exists()
+
+    response = viewer_client.post(_remove_label_url(queue), payload, format="json")
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert binding.exists()
+
+    def description():
+        return AnnotationQueue.no_workspace_objects.get(pk=queue).description
+
+    before = description()
+    response = viewer_client.patch(
+        _queue_detail_url(queue), {"description": "By a viewer"}, format="json"
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert description() == before
+    response = writer_client.patch(
+        _queue_detail_url(queue), {"description": "By a writer"}, format="json"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert description() == "By a writer"
+
+    response = writer_client.post(_remove_label_url(queue), payload, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert not binding.exists()
 
 
 @pytest.mark.django_db

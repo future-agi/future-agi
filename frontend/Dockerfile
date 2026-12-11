@@ -25,11 +25,15 @@ FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 WORKDIR /app
 # Refresh the pinned base's dependency snapshot if the lockfile changed.
 # Bundle inputs (including Vite flags) must not invalidate the install.
+# Clean yarn's tarball cache in the same RUN layer (as Dockerfile.base does)
+# so it is never committed into the build stage or registry layer cache.
 COPY package.json yarn.lock ./
-RUN yarn install --frozen-lockfile --non-interactive
+RUN yarn install --frozen-lockfile --non-interactive && yarn cache clean
 
 # Build args forwarded from docker-compose. Vite reads env vars prefixed
-# VITE_ at build time and bakes them into the bundle.
+# VITE_ at build time and bakes them into the bundle; docker-entrypoint.sh
+# also lets container env override runtime-enabled flags (VITE_HOST_API,
+# VITE_INSIGHTS_HUB, VITE_SKILL_TRACES, etc.) via /config.js at start.
 ARG VITE_HOST_API=http://localhost:8000
 ARG VITE_ENVIRONMENT=production
 ARG VITE_SKILL_TRACES=off
@@ -84,7 +88,7 @@ WORKDIR /app
 # Refresh the dependency snapshot for fresh dev node_modules volumes as well.
 # Keep this target native to its requested platform; only dist builds are portable.
 COPY package.json yarn.lock ./
-RUN yarn install --frozen-lockfile --non-interactive
+RUN yarn install --frozen-lockfile --non-interactive && yarn cache clean
 EXPOSE 3000
 CMD ["yarn", "dev", "--host", "--port", "3000"]
 

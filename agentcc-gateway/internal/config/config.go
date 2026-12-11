@@ -1590,6 +1590,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -2375,6 +2379,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_KEY_SYNC_GRACE"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			cfg.ControlPlane.KeySyncGrace = d

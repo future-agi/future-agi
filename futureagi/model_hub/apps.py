@@ -40,6 +40,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Each writes only the grant or rollout row it is given.
         "omega_hub_maintainer",
         "omega_rollout",
+        # Lists the staff accounts the admin code step would refuse, before
+        # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
+        "admin_staff_without_authenticator",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -48,6 +51,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read the migration table and the migration files; write nothing.
         "showmigrations",
         "sqlmigrate",
+        "rl_ready_roster",
+        "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
 )
@@ -109,8 +114,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ch25_backfill",
         "ch25_backfill_traces",
         "ch25_validate",
+        "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
+        # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
+        "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",

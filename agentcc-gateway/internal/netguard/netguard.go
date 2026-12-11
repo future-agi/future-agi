@@ -19,8 +19,10 @@ type Class int
 const (
 	// Public: anywhere else. Always allowed.
 	Public Class = iota
-	// Private: private and LAN ranges (RFC 1918, CGNAT, unique local), such as
-	// a model server on the Docker network. Allowed only if the caller opts in.
+	// Private: private and LAN ranges (RFC 1918, CGNAT, unique local, and the
+	// deprecated IPv6 site-local fec0::/10, still routed inside some networks),
+	// such as a model server on the Docker network. Allowed only if the caller
+	// opts in.
 	Private
 	// Loopback: the gateway itself (in a container, only the container), never
 	// a model server. Never allowed.
@@ -35,14 +37,14 @@ const (
 var (
 	forbiddenNets = mustParseCIDRs(
 		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
-		"::/128", "100::/64", "fe80::/10", "fec0::/10", "ff00::/8",
+		"::/128", "100::/64", "fe80::/10", "ff00::/8",
 		"100.100.100.200/32", "fd00:ec2::/32", "fd00:ec2::254/128", "fd00:c1::a9fe:a9fe/128", "fd20:ce::254/128", "168.63.129.16/32",
 		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
 		// network, so the address it reaches cannot be told.
 		"64:ff9b:1::/48",
 	)
 	loopbackNets = mustParseCIDRs("127.0.0.0/8", "::1/128")
-	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fec0::/10")
 
 	// Metadata endpoints by name, refused before any lookup.
 	metadataHosts = map[string]bool{

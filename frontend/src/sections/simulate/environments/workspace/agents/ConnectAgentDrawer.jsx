@@ -88,8 +88,8 @@ const liveFlowOf = (item, modality) => {
 // Drafts of a code connect started here stay apart from the Agents page's.
 const DRAFT_KEY = "environment-connect";
 
-// LiveKit and phone agents have no tools of their own to pair with a world's.
-const NO_TOOLS = new Set(["livekit", "phone"]);
+// LiveKit, phone and remote CUA endpoint agents have no tools of their own to pair with a world's.
+const NO_TOOLS = new Set(["livekit", "phone", "cua_endpoint"]);
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
 // Hosted uses the form that can finish a connect; the build drawer's own one only builds.

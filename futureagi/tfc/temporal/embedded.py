@@ -652,3 +652,27 @@ def get_embedded_worker() -> EmbeddedTemporalWorker | None:
     if _instance is None:
         _instance = EmbeddedTemporalWorker()
     return _instance
+
+
+def run_standalone_worker() -> None:
+    """Run the standalone multi-queue Temporal worker in its own process."""
+    import django
+    from django.apps import apps
+
+    if not apps.ready:
+        django.setup()
+    from tfc.temporal.common.registry import get_all_activities, get_all_workflows
+
+    get_all_workflows()
+    get_all_activities()
+
+    worker = EmbeddedTemporalWorker()
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        worker.request_stop()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    worker._thread_main()
+    if worker._fatal:
+        raise SystemExit(1)

@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from django.core.cache import cache
 from django.urls import reverse
-from django.utils.http import urlsafe_base64_decode
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts.models.auth_token import AuthToken
@@ -748,6 +748,9 @@ def test_google_marketplace_callback_preserves_organization(
         assert account.approved_at is not None
     else:
         _assert_denied(client, response, before)
+        # The onboarding can still finish, so the buyer goes back to it.
+        query = _onboarding_redirect(response, token)
+        assert query["reason_code"] == ["oauth_callback_failed"]
         assert not User.objects.filter(email=EMAIL).exists()
         account.refresh_from_db()
         assert account.approved_at is None
@@ -1037,6 +1040,8 @@ def test_marketplace_state_for_existing_account_is_a_denial_not_an_error(
     response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
     assert _denial_message(response) == views.OAUTH_ACCOUNT_EXISTS_MESSAGE
     assert _reason_code(response) == ["account_exists"]
+    # Still refused, and back on the sign-up page with the onboarding.
+    _onboarding_redirect(response, token)
     assert AuthToken.objects.count() == before
     assert _logged(view_log, "error") == []
     assert _logged(view_log, "warning") == _denied("auth0", "account_exists")
@@ -1044,6 +1049,257 @@ def test_marketplace_state_for_existing_account_is_a_denial_not_an_error(
     # The existing account did not take over the subscription.
     account.refresh_from_db()
     assert account.approved_at is None
+
+
+CALLBACK_ROUTES = {"google": "auth0_callback", "github": "github-callback"}
+# The provider name the callbacks log.
+LOGGED_PROVIDERS = {"google": "auth0", "github": "github"}
+
+
+@pytest.fixture
+def marketplace_onboarding(identity_server, db):
+    """A Marketplace organization with no members and a live onboarding token.
+
+    Made after identity_server, which clears the cache the token lives in.
+    """
+    from accounts import gcp_marketplace_utils as marketplace
+    from accounts.models.gcp_marketplace import GCPMarketplaceAccount
+
+    org = Organization.objects.create(name="Synthetic Marketplace")
+    account = GCPMarketplaceAccount.objects.create(
+        procurement_account_id="synthetic-procurement-account",
+        organization=org,
+    )
+    return marketplace._mint_onboarding_token(account), account
+
+
+def _onboarding_redirect(response, token):
+    """The query of a refusal sent back to the Marketplace sign-up page."""
+    assert response.status_code == 302
+    location = response["Location"]
+    assert location.startswith(views.marketplace_signup_next_url + "?")
+    query = parse_qs(urlparse(location).query)
+    assert query["onboarding_gcp_token"] == [token]
+    assert query["denied"] == ["true"]
+    assert "sso_token" not in query
+    return query
+
+
+def _login_page_refusal(response, token):
+    """A refusal on the login page that does not carry the onboarding token."""
+    assert response.status_code == 302
+    assert response["Location"].startswith(views.default_error_next_url)
+    assert token not in response["Location"]
+
+
+def _unreadable_onboarding(_token):
+    raise RuntimeError("synthetic-store-fault")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["google", "github"])
+@pytest.mark.parametrize(
+    "inactive,reason,message",
+    [
+        (False, "account_exists", views.OAUTH_ACCOUNT_EXISTS_MESSAGE),
+        (True, "account_inactive", views.OAUTH_ACCOUNT_INACTIVE_MESSAGE),
+    ],
+    ids=["account-exists", "account-inactive"],
+)
+def test_refused_marketplace_sign_up_returns_to_its_onboarding(
+    identity_server,
+    google_user,
+    view_log,
+    marketplace_onboarding,
+    provider,
+    inactive,
+    reason,
+    message,
+):
+    token, account = marketplace_onboarding
+    if inactive:
+        User.objects.filter(pk=google_user.pk).update(is_active=False)
+    client = APIClient()
+    state = start_oauth_login(client, provider, onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
+    response = client.get(
+        reverse(CALLBACK_ROUTES[provider]), {"code": CODE, "state": state}
+    )
+    query = _onboarding_redirect(response, token)
+    # The refusal is the same; only the page it lands on differs.
+    assert urlsafe_base64_decode(query["reason"][0]).decode() == message
+    assert query["reason_code"] == [reason]
+    assert "_auth_user_id" not in client.session
+    assert AuthToken.objects.count() == before
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied(LOGGED_PROVIDERS[provider], reason)
+    assert token not in repr(view_log.calls)
+    account.refresh_from_db()
+    assert account.approved_at is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "provider,reason,message",
+    [
+        ("google", "authorization_cancelled", views.OAUTH_CANCELLED_MESSAGE),
+        ("github", "oauth_callback_failed", views.OAUTH_FAILED_MESSAGE),
+    ],
+)
+def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
+    identity_server, view_log, marketplace_onboarding, provider, reason, message
+):
+    token, _ = marketplace_onboarding
+    client = APIClient()
+    state = start_oauth_login(client, provider, onboarding_token=token)["state"]
+    # A cancel comes back with the state and no code.
+    response = client.get(
+        reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
+    )
+    query = _onboarding_redirect(response, token)
+    assert urlsafe_base64_decode(query["reason"][0]).decode() == message
+    assert query["reason_code"] == [reason]
+    assert identity_server["requests"] == []
+    assert token not in repr(view_log.calls)
+    if provider == "google":
+        assert _logged(view_log, "error") == []
+        assert _logged(view_log, "warning") == _denied("auth0", reason)
+    # The cancel used the state up: the same callback again carries no token.
+    again = client.get(
+        reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
+    )
+    _login_page_refusal(again, token)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["google", "github"])
+@pytest.mark.parametrize("case", ["other-browser", "forged", "missing"])
+def test_cancel_returns_no_onboarding_token_to_a_browser_that_did_not_start_it(
+    identity_server, view_log, marketplace_onboarding, provider, case
+):
+    token, _ = marketplace_onboarding
+    started = APIClient()
+    state = start_oauth_login(started, provider, onboarding_token=token)["state"]
+    client, presented = started, state
+    if case == "other-browser":
+        # Another browser, with a sign-in of its own, presents this state.
+        client = APIClient()
+        start_oauth_login(client, provider)
+    elif case == "forged":
+        presented = "synthetic-forged-state-value-not-issued-here"
+    else:
+        presented = None
+    params = {"error": "access_denied"}
+    if presented is not None:
+        params["state"] = presented
+    response = client.get(reverse(CALLBACK_ROUTES[provider]), params)
+    _login_page_refusal(response, token)
+    assert token not in repr(view_log.calls)
+    if provider == "google":
+        # The refusal and its log line are the plain cancel.
+        assert _denial_message(response) == views.OAUTH_CANCELLED_MESSAGE
+        assert _reason_code(response) == ["authorization_cancelled"]
+        assert _logged(view_log, "error") == []
+        cancelled = _denied("auth0", "authorization_cancelled")
+        assert _logged(view_log, "warning") == cancelled
+    else:
+        # GitHub's refusal without a code is the plain failure, with no reason code.
+        assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+        assert _reason_code(response) is None
+    # None of these used the state up for the browser that started it.
+    _onboarding_redirect(
+        started.get(
+            reverse(CALLBACK_ROUTES[provider]),
+            {"error": "access_denied", "state": state},
+        ),
+        token,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["google", "github"])
+def test_marketplace_state_from_another_browser_returns_no_onboarding_token(
+    identity_server, marketplace_onboarding, provider
+):
+    token, _ = marketplace_onboarding
+    started = APIClient()
+    state = start_oauth_login(started, provider, onboarding_token=token)["state"]
+    other = APIClient()
+    start_oauth_login(other, provider)
+    response = other.get(
+        reverse(CALLBACK_ROUTES[provider]), {"code": CODE, "state": state}
+    )
+    _login_page_refusal(response, token)
+    assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+    # Refused before the code is exchanged.
+    assert identity_server["requests"] == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("closed", ["expired", "has-member", "unreadable"])
+def test_marketplace_sign_up_that_cannot_finish_points_to_the_marketplace_link(
+    identity_server, google_user, view_log, marketplace_onboarding, monkeypatch, closed
+):
+    from accounts import gcp_marketplace_utils as marketplace
+
+    token, account = marketplace_onboarding
+    client = APIClient()
+    state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    if closed == "expired":
+        marketplace.discard_onboarding_token(token)
+    elif closed == "has-member":
+        # Someone already finished the sign-up for this subscription.
+        User.objects.create_user(
+            email="marketplace-owner@example.test",
+            name="Synthetic Owner",
+            password="synthetic-password",
+            organization=account.organization,
+        )
+    else:
+        monkeypatch.setattr(
+            views, "marketplace_onboarding_open", _unreadable_onboarding
+        )
+    before = AuthToken.objects.count()
+    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
+    _login_page_refusal(response, token)
+    assert _denial_message(response) == views.OAUTH_MARKETPLACE_SIGNUP_EXPIRED_MESSAGE
+    assert _reason_code(response) == [views.OAUTH_MARKETPLACE_SIGNUP_EXPIRED]
+    assert AuthToken.objects.count() == before
+    # The refusal is still logged under its own reason.
+    assert _logged(view_log, "warning") == _denied("auth0", "account_exists")
+    check_failed = (
+        "oauth_marketplace_onboarding_check_failed",
+        {"error_class": "RuntimeError"},
+    )
+    assert _logged(view_log, "error") == (
+        [check_failed] if closed == "unreadable" else []
+    )
+    assert token not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "provider,message,reason_code",
+    [
+        ("google", views.OAUTH_CANCELLED_MESSAGE, "authorization_cancelled"),
+        # GitHub's refusal carries no reason code.
+        ("github", views.OAUTH_FAILED_MESSAGE, None),
+    ],
+)
+def test_cancel_without_onboarding_keeps_the_login_page_redirect(
+    identity_server, provider, message, reason_code
+):
+    client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
+    response = client.get(
+        reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
+    )
+    encoded = urlsafe_base64_encode(message.encode())
+    expected = f"{views.default_error_next_url}&reason={encoded}"
+    if reason_code:
+        expected += f"&reason_code={reason_code}"
+    assert response.status_code == 302
+    assert response["Location"] == expected
 
 
 @pytest.mark.django_db
@@ -1127,6 +1383,7 @@ def test_google_token_response_without_id_token_is_logged(
         "oauth_profile_exchange_failed",
         "oauth_id_token_missing",
         "oauth_authorize_failed",
+        "oauth_marketplace_onboarding_check_failed",
     ],
 )
 def test_callback_error_events_keep_their_error_tracker_title(event):

@@ -10,6 +10,7 @@ Internal/Temporal code should continue to import from
 """
 
 import uuid
+from typing import Any
 
 from rest_framework import serializers
 
@@ -36,6 +37,11 @@ class RunTestFilterSerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
+    agent_type = serializers.ChoiceField(
+        choices=AgentDefinition.AgentTypeChoices.choices,
+        required=False,
+        help_text="Filter by agent type. Text includes prompt simulations.",
+    )
     prompt_template_id = serializers.UUIDField(required=False, allow_null=True)
     page = serializers.IntegerField(
         required=False, default=1, min_value=1, max_value=100
@@ -49,6 +55,11 @@ class RunTestFilterSerializer(StrictInputSerializer):
             "nested run-test detail payload."
         ),
     )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if self.initial_data.get("agent_type") == "":
+            raise serializers.ValidationError({"agent_type": "Choose voice or text."})
+        return attrs
 
 
 class PromptSimulationListQuerySerializer(StrictInputSerializer):

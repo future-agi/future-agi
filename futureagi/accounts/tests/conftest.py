@@ -122,6 +122,24 @@ def monitor(db, organization, workspace):
     )
 
 
+@pytest.fixture
+def listed_example_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List provider.example.invalid in the common shared-provider set."""
+    from tfc.constants import email
+
+    monkeypatch.setattr(
+        email,
+        "SHARED_MAIL_PROVIDER_DOMAINS",
+        email.SHARED_MAIL_PROVIDER_DOMAINS | {"provider.example.invalid"},
+    )
+
+
+@pytest.fixture(autouse=True)
+def _captcha_off_by_default(monkeypatch):
+    # Account-flow tests do not need a provider. Policy tests enable it explicitly.
+    monkeypatch.setattr("accounts.views.signup.RECAPTCHA_ENABLED", False)
+
+
 @pytest.fixture(autouse=True)
 def _signup_caps_off(settings):
     """Leave the sign-up caps off unless a test turns them on.
@@ -133,3 +151,15 @@ def _signup_caps_off(settings):
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
     settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 0
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

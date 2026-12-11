@@ -8,7 +8,7 @@ We keep these tests lightweight by mocking DB-heavy helpers, and focus on:
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 import pytest
 
@@ -28,9 +28,13 @@ def _call_in_tenant(call_id):
 class TestFetchComparisonMetrics:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(None, "session")
+            session_comparison.fetch_comparison_metrics(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(object(), "")
+            session_comparison.fetch_comparison_metrics(
+                object(), "", project_id=sentinel.project_id
+            )
 
     def test_calculates_percentage_change_when_base_non_zero(self):
         fake_call_exec = _call_in_tenant("call-exec-1")
@@ -55,7 +59,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         run = fake_call_exec.test_execution.run_test
@@ -100,7 +104,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         run = fake_call_exec.test_execution.run_test
@@ -122,9 +126,13 @@ class TestFetchComparisonMetrics:
 class TestFetchComparisonTranscripts:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(None, "session")
+            session_comparison.fetch_comparison_transcripts(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(object(), None)
+            session_comparison.fetch_comparison_transcripts(
+                object(), None, project_id=sentinel.project_id
+            )
 
     def test_returns_expected_shape(self):
         fake_call_exec = _call_in_tenant("call-exec-3")
@@ -141,7 +149,7 @@ class TestFetchComparisonTranscripts:
             mock_call.return_value = [{"role": "assistant", "messages": ["hello"]}]
 
             result = session_comparison.fetch_comparison_transcripts(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         run = fake_call_exec.test_execution.run_test

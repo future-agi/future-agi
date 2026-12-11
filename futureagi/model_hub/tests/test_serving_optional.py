@@ -181,11 +181,18 @@ class TestServingAvailable:
         assert requested[0] == "/health"
         assert ("/model/v1/models" in requested) is (routes.get("/health") is None)
 
-    def test_a_failed_client_call_marks_serving_unavailable(self, monkeypatch):
-        """Serving that disappears after a good probe is not retried by every
-        caller until the TTL runs out."""
+    def test_a_failed_client_call_marks_dead_serving_unavailable(self, monkeypatch):
+        """Serving that disappears after a good probe is probed once more when a
+        call fails, then not retried by every caller until the TTL runs out."""
         base = "http://serving-that-died:8080"
-        calls = _counting_probe(monkeypatch, True)
+        verdicts = iter([True, False])
+        calls: list[str] = []
+
+        def probe(base_url):
+            calls.append(base_url)
+            return next(verdicts)
+
+        monkeypatch.setattr(serving_client, "_probe", probe)
         client = ModelServingClient(base_url=base)
 
         with patch.object(
@@ -197,7 +204,7 @@ class TestServingAvailable:
                 client.embed_text("hello")
 
         assert serving_available(base) is False
-        assert calls == [base]
+        assert calls == [base, base]
 
     @pytest.mark.parametrize(
         "call",

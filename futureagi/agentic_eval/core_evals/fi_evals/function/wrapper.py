@@ -275,6 +275,18 @@ class NumericSimilarity(FunctionEvaluator):
         )
 
 
+class SymbolicMath(FunctionEvaluator):
+    def __init__(self, display_name: str | None = None):
+        """
+        Initialize the SymbolicMath function evaluator.
+        """
+        super().__init__(
+            function_name=FunctionEvalTypeId.SYMBOLIC_MATH.value,
+            function_arguments={},
+            display_name=display_name,
+        )
+
+
 class EmbeddingSimilarity(FunctionEvaluator):
     def __init__(self, display_name: str | None = None):
         """
@@ -984,6 +996,28 @@ class RegexPiiDetection(FunctionEvaluator):
         """Initialize the RegexPiiDetection evaluator. Regex-based PII detection."""
         super().__init__(
             function_name=FunctionEvalTypeId.REGEX_PII_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
+class SecretKeyDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.SECRET_KEY_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
+class PromptInjectionDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.PROMPT_INJECTION_DETECTION.value,
             function_arguments={"detect_types": detect_types},
             display_name=display_name,
         )

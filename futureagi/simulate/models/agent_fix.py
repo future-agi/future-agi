@@ -19,6 +19,7 @@ class AgentFixRun(BaseModel):
         NO_IMPROVEMENT = "no_improvement", "No safe improvement"
         NOT_REPRODUCED = "not_reproduced", "Could not reproduce"
         OUT_OF_BUDGET = "out_of_budget", "Stopped at budget"
+        OUT_OF_TIME = "out_of_time", "Stopped at time limit"
         STOPPED = "stopped", "Stopped"
         FAILED = "failed", "Failed"
         # Even with variations of its failing cases, too few failed to prove a fix.
@@ -29,14 +30,16 @@ class AgentFixRun(BaseModel):
         DISMISSED = "dismissed", "Dismissed"
 
     ACTIVE_STATES = (State.QUEUED, State.RUNNING, State.STOPPING)
+    PAUSE_STATES = (State.OUT_OF_BUDGET, State.OUT_OF_TIME)
     # The endings an Epoch can reach before any check of a candidate's change: a
     # failure, the platform's or the agent's, a baseline that passed when measured
-    # again, the budget, a stop (a person's own included), or too few failing cases.
+    # again, the budget or time limit, a stop (a person's own included), or too few failing cases.
     UNCHECKED_ENDINGS = frozenset(
         {
             State.FAILED,
             State.NOT_REPRODUCED,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
             State.TOO_FEW_CASES,
         }
@@ -163,6 +166,18 @@ class AgentFixRun(BaseModel):
         indexes = [
             models.Index(
                 fields=["environment", "-created_at"], name="idx_agent_fix_env_created"
+            ),
+            models.Index(
+                fields=["created_at", "id"],
+                condition=models.Q(state="queued", deleted=False),
+                name="idx_agent_fix_queued_fifo",
+            ),
+            models.Index(
+                fields=["organization", "state"],
+                condition=models.Q(
+                    state__in=["queued", "running", "stopping"], deleted=False
+                ),
+                name="idx_agent_fix_org_active",
             ),
         ]
 

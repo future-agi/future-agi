@@ -166,3 +166,8 @@ class WorkspaceContextMiddleware(MiddlewareMixin):
 
     def process_exception(self, request, exception):
         clear_workspace_context()
+
+
+def no_workspace_access_bound() -> bool:
+    """Whether the current context carries the no-workspace-access mark."""
+    return workspace_scope_is_empty()

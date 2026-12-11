@@ -297,6 +297,31 @@ def discard_onboarding_token(token: str) -> None:
     cache.delete(f"{ONBOARDING_CACHE_PREFIX}:{token}")
 
 
+def onboarding_open(token: str) -> bool:
+    """Whether a sign-up with this onboarding token can still finish.
+
+    False once the token has expired or been used, or once the organization
+    has a member: process_signup then refuses every new user, and the
+    Marketplace link sends the customer to the login page instead.
+    """
+    try:
+        session = read_onboarding_token(token)
+    except ValueError:
+        return False
+    gcp_account = (
+        GCPMarketplaceAccount.objects.filter(
+            procurement_account_id=session["procurement_account_id"]
+        )
+        .select_related("organization")
+        .first()
+    )
+    return bool(
+        gcp_account
+        and gcp_account.organization
+        and not gcp_account.organization.members.exists()
+    )
+
+
 def _approve_signup(gcp_account: GCPMarketplaceAccount) -> None:
     """Tell Google the customer completed sign-up with us.
 

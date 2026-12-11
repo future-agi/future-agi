@@ -103,6 +103,9 @@ class ModelHandlerContext:
     thinking_budget: Optional[int] = None
     show_reasoning_process: Optional[bool] = None
 
+    # Whether api_key is the organization's key saved under AI Providers
+    uses_saved_provider_key: bool = False
+
     @classmethod
     def from_run_prompt(
         cls,
@@ -214,6 +217,10 @@ class HandlerResponse:
     # Response with thinking/reasoning content for value_info (old behavior)
     # When set, this is used in value_info["data"]["response"] instead of self.response
     data_response: Any = None
+
+    # The exception behind ``failure``, kept so the caller can tell a provider
+    # rejecting the key apart from other failures. Never part of value_info.
+    error: BaseException | None = field(default=None, repr=False, compare=False)
 
     @property
     def runtime(self) -> float:
@@ -352,6 +359,7 @@ class BaseModelHandler(ABC):
         start_time: float,
         metadata: Optional[Dict[str, Any]] = None,
         failure: Optional[str] = None,
+        error: BaseException | None = None,
     ) -> HandlerResponse:
         """
         Build a standardized HandlerResponse.
@@ -361,6 +369,7 @@ class BaseModelHandler(ABC):
             start_time: Request start time (from time.time())
             metadata: Optional metadata dict
             failure: Optional failure message
+            error: Optional exception behind ``failure``
 
         Returns:
             HandlerResponse instance
@@ -374,6 +383,7 @@ class BaseModelHandler(ABC):
             model=self.context.model,
             metadata=metadata or {},
             failure=failure,
+            error=error,
         )
 
     def _validate_response_not_empty(
@@ -673,6 +683,26 @@ class BaseModelHandler(ABC):
         except Exception as ws_error:
             self.logger.exception(f"Failed to send WebSocket error message: {ws_error}")
 
+    def _ws_error_text(self, error: Exception) -> str:
+        """The error the UI is told about. When the provider rejected the
+        credentials, a fixed message stands in for its text, which can quote
+        them; a rejected saved key gets the message an LLM run gives."""
+        from agentic_eval.core_evals.run_prompt.error_handler import (
+            find_provider_auth_error,
+        )
+
+        if find_provider_auth_error(error) is None:
+            return str(error)
+        if self.context.uses_saved_provider_key:
+            from model_hub.services.provider_key_auth import (
+                provider_key_rejected_message,
+            )
+
+            return provider_key_rejected_message(self.context.provider)
+        return (
+            "The provider rejected this model's credentials. Update them in settings."
+        )
+
     # -------------------------------------------------------------------------
     # WebSocket Lifecycle Template Methods
     # -------------------------------------------------------------------------
@@ -688,7 +718,7 @@ class BaseModelHandler(ABC):
             self._ws_send_completed(ws_manager, response.metadata)
             return response
         except Exception as e:
-            self._ws_send_error(ws_manager, str(e))
+            self._ws_send_error(ws_manager, self._ws_error_text(e))
             raise
 
     async def execute_with_ws_lifecycle_async(self) -> "HandlerResponse":
@@ -702,5 +732,5 @@ class BaseModelHandler(ABC):
             await self._ws_send_completed_async(ws_manager, response.metadata)
             return response
         except Exception as e:
-            await self._ws_send_error_async(ws_manager, str(e))
+            await self._ws_send_error_async(ws_manager, self._ws_error_text(e))
             raise

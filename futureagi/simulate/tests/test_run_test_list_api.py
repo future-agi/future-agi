@@ -319,6 +319,140 @@ class TestRunTestListRegradableLookup:
 @pytest.mark.api
 @pytest.mark.usefixtures("signed_in_user_bound")
 class TestRunTestRuntimeContracts:
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "url",
+        ["/simulate/run-tests/", "/simulate/api/run-tests/"],
+    )
+    @pytest.mark.parametrize("summary", ["true", "false"])
+    def test_list_filters_agent_types_before_pagination(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        run_test_with_v10_scenario,
+        prompt_template,
+        url,
+        summary,
+    ):
+        text = run_test_with_v10_scenario
+        voice_agent = AgentDefinition.objects.create(
+            agent_name="Voice agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        prompt = RunTest.objects.create(
+            name="Prompt simulation",
+            source_type=RunTest.SourceTypes.PROMPT,
+            prompt_template=prompt_template,
+            organization=organization,
+            workspace=workspace,
+        )
+        voice = RunTest.objects.create(
+            name="Voice simulation",
+            agent_definition=voice_agent,
+            organization=organization,
+            workspace=workspace,
+        )
+        RunTest.objects.create(
+            name="Archived prompt simulation",
+            source_type=RunTest.SourceTypes.PROMPT,
+            prompt_template=prompt_template,
+            organization=organization,
+            workspace=workspace,
+            deleted=True,
+        )
+        agent_only = {"agent_type": "text", "simulation_type": "agent_definition"}
+        prompt_only = {"agent_type": "text", "simulation_type": "prompt"}
+        cases = [
+            ({}, [text, prompt, voice], 3),
+            ({"agent_type": "voice"}, [voice], 1),
+            ({"agent_type": "text"}, [text, prompt], 2),
+            ({"agent_type": "text", "page": 2, "limit": 1}, [text], 2),
+            ({"agent_type": "text", "search": "simulation"}, [prompt], 1),
+            (agent_only, [text], 1),
+            ({**prompt_only, "prompt_template_id": prompt_template.id}, [prompt], 1),
+            ({**prompt_only, "prompt_template_id": uuid4()}, [], 0),
+        ]
+        for params, expected, count in cases:
+            response = auth_client.get(url, {"summary": summary, **params})
+            assert response.status_code == status.HTTP_200_OK, response.content
+            body = response.json()
+            assert body["count"] == count
+            assert {row["id"] for row in body["results"]} == {
+                str(run.id) for run in expected
+            }
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "url",
+        ["/simulate/run-tests/", "/simulate/api/run-tests/"],
+    )
+    @pytest.mark.parametrize(
+        ("definition_type", "voice_status", "unpinned_type"),
+        [("text", "active", "voice"), ("voice", "draft", "text")],
+    )
+    def test_list_filters_by_the_resolved_agent_version(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        url,
+        definition_type,
+        voice_status,
+        unpinned_type,
+    ):
+        agent = AgentDefinition.objects.create(
+            agent_name="Versioned agent",
+            agent_type=definition_type,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        target = {
+            "agent_definition": agent,
+            "organization": organization,
+            "workspace": workspace,
+        }
+        expected_ids: dict[str, set[str]] = {"voice": set(), "text": set()}
+        versions = [
+            ("draft", {"description": "Initial version"}, definition_type),
+            (voice_status, {"agent_type": "voice"}, "voice"),
+            ("draft", {"agent_type": "text"}, "text"),
+        ]
+        for number, (version_status, snapshot, expected) in enumerate(versions, 1):
+            version = AgentVersion.objects.create(
+                **target,
+                version_number=number,
+                status=version_status,
+                configuration_snapshot=snapshot,
+            )
+            pinned = RunTest.objects.create(
+                **target,
+                name=f"Pinned version {number}",
+                agent_version=version,
+            )
+            expected_ids[expected].add(str(pinned.id))
+        unpinned = RunTest.objects.create(**target, name="Current version")
+        expected_ids[unpinned_type].add(str(unpinned.id))
+
+        for agent_type, ids in expected_ids.items():
+            params = {"agent_type": agent_type, "summary": "true"}
+            response = auth_client.get(url, params)
+            assert response.status_code == status.HTTP_200_OK, response.content
+            body = response.json()
+            assert body["count"] == len(ids)
+            assert {row["id"] for row in body["results"]} == ids
+
+    @pytest.mark.parametrize("value", ["chat", ""])
+    def test_list_rejects_unsupported_agent_type(self, auth_client, value):
+        response = auth_client.get("/simulate/run-tests/", {"agent_type": value})
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "agent_type" in response.json()["details"]
+
     def test_list_rejects_unknown_query_param(self, auth_client):
         response = auth_client.get("/simulate/run-tests/?page=1&legacyPageSize=25")
 

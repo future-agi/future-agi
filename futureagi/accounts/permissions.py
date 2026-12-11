@@ -83,3 +83,38 @@ def refuse_org_api_key_change(request):
     """
     if getattr(request, "org_api_key", None) is not None:
         raise PermissionDenied(RefuseOrgApiKeyChanges.message, code="api_key_session")
+
+
+class RequiresUserSignIn(BasePermission):
+    """Allow only a person's own signed-in session."""
+
+    message = "Sign in to the web app to do this; API keys and connected apps cannot"
+
+    def has_permission(self, request, view):
+        from accounts.authentication import is_browser_session
+
+        if not is_browser_session(request):
+            raise PermissionDenied(self.message, code="api_key_not_allowed")
+        return True
+
+
+def refuse_support_session(request):
+    """Raise ``support_session`` when ``request`` carries a support session."""
+    from accounts import authentication as _auth
+
+    is_support = getattr(_auth, "is_support_session", None)
+    if callable(is_support) and is_support(request):
+        raise PermissionDenied(RefusesSupportSession.message, code="support_session")
+
+
+class RefusesSupportSession(BasePermission):
+    """Turn away a session support started for the user, and nothing else."""
+
+    message = (
+        "Sign in to the web app yourself to do this; "
+        "a session started by support cannot"
+    )
+
+    def has_permission(self, request, view):
+        refuse_support_session(request)
+        return True

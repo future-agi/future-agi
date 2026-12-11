@@ -13,6 +13,7 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from accounts.models import OrgApiKey
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -244,6 +245,25 @@ class TestWorkspaceAccessEnforcement:
         )
         assert data_resp.status_code == status.HTTP_403_FORBIDDEN
         assert first_error_code(data_resp.data) == "workspace_unavailable"
+
+    def test_member_cannot_mint_key_in_unauthorized_workspace(
+        self, member_user, ws_alpha
+    ):
+        token = _get_access_token(member_user)
+        client = APIClient()
+        key_count = OrgApiKey.no_workspace_objects.count()
+
+        resp = client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "member-workspace-key"},
+            format="json",
+            **_auth_header(token),
+            HTTP_X_WORKSPACE_ID=str(ws_alpha.id),
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        assert resp.data["detail"] == "Access denied to this workspace"
+        assert OrgApiKey.no_workspace_objects.count() == key_count
 
     def test_admin_can_access_any_workspace_in_org(self, admin_user, ws_beta):
         """Admin has global access — can access ws_beta even without explicit membership."""

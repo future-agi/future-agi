@@ -41,6 +41,7 @@ from simulate.services.hosted_harness_ingestion import (
     SUB_GOAL_PASSED,
     UNVERIFIED_KEY,
     WORLD_ACTIONS_KEY,
+    format_check_broken_message,
     graded_call_receipt,
     sub_goal_result,
 )
@@ -55,6 +56,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_PASSED,
     NATIVE_FAILED,
     NATIVE_PASSED,
+    SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
@@ -140,11 +142,14 @@ CALL_ROW_METADATA_KEYS = (
 
 
 def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if isinstance(value, int | float) and math.isfinite(float(value)):
-        return float(value)
-    return None
+    try:
+        number = float(value)
+    except OverflowError:
+        # An integer no float can hold reads like any other invalid number.
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _csat_score(metrics: Any) -> float | None:
@@ -186,7 +191,9 @@ def _eval_outcome(
     status = str(eval_data.get("status") or "").strip().lower()
     if status in ERRORED_EVAL_STATUSES:
         return "error"
-    if status in {"pending", "skipped"}:
+    if status in SKIPPED_EVAL_STATUSES:
+        return "skipped"
+    if status == "pending":
         return None
     value = eval_data.get("output")
     if config is None:
@@ -260,6 +267,7 @@ def call_outcome(
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
 
+    required: set[str | None] = set()
     if judged_by_required_evals(
         [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
     ):
@@ -277,7 +285,11 @@ def call_outcome(
         if harness_outcome in HARNESS_INCONCLUSIVE:
             return "inconclusive"
         if harness_outcome in HARNESS_PASSED:
-            return "inconclusive" if "error" in required else "passed"
+            return (
+                "inconclusive"
+                if ("error" in required or "skipped" in required)
+                else "passed"
+            )
     verdicts = [
         verdict
         for eval_id, data in iter_live_eval_outputs(
@@ -293,7 +305,7 @@ def call_outcome(
     # Platform evals arrive after the receipt; one that passed scores the call.
     if harness_outcome in HARNESS_NO_SCORE and "passed" not in verdicts:
         return "no_score"
-    if "error" in verdicts:
+    if "error" in verdicts or "skipped" in required:
         return "inconclusive"
     if harness_outcome in HARNESS_INCONCLUSIVE:
         return "inconclusive"
@@ -861,11 +873,14 @@ def _failure_fields(receipt: Mapping[str, Any]) -> dict[str, str | None]:
     failure = receipt.get("failure")
     failure = failure if isinstance(failure, Mapping) else {}
     domain, code = failure.get("domain"), failure.get("code")
+    normalized_code = (
+        code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
+    )
+    if normalized_code == "check_broken":
+        domain = "grading"
     return {
         "failure_domain": domain if domain in HARNESS_FAILURE_DOMAINS else None,
-        "failure_code": (
-            code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
-        ),
+        "failure_code": normalized_code,
     }
 
 
@@ -936,6 +951,11 @@ def _unscored_reason(
 
 # Failures whose message the harness writes for the reader of a run, shown as it is.
 _READER_FAILURES = frozenset({"duplicate_commit", "evidence_unmeasured"})
+
+
+def _grading_failure_reason(receipt: Mapping[str, Any]) -> str | None:
+    """User-facing reason when a scenario's sub-goal check is broken."""
+    return format_check_broken_message(receipt.get("failure"))
 
 
 def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
@@ -1103,6 +1123,7 @@ def build_call_rows(
                 # Why it was skipped, when the harness gave a reason; why an actor's call is inconclusive; a stopped call.
                 "outcome_reason": receipt.get("reason")
                 or _scenario_failure_reason(receipt)
+                or _grading_failure_reason(receipt)
                 or _reader_failure_reason(receipt)
                 or (
                     _STOPPED

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
 import signal
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -844,3 +848,39 @@ def test_embedded_mode_adds_temporal_ids_to_structlog(monkeypatch):
     # Outside a workflow or activity the event passes through untouched.
     event = {"event": "request_finished"}
     assert config._merge_temporal_context(None, "info", dict(event)) == event
+
+
+# -- standalone worker management command -------------------------------------
+
+
+def test_run_standalone_temporal_worker_command_delegates(monkeypatch):
+    from tfc.management.commands import run_standalone_temporal_worker
+
+    called = []
+    monkeypatch.setattr(
+        run_standalone_temporal_worker,
+        "run_standalone_worker",
+        lambda: called.append(True),
+    )
+
+    run_standalone_temporal_worker.Command().handle()
+
+    assert called == [True]
+
+
+def test_run_standalone_temporal_worker_manage_py_subprocess_loads_apps():
+    backend_dir = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.test"}
+    result = subprocess.run(
+        [sys.executable, "manage.py", "run_standalone_temporal_worker", "--help"],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, f"stderr:\n{result.stderr}\nstdout:\n{result.stdout}"
+    assert "AppRegistryNotReady" not in result.stderr
+    assert "Run the standalone multi-queue Temporal worker" in result.stdout

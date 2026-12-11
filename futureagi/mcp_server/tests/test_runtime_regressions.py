@@ -10,7 +10,9 @@ from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
+from accounts.tests.test_rbac_regressions import _viewer_client
 from mcp_server.api_executor import (
     APIExecutionError,
     MCPRequestContext,
@@ -90,6 +92,73 @@ def test_usage_never_persists_nested_provider_credentials(mcp_session):
     assert record.request_params["providers"][0]["websocket_headers"] == "[Filtered]"
     assert "secret-provider-key" not in record.error_message
     assert params["api_key"] == "secret-provider-key"
+
+
+@pytest.mark.django_db
+def test_usage_keeps_candidate_ids_and_token_counts_with_their_errors(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    epoch_id = str(uuid.uuid4())
+    candidate_id = str(uuid.uuid4())
+    record_usage(
+        mcp_session,
+        "make_epoch_candidate_default",
+        "epoch",
+        {"id": epoch_id, "candidate_id": candidate_id},
+        "error",
+        "Candidate refused by checks",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {"prompt_config": [{"configuration": {"max_tokens": 256}}]},
+        "error",
+        "Requested version not found",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "save_environment_drafts",
+        "epoch",
+        {"candidates": {"a": str(uuid.uuid4()), "b": str(uuid.uuid4())}},
+        "error",
+        "Drafts refused",
+        10,
+    )
+    epoch, prompt, drafts = mcp_session.usage_records.order_by("called_at")
+    assert epoch.request_params["candidate_id"] == candidate_id
+    assert epoch.error_message == "Candidate refused by checks"
+    config = prompt.request_params["prompt_config"][0]["configuration"]
+    assert config["max_tokens"] == 256
+    assert prompt.error_message == "Requested version not found"
+    assert "[Filtered]" not in drafts.request_params["candidates"].values()
+    assert drafts.error_message == "Drafts refused"
+
+
+@pytest.mark.django_db
+def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {
+            "max_tokens": "sk-live-secret",
+            "candidate_id": "sk-live-secret",
+            "access_token": "sk-live-secret",
+        },
+        "error",
+        "Invalid sk-live-secret",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["max_tokens"] == "[Filtered]"
+    assert record.request_params["candidate_id"] == "[Filtered]"
+    assert record.request_params["access_token"] == "[Filtered]"
+    assert "sk-live-secret" not in record.error_message
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():
@@ -376,7 +445,7 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
         workspace=workspace,
     )
     with patch(
-        "mcp_server.api_executor.APIKeyAuthentication._can_write_to_workspace",
+        "accounts.models.user.User.can_write_to_workspace",
         return_value=False,
     ):
         with pytest.raises(APIExecutionError) as error:
@@ -387,6 +456,298 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
             )
     assert error.value.status_code == 403
     assert not PromptVersion.objects.filter(original_template=template).exists()
+
+
+def _workspace_role_user(organization, name, level, role):
+    member, workspace, _, ws_membership = _org_member_with_own_workspace(
+        organization, name
+    )
+    ws_membership.level = level
+    ws_membership.role = role
+    ws_membership.save(update_fields=["level", "role"])
+    return member, workspace
+
+
+@pytest.mark.django_db
+def test_viewer_can_open_a_saved_prompt_template_without_a_new_version(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Saved template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=False,
+        is_default=True,
+    )
+    # The fixture's workspace is still bound; a cold URLconf would pin to it.
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(viewer, user.organization, workspace),
+    )
+
+    assert result["prompt_config"] == [{"messages": []}]
+    assert PromptVersion.objects.filter(original_template=template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_create_a_first_draft_but_member_can(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer2", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Versionless template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    load_urlconf_outside_workspace()
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(viewer, user.organization, workspace),
+        )
+    assert error.value.status_code == 403
+    assert not PromptVersion.objects.filter(original_template=template).exists()
+
+    member, member_workspace = _workspace_role_user(
+        user.organization, "tpl-member", Level.WORKSPACE_MEMBER, "Workspace Member"
+    )
+    member_template = PromptTemplate.objects.create(
+        name="Member template",
+        organization=user.organization,
+        workspace=member_workspace,
+    )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(member_template.id)},
+        MCPRequestContext(member, user.organization, member_workspace),
+    )
+    assert result["is_draft"] is True
+    assert PromptVersion.objects.filter(original_template=member_template).count() == 1
+
+
+TOOL_CALL_URL = "/mcp/internal/tool-call/"
+
+
+def _template(organization, workspace, name, *, saved):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = PromptTemplate.objects.create(
+        name=name, organization=organization, workspace=workspace
+    )
+    if saved:
+        PromptVersion.objects.create(
+            original_template=template,
+            template_version="v1",
+            prompt_config_snapshot={"messages": []},
+            is_draft=False,
+            is_default=True,
+        )
+    return template
+
+
+def _versions(template):
+    from model_hub.models.run_prompt import PromptVersion
+
+    return PromptVersion.no_workspace_objects.filter(original_template=template)
+
+
+@pytest.mark.django_db
+def test_viewer_opens_a_saved_template_through_the_tool_call_route(user, workspace):
+    template = _template(user.organization, workspace, "Transport saved", saved=True)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["data"]["prompt_config"] == [{"messages": []}]
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_still_refuses_viewer_drafts_and_writes(user, workspace):
+    template = _template(
+        user.organization, workspace, "Transport versionless", saved=False
+    )
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not _versions(template).exists()
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "create_prompt_template", "params": {"name": "Viewer write"}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not PromptTemplate.no_workspace_objects.filter(name="Viewer write").exists()
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_refuses_a_member_with_no_workspace(user):
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        user.organization, "unbound-member"
+    )
+    template = _template(user.organization, own_workspace, "Unbound call", saved=True)
+    # No authentication runs here, so the call resolves no workspace.
+    client = APIClient()
+    client.force_authenticate(user=member)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.data
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_rest_get_does_not_create_a_first_draft(user, workspace):
+    template = _template(user.organization, workspace, "REST versionless", saved=False)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.get(f"/model-hub/prompt-templates/{template.id}/")
+
+    assert response.status_code == 403, response.data
+    assert not _versions(template).exists()
+
+
+def _open_without_a_workspace(caller, template):
+    from model_hub.views.prompt_template import PromptTemplateViewSet
+
+    request = APIRequestFactory().get(f"/model-hub/prompt-templates/{template.id}/")
+    request.workspace = None
+    request.organization = template.organization
+    force_authenticate(request, user=caller)
+    view = PromptTemplateViewSet.as_view({"get": "retrieve"})
+    with workspace_context(None, organization=template.organization, user=caller):
+        return view(request, pk=str(template.id))
+
+
+@pytest.mark.django_db
+def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
+    from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    # The legacy templates have no workspace, so none is bound while they save.
+    clear_workspace_context()
+    load_urlconf_outside_workspace()
+    template = PromptTemplate.objects.create(
+        name="Legacy template", organization=user.organization
+    )
+    admin_template = PromptTemplate.objects.create(
+        name="Legacy admin template", organization=user.organization
+    )
+    template.refresh_from_db()
+    admin_template.refresh_from_db()
+    assert template.workspace_id is None
+    assert admin_template.workspace_id is None
+    member, *_ = _org_member_with_own_workspace(user.organization, "legacy-member")
+    # An organization Admin with no workspace membership at all.
+    admin = User.objects.create_user(
+        email=f"legacy-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="legacy-admin",
+        organization=user.organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=user.organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+
+    # Below organization Admin, a read with no workspace reads no rows, so the
+    # member never reaches the draft check: the template is not found, which
+    # this view answers with 400.
+    response = _open_without_a_workspace(member, template)
+    assert response.status_code == 400
+    assert "No PromptTemplate matches" in str(response.data)
+    assert not _versions(template).exists()
+
+    response = _open_without_a_workspace(admin, admin_template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(admin_template).count() == 1
+
+    response = _open_without_a_workspace(user, template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_saved_template_read_remains_a_size_error(user, workspace):
+    template = _template(user.organization, workspace, "Large saved", saved=True)
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_read_of_an_existing_draft_remains_a_size_error(user, workspace):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = _template(user.organization, workspace, "Large draft", saved=False)
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=True,
+    )
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
 
 
 @pytest.mark.django_db

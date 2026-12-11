@@ -82,3 +82,10 @@ PASSWORD_RESET_PURPOSE: str = "password_reset"
 # and its ``last_used_at`` never moves. Kept outside ``AuthTokenOrigin`` so the
 # field's choices, and with them the migration state, stay as they are.
 PASSWORD_RESET_ORIGIN: str = "password_reset"
+
+# The ``auth_origin`` of both rows of a session a support operator starts for a
+# user (SOS). Such a session signs in as the user, but it is not the user's own
+# sign-in: it never adds a sign-in factor, mints a key or approves a connected
+# app. An access row a refresh exchange issues keeps its refresh row's origin.
+# Kept outside ``AuthTokenOrigin`` for the same reason as the reset origin.
+SOS_ORIGIN: str = "sos"

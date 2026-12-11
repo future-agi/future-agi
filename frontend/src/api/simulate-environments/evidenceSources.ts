@@ -6,6 +6,8 @@ import {
 } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessEnvironmentKey } from "./environment";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "./evidenceImports";
 import type {
   ErrorFeedIssueItemApi,
   ErrorFeedIssuesResponseApi,
@@ -79,7 +81,7 @@ export function useErrorFeedEvidenceSources(
 ) {
   return useQuery({
     queryKey: errorFeedSourcesKey(envId, { search, severity, status }),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ErrorFeedIssuesResponse>(errorFeedPath(envId), {
           params: {
@@ -89,6 +91,8 @@ export function useErrorFeedEvidenceSources(
             limit,
             offset,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(enabled && envId),
@@ -106,11 +110,15 @@ export function useErrorFeedIssueSituations(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-error-feed-situations", envId, clusterId],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ErrorFeedSituationsResponse>(
           errorFeedSituationsPath(envId),
-          { params: { cluster_id: clusterId } },
+          {
+            params: { cluster_id: clusterId },
+            signal,
+            timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+          },
         )
       ).data,
     enabled: Boolean(enabled && envId && clusterId),
@@ -131,13 +139,15 @@ export function useFailingCaseEvidenceSources(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-failing-cases", envId, runId ?? "latest"],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<FailingCasesResponse>(failingCasesPath(envId), {
           params: {
             run_id: runId || undefined,
             limit,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(enabled && envId),
@@ -156,11 +166,15 @@ export function useImportedEvidenceSources(
   const keyIds = ids.slice(0, 100).join(",");
   return useQuery({
     queryKey: ["harness-evidence-imported-sources", envId, projectId, keyIds],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ImportedSourcesResponseApi>(
           importedSourcesPath(envId),
-          { params: { project_id: projectId, ids: keyIds } },
+          {
+            params: { project_id: projectId, ids: keyIds },
+            signal,
+            timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+          },
         )
       ).data,
     enabled: Boolean(envId && projectId && keyIds),
@@ -171,8 +185,9 @@ export function useImportedEvidenceSources(
   });
 }
 
-export function useUpdateWorkspaceProductionScenarios(_envId?: string) {
+export function useUpdateWorkspaceProductionScenarios(envId?: string) {
   const queryClient = useQueryClient();
+  const key = harnessEnvironmentKey(envId);
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: async ({
@@ -187,10 +202,31 @@ export function useUpdateWorkspaceProductionScenarios(_envId?: string) {
           allow_production_scenarios: allowProductionScenarios,
         })
       ).data,
-    onSuccess: () => {
+    // The switch reads this env's cached detail: flip it now, not when the whole detail refetches.
+    onMutate: async ({ allowProductionScenarios }) => {
+      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      const previous = queryClient.getQueryData(key);
+      queryClient.setQueryData(key, (detail: any) =>
+        detail
+          ? {
+              ...detail,
+              settings: {
+                ...detail.settings,
+                allow_production_scenarios: allowProductionScenarios,
+              },
+            }
+          : detail,
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous !== undefined)
+        queryClient.setQueryData(key, context.previous);
+    },
+    // Workspace-wide: every env's detail carries it.
+    onSettled: () =>
       queryClient.invalidateQueries({
         queryKey: ["harness-environment"],
-      });
-    },
+      }),
   });
 }

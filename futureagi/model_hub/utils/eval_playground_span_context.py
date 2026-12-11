@@ -1,7 +1,16 @@
 """Pure span/voice eval context; shared by ID resolution and exact GET payloads."""
 
+from __future__ import annotations
+
 import json
+from collections.abc import Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import EvidenceExecute, SpanEvidence
 
 
 def resolve_span_context_media(span_context: dict, project_id) -> dict:
@@ -207,15 +216,41 @@ def _span_field(span, name):
     return getattr(span, name, None)
 
 
+def _span_resource_marks(span):
+    """The mark and run fields of a span's resource attributes, for a gate:
+    the ``resource_marks`` a caller already trimmed, else its
+    ``resource_attributes`` trimmed here."""
+    from tracer.services.simulation_recordings import recording_resource_marks
+
+    marks = _span_field(span, "resource_marks")
+    if marks is not None:
+        return marks
+    return recording_resource_marks(_span_field(span, "resource_attributes"))
+
+
 def _span_gate(
-    span: dict, organization, memo: dict | None, trace_spans=(), trace_metadata=None
+    span: dict,
+    organization,
+    memo: dict | None,
+    trace_spans=(),
+    trace_metadata=None,
+    *,
+    span_evidence: Iterable[SpanEvidence] = (),
+    span_resource=None,
 ):
     """The recording gate of one span (or span context), as every tracer
     read path builds it: its links read by the shared resolver, its metadata
     and lifted provider call id included, the links of ``trace_spans``, the
-    spans of its trace, with theirs, and the link ``trace_metadata``, the
-    metadata of its trace's Postgres trace row (``trace_row_metadata``),
-    holds, as the trace detail reads it: one more row with no attributes."""
+    spans of its trace, with theirs, ``span_evidence``, what the evidence
+    read found in every row of its trace (``read_trace_spans``), and the
+    link ``trace_metadata``, the metadata of its trace's Postgres trace row
+    (``trace_row_metadata``), holds, as the trace detail reads it: one more
+    row with no attributes.
+
+    The simulation mark and run references a span holds only in its resource
+    attributes are read too: ``span_resource`` for ``span``, and the
+    ``resource_marks`` of each of ``trace_spans``, neither of which is part of
+    what is served."""
     from tracer.services.simulation_recordings import PageRecordingGate
 
     attributes = [
@@ -226,151 +261,227 @@ def _span_gate(
         span.get("metadata"),
         *(_span_field(other, "metadata") for other in trace_spans),
     ]
+    resources = [
+        span_resource if span_resource is not None else _span_resource_marks(span),
+        *(_span_resource_marks(other) for other in trace_spans),
+    ]
     if trace_metadata is not None:
         attributes.append({})
         metadata.append(trace_metadata)
+        resources.append(None)
     return PageRecordingGate(
         organization,
         attributes,
         provider_call_ids=(span.get("provider_call_id"),),
         span_metadata=metadata,
+        span_resources=resources,
+        span_evidence=span_evidence,
         memo=memo,
     )
 
 
 class TraceSpansUnavailable(RuntimeError):
-    """The spans of a trace could not be read whole within the bound."""
+    """The evidence read of a span's trace failed, ran out of time, or found
+    no row of the trace, so no verdict was reached."""
+
+
+# The wall of the evidence read of one span's trace where its caller gives no
+# deadline of its own (``read_trace_spans``).
+TRACE_SPAN_EVIDENCE_WALL_MS = 20_000
+
+
+@dataclass(frozen=True)
+class TraceSpanEvidence:
+    """What the evidence read decided for the trace of one span
+    (``read_trace_spans``), for ``span_for_run``.
+
+    ``elements`` are the distinct span tuples of every row of the trace
+    (``simulation_recordings.SpanEvidence``), none where the read did not run
+    or no row names anything; ``strict`` is set where the trace is served in
+    strict mode without a gate verdict (over the evidence bounds, a cap
+    overrun, or more tuples than the read keeps).
+    """
+
+    elements: tuple[SpanEvidence, ...] = ()
+    strict: bool = False
 
 
 def read_trace_spans(
-    reader, trace_id, project_id, organization, *, span=None, memo=None
-) -> list[dict]:
-    """The spans of a trace in ``project_id``, as ``span_for_run`` reads them
-    for their links: each with its ``span_attributes`` and its ``metadata``
-    (JSON text), read once with the link-bearing columns only
-    (``simulation_recordings.TRACE_LINK_COLUMNS``, attributes_extra included,
-    so a link held only there is read too; not the input and output columns,
-    and not hydrated from the trajectory store).
+    # Unread: kept so callers that hand over the trace store's reader need no change.
+    reader: Any,
+    trace_id,
+    project_id,
+    organization,
+    *,
+    span=None,
+    memo=None,
+    execute: EvidenceExecute | None = None,
+    deadline: ReadDeadline | None = None,
+) -> TraceSpanEvidence:
+    """What decides the recordings of a span of a trace in ``project_id``
+    (``span_for_run``), with no span of it read into Python.
 
-    Bounded as the trace detail is (``trace_detail_reads._MAX_PHYSICAL_SPANS``,
-    1000 spans): at most one span more than that is read. A trace with more
-    was not read whole, nor was one the read found no span of, and a span
-    not read may link a call: it raises ``TraceSpansUnavailable`` where
-    ``span`` (the span served) or a span read names a call or a simulation
-    mark, or else where ``organization`` has any simulation call, or is
-    unknown (``spans_may_link_a_call``, its one query kept in ``memo``). A
-    provider call id alone, the span's lifted ``provider_call_id`` included,
-    raises only in the latter case. Elsewhere no span of the trace can link
-    a call of the organization, and the spans read (none, for an empty
-    read) are returned.
+    The trace is decided by every physical row of it, superseded and deleted
+    versions included, with the evidence read
+    (``simulation_recordings.read_trace_evidence``), under ``deadline``
+    (else ``TRACE_SPAN_EVIDENCE_WALL_MS``) with ``execute`` (else
+    ``evidence_execute``); ``reader`` is not read. The read runs only where
+    ``span`` (the span served) names a call or a simulation mark, or else
+    where ``organization`` has any simulation call, or is unknown
+    (``spans_may_link_a_call``, its one query kept in ``memo``); elsewhere
+    no row of the trace can link a call of the organization, and nothing is
+    returned. A provider call id alone, the span's lifted
+    ``provider_call_id`` included, runs the read only in the latter case.
+
+    Raises ``TraceSpansUnavailable`` only where the evidence read fails,
+    runs out of time, or finds no row of the trace.
     """
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-    from tracer.services.clickhouse.v2.span_selectors import merged_row_span_attributes
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.simulation_recordings import (
-        TRACE_LINK_COLUMNS,
+        TraceEvidenceUnavailable,
+        evidence_execute,
+        read_trace_evidence,
+        recording_resource_marks,
         spans_may_link_a_call,
+        trace_evidence_key,
     )
 
-    # Read when called, so the bound is the trace detail's own.
-    bound = trace_detail_reads._MAX_PHYSICAL_SPANS
-    rows = reader.trace_spans(
-        [str(trace_id)],
-        project_id=str(project_id),
-        columns=list(TRACE_LINK_COLUMNS),
-        per_trace_limit=bound + 1,
-    )
-    spans = [
-        {
-            "span_attributes": merged_row_span_attributes(row),
-            "metadata": row.get("metadata"),
-        }
-        for row in rows
-    ]
-    # A read that found no span, not even the span served, is not whole.
-    if spans and len(spans) <= bound:
-        return spans
     span = span or {}
-    pairs = [
-        (_span_field(span, "span_attributes"), _span_field(span, "metadata")),
-        *((other["span_attributes"], other["metadata"]) for other in spans),
+    triples = [
+        (
+            _span_field(span, "span_attributes"),
+            _span_field(span, "metadata"),
+            recording_resource_marks(_span_field(span, "resource_attributes")),
+        )
     ]
-    if spans_may_link_a_call(organization, pairs, memo):
+    if not spans_may_link_a_call(organization, triples, memo):
+        return TraceSpanEvidence()
+    key = trace_evidence_key(project_id, trace_id)
+    try:
+        evidence = read_trace_evidence(
+            [key],
+            execute=execute or evidence_execute,
+            deadline=deadline or ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+        )
+    except TraceEvidenceUnavailable as exc:
+        raise TraceSpansUnavailable("span_limit_exceeded") from exc
+    if key in evidence.strict:
+        return TraceSpanEvidence(strict=True)
+    if key not in evidence.elements:
+        # The read decided nothing of the trace: no verdict is reached.
         raise TraceSpansUnavailable("span_limit_exceeded")
-    return spans
+    return TraceSpanEvidence(elements=tuple(evidence.elements[key]))
 
 
 def trace_spans_for_run(
     trace_id, project_id, organization, *, span=None, memo=None
-) -> list[dict]:
-    """The spans of a trace, as ``span_for_run`` reads them for their links.
-
-    Each with its ``span_attributes`` and ``metadata``, read once from the
-    trace store in ``project_id`` with the link-bearing columns only
-    (``read_trace_spans``: a trace of more than 1000 spans, or one the read
-    finds no span of, raises ``TraceSpansUnavailable`` only where ``span``
-    or a span read names a call or a simulation mark, or ``organization``
-    has any simulation call, or is unknown).
-    Empty where the trace or its project is not known.
+) -> TraceSpanEvidence:
+    """What decides the recordings of a span of a trace, for ``span_for_run``
+    (``read_trace_spans``: it raises ``TraceSpansUnavailable`` only where the
+    evidence read fails, runs out of time, or finds no row of the trace).
+    Nothing where the trace or its project is not known.
     """
-    from tracer.services.clickhouse.v2 import get_reader
-
     if not trace_id or not project_id:
-        return []
-    with get_reader() as reader:
-        return read_trace_spans(
-            reader, trace_id, project_id, organization, span=span, memo=memo
-        )
+        return TraceSpanEvidence()
+    return read_trace_spans(
+        None, trace_id, project_id, organization, span=span, memo=memo
+    )
 
 
 def span_for_run(
     span: dict,
     organization,
     memo: dict | None = None,
-    trace_spans=(),
+    trace_spans: Iterable[Any] | TraceSpanEvidence = (),
     trace_metadata=None,
+    span_resource=None,
+    span_evidence: TraceSpanEvidence | None = None,
 ) -> dict:
     """``span`` as served where its run keeps no recordings.
+
+    ``span_resource`` holds the mark and run fields of the span's resource
+    attributes (``recording_resource_marks``), read by the gate and never
+    served. ``span_evidence``, given with the spans of a trace read whole
+    (``trace_spans``) that holds stored rows not served (superseded or
+    deleted versions), is what the evidence read found in every row of it,
+    and decides the span as ``TraceSpanEvidence`` given as ``trace_spans``
+    does.
 
     A span linked to a simulation call of ``organization`` whose run keeps no
     recordings is returned without them (``without_span_recordings``), the
     linked call's own recording URLs included. The link is read as every
-    tracer read path reads it (``span_call_links``). ``trace_spans`` are the
-    spans of its trace, each with ``span_attributes`` and ``metadata``
-    (``trace_spans_for_run``): where any of them is so linked, the span is
+    tracer read path reads it (``span_call_links``). ``trace_spans`` decides
+    its trace: the spans of the trace, each with ``span_attributes`` and
+    ``metadata`` (a caller that read the trace whole), or what the evidence
+    read found in every row of it (``TraceSpanEvidence``,
+    ``trace_spans_for_run``). Where any of them is so linked, the span is
     returned without them too, as the trace detail serves every span of the
-    trace, with the recording URLs of every span of the trace left out as
-    well. So is a span whose trace is so linked by ``trace_metadata``, the
-    metadata of its Postgres trace row (``trace_row_metadata``), as the
+    trace, with the recording URLs of every span of the trace read left out
+    as well. So is a span whose trace is so linked by ``trace_metadata``,
+    the metadata of its Postgres trace row (``trace_row_metadata``), as the
     trace detail reads it. A span that names a call id that names no call of
     ``organization`` (or whose trace does) is returned without them too: the
     link cannot be checked, and the call's own recording URLs cannot be read
     (``linked_call_recording_urls`` answers ``EVERY_URL_KEYS`` for it, which
     ``without_span_recordings`` honours), as is a span that names a call
-    where ``organization`` is unknown (or whose trace does). Every span
-    returned without them is returned with no URL at all (``without_urls``),
-    whether or not ``organization`` is known and its links resolve. Any
-    other span, one that names no call id at all included, is returned as it
-    is.
+    where ``organization`` is unknown (or whose trace does). A span whose
+    trace the evidence read serves in strict mode, and, where
+    ``organization`` is unknown, a span whose trace holds any evidence, are
+    returned without them too. Every span returned without them is returned
+    with no URL at all (``without_urls``), whether or not ``organization``
+    is known and its links resolve. Any other span, one that names no call
+    id at all included, is returned as it is.
     """
-    from simulate.utils.recording_visibility import recording_urls_in, without_urls
+    from simulate.utils.recording_visibility import (
+        EVERY_URL_KEYS,
+        recording_urls_in,
+        without_urls,
+    )
 
-    trace_spans = list(trace_spans or ())
-    gate = _span_gate(span, organization, memo, trace_spans, trace_metadata)
-    if not gate.withholds_any:
-        return span
-    urls = set(gate.call_urls()) | recording_urls_in(trace_metadata)
-    for other in trace_spans:
-        urls |= recording_urls_in(_span_field(other, "span_attributes"))
-        urls |= recording_urls_in(_span_field(other, "metadata"))
+    evidence = TraceSpanEvidence()
+    spans: list[Any] = []
+    if isinstance(trace_spans, TraceSpanEvidence):
+        evidence = trace_spans
+    else:
+        spans = list(trace_spans or ())
+        if span_evidence is not None:
+            evidence = span_evidence
+    urls: set[str]
+    if evidence.strict or (organization is None and evidence.elements):
+        urls = set(EVERY_URL_KEYS)
+    else:
+        gate = _span_gate(
+            span,
+            organization,
+            memo,
+            spans,
+            trace_metadata,
+            span_evidence=evidence.elements,
+            span_resource=span_resource,
+        )
+        if not gate.withholds_any:
+            return span
+        urls = set(gate.call_urls()) | recording_urls_in(trace_metadata)
+        for other in spans:
+            urls |= recording_urls_in(_span_field(other, "span_attributes"))
+            urls |= recording_urls_in(_span_field(other, "metadata"))
     served = without_urls(without_span_recordings(span, urls))
     # A dict is always read back as a dict; anything else is served empty.
     return served if isinstance(served, dict) else {}
 
 
 def span_attributes_for_run(
-    span_attributes, organization, memo: dict | None = None, metadata=None
+    span_attributes,
+    organization,
+    memo: dict | None = None,
+    metadata=None,
+    span_resource=None,
 ):
     """A span's attributes as served where its run keeps no recordings.
+
+    ``span_resource`` holds the mark and run fields of the span's resource
+    attributes (``recording_resource_marks``), read by the gate and never
+    served.
 
     The attributes of a span linked to a simulation call of ``organization``
     whose run keeps no recordings are returned without them, the linked
@@ -388,7 +499,11 @@ def span_attributes_for_run(
     if not isinstance(span_attributes, dict):
         return span_attributes
     gate = PageRecordingGate(
-        organization, [span_attributes], span_metadata=[metadata], memo=memo
+        organization,
+        [span_attributes],
+        span_metadata=[metadata],
+        span_resources=[span_resource],
+        memo=memo,
     )
     if not gate.withholds(span_attributes, metadata=metadata):
         return span_attributes
@@ -423,12 +538,18 @@ def trace_context_for_run(
     spans = list(spans or ())
     attributes = [getattr(span, "span_attributes", None) for span in spans]
     metadata = [getattr(span, "metadata", None) for span in spans]
+    resources = [_span_resource_marks(span) for span in spans]
     # The trace row's own metadata may link the call too, as the trace
     # detail reads it: one more row with no attributes.
     attributes.append({})
     metadata.append(trace_context.get("metadata"))
+    resources.append(None)
     gate = PageRecordingGate(
-        organization, attributes, span_metadata=metadata, memo=memo
+        organization,
+        attributes,
+        span_metadata=metadata,
+        span_resources=resources,
+        memo=memo,
     )
     if not gate.withholds_any:
         return trace_context
@@ -474,7 +595,16 @@ class _RunRecordingGate:
         # for each primed trace that links a withheld call.
         self._withheld_traces: dict[str, frozenset] = {}
 
-    def prime(self, span_attributes, span_metadata=None, trace_ids=None) -> None:
+    def prime(
+        self,
+        span_attributes,
+        span_metadata=None,
+        trace_ids=None,
+        span_resources=None,
+    ) -> None:
+        """Ask the links of ``span_attributes`` at once. ``span_resources``
+        are the trimmed resource marks (``recording_resource_marks``) of each
+        row, in the same order, read by the gate and never served."""
         from simulate.utils.recording_visibility import recording_urls_in
         from tracer.services.simulation_recordings import PageRecordingGate
 
@@ -482,8 +612,13 @@ class _RunRecordingGate:
         if not rows:
             return
         metadata = list(span_metadata or ())
+        resources = list(span_resources or ())
         gate = PageRecordingGate(
-            self._organization, rows, span_metadata=metadata, memo=self._memo
+            self._organization,
+            rows,
+            span_metadata=metadata,
+            span_resources=resources,
+            memo=self._memo,
         )
         # The call URLs of the trace's withheld calls, into the memo too.
         gate.call_urls()
@@ -504,6 +639,10 @@ class _RunRecordingGate:
                         metadata[index] if index < len(metadata) else None
                         for index in indexes
                     ],
+                    span_resources=[
+                        resources[index] if index < len(resources) else None
+                        for index in indexes
+                    ],
                     memo=self._memo,
                 )
             )
@@ -516,7 +655,9 @@ class _RunRecordingGate:
                     urls |= recording_urls_in(metadata[index])
             self._withheld_traces[trace_key] = frozenset(urls)
 
-    def __call__(self, span_attributes, metadata=None, trace_id=None):
+    def __call__(
+        self, span_attributes, metadata=None, trace_id=None, span_resource=None
+    ):
         from simulate.utils.recording_visibility import (
             recording_urls_in,
             without_recordings,
@@ -530,7 +671,11 @@ class _RunRecordingGate:
         )
         if urls is None or not isinstance(span_attributes, dict):
             return span_attributes_for_run(
-                span_attributes, self._organization, self._memo, metadata=metadata
+                span_attributes,
+                self._organization,
+                self._memo,
+                metadata=metadata,
+                span_resource=span_resource,
             )
         served = without_recordings(
             span_attributes, urls | recording_urls_in(span_attributes)

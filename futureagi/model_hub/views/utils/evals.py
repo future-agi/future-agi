@@ -1106,3 +1106,6 @@ def run_eval_func_task(
         if log_lookup_failed:
             raise
         logger.exception(f"Error running evaluation for feedback: {str(e)}")
+
+
+EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."

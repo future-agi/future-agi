@@ -367,3 +367,13 @@ def create_single_otel_span(
             )
 
     return observation_span
+
+
+def project_pii_redaction_enabled(project) -> bool:
+    """Whether spans stored in *project* are redacted before they are stored."""
+    metadata = getattr(project, "metadata", None)
+    if metadata is not None and not isinstance(metadata, dict):
+        return True
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    return False

@@ -15,6 +15,8 @@ x-production-backend-env: &production-backend-env
   FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:?must be set for production}
   # Fernet key: every organization's system API key is encrypted under it.
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?must be set for production}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:?must be set for production}
@@ -46,6 +48,7 @@ services:
       FI_AUTH_REDIS_PASSWORD: ${REDIS_PASSWORD:?must be set for production}
       FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?must be set for production}
       FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:?must be set for production}
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
 
   # Hosted schema/mirror changes require an explicit, separately qualified
   # deployment. Never inherit the local fresh-install --apply commands.

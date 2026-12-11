@@ -47,6 +47,8 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     missing = serializers.ListField(child=serializers.CharField(), required=False)
     invalid = serializers.ListField(child=serializers.CharField(), required=False)
     files = serializers.ListField(child=serializers.CharField(), required=False)
+    calls = serializers.IntegerField(required=False)
+    limit = serializers.IntegerField(required=False)
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):

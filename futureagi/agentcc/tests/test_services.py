@@ -10,6 +10,7 @@ import json
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 import structlog
 from django.db import connection
@@ -234,14 +235,30 @@ class TestGatewayClient:
         "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
         "http://localhost:8080",
     )
-    @patch(
-        "agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN",
-        "env-token",
+    @patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN_PREVIOUS", "old-token")
+    @pytest.mark.parametrize(
+        ("current", "authorization"), [("env-token", "Bearer env-token"), ("", None)]
     )
-    def test_get_gateway_client_factory(self):
-        client = get_gateway_client()
-        assert isinstance(client, GatewayClient)
-        assert client.base_url == "http://localhost:8080"
+    def test_get_gateway_client_factory(self, current, authorization):
+        sent = []
+
+        def record(request):
+            sent.append(request.headers.get("Authorization"))
+            return httpx.Response(200, json={})
+
+        transport = httpx.MockTransport(record)
+        with (
+            patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN", current),
+            patch(
+                "agentcc.services.gateway_client.httpx.Client",
+                return_value=httpx.Client(transport=transport),
+            ),
+        ):
+            client = get_gateway_client()
+            assert isinstance(client, GatewayClient)
+            assert client.base_url == "http://localhost:8080"
+            client.get_config()
+        assert sent == [authorization]
 
 
 @pytest.mark.integration

@@ -30,6 +30,9 @@ import {
   getFittedYAxisBounds,
   getTopSeriesIndices,
   getVisibleIndices,
+  getSavedSeriesAxisSide,
+  getSeriesAxisKey,
+  setSavedSeriesAxisSide,
   resolveAxisBounds,
   resolveWidgetAxisPlan,
   chartTypeFitsBand,
@@ -1440,6 +1443,203 @@ describe("resolveWidgetAxisPlan", () => {
         { stacked: true, chartType: "stacked_line" },
       ).bounds.left,
     ).toEqual({ min: 0, max: 400 });
+  });
+});
+
+describe("series axis keys", () => {
+  const point = (value) => ({ timestamp: "2026-07-09T00:00:00Z", value });
+  // A complete metric in the query response shape, one series per bucket.
+  const metric = (id, buckets) => ({
+    id,
+    name: id,
+    aggregation: "avg",
+    query_complete: true,
+    query_status: "complete",
+    query_sampled: false,
+    series: buckets.map(([name, value]) => ({ name, data: [point(value)] })),
+  });
+  const seriesOf = (...metrics) =>
+    getDashboardMetricSeriesState(metrics).series;
+  const byMetric = (list, name) => list.find((s) => s.metricName === name);
+  const dual = (seriesAxis) => ({
+    leftY: {},
+    rightY: { visible: true },
+    seriesAxis,
+  });
+  const latency = metric("latency", [["total", 7043]]);
+  const tokens = metric("tokens", [["total", 45]]);
+
+  it("gives a series the same key whatever order the response lists it in", () => {
+    const first = seriesOf(latency, tokens);
+    const second = seriesOf(tokens, latency);
+    const tokensKey = getSeriesAxisKey(byMetric(first, "tokens"));
+    const latencyKey = getSeriesAxisKey(byMetric(first, "latency"));
+
+    expect(tokensKey).not.toBeNull();
+    expect(tokensKey).not.toBe(latencyKey);
+    expect(getSeriesAxisKey(byMetric(second, "tokens"))).toBe(tokensKey);
+    expect(getSeriesAxisKey(byMetric(second, "latency"))).toBe(latencyKey);
+  });
+
+  it("gives two series of one metric different keys", () => {
+    const [us, eu] = seriesOf(
+      metric("latency", [
+        ["us", 1],
+        ["eu", 2],
+      ]),
+    );
+    expect(getSeriesAxisKey(us)).not.toBeNull();
+    expect(getSeriesAxisKey(us)).not.toBe(getSeriesAxisKey(eu));
+  });
+
+  it("keeps a series on its saved side when the response is reordered", () => {
+    const opened = seriesOf(latency, tokens);
+    const seriesAxis = setSavedSeriesAxisSide(
+      {},
+      opened,
+      byMetric(opened, "tokens"),
+      "right",
+    );
+
+    const reopened = seriesOf(tokens, latency);
+    const plan = resolveWidgetAxisPlan(reopened, [0, 1], dual(seriesAxis));
+    expect(reopened[0].metricName).toBe("tokens");
+    expect(plan.hasRightAxis).toBe(true);
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+  });
+
+  it("follows a breakdown series when breakdown values come and go", () => {
+    const opened = seriesOf(
+      metric("latency", [
+        ["us", 1],
+        ["eu", 2],
+      ]),
+      tokens,
+    );
+    const eu = opened.find((s) => s.breakdownName === "eu");
+    const seriesAxis = setSavedSeriesAxisSide({}, opened, eu, "right");
+
+    // "us" stops reporting and "apac" appears after "eu".
+    const reopened = seriesOf(
+      metric("latency", [
+        ["eu", 2],
+        ["apac", 3],
+      ]),
+      tokens,
+    );
+    const plan = resolveWidgetAxisPlan(reopened, [0, 1, 2], dual(seriesAxis));
+    expect(reopened[0].breakdownName).toBe("eu");
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+    expect(plan.sideOf(2)).toBe("left");
+  });
+
+  it("resolves a config with only index keys by unfiltered index", () => {
+    const list = seriesOf(latency, tokens);
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual({ 1: "right" }));
+    expect(plan.hasRightAxis).toBe(true);
+    expect(plan.sideOf(0)).toBe("left");
+    expect(plan.sideOf(1)).toBe("right");
+
+    // With the first series hidden, the visible one still maps to index 1.
+    const hidden = resolveWidgetAxisPlan([list[1]], [1], dual({ 1: "right" }));
+    expect(hidden.hasRightAxis).toBe(true);
+    expect(hidden.sideOf(0)).toBe("right");
+  });
+
+  it("never reads an index key from a config that has stable keys", () => {
+    const list = seriesOf(latency, tokens);
+    const seriesAxis = { 0: "right", [getSeriesAxisKey(list[1])]: "right" };
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
+    expect(plan.sideOf(0)).toBe("left");
+    expect(plan.sideOf(1)).toBe("right");
+  });
+
+  it("drops to a single axis when the only right-axis series is hidden", () => {
+    const list = seriesOf(latency, tokens);
+    const cfg = dual({ [getSeriesAxisKey(list[1])]: "right" });
+    const shown = resolveWidgetAxisPlan(list, [0, 1], cfg);
+    const hidden = resolveWidgetAxisPlan([list[0]], [0], cfg);
+    const neverHadOne = resolveWidgetAxisPlan([list[0]], [0], { leftY: {} });
+
+    expect(shown.hasRightAxis).toBe(true);
+    expect(hidden.hasRightAxis).toBe(false);
+    expect(hidden.bounds.right).toBeUndefined();
+    expect(hidden.bounds.left).toEqual(neverHadOne.bounds.left);
+  });
+
+  it("reads the side the editor shows for each series", () => {
+    const list = seriesOf(latency, tokens);
+    const keyed = { [getSeriesAxisKey(list[1])]: "right" };
+    expect(getSavedSeriesAxisSide(keyed, list[1], 1)).toBe("right");
+    expect(getSavedSeriesAxisSide(keyed, list[0], 0)).toBe("left");
+    expect(getSavedSeriesAxisSide({ 1: "right" }, list[1], 1)).toBe("right");
+    expect(getSavedSeriesAxisSide({}, list[1], 1)).toBe("left");
+  });
+
+  it("carries index entries over to stable keys when a side is set", () => {
+    const list = seriesOf(latency, tokens);
+    // Index 5 names no series in this response, so it is not carried.
+    const next = setSavedSeriesAxisSide(
+      { 0: "right", 5: "right" },
+      list,
+      list[1],
+      "right",
+    );
+    expect(next).toEqual({
+      [getSeriesAxisKey(list[0])]: "right",
+      [getSeriesAxisKey(list[1])]: "right",
+    });
+  });
+
+  it("drops index entries from a config that already has stable keys", () => {
+    const list = seriesOf(latency, tokens);
+    // A stable key for a series absent from this response keeps its side.
+    const absent = "removed|avg|total";
+    const next = setSavedSeriesAxisSide(
+      { 0: "right", [absent]: "right" },
+      list,
+      list[1],
+      "left",
+    );
+    expect(next).toEqual({
+      [absent]: "right",
+      [getSeriesAxisKey(list[1])]: "left",
+    });
+  });
+
+  it("keeps stable keys through the save and restore helpers", () => {
+    const list = seriesOf(latency, tokens);
+    const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
+    const payload = toAxisConfigPayload({
+      leftY: {},
+      rightY: { visible: true },
+      seriesAxis,
+    });
+    expect(payload.series_axis).toEqual({
+      [getSeriesAxisKey(list[1])]: "right",
+    });
+
+    const restored = fromAxisConfigPayload(JSON.parse(JSON.stringify(payload)));
+    expect(restored.seriesAxis).toEqual(seriesAxis);
+    const plan = resolveWidgetAxisPlan(
+      seriesOf(tokens, latency),
+      [0, 1],
+      restored,
+    );
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+  });
+
+  // Two copies of one metric with one aggregation carry the same id, so their
+  // series share a key and therefore a side.
+  it("gives series that share a key the same side", () => {
+    const list = seriesOf(latency, latency);
+    const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("right");
   });
 });
 

@@ -519,7 +519,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Streaming speech (WebSocket)</b></td>
 <td><code>GET /deepgram/v1/listen</code> · <code>/deepgram/v1/speak</code> · <code>/cartesia/tts/websocket</code> · <code>/cartesia/stt/websocket</code> · <code>/cartesia/stt/turns/websocket</code></td>
-<td>Deepgram and Cartesia's own streaming APIs, relayed on the platform's vendor key · vendor SDKs need only a base URL and the gateway key · metered in audio seconds / characters</td>
+<td>Deepgram and Cartesia's own streaming APIs, relayed on the org's BYOK vendor key for customer keys (or the platform key for internal and platform-marked keys) · vendor SDKs need only a base URL and the gateway key · metered in audio seconds / characters</td>
 </tr>
 <tr>
 <td><b>Assistants API</b></td>

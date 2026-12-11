@@ -131,6 +131,37 @@ class TestModelServingClient:
         with pytest.raises(ConnectionError, match="Failed to connect"):
             self.client._make_request("/test", {"data": "test"})
 
+    @patch("requests.Session.post")
+    def test_connection_error_on_healthy_serving_keeps_it_available(
+        self, mock_post, monkeypatch
+    ):
+        monkeypatch.setattr(serving_client, "_probe", lambda base_url: True)
+        serving_client._probe_cache.clear()
+        mock_post.side_effect = requests.exceptions.ConnectionError()
+
+        with pytest.raises(ConnectionError, match="Failed to connect"):
+            self.client._make_request("/test", {"data": "test"})
+
+        assert serving_client._probe_cache[self.base_url][0] is True
+        assert serving_client.serving_available(self.base_url) is True
+
+    @patch("requests.Session.post")
+    def test_connection_error_on_down_serving_fails_fast_afterwards(
+        self, mock_post, monkeypatch
+    ):
+        monkeypatch.setattr(serving_client, "_probe", lambda base_url: False)
+        serving_client._probe_cache[self.base_url] = (True, time.monotonic())
+        mock_post.side_effect = requests.exceptions.ConnectionError()
+
+        with pytest.raises(ConnectionError, match="Failed to connect"):
+            self.client._make_request("/test", {"data": "test"})
+
+        assert serving_client._probe_cache[self.base_url][0] is False
+        mock_post.reset_mock()
+        with pytest.raises(serving_client.ServingUnavailableError):
+            self.client._make_request("/test", {"data": "test"})
+        mock_post.assert_not_called()
+
     def test_embed_text_string_input(self):
         """Test text embedding with string input"""
         with patch.object(self.client, '_make_request') as mock_request:

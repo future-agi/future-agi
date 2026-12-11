@@ -264,10 +264,11 @@ class TestExtractAndPersistRecordings:
             "stereoUrl": "s3://stereo_recording",
         }
         first_event = emit.call_args_list[0].args[0]
+        # The event id carries the stored payload's provider call id.
         assert first_event.event_id == str(
             uuid.uuid5(
                 uuid.NAMESPACE_URL,
-                "futureagi:simulate-recording:call-123:recording",
+                "futureagi:simulate-recording:call-123:vapi-call-123:recording",
             )
         )
 

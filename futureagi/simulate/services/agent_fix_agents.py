@@ -6,6 +6,7 @@ kind is one more class in ``AGENT_KINDS``.
 """
 
 import io
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -227,6 +228,42 @@ def pickable_environments(
 
 class EpochPickable(TypedDict):
     epoch_pickable: bool
+
+
+def epoch_pickable_ids(
+    environments: Sequence[HostedHarnessJob],
+) -> set[Any]:
+    """Ids among ``environments`` an epoch can be picked for, in one indexed batch query.
+
+    Restates ``VersionedSourceAgent.pickable`` for one batch; keep it in step with
+    ``pickable_environments`` when an agent kind is added.
+    """
+    if not environments:
+        return set()
+    editable_values = {kind.value for kind in VersionedSourceAgent.EDITABLE}
+    version_ids = {
+        env.agent_version_id for env in environments if env.agent_version_id is not None
+    }
+    editable_versions = (
+        set(
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id__in=version_ids,
+                source_kind__in=VersionedSourceAgent.EDITABLE,
+            ).values_list("agent_version_id", flat=True)
+        )
+        if version_ids
+        else set()
+    )
+    pickable: set[Any] = set()
+    for env in environments:
+        if env.agent_version_id is not None:
+            if env.agent_version_id in editable_versions:
+                pickable.add(env.id)
+        else:
+            source = (env.payload or {}).get("source")
+            if isinstance(source, dict) and source.get("kind") in editable_values:
+                pickable.add(env.id)
+    return pickable
 
 
 def with_epoch_pickable(

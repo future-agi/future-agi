@@ -37,6 +37,10 @@ import {
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
 import {
+  ONE_TIME_SECRET_PARAMS,
+  TOKEN_PAGE_PATTERNS,
+} from "src/utils/analytics-url";
+import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
   markOrganizationFlagsPending,
@@ -49,6 +53,177 @@ const recordingEnabledByConfig = () =>
   configGlobal.CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
 let replayBlocked = false;
+
+// The pages in TOKEN_PAGE_PATTERNS (invitation, set-password, verification and
+// shared links) name a one-time code in their path, and the query parameters
+// in ONE_TIME_SECRET_PARAMS hold a one-time secret (see analytics-url.js).
+// Events keep such links but never the code or secret: every text value an
+// event carries (page and referrer URLs, person properties, the text and
+// attributes of a clicked or copied element, the autocapture element chain)
+// has each one replaced before it is sent. A link counts wherever it sits in
+// the text: a full URL, a host followed by a path, or a path on its own. The
+// rest of the text, other links and other query parameters (including the
+// other ONE_TIME_PARAMS, which are not secrets) are sent as they are.
+//
+// A link can also sit percent-encoded, once or more, inside another URL's
+// query value (a sign-in return path), so an encoded slash counts as a slash,
+// and an encoded /, ?, # or & ends a path segment just as the plain character
+// does. The router matches decoded paths, so "/%73hared/:token" opens the same
+// page (see analytics-url.js): each character of a page's path, and of a
+// parameter's name, may be percent-encoded too.
+const ENCODED_SLASH = "(?:\\/|%(?:25)*2F)";
+
+// One character, plain or percent-encoded at any depth, in either case.
+const literalCharacter = (character) => {
+  const codes = new Set(
+    [character.toLowerCase(), character.toUpperCase()].map((form) =>
+      form.charCodeAt(0).toString(16),
+    ),
+  );
+  const plain = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return `(?:${plain}|%(?:25)*(?:${[...codes].join("|")}))`;
+};
+const literalText = (text) => [...text].map(literalCharacter).join("");
+
+// A path segment ends at /, ?, #, &, a quote, a backslash or whitespace. The
+// element chain writes a double quote inside a value as \", so a segment
+// there ends at the backslash.
+const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
+
+// The user id segment is kept; every other parameter segment of these pages
+// holds the one-time code.
+const KEPT_PATH_PARAMS = new Set([":uuid"]);
+const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
+// A shared link's code reads [shared-link]; the other pages' codes read
+// [one-time-code].
+const codePlaceholder = (pattern) =>
+  pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
+
+// One expression per page. Each separator and segment is captured, so the
+// replacement writes the link back with only its code segments replaced.
+const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
+  const segments = pattern.split("/").filter(Boolean);
+  const isCode = segments.map(
+    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
+  );
+  const source = segments
+    .map((segment) => {
+      const value = segment.startsWith(":")
+        ? PATH_SEGMENT
+        : literalText(segment);
+      return `(${ENCODED_SLASH})(${value})`;
+    })
+    .join("");
+  const placeholder = codePlaceholder(pattern);
+  return {
+    link: new RegExp(source, "gi"),
+    replace: (_match, ...captures) =>
+      segments
+        .map(
+          (_segment, index) =>
+            captures[2 * index] +
+            (isCode[index] ? placeholder : captures[2 * index + 1]),
+        )
+        .join(""),
+  };
+});
+
+// A one-time secret parameter after ?, & or # (plain or encoded), and its
+// value. The value ends at & or # (plain or encoded), a quote, a backslash or
+// whitespace; it can hold /, = and ?, which do not end it.
+const ONE_TIME_PARAM_VALUE = new RegExp(
+  `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
+    `(?:${[...ONE_TIME_SECRET_PARAMS].map(literalText).join("|")})` +
+    `(?:=|%(?:25)*3D))` +
+    `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
+  "gi",
+);
+const ONE_TIME_PARAM_PLACEHOLDER = `$1${ONE_TIME_CODE_PLACEHOLDER}`;
+
+// Stands in for a value that contains itself, which no event sent as JSON has.
+const CIRCULAR_PLACEHOLDER = "[circular]";
+
+// A replaced code reads as a placeholder that matches again and is replaced
+// by itself, so text that was already replaced comes back unchanged.
+const redactText = (text) =>
+  TOKEN_PAGE_LINKS.reduce(
+    (current, { link, replace }) => current.replace(link, replace),
+    text,
+  ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER);
+
+// Walks arrays and plain objects at any depth. `ancestors` holds the
+// containers on the current path, so only a value inside itself is cut.
+const redactSharedTokens = (value, ancestors = new WeakSet()) => {
+  if (typeof value === "string") return redactText(value);
+  if (value === null || typeof value !== "object") return value;
+  const isArray = Array.isArray(value);
+  if (!isArray) {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      // A Date (the event's timestamp) or another class instance holds no
+      // page path and is passed on as it is.
+      return value;
+    }
+  }
+  if (ancestors.has(value)) return CIRCULAR_PLACEHOLDER;
+  ancestors.add(value);
+  const redacted = isArray
+    ? value.map((item) => redactSharedTokens(item, ancestors))
+    : Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+          redactText(key),
+          redactSharedTokens(item, ancestors),
+        ]),
+      );
+  ancestors.delete(value);
+  return redacted;
+};
+
+export const withoutSharedTokens = (event) => {
+  if (!event || typeof event !== "object") return event;
+  return redactSharedTokens(event);
+};
+
+// posthog-js 1.360.2 also stores the visitor's first page and referrer
+// ($initial_person_info, written during capture before before_send runs) and
+// the person and group properties it evaluates flags with, and sends them with
+// each feature flag request (posthog-featureflags.js _callFlagsEndpoint),
+// which is not an event and does not pass through before_send. Those stored
+// values get the same replacement, after init and before each event is sent.
+const STORED_PAGE_VALUE_KEYS = [
+  "$initial_person_info",
+  "$initial_referrer_info",
+  "$initial_campaign_params",
+  "$stored_person_properties",
+  "$stored_group_properties",
+];
+
+export const keepSharedTokensOutOfStoredValues = () => {
+  try {
+    const persistence = posthog.persistence;
+    const stored = persistence?.props;
+    if (!stored || typeof persistence.register !== "function") return;
+    const replaced = {};
+    STORED_PAGE_VALUE_KEYS.forEach((key) => {
+      if (stored[key] === undefined) return;
+      const redacted = redactSharedTokens(stored[key]);
+      // Stored values are JSON, so equal text means nothing was replaced.
+      if (JSON.stringify(redacted) !== JSON.stringify(stored[key])) {
+        replaced[key] = redacted;
+      }
+    });
+    // Written only when a value changed, so most events save nothing.
+    if (Object.keys(replaced).length) persistence.register(replaced);
+  } catch (error) {
+    logger.error("Failed to update PostHog stored values:", error);
+  }
+};
+
+// The before_send hook: stored values first, then the event itself.
+const beforeSend = (event) => {
+  keepSharedTokensOutOfStoredValues();
+  return withoutSharedTokens(event);
+};
 
 export const syncPostHogReplay = (pathname) => {
   // Once a one-time link page was shown, stay off until the next page load.
@@ -154,6 +329,9 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
+      // The in-app conversations widget stays off on every page: its requests
+      // carry the page URL and do not pass through before_send.
+      disable_conversations: true,
       // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
       disable_session_recording:
         !recordingEnabledByConfig() ||
@@ -170,7 +348,12 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: configGlobal.CURRENT_ENVIRONMENT === "production",
+      // Every event leaves with any one-time link code in its values replaced.
+      before_send: beforeSend,
     });
+    // Values stored on an earlier visit, before the first flag request,
+    // which is built at least 5 ms after init returns.
+    keepSharedTokensOutOfStoredValues();
     initialized = true;
     logger.debug("PostHog initialized successfully");
   } catch (error) {

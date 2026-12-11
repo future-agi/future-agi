@@ -73,6 +73,7 @@ describe("ErrorFeedView scanning status empty states", () => {
       selectedErrorType: "",
       selectedFixLayer: "",
       selectedSource: "",
+      timeRange: "7",
       page: 0,
     });
   });
@@ -176,6 +177,40 @@ describe("ErrorFeedView scanning status empty states", () => {
     expect(
       await screen.findByText("No errors match your filters"),
     ).toBeInTheDocument();
+  });
+
+  it("shows filtered empty copy instead of scanning status when only the time range is narrowed", async () => {
+    useErrorFeedStore.setState({ timeRange: "1" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "React agent", last_30_days_vol: 929 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-1", name: "React agent", sampling_rate: 0.2 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("No errors match your filters"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Scanning incoming traces"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).not.toBeInTheDocument();
+    // The scanning status is not read for a narrowed list.
+    expect(axiosGet.mock.calls.map(([url]) => url)).not.toContain(
+      "/tracer/project/p-1/",
+    );
   });
 
   it("derives clean state when sampling metadata is unavailable", () => {

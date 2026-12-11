@@ -701,3 +701,7 @@ def test_a_missing_required_input_names_what_the_mapping_supplied(evaluator):
     assert "variable mapping" in message
     assert "private call text" not in message
     assert "few_shots" not in message
+    # A failed run records this message as it is.
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    assert failed_evaluation_reason(caught.value) == message

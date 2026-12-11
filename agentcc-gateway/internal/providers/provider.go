@@ -285,7 +285,7 @@ type RealtimeProvider interface {
 }
 
 // SpeechRelayProvider is implemented by speech vendors reached over their own streaming
-// WebSocket APIs, which the gateway relays with the platform's credential.
+// WebSocket APIs.
 type SpeechRelayProvider interface {
 	// Vendor names the vendor whose API is served, at /{vendor}/...
 	Vendor() string

@@ -61,9 +61,9 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
 
     await page.goto(SETUP);
     await expect(page.getByRole('heading', { name: 'Plan your launch' })).toBeVisible({ timeout: UI_READY });
-    const testFlight = page.getByRole('button', { name: /^Test flight/ });
-    await testFlight.click();
-    await expect(testFlight).toHaveAttribute('aria-pressed', 'true', { timeout: UI_READY });
+    // Launch modes are radio options; pick one by its visible title.
+    await page.getByText('Test flight', { exact: true }).click();
+    await expect(page.getByRole('radio', { name: /^Test flight/ })).toBeChecked({ timeout: UI_READY });
     const checksResponse = page.waitForResponse(r => {
       const url = new URL(r.url());
       return url.pathname === SETUP_CHECKS && url.searchParams.get('mode') === TEST_FLIGHT;
@@ -82,10 +82,10 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
     await expect(page).toHaveURL(LOGIN, { timeout: UI_READY });
 
     await page.getByLabel(/email/i).fill(owner.email);
-    await page.getByLabel(/password/i).fill(owner.password);
+    await page.getByLabel('Password', { exact: true }).fill(owner.password);
     const tokenResponse = page.waitForResponse(r => new URL(r.url()).pathname === TOKEN &&
       r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.getByRole('button', { name: 'Log in', exact: true }).click();
     const signIn = await tokenResponse;
     expect(signIn.status()).toBe(200);
     expect(signIn.request().postDataJSON().email).toBe(owner.email);

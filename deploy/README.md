@@ -755,6 +755,11 @@ that path, as the Helm chart does.
 
 ## Reverse proxy + TLS
 
+For the API to use forwarded client addresses, set `AUTH_TRUSTED_PROXY_CIDRS`
+when configuring the proxy: list the proxy's address as the API sees it and
+any earlier proxies that append to `X-Forwarded-For`. Without this setting,
+request logs and per-IP limits use the connection address instead.
+
 ### Caddy
 
 ```

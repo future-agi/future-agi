@@ -64,4 +64,15 @@ describe("quickstartTracing", () => {
     expect(code).toContain('project_name="checkout-agent",');
     expect(code).not.toContain('project_name="my-project"');
   });
+
+  it("emits FI_BASE_URL without FI_TRACES_URL when tracesUrl is empty", () => {
+    const code = quickstartTracing("checkout-agent", {
+      apiUrl: "https://dev.api.futureagi.com",
+      tracesUrl: "",
+    }).snippets[0].code;
+    expect(code).toContain(
+      'export FI_BASE_URL="https://dev.api.futureagi.com"',
+    );
+    expect(code).not.toContain("FI_TRACES_URL");
+  });
 });

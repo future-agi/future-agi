@@ -214,7 +214,7 @@ class TestAnnotationQueueSessionValidationSliceE:
     PG chain), assert HEAD-rejects-vs-POST-accepts for both queue scopes, restore."""
 
     @pytest.fixture()
-    def manufactured(self, django_db_blocker):
+    def manufactured(self, django_db_setup, django_db_blocker):
         """Stand up, all self-contained + fully torn down:
 
         CH (ch_rehearsal):

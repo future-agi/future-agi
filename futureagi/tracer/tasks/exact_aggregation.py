@@ -22,6 +22,9 @@ from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
     ExactRefreshBusy,
     activate_exact_refresh,
     exact_payload_is_complete,
@@ -233,13 +236,15 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
 
     organization = Organization.objects.get(id=identity["organization_id"])
     workspace_id = identity.get("workspace_id")
-    workspace = None
-    if workspace_id:
-        workspace = Workspace.objects.get(
-            id=workspace_id,
-            organization=organization,
-            is_active=True,
-        )
+    if not workspace_id:
+        # A Usage refresh reads one workspace; reads without one are served
+        # directly and schedule none.
+        raise ValueError("Eval Usage refresh needs a workspace")
+    workspace = Workspace.objects.get(
+        id=workspace_id,
+        organization=organization,
+        is_active=True,
+    )
     query_serializer = EvalUsageQuerySerializer(
         data={
             "page": identity["page"],
@@ -258,6 +263,9 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
         user=SimpleNamespace(organization=organization),
         _exact_aggregation_worker=True,
     )
+    if "source_scope" in identity:
+        # The view computes nothing for a project scope other than this one.
+        request._exact_source_scope = identity["source_scope"]
     # Bypass only the HTTP serializer decorator. The original method still
     # performs template ownership checks and wire-format serialization.
     response = unwrap(EvalUsageStatsView.get)(
@@ -319,7 +327,12 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
             identity.get("metric_id"),
             _observe_payload(namespace, identity),
         )
-    if namespace == "dashboard-query":
+    if namespace in (
+        "dashboard-query",
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        ORDERED_DASHBOARD_NAMESPACE,
+    ):
         return _dashboard_payload(identity)
     if namespace == "eval-usage":
         return _eval_usage_payload(identity)

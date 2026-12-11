@@ -121,7 +121,12 @@ def test_accounts_mutations_have_request_contracts():
 
 
 @pytest.mark.parametrize(
-    "path", ["/accounts/signup/", "/accounts/password-reset-initiate/"]
+    "path",
+    [
+        "/accounts/signup/",
+        "/accounts/password-reset-initiate/",
+        "/accounts/token/refresh/",
+    ],
 )
 def test_throttle_outage_response_contract(path):
     response = _operation(path, "POST")["responses"]["503"]

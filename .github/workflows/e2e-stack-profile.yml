@@ -212,6 +212,11 @@ jobs:
       # touch agentcc-gateway/ would otherwise run them against a released
       # :latest that predates that behavior.
       BUILD_GATEWAY: "true"
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the profiled ordinary suite runs the Insights hub flows on the shared
+      # default frontend image and :frontend layer cache.
+      VITE_INSIGHTS_HUB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
     steps:
@@ -326,14 +331,9 @@ jobs:
         with:
           context: frontend
           file: frontend/Dockerfile
-          # The ordinary suite runs the Insights hub flows, as E2E CI's
-          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB).
-          build-args: VITE_INSIGHTS_HUB=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
-          cache-from: |
-            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend-insights-hub', env.CACHE_REPO) || '' }}
-            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
+          cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
 
       - name: Add local editor assets to the E2E frontend
         if: env.BUILD_FRONTEND == 'true'
@@ -886,6 +886,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: e2e
 
       - uses: actions/setup-node@v4
         with:
@@ -897,23 +898,30 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
-        # A hang fails here, not on the job timeout (as in e2e-ci.yml).
+        # Overlaps the independent unsharded suite listing (CPU/disk, writes
+        # listed-suite.json) with concurrent receipt downloads and report merge
+        # (network + all-blob-reports/ + merged-report.json). Every exit code
+        # fails closed. A hang fails here, not on the job timeout (as in e2e-ci.yml).
         timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
-        run: node scripts/shard-report.mjs receipts
-
-      - name: Merge the shards into one report
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
-          PLAYWRIGHT_HTML_OPEN: never
-        run: npx playwright merge-reports --reporter html,json all-blob-reports
-
-      - name: List the unsharded suite
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: listed-suite.json
-        run: npx playwright test --list --reporter json > /dev/null
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_NAME=listed-suite.json \
+            npx playwright test --list --reporter json > /dev/null &
+          list_pid=$!
+          rc_receipts=0
+          node scripts/shard-report.mjs receipts || rc_receipts=$?
+          rc_merge=0
+          if (( rc_receipts == 0 )); then
+            PLAYWRIGHT_JSON_OUTPUT_NAME=merged-report.json PLAYWRIGHT_HTML_OPEN=never \
+              npx playwright merge-reports --reporter html,json all-blob-reports || rc_merge=$?
+          fi
+          rc_list=0
+          wait "$list_pid" || rc_list=$?
+          (( rc_receipts == 0 )) || exit "$rc_receipts"
+          (( rc_merge == 0 )) || exit "$rc_merge"
+          (( rc_list == 0 )) || exit "$rc_list"
 
       - name: The shards ran every test exactly once
         # Only tests independently listed to pass but skipped at runtime are phased.

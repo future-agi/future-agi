@@ -457,3 +457,22 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
     mixin's body, and the organization filter, applied by hand in both copies,
     could drift; it now inherits it.
     """
+
+
+NO_WORKSPACE_ACCESS = "no_workspace_access"
+
+
+def no_rows_q():
+    from django.db.models import Q
+
+    return Q(pk__in=[])
+
+
+def withholds_workspace_rows(request=None) -> bool:
+    from tfc.middleware.workspace_context import no_workspace_access_bound
+
+    return getattr(request, NO_WORKSPACE_ACCESS, False) is True or no_workspace_access_bound()
+
+
+def reads_no_workspace_rows(request=None) -> bool:
+    return withholds_workspace_rows(request)

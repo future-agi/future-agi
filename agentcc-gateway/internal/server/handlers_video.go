@@ -186,8 +186,13 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	if e = h.engine.Process(r.Context(), rc, call); e != nil {
 		apiErr := lifecycle.APIError(e)
-		if apiErr.Status == 403 && strings.Contains(apiErr.Message, "model") {
-			apiErr = &models.APIError{Status: 403, Type: models.ErrTypeInvalidRequest, Code: "model_forbidden", Message: "API key cannot access this model"}
+		if apiErr.Status == http.StatusForbidden {
+			switch {
+			case apiErr.Code == "permission_denied" && strings.HasPrefix(apiErr.Message, "API key does not have access to provider: "):
+				apiErr = &models.APIError{Status: 403, Type: models.ErrTypeInvalidRequest, Code: "provider_not_allowed", Message: "provider not allowed"}
+			case strings.Contains(apiErr.Message, "model"):
+				apiErr = &models.APIError{Status: 403, Type: models.ErrTypeInvalidRequest, Code: "model_forbidden", Message: "API key cannot access this model"}
+			}
 		}
 		if retry := rc.Metadata["ratelimit_reset"]; retry != "" {
 			w.Header().Set("Retry-After", retry)

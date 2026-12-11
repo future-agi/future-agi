@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import AutomationRulesTab from "../view/automation-rules-tab";
 
 const {
@@ -17,21 +18,40 @@ const {
   mockEvaluateRule: vi.fn(),
 }));
 
-function MockAgGridReact({ rowData, columnDefs, context }) {
+// Renders the parts of AG Grid's DOM the tab relies on: the rows area
+// (viewport > container), each row at its height, and the no-rows overlay.
+function MockAgGridReact({
+  rowData,
+  columnDefs,
+  context,
+  rowHeight,
+  getRowHeight,
+  noRowsOverlayComponent: NoRowsOverlay,
+}) {
+  const rows = rowData || [];
   return (
     <div data-testid="ag-grid">
-      {(rowData || []).map((row) => (
-        <div key={row.id} data-testid="ag-grid-row">
-          {columnDefs.map((col) => {
-            const Renderer = col.cellRenderer;
-            return Renderer ? (
-              <div key={col.field}>
-                <Renderer data={row} context={context} />
-              </div>
-            ) : null;
-          })}
+      <div className="ag-center-cols-viewport">
+        <div className="ag-center-cols-container">
+          {rows.map((row) => (
+            <div
+              key={row.id}
+              data-testid="ag-grid-row"
+              style={{ height: getRowHeight?.({ data: row }) ?? rowHeight }}
+            >
+              {columnDefs.map((col) => {
+                const Renderer = col.cellRenderer;
+                return Renderer ? (
+                  <div key={col.field}>
+                    <Renderer data={row} context={context} />
+                  </div>
+                ) : null;
+              })}
+            </div>
+          ))}
         </div>
-      ))}
+      </div>
+      {rows.length === 0 && NoRowsOverlay ? <NoRowsOverlay /> : null}
     </div>
   );
 }
@@ -40,6 +60,9 @@ MockAgGridReact.propTypes = {
   rowData: PropTypes.array,
   columnDefs: PropTypes.array.isRequired,
   context: PropTypes.object,
+  rowHeight: PropTypes.number,
+  getRowHeight: PropTypes.func,
+  noRowsOverlayComponent: PropTypes.elementType,
 };
 
 vi.mock("ag-grid-react", () => ({
@@ -273,5 +296,93 @@ describe("AutomationRulesTab", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(fetchNextPage).toHaveBeenCalledTimes(1);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  describe("row heights", () => {
+    const rowPx = `${ROW_HEIGHT.default}px`;
+    const tab = () => (
+      <AutomationRulesTab queueId="queue-1" queue={{ id: "queue-1" }} />
+    );
+
+    const rulesState = (overrides) => ({
+      isLoading: false,
+      data: { results: [] },
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      isFetchingNextPage: false,
+      isError: false,
+      isFetchNextPageError: false,
+      refetch: vi.fn(),
+      ...overrides,
+    });
+
+    const oneRule = {
+      results: [
+        {
+          id: "rule-1",
+          name: "Rule One",
+          source_type: "trace",
+          enabled: true,
+          trigger_frequency: "manual",
+          trigger_count: 0,
+        },
+      ],
+    };
+
+    const rowsAreaMinHeights = () => {
+      const grid = screen.getByTestId("ag-grid");
+      return [".ag-center-cols-viewport", ".ag-center-cols-container"].map(
+        (selector) => getComputedStyle(grid.querySelector(selector)).minHeight,
+      );
+    };
+
+    it("keeps skeleton and rule rows at one height and ends the grid at its last row", () => {
+      mockUseEvaluateRule.mockReturnValue({
+        mutate: mockEvaluateRule,
+        isPending: false,
+      });
+      mockUseAutomationRules.mockReturnValue(
+        rulesState({ isLoading: true, data: undefined }),
+      );
+
+      const { rerender } = render(tab());
+
+      const skeletonRows = screen.getAllByTestId("ag-grid-row");
+      expect(skeletonRows).toHaveLength(3);
+      skeletonRows.forEach((row) => expect(row).toHaveStyle({ height: rowPx }));
+      expect(rowsAreaMinHeights()).toEqual([rowPx, rowPx]);
+
+      mockUseAutomationRules.mockReturnValue(rulesState({ data: oneRule }));
+      rerender(tab());
+
+      expect(screen.getByText("Rule One")).toBeInTheDocument();
+      const ruleRows = screen.getAllByTestId("ag-grid-row");
+      expect(ruleRows).toHaveLength(1);
+      expect(ruleRows[0]).toHaveStyle({ height: rowPx });
+      expect(rowsAreaMinHeights()).toEqual([rowPx, rowPx]);
+    });
+
+    it("keeps AG Grid's default minimum when there are no rules so the empty state fits", () => {
+      mockUseEvaluateRule.mockReturnValue({
+        mutate: mockEvaluateRule,
+        isPending: false,
+      });
+      mockUseAutomationRules.mockReturnValue(rulesState({ data: oneRule }));
+
+      const { rerender } = render(tab());
+
+      expect(rowsAreaMinHeights()).toEqual([rowPx, rowPx]);
+
+      mockUseAutomationRules.mockReturnValue(
+        rulesState({ data: { results: [] } }),
+      );
+      rerender(tab());
+
+      expect(screen.queryAllByTestId("ag-grid-row")).toHaveLength(0);
+      expect(
+        screen.getByText("No automation rules configured."),
+      ).toBeInTheDocument();
+      expect(rowsAreaMinHeights()).not.toContain(rowPx);
+    });
   });
 });

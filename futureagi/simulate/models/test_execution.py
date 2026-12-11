@@ -27,6 +27,8 @@ class TestExecution(BaseModel):
     Model to store test execution results
     """
 
+    __test__ = False
+
     class ExecutionStatus(models.TextChoices):
         PENDING = "pending", "Pending"
         RUNNING = "running", "Running"

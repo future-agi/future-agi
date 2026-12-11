@@ -10,6 +10,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from tracer.models.eval_sampling import EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
@@ -128,7 +129,10 @@ def test_twenty_cells_overlap_exact_quotas_late_rows_and_row_filter(
     assert sum(cell["selected_units"] for cell in preview["strata"]) == 40
     assert sum(cell["selected_rows"] for cell in preview["strata"]) == 160
     assert preview["estimated_cost"] is None
-    reconcile(task)
+    with capture_logs() as logs:
+        reconcile(task)
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    assert (line["candidates"], line["matched"], line["created"]) == (160, 160, 160)
     members = list(EvalSamplingMember.objects.filter(cohort__task=task))
     assert len(members) == 40
     expected = {
@@ -349,13 +353,20 @@ def test_live_contact_sampling_continues_beyond_preview_window(
     assert EvalSamplingMember.objects.filter(cohort__task=task).count() == 3
 
 
-def test_population_filters_use_latest_values_not_stale_versions(project, ch_seed):
+@pytest.mark.parametrize("attribute", ["locale", "has_eval"])
+def test_population_filters_use_latest_values_not_stale_versions(
+    project, ch_seed, attribute
+):
+    from unittest.mock import patch
+
+    from tracer.selectors.eval_tasks import row_resolver
+
     excluded = TraceSession.objects.create(project=project, name="corrected-locale")
     included = TraceSession.objects.create(project=project, name="current-locale")
-    old = seed_contact(project, excluded, {"locale": "en"}, traces=1)
-    seed_contact(project, included, {"locale": "en"}, traces=1)
+    old = seed_contact(project, excluded, {attribute: "en"}, traces=1)
+    seed_contact(project, included, {attribute: "en"}, traces=1)
     for span in old:
-        span.span_attributes = {"locale": "fr"}
+        span.span_attributes = {attribute: "fr"}
         span.updated_at = timezone.now()
     seed_ch_spans(old)
     task = EvalTask(
@@ -364,7 +375,7 @@ def test_population_filters_use_latest_values_not_stale_versions(project, ch_see
         filters={
             "filters": [
                 {
-                    "column_id": "locale",
+                    "column_id": attribute,
                     "filter_config": {
                         "col_type": "SPAN_ATTRIBUTE",
                         "filter_type": "text",
@@ -376,7 +387,9 @@ def test_population_filters_use_latest_values_not_stale_versions(project, ch_see
         },
         sampling_policy=make_policy(default={"target_n": 1}),
     )
-    preview = preview_policy(task)
+    with patch.object(row_resolver, "project_eval_config_ids", return_value=()) as ids:
+        preview = preview_policy(task)
+    ids.assert_not_called()
     assert sum(cell["eligible_units"] for cell in preview["strata"]) == 1
     assert sum(cell["selected_rows"] for cell in preview["strata"]) == 2
     policy, version = task_policy(task, now=sampling_clock())
@@ -520,6 +533,248 @@ def test_closed_annotation_uses_root_role_at_cutoff(project, ch_seed):
                 "ALTER TABLE model_hub_score DELETE WHERE id = {id:UUID} SETTINGS mutations_sync=2",
                 parameters={"id": str(score_id)},
             )
+
+
+@contextmanager
+def _annotation_writer(project):
+    client = _get_ch_client()
+    label = uuid.uuid4()
+
+    def annotate(*, trace=None, span=None, session=None):
+        now = sampling_clock()
+        client.insert(
+            "model_hub_score",
+            [(uuid.uuid4(), project.id, trace, span, session, label, now, now, now)],
+            column_names=[
+                "id",
+                "tracer_project_id",
+                "trace_id",
+                "observation_span_id",
+                "trace_session_id",
+                "label_id",
+                "created_at",
+                "updated_at",
+                "_peerdb_synced_at",
+            ],
+        )
+
+    try:
+        yield annotate
+    finally:
+        client.command(
+            "ALTER TABLE model_hub_score DELETE WHERE label_id = {label:UUID} "
+            "SETTINGS mutations_sync=2",
+            parameters={"label": str(label)},
+        )
+        client.close()
+
+
+def _closed_annotated_task(project, config, row_type, *other_filters, **policy):
+    task = EvalTask.objects.create(
+        project=project,
+        row_type=row_type,
+        run_type=RunType.CONTINUOUS,
+        filters={
+            "filters": [
+                {
+                    "column_id": column,
+                    "filter_config": {
+                        "filter_type": "boolean",
+                        "filter_op": "equals",
+                        "filter_value": True,
+                    },
+                }
+                for column in ("has_annotation", *other_filters)
+            ]
+        },
+        sampling_policy=make_policy(**policy),
+    )
+    task.evals.add(config)
+    return task
+
+
+@pytest.mark.parametrize("changed_role", ["root", "child"])
+def test_closed_annotation_admits_only_its_target_and_preserves_terminal_peer(
+    project, custom_eval_config, ch_seed, changed_role
+):
+    from tracer.models.observation_span import EvalEntryStatus
+
+    session = TraceSession.objects.create(project=project, name="selected")
+    root, child = seed_contact(project, session, {}, traces=1)
+    task = _closed_annotated_task(project, custom_eval_config, "spans")
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    target, peer = (root, child) if changed_role == "root" else (child, root)
+    with _annotation_writer(project) as annotate:
+        annotate(trace=peer.trace_id, span=peer.id if peer.parent_span_id else None)
+        assert reconcile(task).created == 1
+        terminal = entries.get(observation_span_id=peer.id)
+        entries.filter(pk=terminal.pk).update(
+            status=EvalEntryStatus.ERRORED,
+            error=True,
+            error_message="Input unavailable",
+            updated_at=root.start_time,
+        )
+        EvalTask.objects.filter(pk=task.pk).update(continuous_cursor=sampling_clock())
+        annotate(
+            trace=target.trace_id, span=target.id if target.parent_span_id else None
+        )
+        result = reconcile(task)
+        assert (result.created, result.requeued) == (1, 0)
+        target_entry = entries.get(observation_span_id=target.id)
+        assert target_entry.status == EvalEntryStatus.PENDING
+        terminal.refresh_from_db()
+        assert (terminal.status, terminal.error_message) == (
+            EvalEntryStatus.ERRORED,
+            "Input unavailable",
+        )
+        assert EvalSamplingMember.objects.filter(cohort__task=task).count() == 1
+
+
+def test_newly_annotated_span_requires_a_project_eval(
+    project,
+    observe_project,
+    custom_eval_config,
+    ch_seed,
+    ch_eval_logger_table,
+    settings,
+):
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    foreign = CustomEvalConfig.objects.create(
+        project=observe_project,
+        eval_template=custom_eval_config.eval_template,
+    )
+    session = TraceSession.objects.create(project=project, name="selected")
+    root, child = seed_contact(project, session, {}, traces=1)
+    task = _closed_annotated_task(project, custom_eval_config, "spans", "has_eval")
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    with _get_ch_client() as client, _annotation_writer(project) as annotate:
+
+        def add_eval(span, config):
+            client.insert(
+                "tracer_eval_logger",
+                [(uuid.uuid4(), span.trace_id, span.id, config.pk, span.created_at)],
+                column_names=[
+                    "id",
+                    "trace_id",
+                    "observation_span_id",
+                    "custom_eval_config_id",
+                    "created_at",
+                ],
+            )
+
+        try:
+            add_eval(root, custom_eval_config)
+            add_eval(child, foreign)
+            annotate(trace=root.trace_id)
+            assert reconcile(task).created == 1
+            assert entries.get().observation_span_id == root.id
+
+            cursor = EvalTask.objects.filter(pk=task.pk)
+            cursor.update(continuous_cursor=sampling_clock())
+            annotate(trace=child.trace_id, span=child.id)
+            assert reconcile(task).created == 0
+            assert not entries.filter(observation_span_id=child.id).exists()
+
+            cursor.update(continuous_cursor=sampling_clock())
+            add_eval(child, custom_eval_config)
+            annotate(trace=child.trace_id, span=child.id)
+            assert reconcile(task).created == 1
+            assert entries.filter(observation_span_id=child.id).exists()
+        finally:
+            client.command(
+                "ALTER TABLE tracer_eval_logger DELETE WHERE trace_id = {trace:UUID} "
+                "SETTINGS mutations_sync=2",
+                parameters={"trace": str(root.trace_id)},
+            )
+
+
+@pytest.mark.parametrize("scope", ["session", "trace", "span"])
+def test_closed_trace_score_revisits_only_its_trace(
+    project, custom_eval_config, ch_seed, scope
+):
+    from tracer.models.observation_span import EvalEntryStatus
+
+    session = TraceSession.objects.create(project=project, name="selected")
+    peer, _, target, child = seed_contact(project, session, {}, traces=2)
+    task = _closed_annotated_task(project, custom_eval_config, "traces")
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    with _annotation_writer(project) as annotate:
+        annotate(trace=peer.trace_id)
+        assert reconcile(task).created == 1
+        terminal = entries.get(trace_id=peer.trace_id)
+        entries.filter(pk=terminal.pk).update(
+            status=EvalEntryStatus.ERRORED,
+            error=True,
+            error_message="Input unavailable",
+            updated_at=peer.start_time,
+        )
+        EvalTask.objects.filter(pk=task.pk).update(continuous_cursor=sampling_clock())
+        if scope == "session":
+            annotate(session=session.pk)
+        elif scope == "trace":
+            annotate(trace=target.trace_id, span=peer.id)
+        else:
+            annotate(span=child.id)
+        result = reconcile(task)
+        assert result.requeued == 0
+        assert entries.filter(trace_id=target.trace_id).exists() == (scope != "session")
+        terminal.refresh_from_db()
+        assert (terminal.status, terminal.error_message) == (
+            EvalEntryStatus.ERRORED,
+            "Input unavailable",
+        )
+
+
+def test_closed_inline_annotation_admits_session_identified_by_root(
+    project, custom_eval_config, ch_seed
+):
+    sessions = [
+        TraceSession.objects.create(project=project, name=name)
+        for name in ("selected", "newly-annotated")
+    ]
+    roots = [
+        seed_contact(project, session, {"contact": "same"}, traces=1, seed=False)[0]
+        for session in sessions
+    ]
+    child = uuid.uuid4().hex[:16]
+    seed_ch_spans(
+        [
+            *roots,
+            {
+                "project_id": str(project.id),
+                "org_id": str(project.organization_id),
+                "trace_id": str(roots[1].trace_id),
+                "id": child,
+                "parent_span_id": roots[1].id,
+                "trace_session_id": None,
+                "start_time": roots[1].start_time,
+                "created_at": roots[1].created_at,
+            },
+        ]
+    )
+    task = _closed_annotated_task(
+        project,
+        custom_eval_config,
+        "sessions",
+        sampling_unit="attribute",
+        unit_attribute={"key": "contact"},
+    )
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    with _annotation_writer(project) as annotate:
+        annotate(trace=roots[0].trace_id)
+        assert reconcile(task).created == 1
+        assert entries.get().trace_session_id == sessions[0].pk
+        EvalTask.objects.filter(pk=task.pk).update(continuous_cursor=sampling_clock())
+        annotate(span=child)
+        assert reconcile(task).created == 1
+        assert set(entries.values_list("trace_session_id", flat=True)) == {
+            session.pk for session in sessions
+        }
+        assert EvalSamplingMember.objects.get(cohort__task=task).unit_id == (
+            "attribute:same"
+        )
 
 
 def test_closed_span_type_cannot_match_a_different_trace(project, ch_seed):
@@ -2106,7 +2361,10 @@ def test_live_two_day_session_uses_earliest_root_unit_once(
         sampling_policy=value,
     )
     task.evals.add(custom_eval_config)
-    reconcile(task)
+    with capture_logs() as logs:
+        reconcile(task)
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    assert (line["candidates"], line["matched"], line["created"]) == (1, 1, 1)
     expected = "attribute:A" if unit == "attribute" else f"user:{first_user}"
     assert list(
         EvalSamplingMember.objects.filter(cohort__task=task).values_list(
@@ -2126,6 +2384,74 @@ def test_live_two_day_session_uses_earliest_root_unit_once(
     assert (
         EvalLogger.objects.filter(eval_task_id=str(task.id), deleted=False).count() == 1
     )
+
+
+def test_live_session_discovery_pages_within_daily_seed_and_result_limits(
+    project, ch_seed, monkeypatch
+):
+    from tracer.services.eval_tasks.sampling import service
+    from tracer.services.eval_tasks.sampling.query import READ_SETTINGS
+
+    day = sampling_clock().replace(hour=0, minute=0, second=0, microsecond=0)
+    first = day - timedelta(days=2)
+    second = day - timedelta(days=1)
+    sessions = [uuid.uuid4() for _ in range(4)]
+    seed_ch_spans(
+        [
+            {
+                "project_id": str(project.id),
+                "org_id": str(project.organization_id),
+                "trace_id": str(uuid.uuid4()),
+                "id": uuid.uuid4().hex[:16],
+                "trace_session_id": session,
+                "start_time": event,
+                "created_at": event,
+            }
+            for event, ids in ((first, sessions[:3]), (second, sessions[1:]))
+            for session in ids
+        ]
+    )
+    task = EvalTask(
+        project=project,
+        row_type="sessions",
+        run_type=RunType.CONTINUOUS,
+        filters={},
+        sampling_policy=make_policy(
+            mode="live",
+            window={"start": first.isoformat(), "end": None},
+            default={"rate": 100},
+        ),
+    )
+    now = sampling_clock()
+    policy, version = task_policy(task, now=now)
+    monkeypatch.setitem(READ_SETTINGS, "max_result_rows", 2)
+    windows = list(service.live_scan_windows(task, policy, now, None))
+    assert len(windows) == 2
+
+    resolved = []
+
+    def bounded_stream(sql, params):
+        if "sp_current_ids" in params:
+            resolved.extend(params["sp_current_ids"])
+        else:
+            # Each day's trace seed fits three IDs; a two-day seed needs six,
+            # regardless of the LIMIT on the final session rows.
+            assert params["sp_end"] - params["sp_start"] <= timedelta(days=1)
+            params.read_settings = {"max_rows_in_set": 3}
+        count = 0
+        for block in stream_query(sql, params):
+            count += len(block)
+            assert count <= READ_SETTINGS["max_result_rows"]
+            yield block
+
+    monkeypatch.setattr(service, "stream_query", bounded_stream)
+    found = [
+        row[0]
+        for block in service._live_row_blocks(task, policy, version, now, None, windows)
+        for row in block
+    ]
+    assert resolved == sorted(map(str, sessions))
+    assert sorted(found) == resolved
 
 
 def _usage_span(project, trace, *, start, parent=None, span_id=None, **fields):

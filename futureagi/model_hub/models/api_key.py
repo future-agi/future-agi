@@ -150,6 +150,13 @@ class ApiKey(KeysAtRestMixin, BaseModel):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, null=True, blank=True, default=None
     )
+    # Whether the provider accepted this key on its latest call. Only the time
+    # and the provider's error class are kept: the provider's message can echo
+    # part of the key. Written by model_hub.services.provider_key_auth.
+    auth_failed_at = models.DateTimeField(null=True, blank=True)
+    auth_error_class = models.CharField(max_length=100, null=True, blank=True)
+    auth_failure_count = models.PositiveIntegerField(null=True, blank=True)
+    auth_failure_notified_at = models.DateTimeField(null=True, blank=True)
 
     secret_fields = ("key", "config_json")
 
@@ -209,6 +216,15 @@ class ApiKey(KeysAtRestMixin, BaseModel):
     def clean(self):
         super().clean()
         validate_model_provider_choice(self.provider)
+
+
+class ProviderKeyAuthEmailClaim(models.Model):
+    """Shared email cooldown, independent of the lifetime of any one key."""
+
+    organization = models.OneToOneField(
+        Organization, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+    claimed_at = models.DateTimeField()
 
 
 class SecretType(models.TextChoices):  # pragma: allowlist secret

@@ -463,7 +463,7 @@ def _apply_org_level_change(
         seat_changes=seat_changes,
     )
 
-    if old_level >= Level.OWNER and new_level < Level.OWNER:
+    if target_membership.is_active and new_level < Level.OWNER <= old_level:
         _enforce_not_last_owner(organization)
 
     target_membership.level = new_level
@@ -914,13 +914,20 @@ def _apply_workspace_access(
     # only a workspace admin may revoke access *only within the workspaces they
     # administer* — never strip a user out of workspaces they don't manage.
     if revoke_scope is not None:
-        revoke_qs = revoke_qs.filter(workspace_id__in=revoke_scope)
-        revoking = set(revoke_qs.values_list("workspace_id", flat=True))
-        # Below org Admin, the revoke may not take a workspace where the
-        # target is a Workspace Admin, nor the target's last active workspace
-        # (as in the scoped members/remove). The ws_level workspace is turned
-        # on after this, so it counts as kept.
-        _refuse_peer_workspace_admin_rows(target_user_id, list(revoking))
+        seats = list(
+            revoke_qs.filter(workspace_id__in=revoke_scope, deleted=False)
+            .select_for_update(of=("self",))
+            .order_by("pk")
+            .only("workspace_id", "level", "role")
+        )
+        if any(seat.level_or_legacy >= Level.WORKSPACE_ADMIN for seat in seats):
+            raise MemberRoleUpdateError("WS_ROLE_MODIFY_FORBIDDEN", status_code=403)
+        revoke_qs = WorkspaceMembership._base_manager.filter(
+            pk__in=[seat.pk for seat in seats]
+        )
+        # Keep at least one active workspace. The ws_level workspace is
+        # activated later in the same transaction, so it counts as kept.
+        revoking = {seat.workspace_id for seat in seats}
         kept = WorkspaceMembership._base_manager.filter(
             user_id=target_user_id,
             workspace__organization=organization,

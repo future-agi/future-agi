@@ -196,8 +196,9 @@ def channel_layer_settings(
                   ``rabbitmq`` extra (channels-rabbitmq).
     ``auto``      the default, also when unset or empty: ``rabbitmq`` when
                   ``CHANNEL_LAYER_AMQP_URL`` is set; ``redis`` on Future AGI
-                  Cloud, whose backend runs as several pods, or when
-                  ``GRANIAN_WORKERS`` > 1; otherwise ``memory``.
+                  Cloud, when ``GRANIAN_WORKERS`` > 1, or when
+                  ``CHANNEL_REDIS_URL`` or ``REDIS_URL`` is set in ``env``;
+                  otherwise ``memory``.
 
     RabbitMQ is never inferred from ``CELERY_BROKER_URL``: existing ``.env``
     files still carry ``amqp://...@rabbitmq``, a host that no longer ships, and
@@ -205,13 +206,22 @@ def channel_layer_settings(
     """
     workers = env_int("GRANIAN_WORKERS", 1, env=env, minimum=1)
     amqp_url = env.get("CHANNEL_LAYER_AMQP_URL", "")
-    backend = (env.get("CHANNEL_LAYER_BACKEND") or "").strip().lower() or "auto"
+    redis_configured = bool(
+        (env.get("CHANNEL_REDIS_URL") or env.get("REDIS_URL") or "").strip()
+    )
+    raw_backend = env.get("CHANNEL_LAYER_BACKEND")
+    if raw_backend is None and env.get("DJANGO_SETTINGS_MODULE", "").strip().endswith(
+        ".test"
+    ):
+        backend = "memory"
+    else:
+        backend = (raw_backend or "").strip().lower() or "auto"
     if backend == "inmemory":
         backend = "memory"
     if backend == "auto":
         if amqp_url:
             backend = "rabbitmq"
-        elif cloud or workers > 1:
+        elif cloud or workers > 1 or redis_configured:
             backend = "redis"
         else:
             backend = "memory"

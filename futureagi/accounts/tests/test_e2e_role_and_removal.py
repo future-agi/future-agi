@@ -18,7 +18,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
@@ -168,7 +168,7 @@ def _ws_member_delete_url(workspace_id, member_id):
 @pytest.mark.integration
 @pytest.mark.api
 class TestOwnerRoleUpdates:
-    """Owner changing org roles -- ALL should ALLOW."""
+    """An Owner can change org roles while retaining an active Owner."""
 
     def _update_role(self, auth_client, target_user, new_level):
         return auth_client.post(
@@ -244,6 +244,36 @@ class TestOwnerRoleUpdates:
         self._assert_org_level(target, organization, Level.OWNER)
 
     # -- Owner target --
+
+    def test_sole_active_owner_keeps_their_role(self, auth_client, user, organization):
+        resp = self._update_role(auth_client, user, Level.MEMBER)
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.json()
+        assert get_error_message("LAST_OWNER_DEMOTE") in str(resp.json())
+        self._assert_org_level(user, organization, Level.OWNER)
+
+    def test_sole_owner_can_lower_a_pending_owner_invite(
+        self, auth_client, user, organization, workspace
+    ):
+        target = _make_user(
+            organization, "invitee@example.invalid", "Owner", Level.OWNER
+        )
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+        invite = _offer_invite(user, organization, workspace, target, Level.OWNER)
+
+        resp = self._update_role(auth_client, target, Level.MEMBER)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        membership.refresh_from_db()
+        invite.refresh_from_db()
+        assert membership.level == invite.level == Level.MEMBER
+        assert not membership.is_active
+        assert invite.status == InviteStatus.PENDING
+        self._assert_org_level(user, organization, Level.OWNER)
 
     def test_owner_changes_owner_to_admin(self, auth_client, organization, workspace):
         target = _make_user(organization, "own1@futureagi.com", "Owner", Level.OWNER)
@@ -4255,6 +4285,123 @@ class TestMemberRoleSubAdminRecheck:
         assert peer.is_active == active
         assert not peer.deleted
         assert self._ws_row(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    @pytest.fixture
+    def retained_seat(self, organization, user, target):
+        keep = Workspace.objects.create(
+            organization=organization, name="Retained workspace", created_by=user
+        )
+        return _add_ws_membership(target, keep, organization, Level.WORKSPACE_VIEWER)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_scoped_revoke_refuses_a_promoted_workspace_admin(
+        self, workspace, actor, target, retained_seat
+    ):
+        if connection.vendor != "postgresql":
+            pytest.skip("Requires PostgreSQL row locks")
+        seat = self._ws_row(target, workspace)
+        table = connection.ops.quote_name(WorkspaceMembership._meta.db_table)
+
+        promotion_ready = threading.Event()
+        request_done = threading.Event()
+        request_pid = None
+        request_sql = ""
+
+        def record_request_statement(execute, sql, params, many, context):
+            nonlocal request_pid, request_sql
+            request_pid = context["connection"].connection.info.backend_pid
+            request_sql = sql
+            return execute(sql, params, many, context)
+
+        def promote():
+            with transaction.atomic():
+                updated = WorkspaceMembership._base_manager.filter(pk=seat.pk).update(
+                    level=Level.WORKSPACE_ADMIN,
+                    role=Level.to_ws_role(Level.WORKSPACE_ADMIN),
+                )
+                assert updated == 1
+                promotion_ready.set()
+                deadline = time.monotonic() + THREAD_TIMEOUT_S
+                with connection.cursor() as cursor:
+                    while time.monotonic() < deadline and not request_done.is_set():
+                        cursor.execute(
+                            "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                            [request_pid],
+                        )
+                        if cursor.fetchone()[0]:
+                            # Capture the waiting statement before releasing the seat.
+                            return request_sql
+                        request_done.wait(0.05)
+                raise AssertionError("Expected the candidate seat read to wait")
+
+        client = _make_client(actor, workspace)
+        worker, outcome = _run_in_thread(promote)
+        try:
+            assert promotion_ready.wait(THREAD_TIMEOUT_S), outcome
+            with connection.execute_wrapper(record_request_statement):
+                resp = client.post(
+                    ORG_ROLE_URL,
+                    {
+                        "user_id": str(target.pk),
+                        "org_level": Level.VIEWER,
+                        "workspace_access": [],
+                    },
+                    format="json",
+                )
+        finally:
+            request_done.set()
+            worker.join(THREAD_TIMEOUT_S)
+
+        assert not worker.is_alive() and "value" in outcome, outcome
+        blocked_sql = outcome["value"]
+        assert blocked_sql.startswith(f"SELECT {table}.")
+        assert f'ORDER BY {table}."id" ASC' in blocked_sql
+        assert "FOR UPDATE" in blocked_sql
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("WS_ROLE_MODIFY_FORBIDDEN") in str(resp.json())
+        seat.refresh_from_db()
+        assert seat.is_active and not seat.deleted
+        assert seat.level == Level.WORKSPACE_ADMIN
+        retained_seat.refresh_from_db()
+        assert retained_seat.is_active and not retained_seat.deleted
+
+    def test_scoped_revoke_only_removes_seats_in_the_locked_set(
+        self, organization, workspace, actor, target, retained_seat
+    ):
+        omitted = self._ws_row(target, workspace)
+        later = Workspace.objects.create(
+            organization=organization, name="Additional workspace", created_by=actor
+        )
+        _add_ws_membership(actor, later, organization, Level.WORKSPACE_ADMIN)
+        table = connection.ops.quote_name(WorkspaceMembership._meta.db_table)
+
+        def add_seat_before_revoke(execute, sql, params, many, context):
+            if sql.startswith(f"UPDATE {table} "):
+                WorkspaceMembership._base_manager.create(
+                    user=target,
+                    workspace=later,
+                    level=Level.WORKSPACE_ADMIN,
+                    role=Level.to_ws_role(Level.WORKSPACE_ADMIN),
+                )
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(add_seat_before_revoke):
+            changes = self._set_org_level(
+                organization,
+                actor,
+                target,
+                Level.VIEWER,
+                workspace_access_provided=True,
+            )
+
+        assert changes["revoked_workspaces"] == 1
+        omitted.refresh_from_db()
+        assert omitted.deleted and not omitted.is_active
+        added = self._ws_row(target, later)
+        assert added.is_active and not added.deleted
+        assert added.level == Level.WORKSPACE_ADMIN
+        retained_seat.refresh_from_db()
+        assert retained_seat.is_active and not retained_seat.deleted
 
     def test_org_admin_can_change_a_workspace_admin_seat(
         self, organization, workspace, target

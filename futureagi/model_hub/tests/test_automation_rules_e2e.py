@@ -347,6 +347,48 @@ class TestAutomationRulesE2E:
         # continuously-fed queue stays scope-able by the render read (TH-6864).
         assert set(items.values_list("project_id", flat=True)) == {project.id}
 
+    def test_evaluate_switched_off_rule_is_refused(
+        self, auth_client, organization, workspace
+    ):
+        """A manual run of a switched-off rule answers 409 and adds nothing;
+        once the rule is switched on, the same run adds its traces."""
+        project = _create_project(organization, workspace, name="Off Project")
+        _create_trace(project, name="off-trace-1")
+        _create_trace(project, name="off-trace-2")
+
+        queue_id = _create_queue(auth_client, name="Off Q1")
+        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
+
+        resp = auth_client.post(
+            _rules_url(queue_id),
+            {
+                "name": "Switched off",
+                "source_type": "trace",
+                "conditions": {},
+                "enabled": False,
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_201_CREATED
+        rule_id = resp.data["id"]
+        evaluate_url = f"{_rule_detail_url(queue_id, rule_id)}evaluate/"
+
+        resp = auth_client.post(evaluate_url, format="json")
+        assert resp.status_code == status.HTTP_409_CONFLICT
+        assert "switched off" in str(resp.data)
+        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
+
+        resp = auth_client.patch(
+            _rule_detail_url(queue_id, rule_id), {"enabled": True}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
+
+        resp = auth_client.post(evaluate_url, format="json")
+        assert resp.status_code == status.HTTP_200_OK
+        result = resp.data.get("result", resp.data)
+        assert result["added"] == 2
+        assert QueueItem.objects.filter(queue_id=queue_id).count() == 2
+
     # -----------------------------------------------------------------------
     # 2. Conditions-based filtering
     # -----------------------------------------------------------------------
