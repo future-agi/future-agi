@@ -954,7 +954,7 @@ class TestAdaptationReplay:
         settings.HARNESS_VERSIONING_ENABLED = True
         checked = []
 
-        def check(organization, payload, submitted, analysis):
+        def check(organization, payload, submitted, analysis, workspace=None):
             checked.append(submitted.provider_secrets)
             return harness_agent_versions.CreationCheck(
                 report={}, required_variable_names=None

@@ -36,4 +36,44 @@ describe("BuildEnvironmentButton", () => {
     );
     expect(button()).toBeEnabled();
   });
+
+  it("disables building while a newly created agent is still reading", () => {
+    render(
+      <BuildEnvironmentButton
+        agent={{
+          id: "a1",
+          source: "github",
+          observeProject: null,
+          initialCheckStep: "reading",
+        }}
+        canEdit
+      />,
+    );
+    expect(button()).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "This agent is still being read. Wait for reading to finish before building an environment.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("disables building while a newly created agent is still checking", () => {
+    render(
+      <BuildEnvironmentButton
+        agent={{
+          id: "a1",
+          source: "github",
+          observeProject: null,
+          initialCheckStep: "check",
+        }}
+        canEdit
+      />,
+    );
+    expect(button()).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "This agent is still being checked. Wait for the check to finish before building an environment.",
+      ),
+    ).toBeInTheDocument();
+  });
 });

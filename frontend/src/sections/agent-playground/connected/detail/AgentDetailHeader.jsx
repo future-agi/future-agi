@@ -58,11 +58,6 @@ function SourceBadge({ source }) {
 
 SourceBadge.propTypes = { source: PropTypes.string.isRequired };
 
-const environmentsText = (count) => {
-  if (count === 0) return "No environment yet";
-  return `${count} environment${count === 1 ? "" : "s"}`;
-};
-
 // `onMade` gets the id of a version this button actually created.
 export function NewVersionButton({ agent, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
@@ -175,15 +170,11 @@ SyncedAt.propTypes = {
 
 /**
  * Back, name and source pill; then where the agent lives · when it was
- * connected · how many environments test it. On the right: the version the
+ * connected · when it last synced. The environment count lives on the
+ * Environments tab. On the right: the version the
  * page shows, how a new version arrives (coming soon) and the More menu.
  */
-export default function AgentDetailHeader({
-  agent,
-  onBack,
-  onOpenEnvironments,
-  action,
-}) {
+export default function AgentDetailHeader({ agent, onBack, action }) {
   const navigate = useNavigate();
   const isCode = agent.agentKind === "source";
   const { source, managedBy, managedByEnvironment } = agent;
@@ -196,7 +187,6 @@ export default function AgentDetailHeader({
       agent.livekitAgentName ||
       agent.livekitUrl ||
       null;
-  const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
       <Box component="span" key="where" sx={{ fontFamily: MONO }}>
@@ -211,25 +201,6 @@ export default function AgentDetailHeader({
         intervalSeconds={agent.sourceCheckIntervalSeconds}
       />
     ),
-    envs &&
-      (onOpenEnvironments && agent.environmentCount ? (
-        <Box
-          component="span"
-          key="envs"
-          role="link"
-          tabIndex={0}
-          onClick={onOpenEnvironments}
-          onKeyDown={(e) => e.key === "Enter" && onOpenEnvironments()}
-          sx={{
-            cursor: "pointer",
-            "&:hover": { color: "text.primary", textDecoration: "underline" },
-          }}
-        >
-          {envs}
-        </Box>
-      ) : (
-        envs
-      )),
     managedByEnvironment && !managedBy && (
       <Box component="span" key="managed" data-testid="agent-managed-by">
         Managed by an environment
@@ -288,7 +259,6 @@ export default function AgentDetailHeader({
 AgentDetailHeader.propTypes = {
   agent: PropTypes.object.isRequired,
   onBack: PropTypes.func.isRequired,
-  onOpenEnvironments: PropTypes.func,
   action: PropTypes.node,
 };
 

@@ -1796,6 +1796,7 @@ import type {
   SkillsPolicyEventOutPageResponseApi,
   SkillsProtectionOutResponseApi,
   SkillsPublishResultResponseApi,
+  SkillsPushOutcomeResponseApi,
   SkillsPushResultResponseApi,
   SkillsReceiptAcceptedResponseApi,
   SkillsReceiptResponseApi,
@@ -1830,6 +1831,7 @@ import type {
   SkillsTestRunPreviewResponseApi,
   SkillsTestingOptionsResponseApi,
   SkillsTraceSkillsResultResponseApi,
+  SkillsUnprocessableErrorApi,
   SkillsUsageResponseApi,
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
@@ -2036,6 +2038,7 @@ import type {
   TracerSharedLinksList200,
   TracerSharedLinksListParams,
   TracerSharedSidebarListParams,
+  TracerSharedTracesReadParams,
   TracerSqlQueryCatalogParams,
   TracerSqlQueryDownloadParams,
   TracerSqlQueryListParams,
@@ -16246,7 +16249,9 @@ export const getAgentccOrgConfigsBulkListUrl = () => {
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
@@ -24934,9 +24939,17 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesExportAnnotationsResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesExportAnnotationsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 413 | 500>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+  >;
 };
 
 export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess =
@@ -24950,6 +24963,7 @@ export type modelHubAnnotationQueuesExportAnnotationsResponseError = (
   | modelHubAnnotationQueuesExportAnnotationsResponse409
   | modelHubAnnotationQueuesExportAnnotationsResponse413
   | modelHubAnnotationQueuesExportAnnotationsResponse500
+  | modelHubAnnotationQueuesExportAnnotationsResponse503
   | modelHubAnnotationQueuesExportAnnotationsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -26655,9 +26669,14 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesItemsAnnotateDetailResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
 };
 
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseSuccess =
@@ -26670,6 +26689,7 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponseError = (
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse404
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse409
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse500
+  | modelHubAnnotationQueuesItemsAnnotateDetailResponse503
   | modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -64171,6 +64191,117 @@ export const modelHubSkillsContextsDraftCheckpointsCreate = async (
   );
 };
 
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsContextsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsContextsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/contexts/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsContextsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsContextsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsContextsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsContextsDraftCheckpointsDeleteUrl(
+      resourceId,
+      checkpointId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type modelHubSkillsContextsDraftCheckpointsRestoreCreateResponse200 = {
   data: SkillsCheckpointRestoredResponseApi;
   status: 200;
@@ -67103,7 +67234,7 @@ export const modelHubSkillsNativeAttemptsObservationsCreate = async (
 };
 
 export type modelHubSkillsPublishCreateResponse200 = {
-  data: SkillsPushResultResponseApi;
+  data: SkillsPushOutcomeResponseApi;
   status: 200;
 };
 
@@ -67148,7 +67279,7 @@ export type modelHubSkillsPublishCreateResponse413 = {
 };
 
 export type modelHubSkillsPublishCreateResponse422 = {
-  data: SkillsChecksErrorApi;
+  data: SkillsUnprocessableErrorApi;
   status: 422;
 };
 
@@ -67194,6 +67325,9 @@ export const getModelHubSkillsPublishCreateUrl = () => {
   return `/model-hub/skills/publish/`;
 };
 
+/**
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ */
 export const modelHubSkillsPublishCreate = async (
   skillsHubPushRequestApi: SkillsHubPushRequestApi,
   options?: RequestInit,
@@ -70131,6 +70265,114 @@ export const modelHubSkillsDraftCheckpointsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextCheckpointCreateApi),
+    },
+  );
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsDraftCheckpointsDeleteUrl(resourceId, checkpointId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -82576,7 +82818,7 @@ export const getSimulateApiAgentFixRunsContinueRunUrl = (id: string) => {
 };
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const simulateApiAgentFixRunsContinueRun = async (
   id: string,
@@ -119168,8 +119410,25 @@ export type tracerSharedTracesReadResponse =
 export const getTracerSharedTracesReadUrl = (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
 ) => {
-  return `/tracer/shared/${token}/traces/${traceId}/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/shared/${token}/traces/${traceId}/?${stringifiedParams}`
+    : `/tracer/shared/${token}/traces/${traceId}/`;
 };
 
 /**
@@ -119179,10 +119438,11 @@ export const getTracerSharedTracesReadUrl = (
 export const tracerSharedTracesRead = async (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
   options?: RequestInit,
 ): Promise<tracerSharedTracesReadResponse> => {
   return apiMutator<tracerSharedTracesReadResponse>(
-    getTracerSharedTracesReadUrl(token, traceId),
+    getTracerSharedTracesReadUrl(token, traceId, params),
     {
       ...options,
       method: "GET",

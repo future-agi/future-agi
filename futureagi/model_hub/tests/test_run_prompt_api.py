@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -162,6 +164,106 @@ def cell(db, dataset, input_column, row):
         row=row,
         value="Test input value",
     )
+
+
+@pytest.mark.parametrize(
+    ("template_format", "text"),
+    [
+        (None, "Notes {# not a closed comment"),
+        ("jinja", "Notes {% if %} end"),
+        ("mustache", "Notes {{#open}} never closed"),
+    ],
+)
+def test_text_that_does_not_parse_is_sent_as_written(template_format, text):
+    from model_hub.views.run_prompt import process_text_with_media
+
+    segments = process_text_with_media(
+        text, {}, {}, 0, "gpt-4o", template_format=template_format
+    )
+
+    assert segments == [{"type": "text", "text": text}]
+
+
+@pytest.mark.parametrize(
+    ("field", "category"),
+    [
+        ("{title!r}", "TemplateFieldNotAllowed"),
+        ("{row.keys}", "TemplateFieldNotAllowed"),
+        ("{cell[0]}", "TemplateFieldNotAllowed"),
+        ("{unset_name}", "KeyError"),
+        ("{title[unset_key]}", "KeyError"),
+    ],
+)
+@pytest.mark.parametrize("layout", ["separate-messages", "text-parts"])
+def test_failed_render_records_row_error_without_calling_provider(
+    dataset, input_column, row, field, category, layout
+):
+    from model_hub.views.run_prompt import RunPrompts
+    from tfc.utils.named_field_template import _FORMATTER
+
+    input_column.name = "title"
+    input_column.save(update_fields=["name"])
+    Cell.objects.create(dataset=dataset, column=input_column, row=row, value='{"k":1}')
+    template = "Private template marker " + field
+    if layout == "separate-messages":
+        messages = [
+            {"role": "system", "content": "{title}"},
+            {"role": "user", "content": template},
+        ]
+    else:
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "{title}"},
+                    {"type": "text", "text": template},
+                ],
+            }
+        ]
+    prompt = RunPrompter.objects.create(
+        name="Example",
+        dataset=dataset,
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+        model="example-model",
+        messages=messages,
+        run_prompt_config={"template_format": "f-string"},
+    )
+    column = Column.objects.create(
+        name="Output",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(prompt.id),
+    )
+    runner = RunPrompts(prompt.id)
+    runner.load_run_prompt_id()
+    with (
+        patch("model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None),
+        patch("model_hub.views.run_prompt.close_old_connections"),
+        patch("model_hub.views.run_prompt.RunPrompt") as provider,
+        patch.object(_FORMATTER, "get_field", wraps=_FORMATTER.get_field) as lookup,
+        capture_logs(processors=[format_exc_info]) as logs,
+    ):
+        runner.process_row(row, column, edit_mode=True)
+
+    lookup.assert_not_called()
+    provider.assert_not_called()
+    output = Cell.objects.get(column=column, row=row)
+    assert output.status == CellStatus.ERROR.value
+    reason = json.loads(output.value_infos)["reason"]
+    assert reason == f"Template rendering failed: {category}."
+    [event] = [record for record in logs if record["event"] == "template_render_failed"]
+    assert event["log_level"] == "error"
+    assert event["category"] == category
+    assert event["dataset_id"] == str(dataset.id)
+    assert event["row_id"] == str(row.id)
+    assert event["column_id"] == str(column.id)
+    assert "exception" not in event
+    log_text = str(logs)
+    assert "Private template marker" not in log_text
+    assert "unset_name" not in log_text
+    assert "unset_key" not in log_text
 
 
 class TestDatasetUtilityResponseContracts:

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
@@ -46,6 +46,7 @@ function fakes(targets) {
   return { hub, executor, recorded };
 }
 
+describe('j5-batch', { concurrency: 6 }, () => {
 test('planAll groups only proven-identical deltas and keeps every exception individually', async () => {
   const targets = [target(1), target(2), target(3, { selector: { version: 1 } }), target(4), target(5), target(6)];
   const { hub, executor, recorded } = fakes(targets);
@@ -662,4 +663,5 @@ rl.on('close', () => process.exit(0));
     .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir: dir });
   assert.equal(review.groups.length, 1);
   assert.equal(review.groups[0].delta.note, 'review — ok');
+});
 });

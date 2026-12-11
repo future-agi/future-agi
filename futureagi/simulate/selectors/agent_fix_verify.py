@@ -24,8 +24,11 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix import OUTSIDE_ATTEMPTS_MAX
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    VERIFY_CHANGE_Q,
     active_fix_blocker,
     held_back_keys,
+    preload_variations_progress,
+    queue_positions_for_runs,
     reusable_check_run_ids,
     run_number,
     scenario_results,
@@ -42,8 +45,6 @@ from simulate.services.harness_versioning.locked_versions import run_locked_vers
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 
-# Match on a nested required key so JSON `null` stored on regular Epochs never matches.
-VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
 VERIFY_MODE_Q = VERIFY_CHANGE_Q | OUTSIDE_CANDIDATE_Q
 
@@ -760,5 +761,7 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
         "lineage_spent_by_run": lineage_spent_by_run,
+        "variations_progress_by_run": preload_variations_progress(fix_runs),
+        "queue_positions": queue_positions_for_runs(fix_runs),
         "base_check_runs_by_run": base_check_runs_by_run,
     }
