@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyticsUrl,
+  isOneTimeParam,
   ONE_TIME_PARAMS,
   ONE_TIME_SECRET_PARAMS,
   pageViewPath,
@@ -37,6 +38,10 @@ describe("analyticsUrl", () => {
     "oauth_code",
     "onboarding_token",
     "onboarding_gcp_token",
+    // The OpenID token, and any other marketplace sign-up name (onboarding_*).
+    "id_token",
+    "onboarding_partner_token",
+    "Onboarding_Azure_Code",
     "code_challenge",
     "SAMLResponse",
     "SAMLRequest",
@@ -49,6 +54,34 @@ describe("analyticsUrl", () => {
     ).toBe("https://app.example.test/dashboard/develop?tab=all&page=2");
     expect(analyticsUrl(`/dashboard?${name}=${CODE}`)).toBe("/dashboard");
   });
+
+  it.each(["id_token", "onboarding_partner_token"])(
+    "removes %s from a fragment, in capitals and when percent-encoded",
+    (name) => {
+      const encodedName = name.replace("_", "%5F");
+      expect(
+        analyticsUrl(`https://app.example.test/auth/jwt/login#${name}=${CODE}`),
+      ).toBe("https://app.example.test/auth/jwt/login");
+      expect(
+        analyticsUrl(
+          `https://app.example.test/dashboard#tab?${name.toUpperCase()}=${CODE}&view=grid`,
+        ),
+      ).toBe("https://app.example.test/dashboard#tab?view=grid");
+      expect(analyticsUrl(`/dashboard#${encodedName}=${CODE}`)).toBe(
+        "/dashboard",
+      );
+      expect(analyticsUrl(`/dashboard?${encodedName}=${CODE}&page=2`)).toBe(
+        "/dashboard?page=2",
+      );
+
+      const inner = encodeURIComponent(`/dashboard?${name}=${CODE}`);
+      const result = analyticsUrl(`/auth/jwt/login?returnTo=${inner}`);
+      expect(result).not.toContain(CODE);
+      expect(new URLSearchParams(result.split("?")[1]).get("returnTo")).toBe(
+        "/dashboard",
+      );
+    },
+  );
 
   it.each([
     "/saml2_auth/github/callback/",
@@ -84,10 +117,77 @@ describe("analyticsUrl", () => {
   });
 
   it.each([
+    "/mcp/oauth/authorize/",
+    "/mcp/oauth/approve-info/",
+    "/mcp/oauth/approve/",
+    "/mcp/oauth/consent/",
+    "/mcp/oauth/token/",
+    "/mcp/authorize",
+  ])(
+    "removes request_id, code and state from %s, also under a path prefix",
+    (route) => {
+      for (const base of [
+        "https://api.example.test",
+        "https://api.example.test/api",
+        "/backend/v1",
+      ]) {
+        expect(
+          analyticsUrl(
+            `${base}${route}?request_id=${CODE}&code=${CODE}&state=${CODE}&lang=en`,
+          ),
+        ).toBe(`${base}${route}?lang=en`);
+      }
+    },
+  );
+
+  it.each([
+    "/mcp/authorize-help?request_id=req-1&code=python&state=open",
+    "/dashboard/mcp/oauth/settings?request_id=req-1&state=open",
+    "/mcp/oauth/tokens?code=python&state=open",
+  ])("keeps request_id, code and state on the other page %s", (href) => {
+    expect(analyticsUrl(href)).toBe(href);
+  });
+
+  it.each([
+    "https://api.example.test/saml2_auth/complete/",
+    "https://api.example.test/saml2_auth/github/callback/",
+    "https://api.example.test/api/saml2_auth/microsoft/callback/",
+    "/saml2_auth/auth/callback/",
+  ])("removes token on the sign-in callback %s", (path) => {
+    expect(analyticsUrl(`${path}?token=${CODE}&lang=en`)).toBe(
+      `${path}?lang=en`,
+    );
+    expect(analyticsUrl(`${path}#token=${CODE}`)).toBe(path);
+  });
+
+  it.each([
+    "/dashboard/settings/integrations",
+    "https://app.example.test/dashboard/settings/integrations/",
+    "https://app.example.test/dashboard/settings/workspace/integrations",
+  ])(
+    "removes code and state from the GitHub install return on %s and keeps the rest",
+    (path) => {
+      expect(
+        analyticsUrl(
+          `${path}?github=complete&state=${CODE}&setup_action=install&code=${CODE}&installation_id=42`,
+        ),
+      ).toBe(`${path}?github=complete&setup_action=install&installation_id=42`);
+      expect(analyticsUrl(`${path}?github=complete&state=${CODE}`)).toBe(
+        `${path}?github=complete`,
+      );
+    },
+  );
+
+  it.each([
     "https://app.example.test/dashboard/gateway/logs?request_id=req-synthetic-01&page=2",
     "/dashboard/gateway/logs?request_id=req-synthetic-01",
     "https://app.example.test/dashboard/develop?code=python&state=open",
     "https://app.example.test/dashboard/settings?access=read&refresh=daily",
+    "https://app.example.test/dashboard/usage?token=input&page=2",
+    "https://app.example.test/dashboard/settings/integrations/conn-1?code=python&state=open",
+    "https://app.example.test/dashboard/settings/general?code=python&state=open",
+    "https://app.example.test/auth/jwt/register?onboarding=1",
+    "https://app.example.test/auth/jwt/register?onboardingtoken=1&step=2",
   ])("sends the ordinary page address %s unchanged", (href) => {
     expect(analyticsUrl(href)).toBe(href);
   });
@@ -244,11 +344,44 @@ describe("pageViewPath", () => {
   });
 });
 
+describe("isOneTimeParam", () => {
+  it.each([
+    "sso_token",
+    "ID_TOKEN",
+    "Id_Token",
+    "onboarding_token",
+    "onboarding_partner_token",
+    "ONBOARDING_X",
+  ])("is true for %s", (name) => {
+    expect(isOneTimeParam(name)).toBe(true);
+  });
+
+  it.each([
+    "onboarding",
+    "onboardingtoken",
+    "my_onboarding_token",
+    "id_tokens",
+    "token",
+    "code",
+    "state",
+  ])("is false for %s", (name) => {
+    expect(isOneTimeParam(name)).toBe(false);
+  });
+});
+
 describe("ONE_TIME_SECRET_PARAMS", () => {
   it("names only parameters that are also removed from page addresses", () => {
     expect(ONE_TIME_SECRET_PARAMS.size).toBeGreaterThan(0);
     expect(
       [...ONE_TIME_SECRET_PARAMS].filter((name) => !ONE_TIME_PARAMS.has(name)),
+    ).toEqual([]);
+  });
+
+  it("names the sign-in token parameters, the ID token included", () => {
+    expect(
+      ["sso_token", "access_token", "refresh_token", "id_token"].filter(
+        (name) => !ONE_TIME_SECRET_PARAMS.has(name),
+      ),
     ).toEqual([]);
   });
 });

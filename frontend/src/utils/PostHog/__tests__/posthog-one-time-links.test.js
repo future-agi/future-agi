@@ -164,6 +164,21 @@ describe("PostHog one-time link codes in event text", () => {
     },
   );
 
+  it("replaces the ID token in a page address and keeps the other values", async () => {
+    const send = await beforeSend();
+
+    const sent = send({
+      event: "$pageview",
+      properties: {
+        $current_url: `${APP}/auth/jwt/login#id_token=${CODE}&state=open`,
+      },
+    });
+
+    expect(sent.properties.$current_url).toBe(
+      `${APP}/auth/jwt/login#id_token=[one-time-code]&state=open`,
+    );
+  });
+
   it.each(["is_new_user", "code_challenge", "SAMLRequest"])(
     "sends the value of the %s parameter unchanged in page URLs and element text",
     async (name) => {

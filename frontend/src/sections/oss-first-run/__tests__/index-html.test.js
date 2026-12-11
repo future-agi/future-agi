@@ -7,6 +7,11 @@ import { createElement } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import {
+  ONE_TIME_PARAM_PREFIXES,
+  ONE_TIME_PARAMS,
+  PAGE_PARAMS,
+} from "src/utils/analytics-url";
 
 // The page every self-hosted user loads first, before any React code runs.
 const indexHtmlSource = readFileSync(resolve(cwd(), "index.html"), "utf8");
@@ -44,6 +49,31 @@ function googleUrls(env, url) {
 
 const origin = "https://app.example.test";
 const taggedBuild = { VITE_GTM_ID: "GTM-TEST" };
+
+// index.html's address check, from one document whose scripts ran.
+const addressAllowed = new JSDOM(build({}), {
+  runScripts: "dangerously",
+  url: `${origin}/`,
+}).window.__analyticsUrlAllowed;
+
+// A literal array in index.html's address check (`var <name> = [...];`),
+// evaluated on its own.
+const inlineArray = (name) => {
+  const match = indexHtmlSource.match(
+    new RegExp(`var ${name} = (\\[[\\s\\S]*?\\]);\\s`),
+  );
+  if (!match) throw new Error(`index.html has no ${name} list`);
+  return runInNewContext(`(${match[1]})`);
+};
+
+// One page of each PAGE_PARAMS entry, under a path prefix where it allows one.
+const PAGE_SAMPLES = {
+  "support-sign-in": "/sos",
+  "mcp-authorization": "/api/mcp/oauth/approve-info/",
+  "sso-callback": "/backend/saml2_auth/complete/",
+  "connector-callback": "/falcon-ai/mcp-connectors/c-1/oauth/callback/",
+  "github-install-return": "/dashboard/settings/workspace/integrations",
+};
 const consent = "/mcp/authorize?request_id=example";
 const loginReturningTo = (path) =>
   `/auth/jwt/login?${new URLSearchParams({ returnTo: path })}`;
@@ -121,6 +151,18 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/%73hared/token-1",
     "https://app.example.test//shared/token-1",
     "https://app.example.test/auth/jwt/%76erify/uuid-1/token-1",
+    // The OpenID token, and any marketplace sign-up name (onboarding_*), in
+    // the query or the fragment.
+    "https://app.example.test/dashboard?id_token=a",
+    "https://app.example.test/auth/jwt/login#id_token=a",
+    "https://app.example.test/auth/jwt/register?onboarding_partner_token=a",
+    "https://app.example.test/auth/jwt/register#ONBOARDING_PARTNER_TOKEN=a",
+    // Authorization values on the MCP OAuth routes, also under a path prefix,
+    // and the GitHub install return's state.
+    "https://app.example.test/mcp/oauth/consent/?state=a",
+    "https://app.example.test/api/mcp/oauth/approve-info/?request_id=a",
+    "https://app.example.test/console/mcp/authorize?request_id=a",
+    "https://app.example.test/dashboard/settings/integrations?github=complete&state=a&installation_id=1",
   ])("does not load Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([]);
   });
@@ -130,6 +172,8 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/auth/jwt/verify",
     "https://app.example.test/dashboard/develop?utm_source=x",
     "https://app.example.test/sosx",
+    "https://app.example.test/auth/jwt/register?onboarding=1",
+    "https://app.example.test/dashboard/settings/integrations?github=complete&installation_id=1",
   ])("loads Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([
       "https://www.googletagmanager.com/gtm.js?id=GTM-TEST",
@@ -484,5 +528,81 @@ describe("index.html third-party requests", () => {
 
   it("leaves reCAPTCHA to the app when the build sets a site key", () => {
     expect(googleUrls({ VITE_GOOGLE_SITE_KEY: "site-key" })).toEqual([]);
+  });
+});
+
+describe("index.html one-time sign-in names", () => {
+  it("copies the one-time names and prefixes from analytics-url.js", () => {
+    expect([...inlineArray("oneTimeParams")].sort()).toEqual(
+      [...ONE_TIME_PARAMS].sort(),
+    );
+    expect([...inlineArray("oneTimePrefixes")]).toEqual([
+      ...ONE_TIME_PARAM_PREFIXES,
+    ]);
+  });
+
+  it("copies each page's own parameters from analytics-url.js", () => {
+    const byId = (entries) =>
+      Object.fromEntries(entries.map(({ id, params }) => [id, [...params]]));
+    expect(byId(inlineArray("pageParams"))).toEqual(byId(PAGE_PARAMS));
+  });
+
+  it.each([
+    ...ONE_TIME_PARAMS,
+    ...ONE_TIME_PARAM_PREFIXES.map((prefix) => `${prefix}partner_token`),
+  ])(
+    "keeps tags off for %s in the query, the fragment, capitals and encoded",
+    (name) => {
+      for (const url of [
+        `${origin}/dashboard?${name}=a`,
+        `${origin}/dashboard#${name}=a`,
+        `${origin}/dashboard?${name.toUpperCase()}=a`,
+        `${origin}/dashboard?${name.replace("_", "%5F")}=a`,
+      ]) {
+        expect(addressAllowed(url)).toBe(false);
+      }
+    },
+  );
+
+  it.each(PAGE_PARAMS.map(({ id, params }) => [id, params]))(
+    "keeps tags off for each of the %s page's own parameters",
+    (id, params) => {
+      const path = PAGE_SAMPLES[id];
+      expect(path).toBeDefined();
+      for (const name of params) {
+        expect(addressAllowed(`${origin}${path}?${name}=a`)).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    "/mcp/oauth/token/?state=a",
+    "/backend/v1/mcp/authorize/?state=a",
+    "/integrations/slack/callback/?state=a",
+    "/saml2_auth/github/callback/?c=a",
+    "/dashboard/settings/integrations/?state=a",
+  ])("keeps tags off for %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(false);
+  });
+
+  it.each([
+    "/dashboard/gateway/logs?request_id=req-1",
+    "/dashboard/develop?state=open&c=3",
+    "/dashboard/settings/integrations/conn-1?state=open",
+    "/dashboard/settings/general?state=open",
+    "/mcp/authorize-help?state=open",
+    "/mcp/oauth/tokens?state=open",
+    "/auth/jwt/register?onboarding=1",
+    "/auth/jwt/register?onboardingtoken=1",
+  ])("leaves tags on for the ordinary address %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(true);
+  });
+
+  it("uses a new document for any marketplace sign-up name", () => {
+    const { window } = runHead("/auth/jwt/login");
+    const target = "/auth/jwt/register?onboarding_partner_token=example";
+    window.history.pushState(null, "", target);
+    expect(window.location.replace).toHaveBeenCalledWith(origin + target);
+    expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
   });
 });
