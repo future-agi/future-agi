@@ -846,6 +846,17 @@ fiCollector:
     maxReuseAge: ""
     # -- With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true.
     acceptCollectorRedisMetering: false
+    # The seen store's own Redis, apart from the Redis of metering, the usage
+    # stream and the dedup gate key. Rendered only with dedup on.
+    seenRedis:
+      # -- [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`.
+      address: ""
+      # -- [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does).
+      tls: false
+      # -- Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`.
+      existingSecret: ""
+      # -- Key of the password in `existingSecret`.
+      passwordKey: password
   # -- Resources of each collector pod.
   resources:
     requests: { cpu: 100m, memory: 128Mi }

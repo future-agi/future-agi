@@ -1431,7 +1431,7 @@ When the trajectory item store is in use (ClickHouse schema `040` applied and
 the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
 pointers into the `trajectory_items` table instead of its full input and
 output. The two tables must be backed up and restored together, and the
-collectors' Redis "seen" sets must be cleared after a restore.
+seen store's Redis "seen" sets must be cleared after a restore.
 
 Back up and restore:
 
@@ -1445,7 +1445,16 @@ Back up and restore:
    `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
    (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
    It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
-   collector reuses an item the restore removed. It prints counts only. Seen
+   collector reuses an item the restore removed. It acts on the seen store's
+   own Redis when `FI_TRAJECTORY_SEEN_REDIS_URL` names one, else on the
+   collectors' Redis, and prints that Redis (host, port and database, never a
+   password), whether it was verified as the collectors' seen store, and how
+   many seen-set keys it removed. With the collectors stopped it compares
+   with the last store they named. It changes nothing and exits non-zero,
+   naming the setting to check, when the collectors named another Redis, when
+   the Redis holds no store id although a collector has named one, or when a
+   separate store
+   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. Seen
    sets are a cache: the reset removes no stored item, and collectors write
    each active item once more.
 5. Start the collectors.

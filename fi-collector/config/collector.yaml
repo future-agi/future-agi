@@ -154,6 +154,12 @@ trajectory:
   # it in the pod-local LRU ("off", single-collector installs)
   # (FI_TRAJECTORY_SEEN_REDIS).
   seen_redis: "on"
+  # The seen store can use a Redis of its own. It is set by environment
+  # only: FI_TRAJECTORY_SEEN_REDIS_ADDR (host:port, or a redis:// or
+  # rediss:// URL), FI_TRAJECTORY_SEEN_REDIS_PASSWORD and
+  # FI_TRAJECTORY_SEEN_REDIS_TLS. They are read only with dedup active
+  # (dedup_mode canary or on). Unset, the store shares the collector's Redis.
+  #
   # Optional absolute cap on shared seen-store reservations (MiB).
   # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
   # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
