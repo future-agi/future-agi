@@ -421,7 +421,12 @@ class TestStartupPlanAndScopedCredits:
 
 
 class TestCustomerBillingSummaryAPI:
-    def test_summary_and_api_view_never_leak_internal_notes(self):
+    def test_summary_and_api_view_never_leak_internal_notes(self, monkeypatch):
+        # Cloud path: scoped credits are netted by the Cloud invoice/overview path.
+        monkeypatch.setattr(
+            "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+            lambda: True,
+        )
         org = _make_org("SecretNotesOrg")
         user = _make_user("member@secret.ai", is_staff=False, is_superuser=False)
         user.organization = org
@@ -589,3 +594,29 @@ class TestDjangoAdminConsole:
         assert ScopedCreditGrant.objects.filter(
             organization=org2, remaining_balance_usd=Decimal("1000.00")
         ).exists()
+
+
+class TestSelfHostedScopedCreditsHidden:
+    def test_startup_grants_hidden_without_cloud_invoice_path(self, monkeypatch):
+        monkeypatch.setattr(
+            "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+            lambda: False,
+        )
+        org = _make_org("SelfHostedStartup")
+        now = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+        apply_startup_plan_preset(org, now=now)
+
+        summary = get_org_custom_billing_summary(org, now=now)
+
+        assert summary["scoped_credits"]["grants"] == []
+        assert summary["scoped_credits"]["total_remaining_usd"] == 0.0
+        assert summary["scoped_credits"]["total_monthly_usd"] == 0.0
+        assert summary["scoped_credits"]["netting_available"] is False
+
+    def test_netting_available_follows_cloud_control_plane_install(self, monkeypatch):
+        from ee.usage.services import scoped_credits as svc
+
+        monkeypatch.setattr(svc.apps, "is_installed", lambda name: True)
+        assert svc.scoped_credit_netting_available() is True
+        monkeypatch.setattr(svc.apps, "is_installed", lambda name: False)
+        assert svc.scoped_credit_netting_available() is False

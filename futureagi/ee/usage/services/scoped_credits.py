@@ -10,6 +10,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import structlog
+from django.apps import apps
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -398,6 +399,42 @@ def refill_due_monthly_scoped_credits(
     }
 
 
+def scoped_credit_netting_available() -> bool:
+    """True only when the Cloud invoice/overview path that nets scoped credits exists.
+
+    Self-hosted deployments (no ``ee.cloud.control_plane``) have no invoice path that
+    applies scoped credits, so grants must not be surfaced to customers there.
+    """
+    return apps.is_installed("ee.cloud.control_plane")
+
+
+def _lock_legacy_subscription(organization):
+    """Return ``(legacy_subscription_or_None, paid_stripe_subscription_id)``.
+
+    A subscription is *paid* when it carries a Stripe subscription id (metered or
+    platform-fee) and its plan is not already the comped ``startup`` plan.
+    Must be called inside ``transaction.atomic()`` (row is locked).
+    """
+    try:
+        from ee.usage.models.usage import OrganizationSubscription, PlanChoices
+    except Exception:  # noqa: BLE001 - legacy subscription model is optional
+        return None, ""
+    sub = (
+        OrganizationSubscription.objects.select_for_update()
+        .filter(organization=organization)
+        .first()
+    )
+    if sub is None:
+        return None, ""
+    if sub.plan == PlanChoices.STARTUP:
+        return sub, ""
+    for attr in ("stripe_subscription_id", "stripe_fee_subscription_id"):
+        value = str(getattr(sub, attr, "") or "").strip()
+        if value:
+            return sub, value
+    return sub, ""
+
+
 def apply_startup_plan_preset(
     organization,
     *,
@@ -420,6 +457,25 @@ def apply_startup_plan_preset(
     expires_at = _add_months_dt(now, duration_months) if duration_months else None
 
     with transaction.atomic():
+        legacy_sub, paid_stripe_sub_id = _lock_legacy_subscription(organization)
+        if paid_stripe_sub_id:
+            # Never cancel a paid Stripe subscription or overwrite its plan with the
+            # comped Startup preset: ops must cancel/migrate the paid sub explicitly.
+            logger.warning(
+                "startup_plan_skipped_active_paid_subscription",
+                organization_id=str(getattr(organization, "id", "")),
+                stripe_subscription_id=paid_stripe_sub_id,
+            )
+            return {
+                "contract": None,
+                "grant": None,
+                "refill": None,
+                "applied": False,
+                "skipped_reason": "active_paid_stripe_subscription",
+                "active_stripe_subscription_id": paid_stripe_sub_id,
+                "stripe_cancel_scheduled": False,
+            }
+
         contract, _ = OrganizationBillingContract.objects.update_or_create(
             organization=organization,
             defaults={
@@ -482,50 +538,26 @@ def apply_startup_plan_preset(
 
         refill_result = refill_monthly_scoped_credits(grant, actor=actor, now=now)
 
-        # Detect any active paid Stripe subscription so granting the comped
-        # Startup Plan does not silently leave a recurring Stripe charge active.
-        active_stripe_subscription_id = ""
-        stripe_cancel_scheduled = False
-        try:
-            from ee.usage.models.usage import OrganizationSubscription, PlanChoices
+        # Orgs without a paid Stripe subscription keep the legacy plan row in
+        # lockstep with the comped Startup contract. (Paid orgs returned early.)
+        if legacy_sub is not None:
+            try:
+                from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
-            sub = OrganizationSubscription.objects.filter(
-                organization=organization
-            ).first()
-            if sub is not None:
-                stripe_sub_id = str(
-                    getattr(sub, "stripe_subscription_id", "") or ""
-                ).strip()
-                if stripe_sub_id:
-                    active_stripe_subscription_id = stripe_sub_id
-                    try:
-                        import stripe
-                        from django.conf import settings as django_settings
-
-                        if getattr(django_settings, "STRIPE_SECRET_KEY", ""):
-                            stripe.api_key = django_settings.STRIPE_SECRET_KEY
-                            stripe.Subscription.modify(
-                                stripe_sub_id, cancel_at_period_end=True
-                            )
-                            stripe_cancel_scheduled = True
-                    except Exception:  # noqa: BLE001 - best-effort Stripe sub cancel
-                        logger.warning(
-                            "startup_plan_stripe_cancel_failed",
-                            organization_id=str(getattr(organization, "id", "")),
-                            stripe_subscription_id=stripe_sub_id,
-                        )
-                OrganizationSubscription.objects.filter(
-                    organization=organization
-                ).update(plan=PlanChoices.STARTUP)
-        except Exception:  # noqa: BLE001 - best-effort legacy subscription sync
-            logger.debug("startup_plan_subscription_sync_failed", exc_info=True)
+                OrganizationSubscription.objects.filter(pk=legacy_sub.pk).update(
+                    plan=PlanChoices.STARTUP
+                )
+            except Exception:  # noqa: BLE001 - best-effort legacy subscription sync
+                logger.debug("startup_plan_subscription_sync_failed", exc_info=True)
 
         return {
             "contract": contract,
             "grant": grant,
             "refill": refill_result,
-            "active_stripe_subscription_id": active_stripe_subscription_id,
-            "stripe_cancel_scheduled": stripe_cancel_scheduled,
+            "applied": True,
+            "skipped_reason": "",
+            "active_stripe_subscription_id": "",
+            "stripe_cancel_scheduled": False,
         }
 
 
@@ -692,13 +724,21 @@ def get_org_custom_billing_summary(
             "recent_invoices": recent_invoices,
         }
 
-    active_grants = [
-        g
-        for g in ScopedCreditGrant.objects.filter(
-            organization=organization, active=True
-        ).order_by(F("expires_at").asc(nulls_last=True), "created_at", "id")
-        if g.is_active_at(now)
-    ]
+    netting_available = scoped_credit_netting_available()
+    # Without the Cloud invoice path nothing nets scoped credits against usage, so
+    # showing grants (e.g. Startup $1,000/mo) would advertise credits that can never
+    # be applied. Hide them on self-hosted deployments.
+    active_grants = (
+        [
+            g
+            for g in ScopedCreditGrant.objects.filter(
+                organization=organization, active=True
+            ).order_by(F("expires_at").asc(nulls_last=True), "created_at", "id")
+            if g.is_active_at(now)
+        ]
+        if netting_available
+        else []
+    )
 
     total_remaining = sum(
         (g.remaining_balance_usd for g in active_grants), Decimal("0.00")
@@ -732,5 +772,6 @@ def get_org_custom_billing_summary(
             "total_remaining_usd": float(total_remaining),
             "total_monthly_usd": float(total_monthly),
             "grants": grants_payload,
+            "netting_available": netting_available,
         },
     }

@@ -18,6 +18,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import structlog
+from django.apps import apps
 from django.db import transaction
 from django.utils import timezone
 
@@ -1205,6 +1206,12 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     clamped strictly to the organization's current plan ceiling."""
     canonical = normalize_retention_data_type(data_type)
     if not canonical:
+        return None
+    if not apps.is_installed("ee.cloud.control_plane") and (
+        not _retention_deletion_worker_available()
+    ):
+        # Self-hosted without a scheduled deletion worker: stored windows are not
+        # enforced, so they must not be reported as the effective retention.
         return None
     row = (
         OrganizationRetentionPolicy.objects.filter(

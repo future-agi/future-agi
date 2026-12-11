@@ -136,16 +136,14 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         from .services.scoped_credits import apply_startup_plan_preset
 
         enrolled = 0
-        unscheduled_stripe_orgs: list[str] = []
-        canceled_stripe_orgs = 0
+        paid_sub_orgs: list[str] = []
         for sub in queryset.select_related("organization"):
             res = apply_startup_plan_preset(sub.organization, actor=request.user)
-            enrolled += 1
-            if res.get("stripe_cancel_scheduled"):
-                canceled_stripe_orgs += 1
-            elif res.get("active_stripe_subscription_id"):
-                unscheduled_stripe_orgs.append(
-                    f"{sub.organization.name} ({res['active_stripe_subscription_id']})"
+            if res.get("applied", True):
+                enrolled += 1
+            else:
+                paid_sub_orgs.append(
+                    f"{sub.organization.name} ({res.get('active_stripe_subscription_id', '')})"
                 )
         logger.info(
             "admin_billing_action",
@@ -153,22 +151,19 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
             actor_id=str(getattr(request.user, "pk", "")),
             actor_email=getattr(request.user, "email", ""),
             count=enrolled,
-        )
-        suffix = (
-            f" Scheduled Stripe cancel_at_period_end for {canceled_stripe_orgs} org(s)."
-            if canceled_stripe_orgs
-            else ""
+            skipped_paid_subscriptions=len(paid_sub_orgs),
         )
         self.message_user(
             request,
-            f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).{suffix}",
+            f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).",
             level=messages.SUCCESS,
         )
-        if unscheduled_stripe_orgs:
+        if paid_sub_orgs:
             self.message_user(
                 request,
-                "Warning: active Stripe subscription(s) could not be auto-canceled; "
-                f"cancel manually to avoid double billing: {', '.join(unscheduled_stripe_orgs)}",
+                "Skipped organization(s) with an active paid Stripe subscription "
+                "(not canceled, plan unchanged); cancel or migrate the paid "
+                f"subscription first: {', '.join(paid_sub_orgs)}",
                 level=messages.WARNING,
             )
 
@@ -1080,8 +1075,14 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
 
         count = 0
         updated_contracts = []
+        skipped_paid: list[str] = []
         for contract in queryset.select_related("organization"):
-            apply_startup_plan_preset(contract.organization, actor=request.user)
+            res = apply_startup_plan_preset(contract.organization, actor=request.user)
+            if not res.get("applied", True):
+                skipped_paid.append(
+                    f"{contract.organization.name} ({res.get('active_stripe_subscription_id', '')})"
+                )
+                continue
             updated_contracts.append(contract)
             count += 1
         _sync_contract_entitlements_bulk(updated_contracts)
@@ -1097,6 +1098,13 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             f"Applied Startup Plan preset ($1,000/mo Observe + Evaluate · 12 mo) to {count} contract(s).",
             level=messages.SUCCESS,
         )
+        if skipped_paid:
+            self.message_user(
+                request,
+                "Skipped organization(s) with an active paid Stripe subscription "
+                "(not canceled, plan unchanged): " + ", ".join(skipped_paid),
+                level=messages.WARNING,
+            )
 
     @admin.action(
         description="Refill due monthly scoped credits now",
