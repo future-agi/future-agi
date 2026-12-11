@@ -939,7 +939,7 @@ class VapiService(VoiceServiceBlueprint):
                 # For websocket endpoints, timeout might be expected behavior
                 # The call might still be ended even if we don't get a response
                 logger.info("Call ended (timeout treated as success)")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - end-call thread is best-effort
                 logger.error("vapi_end_call_error", error_type=type(e).__name__)
 
         # Start the call ending in a separate thread
@@ -1187,7 +1187,7 @@ class VapiService(VoiceServiceBlueprint):
                 )
                 return False
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - cleanup reports failure as False
             logger.error("delete_assistant_failed", error_type=type(e).__name__)
             return False
 
