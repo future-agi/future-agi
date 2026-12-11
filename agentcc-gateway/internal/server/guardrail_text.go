@@ -74,32 +74,210 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		}
 		return out
 	}
-	var items []struct {
-		Type      string          `json:"type"`
-		Role      string          `json:"role"`
-		Content   json.RawMessage `json:"content"`
-		Output    json.RawMessage `json:"output"`
-		Arguments string          `json:"arguments"`
-	}
-	if json.Unmarshal(req.Input, &items) != nil {
+	var rawItems []json.RawMessage
+	if json.Unmarshal(req.Input, &rawItems) != nil {
 		return out
 	}
-	for _, item := range items {
-		role, text := item.Role, contentText(item.Content)
+	type responsesItem struct {
+		Type      string          `json:"type"`
+		Role      json.RawMessage `json:"role"`
+		Name      json.RawMessage `json:"name"`
+		Content   json.RawMessage `json:"content"`
+		Input     json.RawMessage `json:"input"`
+		Output    json.RawMessage `json:"output"`
+		Outputs   json.RawMessage `json:"outputs"`
+		Error     json.RawMessage `json:"error"`
+		Arguments json.RawMessage `json:"arguments"`
+		Code      json.RawMessage `json:"code"`
+		Reason    json.RawMessage `json:"reason"`
+		Action    json.RawMessage `json:"action"`
+		Tools     json.RawMessage `json:"tools"`
+	}
+	appendText := func(role, name, text string) {
+		if text == "" {
+			return
+		}
+		msg := textMessage(role, text)
+		msg.Name = name
+		out.Messages = append(out.Messages, msg)
+	}
+	for _, rawItem := range rawItems {
+		var item responsesItem
+		if json.Unmarshal(rawItem, &item) != nil {
+			continue
+		}
 		switch item.Type {
-		case "function_call_output":
-			role, text = "tool", contentText(item.Output)
+		case "function_call_output", "custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output":
+			appendText("tool", "", toolOutputText(item.Output))
 		case "function_call":
-			role, text = "assistant", item.Arguments
-		}
-		if role == "" {
-			role = "user"
-		}
-		if text != "" || (selected && (item.Type == "" || item.Type == "message")) {
-			out.Messages = append(out.Messages, textMessage(role, text))
+			appendText("assistant", "", rawArgumentText(item.Arguments))
+		case "custom_tool_call":
+			appendText("assistant", "", toolOutputText(item.Input))
+		case "local_shell_call", "shell_call":
+			appendText("assistant", "", shellActionText(item.Action))
+		case "mcp_call":
+			appendText("assistant", "", rawArgumentText(item.Arguments))
+			appendText("tool", rawString(item.Name), joinNonEmpty(toolOutputText(item.Output), toolOutputText(item.Error)))
+		case "mcp_call_output":
+			appendText("tool", rawString(item.Name), joinNonEmpty(toolOutputText(item.Output), toolOutputText(item.Error)))
+		case "mcp_approval_request":
+			appendText("assistant", "", rawArgumentText(item.Arguments))
+		case "mcp_approval_response":
+			appendText("user", "", rawString(item.Reason))
+		case "mcp_list_tools":
+			appendText("tool", "", joinNonEmpty(mcpToolsText(item.Tools), toolOutputText(item.Error)))
+		case "code_interpreter_call":
+			appendText("assistant", "", rawString(item.Code))
+			appendText("tool", "", toolOutputText(item.Outputs))
+		default:
+			role, text := rawString(item.Role), contentText(item.Content)
+			if role == "" {
+				role = "user"
+			}
+			if text != "" || (selected && (item.Type == "" || item.Type == "message")) {
+				out.Messages = append(out.Messages, textMessage(role, text))
+			}
 		}
 	}
 	return out
+}
+
+const maxToolOutputDepth = 6
+
+// toolOutputText extracts readable text from a Responses tool, MCP, or shell
+// output or error payload: plain strings, arrays of text parts or shell output
+// chunks (stdout/stderr), and objects carrying text, stdout, stderr, logs,
+// message, content, output, or error fields.
+func toolOutputText(raw json.RawMessage) string {
+	return extractToolOutputText(raw, 0)
+}
+
+func extractToolOutputText(raw json.RawMessage, depth int) string {
+	if len(raw) == 0 || depth > maxToolOutputDepth {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		texts := make([]string, 0, len(list))
+		for _, elem := range list {
+			if t := extractToolOutputText(elem, depth+1); t != "" {
+				texts = append(texts, t)
+			}
+		}
+		return strings.Join(texts, "\n")
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return ""
+	}
+	var texts []string
+	for _, key := range []string{"text", "stdout", "stderr", "logs", "message", "content", "output", "error"} {
+		if val, ok := obj[key]; ok {
+			if t := extractToolOutputText(val, depth+1); t != "" {
+				texts = append(texts, t)
+			}
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func rawString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
+}
+
+func rawArgumentText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return trimmed
+	}
+	return ""
+}
+
+func shellActionText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var action struct {
+		Command  json.RawMessage `json:"command"`
+		Commands json.RawMessage `json:"commands"`
+	}
+	if json.Unmarshal(raw, &action) != nil {
+		return ""
+	}
+	var parts []string
+	if cmd := rawStringSlice(action.Command); len(cmd) > 0 {
+		parts = append(parts, strings.Join(cmd, " "))
+	}
+	parts = append(parts, rawStringSlice(action.Commands)...)
+	return strings.Join(parts, "\n")
+}
+
+func rawStringSlice(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var elems []json.RawMessage
+	if json.Unmarshal(raw, &elems) != nil {
+		return nil
+	}
+	var out []string
+	for _, elem := range elems {
+		if s := rawString(elem); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func mcpToolsText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var rawTools []json.RawMessage
+	if json.Unmarshal(raw, &rawTools) != nil {
+		return ""
+	}
+	var parts []string
+	for _, rawTool := range rawTools {
+		var tool struct {
+			Description json.RawMessage `json:"description"`
+		}
+		if json.Unmarshal(rawTool, &tool) != nil {
+			continue
+		}
+		if desc := rawString(tool.Description); desc != "" {
+			parts = append(parts, desc)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func joinNonEmpty(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if p != "" {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return strings.Join(nonEmpty, "\n")
 }
 
 // textInputMessages projects only actual text, never token IDs as imaginary
