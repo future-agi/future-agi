@@ -1624,11 +1624,34 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
             )
 
     if transcript_records:
-        await CallTranscript.objects.abulk_create(transcript_records)
-        activity.logger.info(
-            f"Injected {len(transcript_records)} tool call transcript(s) "
-            f"for call_id={call.id}"
+        tool_roles = (
+            CallTranscript.SpeakerRole.TOOL_CALLS,
+            CallTranscript.SpeakerRole.TOOL_CALL_RESULT,
         )
+
+        def persist_tool_calls() -> bool:
+            with transaction.atomic():
+                # Take the same CallExecution row lock as VapiService persist()
+                # so enrichment retries replace tool-call rows once.
+                locked = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(pk=call.pk)
+                    .values_list("pk", flat=True)
+                )
+                if not locked:
+                    return False
+                CallTranscript.objects.filter(
+                    call_execution_id=call.pk,
+                    speaker_role__in=tool_roles,
+                ).delete()
+                CallTranscript.objects.bulk_create(transcript_records)
+                return True
+
+        if await sync_to_async(persist_tool_calls)():
+            activity.logger.info(
+                f"Injected {len(transcript_records)} tool call transcript(s) "
+                f"for call_id={call.id}"
+            )
 
 
 def _run_tool_evaluation_standalone(call_execution, test_execution):
