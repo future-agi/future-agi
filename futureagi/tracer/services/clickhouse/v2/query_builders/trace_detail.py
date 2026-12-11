@@ -196,6 +196,7 @@ def _withhold_trace_recordings(
     project_id: str,
     trace_id: str,
     read_deadline: ReadDeadline,
+    analytics: AnalyticsQueryService,
     unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
@@ -211,15 +212,23 @@ def _withhold_trace_recordings(
     (``unserved_rows``: a superseded or deleted version), what every stored
     version of the trace's spans names is read too, those not served included
     (the trace lists read the same rows), under what is left of
-    ``read_deadline``, but only where a stored row of the trace can link a
-    call of the organization (``read_detail_trace_evidence``); the trace is
-    served in strict mode where that read found it over its bounds. A run or
-    call the request names (``test_execution_id`` / ``call_execution_id``) is
-    asked too, in the caller's organization: it can only withhold more, never
-    serve a trace another link withholds. Where the organization is unknown,
-    a provider call id is matched to no call, so a trace any span of which (or
-    its trace row) names one is withheld too, in strict mode
-    (``_names_a_provider_call_id``), as the trace lists withhold it.
+    ``read_deadline``. Where neither the rows served nor the organization
+    start that read, one probe of every stored row, older and deleted
+    versions included, sent through ``analytics`` as the detail's other
+    statements are, asks first: the read runs only where a stored row is a
+    candidate of it, the trace has more rows than it takes, or the probe
+    overruns its caps (``read_detail_trace_evidence``). The probe reads every
+    column the read's statement reads, under that statement's caps at half
+    its memory cap, except on a client that keeps its server's read-only
+    mode, which sends it with none of them. The trace is served in strict
+    mode where the read found it over its bounds.
+    A run or call the request names (``test_execution_id`` /
+    ``call_execution_id``) is asked too, in the caller's organization: it can
+    only withhold more, never serve a trace another link withholds. Where the
+    organization is unknown, a provider call id is matched to no call, so a
+    trace any span of which (or its trace row) names one is withheld too, in
+    strict mode (``_names_a_provider_call_id``), as the trace lists withhold
+    it.
 
     Each span entry is served without them whole: the span, and the parts
     attached to it (its eval scores, annotations and eval rollup). The
@@ -236,7 +245,7 @@ def _withhold_trace_recordings(
     with no URL at all, as the shared trace link serves its header. A trace
     of a run that keeps its recordings is returned as it is. A lookup that
     fails or runs out of time raises ``RecordingLookupUnavailable``, and an
-    evidence read that fails or runs out of time raises
+    evidence read or a candidate probe that fails or runs out of time raises
     ``TraceDetailReadUnavailable``: the trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
@@ -268,9 +277,9 @@ def _withhold_trace_recordings(
         span_metadata.append(trace_data.get("metadata"))
         span_resources.append(None)
     # A superseded or deleted stored row can still decide the recording
-    # verdict the trace lists reach. Read its evidence, not its content, but
-    # only where a stored row of the trace can link a call of the
-    # organization, as the span detail and the voice call detail do.
+    # verdict the trace lists reach. Read its evidence, not its content,
+    # where the rows served, the organization or one probe of every stored
+    # row start the read, as the span detail and the voice call detail do.
     trace_evidence = read_detail_trace_evidence(
         organization,
         list(zip(span_attributes, span_metadata, span_resources, strict=True)),
@@ -278,6 +287,7 @@ def _withhold_trace_recordings(
         trace_id,
         unserved_rows=unserved_rows,
         deadline=read_deadline,
+        analytics=analytics,
         memo=request_recording_memo(request),
     )
     evidence_strict = trace_evidence.strict
@@ -844,6 +854,7 @@ def retrieve_trace_detail_ch(
         project_id=project_id,
         trace_id=trace_id,
         read_deadline=read_deadline,
+        analytics=analytics,
         unserved_rows=detail_read.has_unserved_span_rows,
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,

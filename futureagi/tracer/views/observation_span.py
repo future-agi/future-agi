@@ -1303,8 +1303,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             read_span_detail,
         )
 
-        # The recording evidence read below runs under what is left of the
-        # detail's wall, as the trace detail's does.
+        # The recording evidence read below, and its candidate probe, run
+        # under what is left of the detail's wall, as the trace detail's do.
         read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
         config_by_id = {}
 
@@ -1712,10 +1712,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does, but only where a stored row of the trace can link a
-        # call of the organization (the same gate as the trace detail and the
-        # voice call detail, ``read_detail_trace_evidence``). A read that
-        # fails leaves the span unavailable.
+        # detail does, where the rows served, the organization or one probe
+        # of every stored row start the read (the same gate as the trace
+        # detail and the voice call detail, ``read_detail_trace_evidence``;
+        # its probe is sent through this detail's ``analytics``). A read or a
+        # probe that fails leaves the span unavailable.
         gate_rows = [
             (
                 observation_span.get("span_attributes"),
@@ -1737,6 +1738,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             row["trace_id"],
             unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
             deadline=read_deadline,
+            analytics=analytics,
             memo=recording_memo,
         )
         span_evidence = TraceSpanEvidence(
