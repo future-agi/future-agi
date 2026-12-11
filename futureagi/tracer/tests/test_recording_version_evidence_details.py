@@ -12,16 +12,18 @@ simulation mark they name) nor the organization (a simulation run or hosted
 job, or an unknown organization) start the read, one candidate probe of
 every stored row, older and deleted versions included, sent through the
 detail's analytics, asks first: the read's own candidate test, the number of
-rows, and a read of every column the read's statement reads, under that
-statement's per-query caps at half its memory cap. A trace it finds a
-candidate in, one with more rows than the read takes, and one whose probe
-overruns its caps are read; one it finds none in, within those bounds, is
-served with no evidence read; a probe that fails, runs out of time or
-returns no row of the trace leaves the detail unavailable. In each case the
-latest version names nothing, and, unless a test says otherwise, the
-organization has runs and no call.
+rows, a read of every column the read's statement reads and the overflow
+modes it runs under, under that statement's per-query caps at half its
+memory cap. A trace it finds a candidate in, one with more rows than the
+read takes, one whose probe ran under an overflow mode other than ``throw``
+(so that it may have stopped reading early), and one whose probe overruns
+its caps are read; one it finds none in, within those bounds and under
+``throw``, is served with no evidence read; a probe that fails, runs out of
+time or returns no row of the trace leaves the detail unavailable. In each
+case the latest version names nothing, and, unless a test seeds one, the
+organization has no simulation run or hosted job and no call.
 
-Which tests pin the gate, against four reverts. Revert A removes the gate. It
+Which tests pin the gate, against five reverts. Revert A removes the gate. It
 keeps the call signatures (such as ``analytics=``), and with the gate drops
 only the shared candidate test and the probe's statement: the read then
 always runs where a row is unserved. Revert B removes the candidate probe
@@ -30,10 +32,13 @@ start none. Revert C keeps the probe and its statement, the row count column
 included, but ignores the count: the probe's rows are read without
 ``ev_rows``, so a trace no stored row of which is a candidate is then skipped
 however many rows it has. Revert D keeps the probe but drops its read of the
-statement's columns (``ev_read``). A test labelled "Guard:" passes on revert
-A: it keeps the read from being lost, but does not pin the gate. Each test
-says too whether it fails on revert B; only the tests that say so fail on
-revert C or revert D.
+statement's columns (``ev_read``). Revert E keeps the probe but drops its
+overflow modes (``ev_read_overflow``, ``ev_leaf_overflow`` and
+``ev_timeout_overflow``): the statement returns none of them, and a probe
+that may have stopped reading early is read as one that read every row. A
+test labelled "Guard:" passes on revert A: it keeps the read from being
+lost, but does not pin the gate. Each test says too whether it fails on
+revert B; only the tests that say so fail on revert C, revert D or revert E.
 """
 
 from __future__ import annotations
@@ -281,6 +286,23 @@ def _memory_overrun() -> Exception:
     )
 
 
+# The overflow modes the candidate probe returns, each as its column and the
+# setting it reads: under any mode but ``throw``, a statement that reaches a
+# limit the setting governs stops reading early.
+_OVERFLOW_MODES = (
+    ("ev_read_overflow", "read_overflow_mode"),
+    ("ev_leaf_overflow", "read_overflow_mode_leaf"),
+    ("ev_timeout_overflow", "timeout_overflow_mode"),
+)
+_OVERFLOW_COLUMNS = tuple(name for name, _ in _OVERFLOW_MODES)
+
+
+def _modes(given: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The overflow modes of a candidate probe row, in the probe's order:
+    each ``throw``, the server's default, but those ``given``."""
+    return {**dict.fromkeys(_OVERFLOW_COLUMNS, "throw"), **(given or {})}
+
+
 # The columns of the candidate probe, as the store's driver returns them.
 _PROBE_COLUMNS = [
     ("ev_project_id", "String"),
@@ -288,6 +310,7 @@ _PROBE_COLUMNS = [
     ("ev_candidate", "UInt8"),
     ("ev_rows", "UInt64"),
     ("ev_read", "UInt8"),
+    *((name, "String") for name in _OVERFLOW_COLUMNS),
 ]
 
 
@@ -351,6 +374,7 @@ def _evidence(
     served: Sequence[_Row] = (),
     counted: int | None = None,
     read_error: Exception | None = None,
+    overflow: Mapping[str, str] | None = None,
 ) -> Any:
     """The trace store answers for ``trace_id``, which holds the stored rows
     of the spans the detail serves (``served``) and one earlier stored row:
@@ -362,15 +386,16 @@ def _evidence(
     Returns the analytics service of the detail, through which the candidate
     probe is sent. It answers from every stored row of the trace: whether one
     is a candidate (``_candidate``), and how many there are, or ``counted``
-    where given; or it raises ``probe_error`` where given. The evidence read
-    is answered through ``evidence_execute`` from the earlier row (the gate
-    reads the served rows itself): its size probe counts ``counted`` rows
-    where given, and its evidence statement raises ``read_error`` where
-    given. With ``read_only``, the store's client keeps its server's
-    read-only mode instead (``_store_client``): the analytics service is the
-    real one over that client, whose driver answers the probe as above, and
-    the evidence read refuses the client. Each statement that comes either
-    way is recorded in ``sent`` when given (``_Sent``)."""
+    where given, with the overflow modes it ran under, each ``throw`` but
+    those of ``overflow`` (``_modes``); or it raises ``probe_error`` where
+    given. The evidence read is answered through ``evidence_execute`` from
+    the earlier row (the gate reads the served rows itself): its size probe
+    counts ``counted`` rows where given, and its evidence statement raises
+    ``read_error`` where given. With ``read_only``, the store's client keeps
+    its server's read-only mode instead (``_store_client``): the analytics
+    service is the real one over that client, whose driver answers the probe
+    as above, and the evidence read refuses the client. Each statement that
+    comes either way is recorded in ``sent`` when given (``_Sent``)."""
     rows: list[_Row] = []
     if earlier is not None:
         older = earlier if isinstance(earlier, tuple) else _older(resources=earlier)
@@ -380,6 +405,7 @@ def _evidence(
     # any failure with 503, only record and return.
     candidate = int(any(_candidate(row) for row in rows))
     count = len(rows) if counted is None else counted
+    modes = _modes(overflow)
 
     def record(statement: _Sent) -> None:
         if sent is not None:
@@ -395,6 +421,7 @@ def _evidence(
                 "ev_candidate": candidate,
                 "ev_rows": count,
                 "ev_read": 0,
+                **modes,
             }
             for project_id, key in params["ev_pairs"]
             if rows and key == trace_id
@@ -534,8 +561,9 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
     # Pin of the shared test: fails where the evidence statement no longer
     # opens with the candidate aliases, verbatim and in order, before its own.
     # Fails on revert D (the probe no longer reads the statement's columns),
-    # on revert A, and on revert B where the probe's statement goes with the
-    # probe; passes on revert C, which keeps the count column.
+    # on revert E (the probe no longer returns its overflow modes), on revert
+    # A, and on revert B where the probe's statement goes with the probe;
+    # passes on revert C, which keeps the count column.
     candidates = simulation_recordings.evidence_candidate_aliases()
     assert tuple(name for name, _ in candidates) == _CANDIDATE_ALIASES
     candidate_text = ",\n    ".join(
@@ -552,16 +580,20 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
     assert simulation_recordings.evidence_statement(cap).startswith(
         f"WITH\n    {aliases}\nSELECT "
     )
-    # The probe opens with the same aliases, and only those, counts the rows
-    # and reads every column of the evidence statement whole; it is sent
+    # The probe opens with the same aliases, and only those, counts the rows,
+    # reads every column of the evidence statement whole and returns the
+    # overflow modes it runs under, as the server applies them; it is sent
     # under the settings of a one-trace evidence statement at half its
     # memory cap, in its own clause.
     probe = simulation_recordings.candidate_probe_statement()
     assert probe.startswith(f"WITH\n    {candidate_text}\nSELECT ")
     read = ", ".join(simulation_recordings.EVIDENCE_COLUMNS)
+    modes = ", ".join(
+        f"any(getSetting('{setting}')) AS {name}" for name, setting in _OVERFLOW_MODES
+    )
     select = (
         ", max(ev_cand) AS ev_candidate, count() AS ev_rows, "
-        f"max(ignore({read})) AS ev_read\n"
+        f"max(ignore({read})) AS ev_read, {modes}\n"
     )
     assert select in probe
     read_caps = simulation_recordings.evidence_statement_settings(1)
@@ -612,7 +644,7 @@ def test_the_candidate_probe_reads_every_column_of_the_evidence_statement() -> N
     assert _stored_columns_named(statement) == set(columns)
     read = ", ".join(columns)
     probe = simulation_recordings.candidate_probe_statement()
-    assert f", max(ignore({read})) AS ev_read\n" in probe
+    assert f", max(ignore({read})) AS ev_read" in probe
 
 
 def test_the_candidate_probe_is_sent_at_half_the_memory_cap_of_the_read() -> None:
@@ -827,11 +859,13 @@ def test_a_candidate_probe_row_without_its_count_leaves_the_detail_unavailable(
         sql: str, params: dict, settings: Any, timeout_ms: Any, cap_ms: Any
     ) -> list:
         sent.append(_Sent("analytics", sql, params, settings, timeout_ms, cap_ms))
-        # The trace's row, with no ``ev_rows`` and no ``ev_read``.
+        # The trace's row, with no ``ev_rows`` and no ``ev_read``, under the
+        # server's default overflow modes.
         row = {
             "ev_project_id": project_id,
             "ev_trace_id": trace_id,
             "ev_candidate": 0,
+            **_modes(),
         }
         return [row]
 
@@ -848,6 +882,85 @@ def test_a_candidate_probe_row_without_its_count_leaves_the_detail_unavailable(
 
     assert raised.value.code == "recording_evidence_unavailable"
     assert _routes(sent) == [("candidate", "analytics")]
+
+
+@pytest.mark.parametrize("missing", _OVERFLOW_COLUMNS)
+def test_a_candidate_probe_row_without_an_overflow_mode_leaves_the_detail_unavailable(
+    organization: Any, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    # Pin of the overflow modes: fails on revert E (the row is read as no
+    # candidate and the read is skipped), on revert A (the read runs and
+    # answers) and on revert B (the read is skipped). Passes on reverts C and
+    # D. A row that does not say what the probe ran under cannot tell whether
+    # it read every row.
+    _assert_no_run(organization)
+    sent: list[_Sent] = []
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    # The evidence read's statements, should any be sent, are recorded too.
+    _evidence(monkeypatch, trace_id, {}, sent)
+    modes = _modes()
+    del modes[missing]
+
+    def answer(
+        sql: str, params: dict, settings: Any, timeout_ms: Any, cap_ms: Any
+    ) -> list:
+        sent.append(_Sent("analytics", sql, params, settings, timeout_ms, cap_ms))
+        # The trace's row: no candidate, within the read's bounds, and every
+        # overflow mode ``throw`` but the one it lacks.
+        row = {
+            "ev_project_id": project_id,
+            "ev_trace_id": trace_id,
+            "ev_candidate": 0,
+            "ev_rows": 1,
+            "ev_read": 0,
+            **modes,
+        }
+        return [row]
+
+    with pytest.raises(trace_detail_reads.TraceDetailReadUnavailable) as raised:
+        simulation_recordings.read_detail_trace_evidence(
+            organization,
+            [({}, {}, None)],
+            project_id,
+            trace_id,
+            unserved_rows=True,
+            deadline=ReadDeadline.start(5_000),
+            analytics=_Analytics(answer),
+        )
+
+    assert raised.value.code == "recording_evidence_unavailable"
+    assert _routes(sent) == [("candidate", "analytics")]
+
+
+@pytest.mark.parametrize("mode", _OVERFLOW_COLUMNS)
+def test_the_detail_read_runs_where_the_candidate_probe_may_stop_reading_early(
+    organization: Any, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    # Pin of the overflow modes: fails where a probe that ran under ``break``
+    # is read as one that read every row, on revert E (the read is skipped),
+    # on revert A (no probe is sent first) and on revert B (the read is
+    # skipped). Passes on reverts C and D.
+    _assert_no_run(organization)
+    sent: list[_Sent] = []
+    trace_id = str(uuid.uuid4())
+    # No stored row is a candidate and the trace is within the read's bounds,
+    # but the probe ran under ``break`` for one of its limits, so it may have
+    # stopped before it read every row.
+    analytics = _evidence(monkeypatch, trace_id, {}, sent, overflow={mode: "break"})
+
+    evidence = simulation_recordings.read_detail_trace_evidence(
+        organization,
+        [({}, {}, None)],
+        str(uuid.uuid4()),
+        trace_id,
+        unserved_rows=True,
+        deadline=ReadDeadline.start(5_000),
+        analytics=analytics,
+    )
+
+    # The read runs, and finds nothing named.
+    assert _kinds(sent) == ["candidate", "probe", "evidence"]
+    assert evidence == simulation_recordings.DetailTraceEvidence()
 
 
 @pytest.mark.parametrize(
@@ -989,8 +1102,9 @@ def test_the_candidate_probe_runs_on_a_client_that_keeps_the_servers_read_only_m
     _assert_no_run(organization)
     project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
     driver = Mock()
+    # The server's default overflow modes: the probe read every row.
     driver.execute.return_value = (
-        [(project_id, trace_id, int(candidate), 1, 0)],
+        [(project_id, trace_id, int(candidate), 1, 0, *_modes().values())],
         _PROBE_COLUMNS,
     )
     client = _store_client(monkeypatch, driver)
@@ -1035,7 +1149,10 @@ def test_the_candidate_probe_carries_the_read_caps_and_the_wall_to_the_server(
     _assert_no_run(organization)
     project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
     driver = Mock()
-    driver.execute.return_value = ([(project_id, trace_id, 0, 1, 0)], _PROBE_COLUMNS)
+    driver.execute.return_value = (
+        [(project_id, trace_id, 0, 1, 0, *_modes().values())],
+        _PROBE_COLUMNS,
+    )
     client = _store_client(monkeypatch, driver, read_only=False)
 
     evidence = simulation_recordings.read_detail_trace_evidence(
@@ -1240,10 +1357,10 @@ def trace_detail(
     ``unserved``, ``earlier``, ``sent``, ``others``, ``root_resources``,
     ``other_resources`` and ``trace_metadata`` as for ``span_detail``;
     ``others`` are more parentless spans of the trace. ``earlier``, ``sent``,
-    ``probe_error``, ``read_only``, ``counted`` and ``read_error`` as for
-    ``_evidence``, whose trace store also holds the rows the detail read
-    serves (``_stored``): the view's analytics service is the one
-    ``_evidence`` returns."""
+    ``probe_error``, ``read_only``, ``counted``, ``read_error`` and
+    ``overflow`` as for ``_evidence``, whose trace store also holds the rows
+    the detail read serves (``_stored``): the view's analytics service is the
+    one ``_evidence`` returns."""
 
     def get(
         *,
@@ -1259,6 +1376,7 @@ def trace_detail(
         read_only: bool = False,
         counted: int | None = None,
         read_error: Exception | None = None,
+        overflow: Mapping[str, str] | None = None,
     ) -> Any:
         trace_id = str(uuid.uuid4())
         root = span_row(
@@ -1309,6 +1427,7 @@ def trace_detail(
             served=_stored(rows, resources),
             counted=counted,
             read_error=read_error,
+            overflow=overflow,
         )
         monkeypatch.setattr(
             "tracer.views.trace.V2AnalyticsQueryService", lambda: analytics
@@ -1562,6 +1681,38 @@ def test_trace_detail_is_unavailable_on_a_read_only_store_for_a_candidate(
     assert _routes(sent) == [("candidate", "analytics")]
 
 
+@pytest.mark.parametrize("mode", _OVERFLOW_COLUMNS)
+def test_trace_detail_is_unavailable_on_a_read_only_store_whose_probe_may_stop_early(
+    trace_detail: Callable[..., Any], organization: Any, mode: str
+) -> None:
+    # Pin of the overflow modes: fails on revert E (no stored row is a
+    # candidate, so the read is skipped and the trace served: 200), on revert
+    # A (no probe is sent) and on revert B (the read is skipped and the trace
+    # served). Passes on reverts C and D. The client sends the probe with no
+    # setting, so it runs under the server's profile; where that profile
+    # stops a read early instead of raising, the read runs, and refuses the
+    # store, as it does wherever it runs there. Its twin under ``throw`` is
+    # ``test_trace_detail_is_served_on_a_read_only_store_without_a_candidate``.
+    _assert_no_run(organization)
+    sent: list[_Sent] = []
+
+    # Neither the served row nor the older one is a candidate of the read, and
+    # the trace is within its bounds, but the probe ran under ``break``.
+    response = trace_detail(
+        unserved=True,
+        earlier={},
+        sent=sent,
+        attributes=_plain_attributes(),
+        read_only=True,
+        overflow={mode: "break"},
+    )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert _routes(sent) == [("candidate", "analytics")]
+    # The probe reached the server with no setting of its own.
+    assert sent[0].settings is None
+
+
 def test_trace_detail_reads_version_evidence_where_a_served_row_names_a_mark(
     trace_detail: Callable[..., Any], organization: Any
 ) -> None:
@@ -1685,7 +1836,9 @@ def test_trace_detail_on_the_trace_store_withholds_where_an_older_row_is_marked(
     # probe's own caps on the store: it fails where the probe is sent without
     # them, or where its overrun is answered as no candidate (the URLs are
     # served) or as no answer (503), and on revert B; it passes on revert A.
-    # All pass on reverts C and D.
+    # All pass on reverts C, D and E. The twin with no mark also runs the
+    # probe's overflow modes on the store (``getSetting``): it is skipped only
+    # where the store answers each of them ``throw``, its default.
     _assert_no_run(organization)
     if byte_cap is not None:
         # The read cap of the probe and of the read's statements, read as each
@@ -1748,8 +1901,8 @@ def test_trace_detail_on_the_trace_store_withholds_where_an_older_row_is_marked(
         assert [_kind(sql) for sql in sent] == ["probe"]
         assert "://" not in _text(result)
     else:
-        # The probe finds no candidate: no evidence statement is sent, and the
-        # URLs are served.
+        # The probe finds no candidate, under ``throw`` for each overflow
+        # mode: no evidence statement is sent, and the URLs are served.
         assert sent == []
         assert RECORDING_URL in _text(result)
 

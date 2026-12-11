@@ -216,8 +216,9 @@ def _withhold_trace_recordings(
     start that read, one probe of every stored row, older and deleted
     versions included, sent through ``analytics`` as the detail's other
     statements are, asks first: the read runs only where a stored row is a
-    candidate of it, the trace has more rows than it takes, or the probe
-    overruns its caps (``read_detail_trace_evidence``). The probe reads every
+    candidate of it, the trace has more rows than it takes, the probe ran
+    under an overflow mode other than ``throw``, or the probe overruns its
+    caps (``read_detail_trace_evidence``). The probe reads every
     column the read's statement reads, under that statement's caps at half
     its memory cap, except on a client that keeps its server's read-only
     mode, which sends it with none of them. The trace is served in strict

@@ -85,10 +85,14 @@ server's read-only mode, which sends it with none of them. It is meant to
 read at least the bytes the statement reads, so that under those caps it
 overruns the read cap wherever the statement would (see
 ``read_detail_trace_evidence``). A trace it finds a candidate in, one with more
-rows than the read takes (which the read serves in strict mode), and one
-whose probe overruns its caps are read; the read is skipped for any other.
-A probe that fails, runs out of time or finds no row of the trace leaves the
-detail unavailable.
+rows than the read takes (which the read serves in strict mode), one whose
+probe overruns its caps, and one whose probe ran under an overflow mode other
+than ``throw`` (which the probe returns, so that one that may have stopped
+reading early is never taken for one that found nothing) are read; the read
+is skipped for any other. A client that sends no settings runs the probe
+under its server's profile, which is where such a mode can apply. A probe
+that fails, runs out of
+time or finds no row of the trace leaves the detail unavailable.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
@@ -1667,24 +1671,42 @@ def resource_mark_statement() -> str:
     )
 
 
+# The overflow modes the candidate probe returns, each as ``(column,
+# setting)``: those of the read limits, of the leaf read limits and of the
+# time limit it runs under. Under any mode but ``throw``, a statement that
+# reaches such a limit stops reading early and answers the rows it has read.
+PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("ev_read_overflow", "read_overflow_mode"),
+    ("ev_leaf_overflow", "read_overflow_mode_leaf"),
+    ("ev_timeout_overflow", "timeout_overflow_mode"),
+)
+
+
 @lru_cache(maxsize=1)
 def candidate_probe_statement() -> str:
     """The candidate probe of a detail: ``ev_candidate``, whether any
     physical row of each listed trace, every version included, is a
     candidate of the evidence read, by the read's own candidate test
     (``evidence_candidate_aliases``); ``ev_rows``, its physical rows, as the
-    size probe counts them (``probe_statement``); and ``ev_read``, a read of
+    size probe counts them (``probe_statement``); ``ev_read``, a read of
     every column the evidence statement reads, each whole
     (``EVIDENCE_COLUMNS``), so the probe reads at least the bytes that
-    statement reads. One row per trace, every physical row of it read, with
-    no row limit, time window or version collapse; no row is decoded."""
+    statement reads; and the overflow modes the probe runs under, each as
+    the server applies it (``PROBE_OVERFLOW_SETTINGS``). One row per trace,
+    every physical row of it read, with no row limit, time window or version
+    collapse; no row is decoded."""
     # ``ignore`` reads its arguments and answers 0: each column is read, and
     # nothing of it is decoded or returned.
     read = ", ".join(EVIDENCE_COLUMNS)
+    modes = ", ".join(
+        f"any(getSetting({_sql_text(setting)})) AS {name}"
+        for name, setting in PROBE_OVERFLOW_SETTINGS
+    )
     return (
         f"WITH\n    {_aliases_sql(evidence_candidate_aliases())}\n"
         f"SELECT {_KEY_COLUMNS}, max(ev_cand) AS ev_candidate, "
-        f"count() AS ev_rows, max(ignore({read})) AS ev_read\n{_KEY_FILTER}"
+        f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}\n"
+        f"{_KEY_FILTER}"
     )
 
 
@@ -2149,6 +2171,15 @@ class DetailTraceEvidence:
     strict: bool = False
 
 
+def _probe_may_stop_early(row: Mapping[str, Any]) -> bool:
+    """Whether the candidate probe's ``row`` says it ran under an overflow
+    mode other than ``throw`` (``PROBE_OVERFLOW_SETTINGS``), under which it
+    may have stopped reading before it read every row of the trace. Every
+    mode is read first, so a row without one of them raises ``KeyError``."""
+    modes = [str(row[name]) for name, _ in PROBE_OVERFLOW_SETTINGS]
+    return any(mode != "throw" for mode in modes)
+
+
 def _detail_trace_needs_read(
     analytics: Any, key: TraceKey, deadline: ReadDeadline
 ) -> bool:
@@ -2157,7 +2188,10 @@ def _detail_trace_needs_read(
     (``capped_candidate_probe_statement``): where a row is a candidate of the
     read; where the trace has more rows than the read takes, by the read's
     own size rules (``_sized``), so that the read serves it in strict mode
-    unread; or where the probe, which reads every column of the read's
+    unread; where the probe ran under an overflow mode other than ``throw``
+    (``_probe_may_stop_early``), so that it may have stopped reading early,
+    as on a client that sends no settings under a server profile that sets
+    one; or where the probe, which reads every column of the read's
     statement (``EVIDENCE_COLUMNS``), overruns its own per-query caps, those
     of that statement at half its memory cap (``is_cap_overrun``), so that
     the read runs and serves it in strict mode where its own statement
@@ -2170,9 +2204,10 @@ def _detail_trace_needs_read(
     client that keeps its server's read-only mode runs it too, without its
     settings, its caps or that limit. A probe that fails, runs out of time,
     hits any other budget, or returns no row of the trace (which has stored
-    rows) or a row without its count raises ``TraceDetailReadUnavailable``
-    (``recording_evidence_unavailable``): no answer is reached, and the read
-    is never skipped for it. Asks no Postgres lookup.
+    rows) or a row without its count or one of its overflow modes raises
+    ``TraceDetailReadUnavailable`` (``recording_evidence_unavailable``): no
+    answer is reached, and the read is never skipped for it. Asks no
+    Postgres lookup.
     """
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         _QUERY_TIMEOUT_MS,
@@ -2190,7 +2225,11 @@ def _detail_trace_needs_read(
             server_execution_cap_ms=remaining_ms,
         )
         found = [
-            (bool(row["ev_candidate"]), int(row["ev_rows"]))
+            (
+                bool(row["ev_candidate"]),
+                int(row["ev_rows"]),
+                _probe_may_stop_early(row),
+            )
             for row in result.data or []
             if _row_key(row) == key
         ]
@@ -2212,8 +2251,12 @@ def _detail_trace_needs_read(
         logger.warning("detail_candidate_probe_found_no_row")
         raise TraceDetailReadUnavailable("recording_evidence_unavailable")
     # A trace over the read's bounds is served in strict mode by the read.
-    _, set_aside = _sized({key: sum(rows for _, rows in found)}, page_budget=True)
-    return any(candidate for candidate, _ in found) or bool(set_aside)
+    counted = sum(rows for _, rows, _ in found)
+    _, set_aside = _sized({key: counted}, page_budget=True)
+    # A probe that may have stopped reading early cannot tell that no row is
+    # a candidate: the read runs.
+    stopped = any(early for _, _, early in found)
+    return any(candidate for candidate, _, _ in found) or stopped or bool(set_aside)
 
 
 def read_detail_trace_evidence(
@@ -2247,14 +2290,19 @@ def read_detail_trace_evidence(
     (``_detail_trace_needs_read``). The read runs where a stored row, older
     and deleted versions included, is a candidate of it (its own candidate
     test, ``evidence_candidate_aliases``), where the trace has more rows than
-    the read takes (``_sized``), and where the probe overruns its own
-    per-query caps, those of the read's statement at half its memory cap,
-    which it is sent under except on a client that keeps its server's
-    read-only mode, which sends it with none of them; elsewhere it is
-    skipped, nothing returned. The probe's byte and memory use is meant to
-    be at least the read's (it reads every column the read's statement
-    reads, ``EVIDENCE_COLUMNS``, under the read's byte cap and half its
-    memory cap), so a trace the read would set aside for a cap is read;
+    the read takes (``_sized``), where the probe overruns its own per-query
+    caps, those of the read's statement at half its memory cap, which it is
+    sent under except on a client that keeps its server's read-only mode,
+    which sends it with none of them, and where the probe ran under an
+    overflow mode other than ``throw`` (which it returns,
+    ``PROBE_OVERFLOW_SETTINGS``), so that a probe that may have stopped
+    reading early is never taken for one that found nothing; elsewhere it is
+    skipped, nothing returned. A client that sends no settings runs the probe
+    under its server's profile, which is where such a mode can apply. The
+    probe's byte and memory use is meant to be at least the read's (it reads
+    every column the read's statement reads, ``EVIDENCE_COLUMNS``, under the
+    read's byte cap and half its memory cap), so a trace the read would set
+    aside for a cap is read;
     that this holds on every server is not shown.
 
     ``deadline`` is what is left of the detail's wall, or a function that
@@ -2287,7 +2335,8 @@ def read_detail_trace_evidence(
 
     # The rows served are the latest versions only: where they and the
     # organization start no read, one probe of every stored row checks first
-    # for a candidate row, the row count against the read's bounds, and an
+    # for a candidate row, the row count against the read's bounds, an
+    # overflow mode under which it may have stopped reading early, and an
     # overrun of its own caps.
     linked = spans_may_link_a_call(organization, list(spans), memo)
     if not linked and not _detail_trace_needs_read(analytics, key, wall()):

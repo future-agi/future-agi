@@ -595,12 +595,16 @@ class TestV2TenantGate:
         # The candidate probe, sent through the detail's analytics after its
         # identity, content and annotation reads, finds no stored row of the
         # trace that is a candidate of the evidence read, and counts its two
-        # stored rows, within the read's bounds.
+        # stored rows, within the read's bounds, under the server's default
+        # overflow modes (``throw``), so it read every row.
         probe = {
             "ev_project_id": "P1",
             "ev_trace_id": "T1",
             "ev_candidate": 0,
             "ev_rows": 2,
+            "ev_read_overflow": "throw",
+            "ev_leaf_overflow": "throw",
+            "ev_timeout_overflow": "throw",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:
