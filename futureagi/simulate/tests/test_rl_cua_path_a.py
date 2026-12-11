@@ -485,6 +485,15 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
         )
         assert cert is None
 
+        missing_cert = rl_built.refusal(_lock(sim_payload, []))
+        assert missing_cert is not None
+        assert missing_cert.code == "environment_cua_uncertified"
+        assert missing_cert.status_code == 409
+        assert (
+            missing_cert.message
+            == "This environment has no CUA certification; it can run evals but cannot be served for RL."
+        )
+
         live = rl_built.refusal(
             _lock(
                 {"browser": {"allowed_sites": ["live.example.com"]}, "metadata": {}},
@@ -553,6 +562,249 @@ def test_own_playable_refuses_release_backed_live_site_and_uncertified_locks() -
         )
     assert uncert_exc.value.code == "environment_cua_uncertified"
     assert uncert_exc.value.status_code == 409
+
+    with pytest.raises(HostedHarnessError) as missing_cert_exc:
+        _run_own_playable(
+            {
+                "metadata": {
+                    "simulated_sites": [
+                        {"name": "Shop", "host": "shop.acme.test", "pages": 2}
+                    ]
+                }
+            },
+            [],
+        )
+    assert missing_cert_exc.value.code == "environment_cua_uncertified"
+    assert missing_cert_exc.value.status_code == 409
+    assert (
+        missing_cert_exc.value.message
+        == "This environment has no CUA certification; it can run evals but cannot be served for RL."
+    )
+
+
+def _passing_cua_certification_stage() -> dict:
+    return {
+        "kind": "cua_certification",
+        "data": {
+            "schema_version": "alk.cua-certification.v1",
+            "certified": True,
+            "rl_eligible": True,
+            "checks": [
+                {
+                    "name": "reset_idempotency",
+                    "status": "passed",
+                    "passed": True,
+                },
+                {
+                    "name": "zero_action_baseline",
+                    "status": "passed",
+                    "passed": True,
+                },
+                {
+                    "name": "reference_rollout",
+                    "status": "passed",
+                    "passed": True,
+                },
+                {
+                    "name": "cheat_spoof_probe",
+                    "status": "passed",
+                    "passed": True,
+                },
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("payload", "stage_outputs"),
+    [
+        (
+            {
+                "metadata": {
+                    "simulated_sites": [
+                        {"name": "Taskly", "host": "taskly.acme.test", "pages": 3}
+                    ]
+                }
+            },
+            [],
+        ),
+        (
+            {"metadata": {"surface_works_by": "page"}},
+            [{"kind": "cua_certification", "data": None}],
+        ),
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "screen",
+                    "desktop_environment": {"width": 1280, "height": 800},
+                }
+            },
+            [],
+        ),
+        (
+            {"metadata": {}},
+            [
+                {
+                    "kind": "contract",
+                    "data": {"modality": "chat", "environment_needs": ["desktop"]},
+                }
+            ],
+        ),
+        (
+            {"metadata": {}},
+            [
+                {
+                    "kind": "contract",
+                    "data": {"modality": "chat", "environment_needs": ["browser"]},
+                }
+            ],
+        ),
+        (
+            # Forged metadata certification without a real stage output must still fail closed.
+            {
+                "metadata": {
+                    "simulated_sites": [
+                        {"name": "Taskly", "host": "taskly.acme.test", "pages": 3}
+                    ],
+                    "cua_certification": {
+                        "certified": True,
+                        "checks": [{"name": "reset_idempotency", "passed": True}],
+                    },
+                }
+            },
+            [],
+        ),
+    ],
+)
+def test_cua_rl_refusal_fails_closed_when_certification_missing(
+    payload: dict, stage_outputs: list[dict]
+) -> None:
+    from simulate.services.rl_built import cua_rl_refusal
+
+    job = SimpleNamespace(payload=payload, stage_outputs=stage_outputs)
+    refusal = cua_rl_refusal(job)
+    assert refusal is not None
+    assert refusal.code == "environment_cua_uncertified"
+    assert refusal.status_code == 409
+    assert (
+        refusal.message
+        == "This environment has no CUA certification; it can run evals but cannot be served for RL."
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "stage_outputs"),
+    [
+        (
+            {
+                "metadata": {
+                    "simulated_sites": [
+                        {"name": "Taskly", "host": "taskly.acme.test", "pages": 3}
+                    ]
+                }
+            },
+            [_passing_cua_certification_stage()],
+        ),
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "screen",
+                    "desktop_environment": {"width": 1280, "height": 800},
+                }
+            },
+            [_passing_cua_certification_stage()],
+        ),
+    ],
+)
+def test_cua_rl_refusal_allows_certified_cua_environment(
+    payload: dict, stage_outputs: list[dict]
+) -> None:
+    from simulate.services.rl_built import cua_rl_refusal
+
+    job = SimpleNamespace(payload=payload, stage_outputs=stage_outputs)
+    assert cua_rl_refusal(job) is None
+
+
+@pytest.mark.parametrize(
+    "cert_data",
+    [
+        {
+            "schema_version": "alk.cua-certification.v1",
+            "certified": False,
+            "rl_eligible": False,
+            "checks": [
+                {
+                    "name": "zero_action_baseline",
+                    "status": "failed",
+                    "passed": False,
+                }
+            ],
+        },
+        {
+            "schema_version": "alk.cua-certification.v1",
+            "certified": True,
+            "checks": [
+                {"name": "reset_idempotency", "status": "passed", "passed": True},
+                {"name": "cheat_spoof_probe", "status": "failed", "passed": False},
+            ],
+        },
+    ],
+)
+def test_cua_rl_refusal_blocks_failed_cua_certification(cert_data: dict) -> None:
+    from simulate.services.rl_built import cua_rl_refusal
+
+    job = SimpleNamespace(
+        payload={
+            "metadata": {
+                "simulated_sites": [
+                    {"name": "Taskly", "host": "taskly.acme.test", "pages": 3}
+                ]
+            }
+        },
+        stage_outputs=[{"kind": "cua_certification", "data": cert_data}],
+    )
+    refusal = cua_rl_refusal(job)
+    assert refusal is not None
+    assert refusal.code == "environment_cua_uncertified"
+    assert refusal.status_code == 409
+    assert (
+        refusal.message
+        == "This environment failed CUA certification; it can run evals but cannot be served for RL."
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "stage_outputs"),
+    [
+        ({"metadata": {}}, []),
+        (
+            {"metadata": {}},
+            [
+                {
+                    "kind": "contract",
+                    "data": {"modality": "chat", "environment_needs": []},
+                }
+            ],
+        ),
+        (
+            {"modality": "voice", "metadata": {}},
+            [
+                {
+                    "kind": "contract",
+                    "data": {"modality": "voice", "environment_needs": []},
+                }
+            ],
+        ),
+        ({"metadata": {"desktop_environment": {"enabled": False}}}, []),
+    ],
+)
+def test_cua_rl_refusal_allows_non_cua_environment_without_certification(
+    payload: dict, stage_outputs: list[dict]
+) -> None:
+    from simulate.services.rl_built import cua_rl_refusal
+
+    job = SimpleNamespace(payload=payload, stage_outputs=stage_outputs)
+    assert cua_rl_refusal(job) is None
 
 
 def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_bytes() -> (

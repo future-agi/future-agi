@@ -181,8 +181,15 @@ def test_an_unknown_evaluation_is_not_found_and_not_cached(sdk_client):
     assert response["Cache-Control"] == "private, no-store"
 
 
-class _Refused(Exception):
-    code = INPUT_TOO_LARGE_NOT_SENT
+# Stands in for the enterprise refusal class, matched by its module and name.
+_Refused = type(
+    "InputTooLargeNotSent",
+    (Exception,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": INPUT_TOO_LARGE_NOT_SENT,
+    },
+)
 
 
 def _run_async(evaluation, error):
