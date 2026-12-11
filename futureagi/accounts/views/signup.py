@@ -486,7 +486,7 @@ def _is_sos_access_session(request) -> bool:
         return False
     try:
         decrypted = decrypt_message(token)
-    except Exception:
+    except (AuthenticationFailed, ValueError, TypeError):
         return False
     token_id = decrypted.get("id")
     if not token_id:
