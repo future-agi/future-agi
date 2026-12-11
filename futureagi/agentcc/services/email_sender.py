@@ -6,10 +6,15 @@ from email.mime.text import MIMEText
 
 import requests
 
+from agentcc.services.url_safety import (
+    SMTP_PRIVATE_HOST_ERROR,
+    resolve_public_smtp_target,
+)
 from integrations.services.credentials import CredentialManager
 from tfc.temporal.drop_in import temporal_activity
 
 logger = logging.getLogger(__name__)
+EMAIL_DELIVERY_ERROR = "Failed to send alert email."
 
 
 def send_alert_email(
@@ -66,8 +71,8 @@ def send_alert_email(
         return result
 
     except Exception as e:
-        logger.exception("Failed to send alert email")
-        return {"success": False, "error": str(e)}
+        logger.warning("Failed to send alert email (%s)", type(e).__name__)
+        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
 
 
 def _render_email_body(alert_name, event_type, context):
@@ -179,7 +184,19 @@ def _send_via_smtp(config, recipients, subject, body):
     from_email = config.get("from_email", "")
     use_tls = config.get("use_tls", True)
 
-    if not host or not from_email:
+    if not host:
+        return {"success": False, "error": "SMTP host and from_email are required."}
+
+    try:
+        clean_host, port_int, addresses = resolve_public_smtp_target(
+            host,
+            port,
+            error_message=SMTP_PRIVATE_HOST_ERROR,
+        )
+    except ValueError:
+        return {"success": False, "error": SMTP_PRIVATE_HOST_ERROR}
+
+    if not from_email:
         return {"success": False, "error": "SMTP host and from_email are required."}
 
     msg = MIMEMultipart("alternative")
@@ -190,13 +207,18 @@ def _send_via_smtp(config, recipients, subject, body):
 
     server = None
     try:
-        server = smtplib.SMTP(host, port, timeout=15)
+        server = smtplib.SMTP(addresses[0], port_int, timeout=15)
+        server.__dict__["_host"] = clean_host.rstrip(".")
         if use_tls:
             server.starttls()
         if username and password:
             server.login(username, password)
         server.sendmail(from_email, recipients, msg.as_string())
         return {"success": True}
+    except OSError as exc:
+        # smtplib.SMTPException and ssl.SSLError subclass OSError.
+        logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
+        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
     finally:
         if server:
             try:
