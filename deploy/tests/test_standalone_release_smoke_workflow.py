@@ -1,0 +1,173 @@
+"""Contract and behavior tests for the Standalone release compose smoke gates.
+
+Verifies:
+1. `.github/workflows/release-images.yml` runs `standalone-release-smoke` after
+   `standalone` publishes, checks out the release ref, runs
+   `cp .env.example .env` + `docker compose up -d` with no version override,
+   and fails if `/health/` does not return HTTP 200 before a hard deadline.
+2. `.github/workflows/standalone-ci.yml` includes the nightly and `release/**`
+   default-compose smoke gate (`standalone-compose-default-smoke`).
+3. The shell health-polling logic passes on HTTP 200 and exits non-zero when
+   `/health/` never returns 200 before the hard deadline.
+"""
+
+from __future__ import annotations
+
+import http.server
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+try:
+    import yaml
+
+    HAVE_YAML = True
+except ModuleNotFoundError:
+    HAVE_YAML = False
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def _load_workflow(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _poll_script(url: str, timeout_seconds: int) -> str:
+    return f"""
+set -euo pipefail
+deadline=$(( $(date +%s) + {timeout_seconds} ))
+while true; do
+  code=$(curl -sS -o /dev/null -w '%{{http_code}}' --max-time 2 "{url}" || true)
+  if [ "$code" = "200" ]; then
+    exit 0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "timed out (last status: ${{code:-none}})" >&2
+    exit 1
+  fi
+  sleep 1
+done
+"""
+
+
+class ReleaseSmokeWorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_images_runs_default_compose_smoke_gate(self) -> None:
+        wf = _load_workflow("release-images.yml")
+        jobs = wf["jobs"]
+        self.assertIn("standalone-release-smoke", jobs)
+        job = jobs["standalone-release-smoke"]
+        self.assertEqual(job["needs"], ["guard", "approve", "standalone"])
+        self.assertIn("needs.standalone.result == 'success'", job["if"])
+        self.assertIn("needs.approve.result == 'success'", job["if"])
+        self.assertNotIn("always()", job["if"])
+        self.assertLessEqual(job["timeout-minutes"], 30)
+
+        checkout = job["steps"][0]
+        self.assertEqual(checkout["with"]["ref"], "${{ github.ref }}")
+
+        run_step = job["steps"][1]["run"]
+        self.assertIn("cp .env.example .env", run_step)
+        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn("http://127.0.0.1:8000/health/", run_step)
+        self.assertIn('"$code" = "200"', run_step)
+        self.assertIn("deadline=", run_step)
+
+        teardown = job["steps"][-1]
+        self.assertEqual(teardown["if"], "always()")
+        self.assertIn("docker compose down -v", teardown["run"])
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:
+        wf = _load_workflow("standalone-ci.yml")
+        triggers = wf[True]
+        self.assertIn("release/**", triggers["push"]["branches"])
+        self.assertIn("release/**", triggers["pull_request"]["branches"])
+        crons = [entry["cron"] for entry in triggers["schedule"]]
+        self.assertIn("23 4 * * *", crons)
+
+        jobs = wf["jobs"]
+        self.assertIn("standalone-compose-default-smoke", jobs)
+        job = jobs["standalone-compose-default-smoke"]
+        self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
+        self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_URL"], "http://127.0.0.1:9")
+        run_step = job["steps"][1]["run"]
+        self.assertIn("cp .env.example .env", run_step)
+        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn("http://127.0.0.1:8000/health/", run_step)
+        self.assertIn('"$code" = "200"', run_step)
+
+    def test_health_poll_passes_on_200_and_fails_on_hard_deadline(self) -> None:
+        statuses = iter([503, 200])
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                try:
+                    code = next(statuses)
+                except StopIteration:
+                    code = 503
+                self.send_response(code)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = dict(os.environ)
+            tmp_ctx = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp_ctx.cleanup)
+            if shutil.which("curl") is None:
+                shim = Path(tmp_ctx.name) / "curl"
+                shim.write_text(
+                    f"#!{sys.executable}\n"
+                    "import sys, urllib.error, urllib.request\n"
+                    "url = sys.argv[-1]\n"
+                    "try:\n"
+                    "    with urllib.request.urlopen(url, timeout=2) as r:\n"
+                    "        sys.stdout.write(str(r.status))\n"
+                    "except urllib.error.HTTPError as e:\n"
+                    "    sys.stdout.write(str(e.code))\n"
+                    "except Exception:\n"
+                    "    sys.stdout.write('000')\n",
+                    encoding="utf-8",
+                )
+                shim.chmod(0o755)
+                env["PATH"] = f"{tmp_ctx.name}{os.pathsep}{env.get('PATH', '')}"
+
+            url = f"http://127.0.0.1:{port}/health/"
+            ok = subprocess.run(
+                ["bash", "-c", _poll_script(url, timeout_seconds=5)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Subsequent requests always return 503 -> must fail non-zero at hard deadline.
+            fail = subprocess.run(
+                ["bash", "-c", _poll_script(url, timeout_seconds=1)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertIn("last status: 503", fail.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
