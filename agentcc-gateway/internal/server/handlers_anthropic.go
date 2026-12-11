@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
@@ -340,19 +341,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 				anthropicHeaders[key] = v
 			}
 		}
-		respBody, statusCode, err := ap.CountAnthropicTokens(ctx, body, anthropicHeaders)
-		if err != nil {
-			writeAnthropicErrorFromError(w, err)
-			return
-		}
-		h.setAgentccHeaders(w, rc)
-		if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
-			writeAnthropicErrorFromError(w, rejection)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(respBody)
+		h.handleAnthropicCountTokens(ctx, w, rc, ap, body, anthropicHeaders)
 		return
 	}
 
@@ -362,6 +351,28 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
+}
+
+// handleAnthropicCountTokens relays a count_tokens call to a native Anthropic
+// provider. Only a 2xx answer is forwarded, as-is. Any other status gets the
+// gateway's own error for that status (see models.NativeRelayStatusError),
+// with none of the upstream's body.
+func (h *Handlers) handleAnthropicCountTokens(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	respBody, statusCode, err := ap.CountAnthropicTokens(ctx, body, headers)
+	if err != nil {
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
+		return
+	}
+	h.setAgentccHeaders(w, rc)
+	if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
+		writeAnthropicErrorFromError(w, rejection)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(respBody)
 }
 
 // rewriteRequestModel changes only the routed model while preserving every
@@ -405,7 +416,9 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeAnthropicErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -500,7 +513,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeAnthropicErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -561,9 +576,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		observeUsage(ev)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// event, it would hide that event from the client's parser.
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
-			reportError(readErr)
+			// event, it would hide that event from the client's parser. The
+			// log and the event name the kind of failure only: a read error's
+			// own text names the connection's addresses.
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
+			reportError(common.RelayReadError(readErr, 0, "anthropic stream"))
 			break
 		}
 		data := ev.Data()

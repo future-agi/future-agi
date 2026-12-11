@@ -56,14 +56,21 @@ func (h *Handlers) proxyVectorStores(w http.ResponseWriter, r *http.Request, met
 	var respBody []byte
 	var statusCode int
 	var respHeaders http.Header
+	// The upstream status the provider returned with its error, if it
+	// returned one; Process can also fail after a call that succeeded.
+	var errStatus int
 	call := func(callCtx context.Context, callRC *models.RequestContext) error {
 		var callErr error
 		respBody, statusCode, respHeaders, callErr = vsp.ProxyVectorStoresRequest(callCtx, method, upstreamPath, body, queryParams)
-		if callErr == nil && statusCode >= http.StatusBadRequest {
+		if callErr != nil {
+			errStatus = statusCode
+			return callErr
+		}
+		if statusCode >= http.StatusBadRequest {
 			// Relayed as sent, and logged as the failure it is.
 			callRC.AddError(models.ErrUpstreamProvider(statusCode, fmt.Sprintf("vector stores error (HTTP %d)", statusCode)))
 		}
-		return callErr
+		return nil
 	}
 
 	// Writes and searches go through the pipeline — rate limits, budgets,
@@ -80,7 +87,9 @@ func (h *Handlers) proxyVectorStores(w http.ResponseWriter, r *http.Request, met
 		err = h.engine.Process(ctx, rc, call)
 	}
 	if err != nil {
-		models.WriteErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		models.WriteErrorFromError(w, withheldProviderError(rc, errStatus, err))
 		return
 	}
 	h.writeAssistantsResponse(w, rc, respBody, statusCode, respHeaders)

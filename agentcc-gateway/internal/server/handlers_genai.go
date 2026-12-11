@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
@@ -362,7 +363,9 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -406,7 +409,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -468,9 +473,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		usage.Write(ev.Raw)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// chunk, it would hide that chunk from the client's parser.
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", readErr)
-			reportError(readErr)
+			// chunk, it would hide that chunk from the client's parser. The log
+			// and the chunk name the kind of failure only: a read error's own
+			// text names the connection's addresses.
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
+			reportError(common.RelayReadError(readErr, 0, "genai stream"))
 			break
 		}
 		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {
@@ -608,7 +615,10 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 
 // handleGenAINativeOnly serves countTokens and embedContent. They have no
 // canonical form, but still go through the pipeline: without it the key is
-// never authenticated, and the call is neither rate-limited nor logged.
+// never authenticated, and the call is neither rate-limited nor logged. Only a
+// 2xx answer is forwarded, as-is. Any other status gets the gateway's own
+// error for that status (see models.NativeRelayStatusError), with none of the
+// upstream's body.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
 	var respBody []byte
 	var rejection *models.APIError
@@ -627,7 +637,9 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 	if respBody == nil {

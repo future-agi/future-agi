@@ -131,7 +131,9 @@ func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, ctx context.C
 	}
 	respBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, method, upstreamPath, body, queryParams)
 	if err != nil {
-		models.WriteErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		models.WriteErrorFromError(w, withheldProviderError(rc, statusCode, err))
 		return nil
 	}
 	h.writeAssistantsResponse(w, rc, respBody, statusCode, respHeaders)

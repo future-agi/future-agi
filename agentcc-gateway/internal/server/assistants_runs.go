@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -33,14 +34,18 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 	var respBody []byte
 	var status int
 	var respHeaders http.Header
+	// The upstream status the provider returned with its error, if it
+	// returned one; Process can also fail after a call that succeeded.
+	var errStatus int
 	err := h.engine.Process(ctx, rc, func(callCtx context.Context, callRC *models.RequestContext) error {
 		var callErr error
 		respBody, status, respHeaders, callErr = ap.ProxyAssistantsRequest(callCtx, http.MethodPost, upstreamPath, body, nil)
 		if callErr != nil {
+			errStatus = status
 			return callErr
 		}
 		if status >= http.StatusBadRequest {
-			// Relayed as sent, and logged as the failure it is.
+			// Relayed by writeAssistantsResponse, and logged as the failure it is.
 			callRC.AddError(models.ErrUpstreamProvider(status, fmt.Sprintf("assistants error (HTTP %d)", status)))
 			return nil
 		}
@@ -48,7 +53,7 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 		return nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, withheldProviderError(rc, errStatus, err))
 		return
 	}
 	h.writeAssistantsResponse(w, rc, respBody, status, respHeaders)
@@ -65,10 +70,10 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 		h.engine.RunPostPlugins(pluginCtx, rc)
 	}
 
-	stream, _, respHeaders, err := ap.StreamAssistantsRequest(ctx, http.MethodPost, upstreamPath, body, nil)
+	stream, status, respHeaders, err := ap.StreamAssistantsRequest(ctx, http.MethodPost, upstreamPath, body, nil)
 	if err != nil {
 		rc.AddError(err)
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, withheldProviderError(rc, status, err))
 		finalize(false)
 		return
 	}
@@ -107,9 +112,11 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 		ev, readErr := events.Next()
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
-			// event, it would hide that event from the client's parser.
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
+			// event, it would hide that event from the client's parser. The
+			// log and the event name the kind of failure only: a read error's
+			// own text names the connection's addresses.
+			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", common.RelayReadFailure(readErr))
+			fail(common.RelayReadError(readErr, 0, "assistants stream"))
 			return
 		}
 		data := ev.Data()
@@ -239,16 +246,52 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)
 }
 
-// writeAssistantsResponse writes a relayed Assistants response.
+// writeAssistantsResponse writes a relayed Assistants response. A body whose
+// status is outside 2xx, an error status or a redirect the provider did not
+// follow, and that quotes a credential (see withholdUpstreamError), is not
+// relayed: the caller gets the same status with a fixed message, the
+// gateway's request id as x-request-id, and none of the upstream's headers.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
-	forwardAssistantsHeaders(w, rc, respHeaders)
-	w.Header().Set("Content-Type", "application/json")
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
+	if (statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices) && withholdUpstreamError(rc, statusCode, respBody) {
+		// The request id is the gateway's own, sent as on any relayed answer.
+		if rc.RequestID != "" {
+			w.Header().Set("x-request-id", rc.RequestID)
+		}
+		models.WriteError(w, &models.APIError{
+			Status:  statusCode,
+			Type:    assistantsErrorType(statusCode),
+			Code:    fmt.Sprintf("provider_%d", statusCode),
+			Message: upstreamErrorWithheld,
+		})
+		return
+	}
+	forwardAssistantsHeaders(w, rc, respHeaders)
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	w.Write(respBody)
+}
+
+// assistantsErrorType is the OpenAI error type for an upstream error status,
+// as the gateway's other per-status mappings for OpenAI-format errors give it.
+func assistantsErrorType(statusCode int) string {
+	switch {
+	case statusCode == http.StatusUnauthorized:
+		return models.ErrTypeAuthentication
+	case statusCode == http.StatusForbidden:
+		return models.ErrTypePermission
+	case statusCode == http.StatusNotFound:
+		return models.ErrTypeNotFound
+	case statusCode == http.StatusTooManyRequests:
+		return models.ErrTypeRateLimit
+	case statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError:
+		return models.ErrTypeInvalidRequest
+	default:
+		return models.ErrTypeUpstream
+	}
 }
 
 // forwardAssistantsHeaders copies the upstream headers a client may see onto
