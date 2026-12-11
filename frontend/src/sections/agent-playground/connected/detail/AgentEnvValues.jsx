@@ -219,12 +219,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             }
           />
         </Box>
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="flex-end"
-          sx={{ width: 56, flexShrink: 0 }}
-        >
+        <Stack direction="row" alignItems="center" sx={{ flexShrink: 0 }}>
           {((row.problem && !fixed) || rejected) && (
             <Iconify
               icon="solar:danger-circle-linear"
