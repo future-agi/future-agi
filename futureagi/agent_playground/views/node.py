@@ -21,6 +21,7 @@ from agent_playground.serializers.node import (
 )
 from agent_playground.services.dataset_bridge import sync_dataset_columns
 from agent_playground.services.node_crud import (
+    _lock_owner_for_granular_write,
     cascade_soft_delete_node,
     create_node,
     update_node,
@@ -87,6 +88,7 @@ class NodeCrudViewSet(ModelViewSet):
                     user=user,
                     organization=organization,
                     workspace=workspace,
+                    require_draft_version=True,
                 )
 
             try:
@@ -159,6 +161,7 @@ class NodeCrudViewSet(ModelViewSet):
                     user=user,
                     organization=organization,
                     workspace=workspace,
+                    require_draft_version=True,
                 )
 
             try:
@@ -196,6 +199,15 @@ class NodeCrudViewSet(ModelViewSet):
             node = Node.no_workspace_objects.get(id=node_id, graph_version=version)
 
             with transaction.atomic():
+                _, locked_version = _lock_owner_for_granular_write(
+                    version,
+                    request.organization,
+                    request.workspace,
+                    require_draft_version=True,
+                )
+                node = Node.no_workspace_objects.using("default").get(
+                    id=node_id, graph_version=locked_version
+                )
                 cascade_soft_delete_node(node)
 
             try:
@@ -211,6 +223,8 @@ class NodeCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except Node.DoesNotExist:
             return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
+        except ValidationError as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("Error deleting node", error=str(e))
             return self._gm.internal_server_error_response(
