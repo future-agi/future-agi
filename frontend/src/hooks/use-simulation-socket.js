@@ -82,7 +82,7 @@ export const useSimulationSocket = (testId, onUpdate) => {
       }
 
       // A newer socket was opened, or the hook switched tests or unmounted,
-      // while the refresh ran; this refresh no longer decides anything.
+      // while the refresh ran; its result is ignored.
       if (socketIdRef.current !== socketId) return;
 
       if (!canRetry) {
