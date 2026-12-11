@@ -67886,6 +67886,7 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     tools: zod.array(
       zod.object({
         name: zod.string().min(1),
+        fields: zod.array(zod.string().min(1)).optional(),
         description: zod.string().min(1).optional(),
       }),
     ),
@@ -67922,6 +67923,7 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     agent_tools: zod.array(
       zod.object({
         name: zod.string().min(1),
+        fields: zod.array(zod.string().min(1)).optional(),
         description: zod.string().min(1).optional(),
       }),
     ),
@@ -67930,11 +67932,24 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
         world: zod.string().min(1),
         agent: zod.string().min(1),
         kind: zod.enum(["matched", "mapped", "missing"]),
+        world_fields: zod.array(zod.string().min(1)),
+        agent_fields: zod.array(zod.string().min(1)),
+        required_fields: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Fields required by the tool schema or at least one reference route.",
+          ),
+        missing_fields: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+          ),
       }),
     ),
     platform_actions: zod.array(
       zod.object({
         name: zod.string().min(1),
+        fields: zod.array(zod.string().min(1)).optional(),
         description: zod.string().min(1).optional(),
       }),
     ),
@@ -100312,6 +100327,7 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
   agent_tools: zod.array(
     zod.object({
       name: zod.string().min(1),
+      fields: zod.array(zod.string().min(1)).optional(),
       description: zod.string().min(1).optional(),
     }),
   ),
@@ -100320,11 +100336,24 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
       world: zod.string().min(1),
       agent: zod.string().min(1),
       kind: zod.enum(["matched", "mapped", "missing"]),
+      world_fields: zod.array(zod.string().min(1)),
+      agent_fields: zod.array(zod.string().min(1)),
+      required_fields: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Fields required by the tool schema or at least one reference route.",
+        ),
+      missing_fields: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+        ),
     }),
   ),
   platform_actions: zod.array(
     zod.object({
       name: zod.string().min(1),
+      fields: zod.array(zod.string().min(1)).optional(),
       description: zod.string().min(1).optional(),
     }),
   ),

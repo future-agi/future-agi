@@ -199,24 +199,35 @@ def fitted(monkeypatch):
             (
                 "verify-then-cancel",
                 "Verify, then cancel",
-                (frozenset({"verify_order_owner", "cancel_order"}),),
+                (
+                    harness_fit._SolutionRoute(
+                        frozenset({"verify_order_owner", "cancel_order"})
+                    ),
+                ),
             ),
             (
                 "policy-question",
                 "Policy question",
-                (frozenset({"get_return_policy"}),),
+                (harness_fit._SolutionRoute(frozenset({"get_return_policy"})),),
             ),
             (
                 "reply-by-email",
                 "Reply by email",
-                (frozenset({"create_draft", "get_order"}),),
+                (harness_fit._SolutionRoute(frozenset({"create_draft", "get_order"})),),
             ),
-            ("refuse-politely", "Refuse politely", (frozenset(),)),
+            (
+                "refuse-politely",
+                "Refuse politely",
+                (harness_fit._SolutionRoute(frozenset()),),
+            ),
             # Its reference reads a document the agent can't; its other route asks the policy.
             (
                 "fee-from-the-policy",
                 "Fee from the policy",
-                (frozenset({"search_files"}), frozenset({"get_return_policy"})),
+                (
+                    harness_fit._SolutionRoute(frozenset({"search_files"})),
+                    harness_fit._SolutionRoute(frozenset({"get_return_policy"})),
+                ),
             ),
         ),
     )
@@ -2006,12 +2017,22 @@ class TestCoarseAgentTool:
                 (
                     "lost-card-and-dispute",
                     "Lost card and a charge to dispute",
-                    (frozenset({"verify_identity", "lock_card", "create_dispute"}),),
+                    (
+                        harness_fit._SolutionRoute(
+                            frozenset(
+                                {"verify_identity", "lock_card", "create_dispute"}
+                            )
+                        ),
+                    ),
                 ),
                 (
                     "statement-question",
                     "What did I spend",
-                    (frozenset({"verify_identity", "list_transactions"}),),
+                    (
+                        harness_fit._SolutionRoute(
+                            frozenset({"verify_identity", "list_transactions"})
+                        ),
+                    ),
                 ),
             ),
         )
@@ -2157,3 +2178,134 @@ def test_proof_blocker_waits_for_user_and_never_enables_approval(
     assert response.json()["error"] == "adaptation_not_awaiting_approval"
     job.refresh_from_db()
     assert not job.payload["metadata"]["adaptation"].get("approved_at")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("same_name", [False, True])
+@pytest.mark.parametrize("schema_required", [False, True])
+def test_fit_does_not_count_a_tool_without_the_rules_required_field(
+    retail, shopmate, monkeypatch, same_name, schema_required
+):
+    """approval_id is optional in the schema but required by this scenario's rule."""
+    world = _tool("slack_send_message", "channel", "thread_ts", "text", "approval_id")
+    if schema_required:
+        world["parameters"]["required"] = ["approval_id"]
+    agent = _tool(
+        "slack_send_message" if same_name else "post_reply",
+        "channel",
+        "thread_ts",
+        "text",
+    )
+    monkeypatch.setattr(harness_fit, "_world_tools", lambda suite: [world])
+    monkeypatch.setattr(
+        harness_fit,
+        "agent_of",
+        lambda version: {
+            "tools": [agent],
+            "platform_actions": [],
+            "digest": "field-fit",
+        },
+    )
+    monkeypatch.setattr(
+        harness_fit, "model_pairing", lambda *args: {world["name"]: agent["name"]}
+    )
+    monkeypatch.setattr(harness_fit, "_download", lambda key: b"sealed")
+    monkeypatch.setattr(harness_fit, "archive_files", lambda archive: {})
+    monkeypatch.setattr(
+        harness_fit,
+        "scenario_documents",
+        lambda *args: [
+            {
+                "scenario_key": "approved-reply",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {
+                            "channel": "support",
+                            "text": "Approved",
+                            "approval_id": "approval-123",
+                        },
+                    }
+                ],
+            },
+            {
+                "scenario_key": "ordinary-reply",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {"channel": "support", "text": "Hello"},
+                    }
+                ],
+            },
+            {
+                "scenario_key": "alternative",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {"approval_id": "approval-123"},
+                    }
+                ],
+                "alternatives": [[]],
+            },
+        ],
+    )
+    from django.utils import timezone
+
+    from simulate.models import HarnessReleaseLock
+    from simulate.serializers.harness_release import HarnessReleaseFitResponseSerializer
+
+    HarnessReleaseLock.no_workspace_objects.create(
+        suite=retail,
+        digest="sha256:" + "f" * 64,
+        locked_at=timezone.now(),
+        document={
+            "splits": {
+                "approved-reply": "test",
+                "ordinary-reply": "train",
+                "alternative": "train",
+            }
+        },
+    )
+    harness_fit._solution_tools.cache_clear()
+    try:
+        fit = release_fit(retail, shopmate)
+        # Changing the selected tool's signature must recount even with a frozen pairing.
+        agent["parameters"]["properties"]["approval_id"] = {"type": "string"}
+        compatible = release_fit(
+            retail, shopmate, {world["name"]: agent["name"]}, frozen=True
+        )
+        assert compatible["unmeasured"] == []
+    finally:
+        harness_fit._solution_tools.cache_clear()
+    serialized = HarnessReleaseFitResponseSerializer(data=fit)
+    assert serialized.is_valid(), serialized.errors
+    assert serialized.validated_data["rows"][0]["missing_fields"] == ["approval_id"]
+    assert fit["split_coverage"] == {
+        "train": {"runnable": 1 if schema_required else 2, "total": 2},
+        "test": {"runnable": 0, "total": 1},
+    }
+    assert fit["total"] == 3
+    expected = [{"key": "approved-reply", "title": "approved-reply"}]
+    if schema_required:
+        expected.append({"key": "ordinary-reply", "title": "ordinary-reply"})
+    assert fit["unmeasured"] == expected
+    assert fit["rows"][0]["missing_fields"] == ["approval_id"]
+    assert fit["rows"][0]["required_fields"] == ["approval_id", "channel", "text"]
+    assert fit["agent_tools"][0]["fields"] == ["channel", "text", "thread_ts"]
+    assert "approval-123" not in str(fit)
+
+
+def test_field_matching_accepts_identifier_renames_but_not_unrelated_values():
+    assert (
+        harness_fit._missing_fields(
+            {"order_id", "approval_id"}, ["order", "approvalId"]
+        )
+        == []
+    )
+    assert harness_fit._missing_fields({"approval_id"}, ["channel", "text"]) == [
+        "approval_id"
+    ]
+    # An ambiguous normalized name needs review; do not choose a field arbitrarily.
+    assert harness_fit._missing_fields({"approval_id"}, ["approval", "approvalId"]) == [
+        "approval_id"
+    ]
