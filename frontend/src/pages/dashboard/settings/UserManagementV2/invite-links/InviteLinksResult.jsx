@@ -10,6 +10,7 @@ import {
   IconButton,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 import CopyLinkButton from "./CopyLinkButton";
 import { formatInvitesForCopy } from "./formatInvites";
 
@@ -103,7 +104,9 @@ export default function InviteLinksResult({
               </Typography>
               {invite.inviteLink ? (
                 <Stack direction="row" spacing={1} alignItems="center">
+                  {/* Replay records the invite link as a blocked box. */}
                   <TextField
+                    {...replayBlockProps()}
                     value={invite.inviteLink}
                     size="small"
                     fullWidth

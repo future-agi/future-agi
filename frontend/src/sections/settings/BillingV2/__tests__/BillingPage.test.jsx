@@ -181,6 +181,22 @@ describe("BillingPageV2", () => {
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
+  it("records the invoice link as a blocked box in session replay", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    const download = await screen.findByTitle("Download PDF");
+    // Still a working link with its row hover style.
+    expect(download).toHaveAttribute("href", "https://stripe.com/pdf/inv-001");
+    expect(download).toHaveClass("row-hover-action");
+    // Sentry Replay's block attribute and PostHog's block class.
+    expect(download).toHaveAttribute("data-sentry-block");
+    expect(download).toHaveClass("ph-no-capture");
+    // The rest of the invoice row stays recorded.
+    const period = screen.getByText("2026-03-01 — 2026-03-31");
+    expect(period.closest("[data-sentry-block], .ph-no-capture")).toBeNull();
+  });
+
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);

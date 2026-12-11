@@ -137,10 +137,38 @@ describe("ShareDialog", () => {
     // The PostHog recorder's default block class: replay records neither the
     // text nor the title attribute of this element.
     expect(link).toHaveClass("ph-no-capture");
+    // Sentry Replay's block attribute, on the same element.
+    expect(link).toHaveAttribute("data-sentry-block");
     expect(link).toHaveAttribute(
       "title",
       expect.stringContaining("/shared/synthetic-replay-token"),
     );
+  });
+
+  it("keeps the people with access list recorded in session replay", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [{ id: "access-1", email: "viewer@example.com" }],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    expect(link).toHaveAttribute("data-sentry-block");
+    expect(link).toHaveClass("ph-no-capture");
+    // Only the link is blocked: an invited address is not a link value.
+    const email = screen.getByText("viewer@example.com");
+    expect(email.closest("[data-sentry-block], .ph-no-capture")).toBeNull();
   });
 
   it("does not optimistically add an invite when no tokenized link exists yet", async () => {
