@@ -8,6 +8,7 @@ import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 
 import {
   ceilingCards,
+  checkIcon,
   checksLine,
   describeChecks,
   headline,
@@ -17,7 +18,6 @@ import {
   verifiedHeldBackLabel,
   winnerOf,
 } from "./fixRunView";
-import CheckLine from "./CheckLine";
 import { heldBackTally } from "./scenarioOutcomes";
 
 const num = { fontVariantNumeric: "tabular-nums" };
@@ -101,6 +101,120 @@ function Caveats({ caveats }) {
 }
 Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
 
+// One check in the expanded list: icon, name and detail in fixed columns, so
+// every row lines up and a long detail wraps under itself instead of truncating.
+const ROW_COLUMNS = "14px 176px minmax(0, 1fr)";
+
+function CheckRow({ check, nested = false }) {
+  const status =
+    check.status === "skipped"
+      ? check.notRun
+        ? `Not run: an earlier check failed (${check.notRunBecause})`
+        : check.unknown || "Couldn't measure"
+      : null;
+  return (
+    <Box
+      data-check={
+        check.status === "skipped"
+          ? check.notRun
+            ? "not-run"
+            : "unmeasured"
+          : check.status
+      }
+      sx={{
+        display: "grid",
+        gridTemplateColumns: ROW_COLUMNS,
+        columnGap: 1,
+        alignItems: "start",
+        ...(nested && {
+          pl: 2.75,
+          gridTemplateColumns: "14px 154px minmax(0, 1fr)",
+        }),
+      }}
+    >
+      <Iconify
+        icon={checkIcon(check)}
+        width={14}
+        sx={{
+          mt: "2px",
+          color:
+            check.status === "failed" ? "status.danger.fg" : "text.secondary",
+        }}
+      />
+      <Typography
+        sx={{
+          typography: "s1",
+          fontWeight: nested ? 500 : 600,
+          color: nested ? "text.secondary" : "text.primary",
+        }}
+      >
+        {check.label || check.name}
+      </Typography>
+      <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+        {status && (
+          <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>
+            {status}
+          </Box>
+        )}
+        {status && !check.notRun && check.detail ? " · " : ""}
+        {!check.notRun && check.detail && (
+          <Box component="span">{check.detail}</Box>
+        )}
+      </Typography>
+    </Box>
+  );
+}
+CheckRow.propTypes = {
+  check: PropTypes.object.isRequired,
+  nested: PropTypes.bool,
+};
+
+// The caveats under the expanded checks: one heading, then each note on its own.
+function Notes({ caveats }) {
+  if (!caveats.length) return null;
+  return (
+    <Box
+      data-testid="verdict-caveats"
+      sx={{
+        mx: 2,
+        mb: 1.5,
+        px: 1.5,
+        py: 1,
+        borderRadius: "6px",
+        bgcolor: "background.neutral",
+      }}
+    >
+      <Stack
+        direction="row"
+        spacing={0.75}
+        alignItems="center"
+        sx={{ mb: 0.5 }}
+      >
+        <Iconify
+          icon="solar:danger-triangle-linear"
+          width={14}
+          sx={{ color: "status.warning.fg" }}
+        />
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+          Notes
+        </Typography>
+      </Stack>
+      <Stack component="ul" spacing={0.5} sx={{ m: 0, pl: 4 }}>
+        {caveats.map((caveat) => (
+          <Typography
+            component="li"
+            key={caveat}
+            sx={{ typography: "s1", color: "text.secondary" }}
+          >
+            {caveat}
+          </Typography>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+Notes.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
+
 function Checks({ tiers, caveats }) {
   const [all, setAll] = useState(false);
   const failed = tiers.filter((t) => t.status === "failed");
@@ -177,36 +291,20 @@ function Checks({ tiers, caveats }) {
         </Button>
       </Stack>
       {all && (
-        <Box
-          sx={{
-            px: 2,
-            pb: 1,
-            pl: 4.25,
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" },
-            columnGap: 3,
-            rowGap: 0.5,
-          }}
-        >
+        <Stack spacing={1} sx={{ px: 2, pt: 0.5, pb: 1.5 }}>
           {tiers.map((t) => (
-            <Box key={t.name} sx={{ minWidth: 0 }}>
-              <CheckLine check={t} variant="s1" noWrap />
+            <Stack key={t.name} spacing={0.5}>
+              <CheckRow check={t} />
               {/* A tier that holds several checks, such as each ceiling,
                   shows what each one verified. */}
               {(t.parts || []).map((part) => (
-                <CheckLine
-                  key={part.name}
-                  check={part}
-                  variant="s1"
-                  noWrap
-                  sx={{ pl: 2.75 }}
-                />
+                <CheckRow key={part.name} check={part} nested />
               ))}
-            </Box>
+            </Stack>
           ))}
-        </Box>
+        </Stack>
       )}
-      {all && <Caveats caveats={caveats} />}
+      {all && <Notes caveats={caveats} />}
     </Box>
   );
 }
