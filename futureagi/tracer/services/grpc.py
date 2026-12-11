@@ -79,7 +79,8 @@ class ObservationSpanService(generics.GenericService, TraceServiceServicer):
             user = getattr(context, "user", None)
             raw_workspace = getattr(context, "workspace", _UNSET)
             workspace = None if raw_workspace is _UNSET else raw_workspace
-            workspace_id = str(workspace.id) if workspace else None
+            ws_id = getattr(workspace, "id", None) if workspace else None
+            workspace_id = str(ws_id) if ws_id is not None else None
 
             organization = _authenticated_organization(context)
             user_id = getattr(user, "id", None)
