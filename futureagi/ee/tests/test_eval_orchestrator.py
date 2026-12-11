@@ -416,7 +416,6 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
             (_CONNECTED_KB_ID, ""),
             ("not-a-uuid", "not-a-uuid"),
             ("not-a-uuid", _CONNECTED_KB_ID),
-            (None, _CONNECTED_KB_ID),
         ]
         for connected, requested in cases:
             with self.subTest(connected=connected, requested=requested):
@@ -431,6 +430,23 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
                 )
                 self.assertNotIn("kb", orch._resources_used)
                 indexer.return_value.search.assert_not_called()
+
+    def test_search_kb_refused_when_no_kb_connected(self):
+        orch = _make_orchestrator(kb_id=None)
+        with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+            dispatch_result = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _CONNECTED_KB_ID}
+            )
+            handler_result = orch._tool_search_kb(
+                query="policy", kb_id=_CONNECTED_KB_ID
+            )
+
+        self.assertEqual(dispatch_result, {"error": "Tool not available: search_kb"})
+        self.assertEqual(
+            handler_result, {"error": "Knowledge base not found.", "chunks": []}
+        )
+        self.assertNotIn("kb", orch._resources_used)
+        indexer.return_value.search.assert_not_called()
 
 
 class TestOrchestratorMaxEvalGuard(unittest.TestCase):

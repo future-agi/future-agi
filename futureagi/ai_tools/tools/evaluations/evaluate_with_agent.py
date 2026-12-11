@@ -113,6 +113,49 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         return False
 
 
+def eval_template_visible_to_context(
+    eval_template_id: str, context: ToolContext
+) -> bool:
+    """Return whether the caller's organization and workspace can use a template.
+
+    System templates (with no organization) are visible to every authenticated
+    organization; organization-owned templates follow the caller's workspace
+    scope. Malformed ids, deleted templates, and contexts without an
+    organization are treated as not visible.
+    """
+    from uuid import UUID
+
+    from django.db.models import Q
+
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
+    from tfc.utils.base_viewset import no_workspace_q
+
+    organization = context.organization
+    if organization is None:
+        return False
+
+    try:
+        template_uuid = UUID(str(eval_template_id))
+    except (TypeError, ValueError):
+        return False
+
+    ws_q = (
+        workspace_filter(context.workspace)
+        if context.workspace is not None
+        else no_workspace_q(context)
+    )
+    org_scope = Q(organization=organization) & ws_q
+    return bool(
+        EvalTemplate.no_workspace_objects.filter(
+            Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True) | org_scope,
+            id=template_uuid,
+            deleted=False,
+        ).exists()
+    )
+
+
 def _estimated_run_cost_usd() -> float:
     """Price a full-length run before the scout has chosen a strategy."""
     from agentic_eval.core.utils.model_config import ModelConfigs
@@ -330,6 +373,9 @@ class EvaluateWithAgentTool(BaseTool):
 
             if not kb_visible_to_context(params.kb_id, context):
                 return ToolResult.not_found("Knowledge base", params.kb_id)
+        if params.eval_template_id:
+            if not eval_template_visible_to_context(params.eval_template_id, context):
+                return ToolResult.not_found("Eval template", params.eval_template_id)
 
         # The scout and the orchestrator call managed models that the
         # organization pays for in AI credits: check before the first call.
@@ -342,10 +388,14 @@ class EvaluateWithAgentTool(BaseTool):
         usage: list[dict] = []
         try:
             # Gather external resources (KB, feedback examples, MCP tools)
+            workspace_id: str | None = None
+            if context.workspace is not None:
+                workspace_id = str(context.workspace.id)
             available_resources = gather_available_resources(
                 organization_id=str(context.organization_id),
                 eval_template_id=params.eval_template_id,
                 kb_id=params.kb_id,
+                workspace_id=workspace_id,
             )
 
             # Build a lightweight input summary for the Scout pre-pass

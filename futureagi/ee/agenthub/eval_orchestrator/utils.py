@@ -233,6 +233,7 @@ def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -242,6 +243,7 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
+        workspace_id:     Workspace UUID from request context, or None.
 
     Returns:
         {
@@ -279,17 +281,23 @@ def gather_available_resources(
             )
 
     # Feedback examples count
-    if eval_template_id:
+    if eval_template_id and organization_id:
         try:
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
             em = EmbeddingManager()
             try:
-                count = em.get_feedback_count(
-                    eval_id=eval_template_id,
-                    organization_id=organization_id,
-                    workspace_id=None,
-                )
+                if workspace_id:
+                    count = em.get_feedback_count(
+                        eval_id=eval_template_id,
+                        organization_id=organization_id,
+                        workspace_id=workspace_id,
+                    )
+                else:
+                    count = em.get_feedback_count(
+                        eval_id=eval_template_id,
+                        organization_id=organization_id,
+                    )
                 resources["feedback_count"] = count or 0
             except AttributeError:
                 resources["feedback_count"] = 0
