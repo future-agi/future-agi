@@ -586,8 +586,7 @@ def search_sessions_in_traces(
     )
     sessions = [str(r[0]) for r in rows if r[0]]
     count_sql = (
-        "SELECT uniqExact(toString(trace_session_id)), "
-        f"uniqExact(trace_id) {base}"
+        f"SELECT uniqExact(toString(trace_session_id)), uniqExact(trace_id) {base}"
     )
     count_rows = _execute_read(count_sql, count_params)
     if not count_rows:
