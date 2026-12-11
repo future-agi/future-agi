@@ -40,6 +40,11 @@ describe("MCP client installs", () => {
     expect(JSON.parse(rows.omega.snippet).mcpServers.futureagi.transport).toBe(
       "http",
     );
+    expect(rows.omega.note).toContain(
+      `omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY`,
+    );
+    expect(rows.omega.note).toContain("omega mcp test futureagi");
+    expect(rows.omega.note).not.toContain("omega mcp connect");
     expect(JSON.parse(rows.opencode.snippet).mcp.futureagi.type).toBe("remote");
     expect(JSON.parse(rows.opencode.snippet).mcp.futureagi.url).toBe(endpoint);
     expect(JSON.parse(rows.windsurf.snippet).mcpServers.futureagi.serverUrl).toBe(
