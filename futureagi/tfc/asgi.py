@@ -14,18 +14,40 @@ import os
 # Must set DJANGO_SETTINGS_MODULE before any Django or telemetry imports
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 
+
+def _asgi_telemetry_enabled() -> bool:
+    """Keep ASGI import-time telemetry off under test settings."""
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test":
+        return False
+    from django.conf import settings as django_settings
+
+    if django_settings.configured:
+        if not getattr(django_settings, "ASGI_TELEMETRY_ENABLED", True):
+            return False
+        if getattr(django_settings, "TESTING", False):
+            return False
+    return True
+
+
+def _init_asgi_telemetry() -> None:
+    """Initialize OpenTelemetry instrumentation before Django starts."""
+    if not _asgi_telemetry_enabled():
+        return
+    try:
+        from tfc.telemetry import init_telemetry, instrument_for_django
+
+        provider = init_telemetry(component="django-asgi")
+        if provider:
+            instrument_for_django()
+    except ImportError as e:
+        import logging
+
+        logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
+
+
 # OpenTelemetry instrumentation - must be initialized before Django
 # This enables distributed tracing including LLM spans
-try:
-    from tfc.telemetry import init_telemetry, instrument_for_django
-
-    provider = init_telemetry(component="django-asgi")
-    if provider:
-        instrument_for_django()
-except ImportError as e:
-    import logging
-
-    logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
+_init_asgi_telemetry()
 
 import django
 
