@@ -8,6 +8,15 @@ import { bodyCellSx, runOutcome } from "../detail/trace/traceTable.constants";
 import { SubGoalVerdicts } from "../detail/trace/traceRowCells";
 import { COMPARE_COPY } from "../../workspace.constants";
 
+// A compared run's display name: "Run N" for user runs, "Check run <label>" for check runs.
+export const compareRunName = (run) =>
+  (run?.ordinal != null
+    ? COMPARE_COPY.run(run.ordinal)
+    : run?.checkLabel
+      ? COMPARE_COPY.checkRun(run.checkLabel)
+      : COMPARE_COPY.run("")
+  ).trim();
+
 // A compared run's colour: its place in the comparison, so no two compared
 // runs share one; a run not in it takes its ordinal's, as on the runs list.
 export const compareRunColor = ({ ordinal, colorIndex }) =>
@@ -16,12 +25,17 @@ export const compareRunColor = ({ ordinal, colorIndex }) =>
 export const compareRunColorValue = (theme, { ordinal, colorIndex }) =>
   runColorValue(theme, colorIndex == null ? ordinal : colorIndex + 1);
 
-// A run's colour as a small dot; its number is for screen readers only.
-export function RunDot({ ordinal, colorIndex }) {
+// A run's colour as a small dot; its name is for screen readers only.
+export function RunDot({ ordinal, colorIndex, label }) {
   return (
     <Box
       role="img"
-      aria-label={`Run ${ordinal}`}
+      aria-label={
+        label ??
+        (ordinal != null
+          ? COMPARE_COPY.run(ordinal)
+          : COMPARE_COPY.run("").trim())
+      }
       sx={{
         width: 8,
         height: 8,
@@ -35,6 +49,7 @@ export function RunDot({ ordinal, colorIndex }) {
 RunDot.propTypes = {
   ordinal: PropTypes.number,
   colorIndex: PropTypes.number,
+  label: PropTypes.string,
 };
 
 // A run's number in its colour, as the design's run headers show it.
@@ -60,7 +75,7 @@ export function RunBadge({ ordinal, colorIndex }) {
         ),
       })}
     >
-      {ordinal}
+      {ordinal ?? "C"}
     </Box>
   );
 }
@@ -78,7 +93,9 @@ const TONE = { true: "status.success.fg", false: "status.danger.fg" };
 export function DiffArrow({ change }) {
   if (!change) return null;
   const tone =
-    change.better === null ? "text.secondary" : TONE[change.better] ?? "inherit";
+    change.better === null
+      ? "text.secondary"
+      : TONE[change.better] ?? "inherit";
   return (
     <Stack
       component="span"

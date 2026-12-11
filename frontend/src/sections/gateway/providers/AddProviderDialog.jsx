@@ -441,6 +441,32 @@ const normalizedPathPrefix = (value) => {
 const comparablePathPrefix = (value, apiFormat) =>
   appliesPathPrefix(apiFormat) ? normalizedPathPrefix(value) : null;
 
+// The Weight field's error for blank or non-numeric text, once the user has
+// edited the field and the refusal's own message is no longer the error.
+const WEIGHT_NOT_A_NUMBER = "Enter a finite number.";
+
+// The message of a 400 from update-provider that refuses the stored weight
+// (a field error on weight), or null for any other failure.
+const weightRefusalMessage = (error) => {
+  const message = error?.details?.weight?.[0];
+  return error?.statusCode === 400 && typeof message === "string"
+    ? message
+    : null;
+};
+
+// Whether the Weight field's text is a finite number. Blank is ruled out
+// first, since Number("") is 0.
+const isFiniteNumberText = (text) =>
+  text !== "" && Number.isFinite(Number(text));
+
+// A replacement weight as the request carries it: a JSON number when that
+// number reads back as exactly the typed text, otherwise the text itself, so
+// a value a number would round (9007199254740993, say) goes out as typed.
+const weightPayload = (text) => {
+  const parsed = Number(text);
+  return String(parsed) === text ? parsed : text;
+};
+
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
   name: "Provider Name",
@@ -450,6 +476,7 @@ const FIELD_LABELS = {
   baseUrl: "Base URL",
   apiKey: "API Key",
   timeout: "Timeout",
+  weight: "Weight",
 };
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
@@ -495,6 +522,11 @@ const AddProviderDialog = ({
   const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  // Null while an edit asks the server to keep the provider's stored weight,
+  // and the form shows no Weight field. Once a save is refused for that
+  // weight it holds the text typed in its place and the refusal's message,
+  // which stays as the field's hint while the user corrects it.
+  const [weightRepair, setWeightRepair] = useState(null);
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -540,6 +572,10 @@ const AddProviderDialog = ({
   // opened them. Moving away from either needs the key typed again.
   const savedDestination = useRef(null);
 
+  // The timeout the dialog opened with. A saved value of 0 or below does not
+  // parse, but an edit that leaves its text alone sends it back unchanged.
+  const savedTimeout = useRef(null);
+
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
       const seq = fetchSeqRef.current + 1;
@@ -584,17 +620,18 @@ const AddProviderDialog = ({
           },
           onError: (err) => {
             if (isStale()) return;
-            // A request that failed reached no verdict on the key, so
-            // `hasFetched` stays false and the API Key field is left alone.
+            // Only an explicit rejection from the provider is a key verdict.
+            const rejected = err?.code === "provider_auth_rejected";
             const message = err?.message || "Failed to fetch models";
             setFetchError(message);
             setModelOptions([]);
-            setHasFetched(false);
+            setHasFetched(rejected);
+            if (rejected && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
             if (providerName) {
               storedKeyResult.current = {
                 options: [],
                 error: message,
-                hasFetched: false,
+                hasFetched: rejected,
               };
             }
           },
@@ -641,9 +678,11 @@ const AddProviderDialog = ({
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
+      savedTimeout.current = timeoutRaw != null ? Number(timeoutRaw) : null;
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
+      setWeightRepair(null);
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -875,6 +914,7 @@ const AddProviderDialog = ({
   ]);
 
   const resetForm = () => {
+    fetchSeqRef.current += 1;
     const defaultPreset = PROVIDER_PRESETS.openai;
     setName("openai");
     setCustomName("custom");
@@ -891,6 +931,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setWeightRepair(null);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -903,6 +944,7 @@ const AddProviderDialog = ({
     offeredModels.current = new Set();
     storedKeyResult.current = null;
     savedDestination.current = null;
+    savedTimeout.current = null;
   };
 
   const handleClose = () => {
@@ -956,6 +998,14 @@ const AddProviderDialog = ({
   const handleAwsRegionChange = (region) => {
     setAwsRegion(region);
     setBaseUrl(`https://bedrock-runtime.${region}.amazonaws.com`);
+  };
+
+  // Editing the replacement weight clears its error; the refusal's message
+  // stays as the field's hint.
+  const handleWeightChange = (e) => {
+    const text = e.target.value;
+    setWeightRepair((repair) => ({ ...repair, text }));
+    setErrors((current) => ({ ...current, weight: undefined }));
   };
 
   // What the model rules below match on. The format rides along so the
@@ -1119,9 +1169,9 @@ const AddProviderDialog = ({
         newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
-      // Only a listing that came back empty counts, and only until models are
-      // entered by hand. System One providers are never listed, so their key
-      // has no verdict to fail.
+      // An empty list or an explicit key rejection needs a manual model. Any
+      // other failed lookup, such as a timeout, says nothing about the key, and
+      // System One is never listed.
       if (
         !isSystemOne &&
         apiKey.trim() &&
@@ -1137,13 +1187,28 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     }
 
+    // Until the field is edited, the refusal's own message stays the error.
+    if (weightRepair && !isFiniteNumberText(weightRepair.text)) {
+      newErrors.weight = errors.weight || WEIGHT_NOT_A_NUMBER;
+    }
+
     setErrors(newErrors);
     setSummaryDismissed(false);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSave = () => {
-    const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
+    // An unchanged saved timeout of 0 or below goes back as it was. Leaving it
+    // out would not keep it: update-provider resets an omitted timeout.
+    const storedTimeout = savedTimeout.current;
+    const keepsStoredTimeout =
+      isEditMode &&
+      storedTimeout !== null &&
+      storedTimeout <= 0 &&
+      timeoutVal.trim() === String(storedTimeout);
+    const timeoutSeconds = keepsStoredTimeout
+      ? storedTimeout
+      : parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
@@ -1182,9 +1247,22 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
+    // No display name is sent: update-provider keeps the saved one, where the
+    // config read shows a blank name as the provider name.
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    if (isEditMode) {
+      // The pool size has no input, and update-provider resets one left out.
+      // An edit asks it to keep the pool size the provider stores when the
+      // save lands, not the one read when the dialog opened.
+      config.keep_conn_pool_size = true;
+      // The weight is never read into this dialog, so an edit likewise asks
+      // to keep the stored one. Only after the server refused that weight
+      // does the replacement typed in the Weight field go instead.
+      if (weightRepair) config.weight = weightPayload(weightRepair.text);
+      else config.keep_weight = true;
+    }
     // An add never replaces a saved provider: the backend refuses one whose
     // ID exists, a turned-off one this dialog is not told about included.
     if (!isEditMode) config.create_only = true;
@@ -1211,6 +1289,19 @@ const AddProviderDialog = ({
           handleClose();
         },
         onError: (err) => {
+          // A refused stored weight opens the Weight field in place, with
+          // the server's message as its error, instead of a toast. Text
+          // already typed there is kept.
+          const refusal = isEditMode ? weightRefusalMessage(err) : null;
+          if (refusal !== null) {
+            setWeightRepair((repair) => ({
+              text: repair?.text ?? "",
+              rule: refusal,
+            }));
+            setErrors((current) => ({ ...current, weight: refusal }));
+            setSummaryDismissed(false);
+            return;
+          }
           enqueueSnackbar(
             getSafeActionErrorMessage(
               err,
@@ -1225,9 +1316,20 @@ const AddProviderDialog = ({
     );
   };
 
+  // A failed save shows in the banner at the foot of the form, except a
+  // refusal of the weight alone while the Weight field already shows it.
+  const saveFailureDetails = updateProvider.error?.details;
+  const weightOnlyFailure =
+    Boolean(saveFailureDetails?.weight) &&
+    Object.keys(saveFailureDetails).length === 1;
+  const showSaveFailure =
+    updateProvider.isError && !(weightRepair && weightOnlyFailure);
   const modelsLoading = fetchScheduled || fetchModels.isPending;
+  // A hand-entered model needs no listing, so a slow lookup does not hold it.
+  const waitingForModels = modelsLoading && !manualModels;
 
-  // A typed key answered with an empty list; hand-entered models lift it.
+  // A typed key answered with an empty list or rejected by the provider;
+  // hand-entered models lift it.
   const typedKeyUnverified = !!keyFetchError && !manualModels;
 
   // The stored credential listed nothing and no replacement key has been typed.
@@ -1751,7 +1853,20 @@ const AddProviderDialog = ({
             />
           </Stack>
 
-          {updateProvider.isError && (
+          {/* Shown only after a save was refused for the stored weight. */}
+          {isEditMode && weightRepair ? (
+            <TextField
+              label="Weight"
+              type="number"
+              inputProps={{ step: "any" }}
+              value={weightRepair.text}
+              onChange={handleWeightChange}
+              error={!!errors.weight}
+              helperText={errors.weight || weightRepair.rule}
+            />
+          ) : null}
+
+          {showSaveFailure && (
             <Alert severity="error">
               {updateProvider.error?.message ||
                 (isEditMode
@@ -1772,13 +1887,13 @@ const AddProviderDialog = ({
           disabled={
             !name.trim() ||
             updateProvider.isPending ||
-            modelsLoading ||
+            waitingForModels ||
             typedKeyUnverified ||
             savedKeyUnverified ||
             models.length === 0
           }
         >
-          {modelsLoading
+          {waitingForModels
             ? "Loading models..."
             : updateProvider.isPending
               ? isEditMode

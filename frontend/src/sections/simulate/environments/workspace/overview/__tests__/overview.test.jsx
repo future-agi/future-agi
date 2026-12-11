@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { render } from "src/utils/test-utils";
@@ -130,7 +130,7 @@ describe("OverviewPanel", () => {
     expect(screen.getByText("The prompt says 30 days")).toBeInTheDocument();
   });
 
-  it("lists six use cases and keeps the rest behind a more link", async () => {
+  it("lists six use cases and opens the rest in place on +N more", async () => {
     const useCases = Array.from({ length: 8 }, (_, i) => `Use case ${i + 1}`);
     renderPanel({
       env: { ...MOCK_WORLD, useCases },
@@ -141,9 +141,11 @@ describe("OverviewPanel", () => {
       .slice(0, 6)
       .forEach((u) => expect(screen.getByText(u)).toBeInTheDocument());
     expect(screen.queryByText("Use case 7")).toBeNull();
-    await userEvent.hover(screen.getByText("+2 more"));
-    expect(await screen.findByText("Use case 7")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "+2 more" }));
+    expect(screen.getByText("Use case 7")).toBeInTheDocument();
     expect(screen.getByText("Use case 8")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    await waitFor(() => expect(screen.queryByText("Use case 7")).toBeNull());
   });
 
   it("badges a hard rule only with the origin ALK reported for it", () => {
@@ -198,6 +200,22 @@ describe("OverviewPanel", () => {
     expect(screen.getAllByText(/^used by/)).toHaveLength(1);
   });
 
+  it("opens a dependency's other users in place on +N more", async () => {
+    const users = Array.from({ length: 8 }, (_, i) => `tool_${i + 1}`);
+    renderPanel({
+      backedWorld: {
+        ...BACKED_WORLD,
+        runtimeDependencies: [
+          { name: "openai", kind: "inference", what: "LLM", used_by: users },
+        ],
+      },
+    });
+
+    expect(screen.queryByText(/tool_7/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "+2 more" }));
+    expect(screen.getByText(", tool_7, tool_8")).toBeInTheDocument();
+  });
+
   it("leaves What it depends on out when both lists are empty", () => {
     renderPanel({
       backedWorld: { ...BACKED_WORLD, runtimeDependencies: [] },
@@ -207,42 +225,136 @@ describe("OverviewPanel", () => {
     expect(screen.queryByText("What it depends on")).toBeNull();
   });
 
-  it("counts each starting-data collection and shows the data on request", async () => {
-    const user = userEvent.setup();
-    renderPanel({
-      env: {
-        ...MOCK_WORLD,
-        baseEnvironment: {
-          patients: [{ id: "p1" }, { id: "p2" }],
-          notes: "free text",
+  describe("starting data", () => {
+    // jsdom lays nothing out; give the scroll boxes a height so rows render.
+    let boxHeight;
+    beforeEach(() => {
+      boxHeight = vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockReturnValue(360);
+    });
+    afterEach(() => boxHeight.mockRestore());
+
+    it("opens a starting-data table as a typed grid and the whole data as JSON", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: {
+          ...MOCK_WORLD,
+          baseEnvironment: {
+            // Records keyed by id count as a table too.
+            patients: { a: { id: "p1" }, b: { id: "p2", ward: { bed: 4 } } },
+            notes: "free text",
+          },
+          worldTables: [
+            {
+              name: "patients",
+              fields: [
+                { name: "primary_key", type: "['id']" },
+                { name: "id", type: "text PRIMARY KEY" },
+              ],
+            },
+          ],
         },
-      },
-      backedWorld: BACKED_WORLD,
+        backedWorld: BACKED_WORLD,
+      });
+
+      expect(screen.getAllByText("Seeded data")).toHaveLength(1);
+      expect(
+        screen.getByText("2 rows, rebuilt fresh for every task."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("notes")).toBeNull();
+      await user.click(screen.getByRole("button", { name: /patients/ }));
+      const grid = await screen.findByRole("table");
+      // Schema columns the rows carry first, with their type, then the rest.
+      expect(
+        within(grid)
+          .getAllByRole("columnheader")
+          .map((th) => th.textContent),
+      ).toEqual(["idtext PRIMARY KEY", "ward"]);
+      expect(within(grid).getByText("p2")).toBeInTheDocument();
+      // A nested value opens in full even when its preview fits.
+      await user.click(within(grid).getByText('{"bed":4}'));
+      expect(await screen.findByText(/"bed": 4/)).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      await user.click(screen.getByRole("button", { name: "JSON" }));
+      expect(await screen.findByText("base_environment")).toBeInTheDocument();
+      expect(screen.getByText(/"id": "p1"/)).toBeInTheDocument();
+      // The table list stays above the JSON; search marks every match and
+      // steps through them, wrapping at the ends.
+      expect(screen.getByRole("button", { name: /patients/ })).toBeDisabled();
+      await user.type(
+        screen.getByRole("textbox", { name: "Search the starting data" }),
+        "P",
+      );
+      expect(await screen.findByText("1 of 3 matches")).toBeInTheDocument();
+      expect(screen.getAllByText("p", { selector: "mark" })).toHaveLength(3);
+      await user.click(screen.getByRole("button", { name: "Previous match" }));
+      expect(screen.getByText("3 of 3 matches")).toBeInTheDocument();
+      await user.type(
+        screen.getByRole("textbox", { name: "Search the starting data" }),
+        "{Enter}",
+      );
+      expect(screen.getByText("1 of 3 matches")).toBeInTheDocument();
     });
 
-    expect(screen.getAllByText("Seeded data")).toHaveLength(1);
-    expect(screen.getByText("Starting data")).toBeInTheDocument();
-    expect(screen.getByText("patients")).toBeInTheDocument();
-    expect(
-      screen.getByText("2 rows, rebuilt fresh for every task."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("notes")).toBeNull();
-    expect(screen.queryByText("base_environment")).toBeNull();
-    await user.click(
-      screen.getByRole("button", { name: "Show the starting data" }),
-    );
-    expect(await screen.findByText("base_environment")).toBeInTheDocument();
-    expect(screen.getByText(/"id": "p1"/)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Hide the starting data" }),
-    ).toHaveAttribute("aria-expanded", "true");
+    it("searches a starting-data table's rows across every column", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: {
+          ...MOCK_WORLD,
+          baseEnvironment: {
+            commits: [
+              { sha: "a1", message: "fix login" },
+              { sha: "b2", message: "add search" },
+            ],
+          },
+        },
+        backedWorld: BACKED_WORLD,
+      });
+
+      await user.click(screen.getByRole("button", { name: /commits/ }));
+      const search = await screen.findByRole("textbox", {
+        name: "Search rows",
+      });
+      await user.type(search, "LOGIN");
+      expect(await screen.findByText("1 of 2 rows match")).toBeInTheDocument();
+      expect(screen.queryByText("b2")).toBeNull();
+      expect(
+        screen.getByText("login", { selector: "mark" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("1 of 1 match")).toBeInTheDocument();
+      // Next steps across cells in every matching row: "a1" and "add search".
+      await user.clear(search);
+      await user.type(search, "a");
+      expect(await screen.findByText("1 of 2 matches")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Next match" }));
+      expect(screen.getByText("2 of 2 matches")).toBeInTheDocument();
+      await user.clear(search);
+      await user.type(search, "nothing");
+      expect(await screen.findByText("No rows match.")).toBeInTheDocument();
+    });
+
+    it("shows starting data that is not a set of tables as JSON on request", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: { ...MOCK_WORLD, baseEnvironment: "seed: free text" },
+        backedWorld: BACKED_WORLD,
+      });
+
+      expect(screen.queryByText("seed: free text")).toBeNull();
+      await user.click(
+        screen.getByRole("button", { name: "Show the starting data" }),
+      );
+      expect(await screen.findByText("seed: free text")).toBeInTheDocument();
+    });
   });
 
   it("shows no starting data for an environment that has none", () => {
     renderPanel({ backedWorld: BACKED_WORLD });
     expect(screen.getAllByText("Seeded data")).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: "Show the starting data" }),
+      screen.queryByRole("group", { name: "Show the starting data as" }),
     ).toBeNull();
   });
 
@@ -443,7 +555,7 @@ describe("OverviewPanel", () => {
     expect(screen.queryByText(/Seeded data/)).toBeNull();
     expect(screen.queryByText("reservations")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Show the starting data" }),
+      screen.queryByRole("group", { name: "Show the starting data as" }),
     ).toBeNull();
   });
 

@@ -131,6 +131,12 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
+from model_hub.services import composite_versions
+from model_hub.services.composite_versions import (
+    CompositeVersionNotRestorable,
+    _resolve_child_pinned_versions,
+    _validate_child_matches_axis,
+)
 from model_hub.services.eval_log_source_navigation import (
     MAX_SOURCE_PROJECTS,
     SourceNavigation,
@@ -177,10 +183,12 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, reads_every_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -3254,6 +3262,43 @@ class EvalTemplateBulkDeleteView(APIView):
             return self._gm.bad_request("Evaluation templates could not be deleted")
 
 
+def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
+    """Return the 400 message for an unusable user eval name, or None.
+
+    Shared by create-v2 and update so both answer a bad name with the same
+    specific message instead of failing later in EvalTemplate.clean().
+    ``exclude_id`` leaves the template being updated out of the
+    uniqueness check.
+    """
+    import re
+
+    if not cleaned_name:
+        return "Name is required."
+    if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
+        return "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
+    if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(("-", "_")):
+        return "Name cannot start or end with hyphens (-) or underscores (_)."
+    if "_-" in cleaned_name or "-_" in cleaned_name:
+        return "Name cannot contain consecutive separators (_- or -_)."
+
+    org_matches = EvalTemplate.objects.filter(
+        name=cleaned_name,
+        organization=organization,
+        deleted=False,
+    )
+    system_matches = EvalTemplate.no_workspace_objects.filter(
+        name=cleaned_name,
+        owner=OwnerChoices.SYSTEM.value,
+        deleted=False,
+    )
+    if exclude_id is not None:
+        org_matches = org_matches.exclude(id=exclude_id)
+        system_matches = system_matches.exclude(id=exclude_id)
+    if org_matches.exists() or system_matches.exists():
+        return "An evaluation with this name already exists."
+    return None
+
+
 class EvalTemplateCreateV2View(APIView):
     """
     POST /model-hub/eval-templates/create-v2/
@@ -3303,41 +3348,11 @@ class EvalTemplateCreateV2View(APIView):
 
                 cleaned_name = f"draft-{_uuid.uuid4().hex[:8]}"
             else:
-                # 2. Validate name format
+                # 2-3. Validate name format and uniqueness
                 cleaned_name = req.name.strip()
-                if not cleaned_name:
-                    return self._gm.bad_request("Name is required.")
-                if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
-                    )
-                if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(
-                    ("-", "_")
-                ):
-                    return self._gm.bad_request(
-                        "Name cannot start or end with hyphens (-) or underscores (_)."
-                    )
-                if "_-" in cleaned_name or "-_" in cleaned_name:
-                    return self._gm.bad_request(
-                        "Name cannot contain consecutive separators (_- or -_)."
-                    )
-
-                # 3. Check name uniqueness
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned_name,
-                        organization=organization,
-                        deleted=False,
-                    ).exists()
-                    or EvalTemplate.no_workspace_objects.filter(
-                        name=cleaned_name,
-                        owner=OwnerChoices.SYSTEM.value,
-                        deleted=False,
-                    ).exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
+                name_error = _user_eval_name_error(cleaned_name, organization)
+                if name_error:
+                    return self._gm.bad_request(name_error)
 
             # 4. Validate instructions/code (skip for drafts)
             if not is_draft:
@@ -4035,22 +4050,15 @@ class EvalTemplateUpdateView(APIView):
                 # Update fields if provided
                 # Skip the validation + uniqueness scan when the name is unchanged;
                 # autosave otherwise fires the collision query on every keystroke.
+                # Same name rules as create-v2, so a bad name is a specific 400
+                # here instead of a ValidationError from EvalTemplate.clean().
                 if req.name is not None and req.name.strip() != template.name:
                     cleaned = req.name.strip()
-                    if not re.match(r"^[a-z0-9_-]+$", cleaned):
-                        return self._gm.bad_request(
-                            "Name can only contain lowercase letters, numbers, hyphens, or underscores."
-                        )
-                    if (
-                        EvalTemplate.objects.filter(
-                            name=cleaned, organization=organization, deleted=False
-                        )
-                        .exclude(id=template_id)
-                        .exists()
-                    ):
-                        return self._gm.bad_request(
-                            "An evaluation with this name already exists."
-                        )
+                    name_error = _user_eval_name_error(
+                        cleaned, organization, exclude_id=template.id
+                    )
+                    if name_error:
+                        return self._gm.bad_request(name_error)
                     template.name = cleaned
 
                 # Single source of truth for template format
@@ -4551,6 +4559,11 @@ class EvalTemplateVersionCreateView(APIView):
                         "Eval template not found or not editable."
                     )
 
+                if template.template_type == COMPOSITE:
+                    return self._gm.bad_request(
+                        "Versions of a composite evaluator are created by saving the composite."
+                    )
+
                 # Use live template.config; FE-supplied snapshot is incomplete.
                 effective_config = copy.deepcopy(template.config or {})
                 supplied_snapshot = req.config_snapshot or {}
@@ -4591,11 +4604,8 @@ class EvalTemplateVersionCreateView(APIView):
                     make_default=True,
                 )
 
-                if template.template_type != COMPOSITE:
-                    update_fields = _apply_version_snapshot_to_template(
-                        template, version
-                    )
-                    template.save(update_fields=update_fields)
+                update_fields = _apply_version_snapshot_to_template(template, version)
+                template.save(update_fields=update_fields)
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -4650,13 +4660,6 @@ class SetDefaultVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
-            # A composite grades with its child rows and aggregation columns,
-            # which a version cannot put back, so it keeps its newest version.
-            if template.template_type == "composite":
-                return self._gm.bad_request(
-                    "Set default is not available for a composite evaluator."
-                )
-
             try:
                 version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4664,17 +4667,30 @@ class SetDefaultVersionView(APIView):
             except EvalTemplateVersion.DoesNotExist:
                 return self._gm.not_found("Version not found.")
 
-            # Unset all defaults, then set this one
-            with transaction.atomic():
-                EvalTemplateVersion.objects.filter(
-                    eval_template=template, is_default=True
-                ).update(is_default=False)
-                version.is_default = True
-                version.save(update_fields=["is_default"])
-                # Align template state with the active default version so
-                # runtime and detail page resolve from the same config.
-                update_fields = _apply_version_snapshot_to_template(template, version)
-                template.save(update_fields=update_fields)
+            if template.template_type == COMPOSITE:
+                try:
+                    composite_versions.set_composite_default(
+                        template,
+                        version,
+                        organization=organization,
+                        user_child_scope=_request_workspace_filter(request),
+                    )
+                except CompositeVersionNotRestorable as exc:
+                    return self._gm.bad_request(str(exc))
+            else:
+                # Unset all defaults, then set this one
+                with transaction.atomic():
+                    EvalTemplateVersion.objects.filter(
+                        eval_template=template, is_default=True
+                    ).update(is_default=False)
+                    version.is_default = True
+                    version.save(update_fields=["is_default"])
+                    # Align template state with the active default version so
+                    # runtime and detail page resolve from the same config.
+                    update_fields = _apply_version_snapshot_to_template(
+                        template, version
+                    )
+                    template.save(update_fields=update_fields)
 
             return self._gm.success_response(
                 {
@@ -4731,12 +4747,6 @@ class RestoreVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
-            # Same reason as SetDefaultVersionView: refused before any write.
-            if template.template_type == "composite":
-                return self._gm.bad_request(
-                    "Restore is not available for a composite evaluator."
-                )
-
             try:
                 source_version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4744,42 +4754,54 @@ class RestoreVersionView(APIView):
             except EvalTemplateVersion.DoesNotExist:
                 return self._gm.not_found("Version not found.")
 
-            # Mirror source, align live row, promote mirror to default — atomic.
-            with transaction.atomic():
-                new_version = EvalTemplateVersion.objects.create_version(
-                    eval_template=template,
-                    prompt_messages=source_version.prompt_messages or [],
-                    config_snapshot=source_version.config_snapshot or {},
-                    criteria=source_version.criteria or "",
-                    model=source_version.model or "",
-                    user=request.user,
-                    organization=organization,
-                    workspace=getattr(template, "workspace", None),
-                    output_type_normalized=source_version.output_type_normalized,
-                    pass_threshold=source_version.pass_threshold,
-                    choice_scores=source_version.choice_scores,
-                    error_localizer_enabled=source_version.error_localizer_enabled,
-                    eval_tags=(
-                        list(source_version.eval_tags)
-                        if source_version.eval_tags is not None
-                        else None
-                    ),
-                    choices=copy.deepcopy(source_version.choices),
-                    multi_choice=source_version.multi_choice,
-                    make_default=True,
-                )
+            if template.template_type == COMPOSITE:
+                try:
+                    new_version = composite_versions.restore_composite_as_new_version(
+                        template,
+                        source_version,
+                        organization=organization,
+                        user_child_scope=_request_workspace_filter(request),
+                        user=request.user,
+                    )
+                except CompositeVersionNotRestorable as exc:
+                    return self._gm.bad_request(str(exc))
+            else:
+                # Mirror source, align live row, promote mirror to default — atomic.
+                with transaction.atomic():
+                    new_version = EvalTemplateVersion.objects.create_version(
+                        eval_template=template,
+                        prompt_messages=source_version.prompt_messages or [],
+                        config_snapshot=source_version.config_snapshot or {},
+                        criteria=source_version.criteria or "",
+                        model=source_version.model or "",
+                        user=request.user,
+                        organization=organization,
+                        workspace=getattr(template, "workspace", None),
+                        output_type_normalized=source_version.output_type_normalized,
+                        pass_threshold=source_version.pass_threshold,
+                        choice_scores=source_version.choice_scores,
+                        error_localizer_enabled=source_version.error_localizer_enabled,
+                        eval_tags=(
+                            list(source_version.eval_tags)
+                            if source_version.eval_tags is not None
+                            else None
+                        ),
+                        choices=copy.deepcopy(source_version.choices),
+                        multi_choice=source_version.multi_choice,
+                        make_default=True,
+                    )
 
-                EvalTemplateVersion.objects.filter(
-                    eval_template=template, is_default=True
-                ).exclude(id=new_version.id).update(is_default=False)
-                if not new_version.is_default:
-                    new_version.is_default = True
-                    new_version.save(update_fields=["is_default"])
+                    EvalTemplateVersion.objects.filter(
+                        eval_template=template, is_default=True
+                    ).exclude(id=new_version.id).update(is_default=False)
+                    if not new_version.is_default:
+                        new_version.is_default = True
+                        new_version.save(update_fields=["is_default"])
 
-                update_fields = _apply_version_snapshot_to_template(
-                    template, source_version
-                )
-                template.save(update_fields=update_fields)
+                    update_fields = _apply_version_snapshot_to_template(
+                        template, source_version
+                    )
+                    template.save(update_fields=update_fields)
 
             return self._gm.success_response(
                 {
@@ -4800,76 +4822,6 @@ class RestoreVersionView(APIView):
             )
 
 
-def _validate_child_matches_axis(child_template, axis: str) -> None:
-    """
-    Raise ValueError if the child eval does not fit the composite's axis.
-
-    Axis semantics:
-      - pass_fail: child normalizes to a pass/fail boolean
-      - percentage: child normalizes to a 0-1 float
-      - choices: child has labelled choice scores
-      - code: child is a code eval (eval_type == "code")
-
-    A composite locks all children to one axis so aggregation numbers are
-    interpretable (min as safety gate, pass_rate, weighted_avg etc.).
-    """
-    if not axis:
-        return  # axis not set → legacy composite, skip enforcement
-
-    cname = getattr(child_template, "name", "?")
-    eval_type = getattr(child_template, "eval_type", "llm")
-    output_norm = getattr(child_template, "output_type_normalized", None)
-    choice_scores = getattr(child_template, "choice_scores", None)
-
-    # Older / code-created templates may not have output_type_normalized set.
-    # Derive it from config["output"] as a fallback so the axis check doesn't
-    # incorrectly reject a Pass/Fail code eval.
-    if not output_norm:
-        _config_output = (getattr(child_template, "config", None) or {}).get(
-            "output", ""
-        )
-        _output_map = {
-            "Pass/Fail": "pass_fail",
-            "score": "percentage",
-            "choices": "choices",
-        }
-        output_norm = _output_map.get(_config_output)
-
-    if axis == "code":
-        if eval_type != "code":
-            raise ValueError(
-                f"Child '{cname}' is not a code eval. "
-                f"This composite only accepts Code evals."
-            )
-        return
-
-    if axis == "choices":
-        if not choice_scores or not isinstance(choice_scores, dict):
-            raise ValueError(
-                f"Child '{cname}' does not have labelled choice scores. "
-                f"This composite only accepts Choices evals."
-            )
-        return
-
-    if axis == "pass_fail":
-        if output_norm != "pass_fail":
-            raise ValueError(
-                f"Child '{cname}' is not a Pass/Fail eval. "
-                f"This composite only accepts Pass/Fail evals."
-            )
-        return
-
-    if axis == "percentage":
-        if output_norm != "percentage":
-            raise ValueError(
-                f"Child '{cname}' is not a Score eval. "
-                f"This composite only accepts Score evals."
-            )
-        return
-
-    raise ValueError(f"Unknown composite child axis: {axis}")
-
-
 def _get_accessible_eval_template(template_id, organization, template_type=None):
     queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
     if template_type:
@@ -4888,7 +4840,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -4941,48 +4894,6 @@ def _get_accessible_ground_truth(ground_truth_id, request):
         .filter(_request_workspace_filter(request))
         .get()
     )
-
-
-def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
-    """Resolve child_id -> EvalTemplateVersion for composite child pins."""
-    if child_pinned_versions is None:
-        return None
-    if not isinstance(child_pinned_versions, dict):
-        raise ValueError(
-            "child_pinned_versions must be an object mapping child_template_id "
-            "to version_id."
-        )
-
-    from model_hub.models.evals_metric import EvalTemplateVersion
-
-    allowed_child_ids = {str(child_id) for child_id in child_ids}
-    normalized = {
-        str(child_id): (str(version_id) if version_id else None)
-        for child_id, version_id in child_pinned_versions.items()
-    }
-    unknown_child_ids = sorted(set(normalized) - allowed_child_ids)
-    if unknown_child_ids:
-        raise ValueError(
-            "child_pinned_versions contains child ids that are not in "
-            f"child_template_ids: {', '.join(unknown_child_ids)}"
-        )
-
-    resolved = {}
-    for child_id, version_id in normalized.items():
-        if not version_id:
-            resolved[child_id] = None
-            continue
-        try:
-            resolved[child_id] = EvalTemplateVersion.objects.get(
-                id=version_id,
-                eval_template_id=child_id,
-                deleted=False,
-            )
-        except EvalTemplateVersion.DoesNotExist as exc:
-            raise ValueError(
-                f"Pinned version {version_id} is invalid for child template {child_id}."
-            ) from exc
-    return resolved
 
 
 class CompositeEvalCreateView(APIView):
@@ -5050,19 +4961,16 @@ class CompositeEvalCreateView(APIView):
 
             # Verify all child templates exist and are accessible
             # System evals are accessible to all; user evals must be in same org
-            children = list(
-                EvalTemplate.no_workspace_objects.filter(
-                    id__in=req.child_template_ids, deleted=False
-                ).filter(
-                    Q(owner=OwnerChoices.SYSTEM.value)
-                    | Q(owner=OwnerChoices.USER.value, organization=organization)
-                    & _request_workspace_filter(request)
-                )
+            child_map = composite_versions.find_composite_children(
+                req.child_template_ids,
+                organization=organization,
+                user_child_scope=_request_workspace_filter(request),
             )
-            if len(children) != len(req.child_template_ids):
+            if len(child_map) != len(req.child_template_ids):
                 return self._gm.bad_request(
                     "One or more child template IDs are invalid or not accessible."
                 )
+            children = [child_map[cid] for cid in req.child_template_ids]
 
             # Validate aggregation_function
             from model_hub.types import AGGREGATION_FUNCTIONS, COMPOSITE_CHILD_AXES
@@ -5108,91 +5016,70 @@ class CompositeEvalCreateView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
-            # Create the composite parent template
-            parent = EvalTemplate.objects.create(
-                name=cleaned_name,
-                organization=organization,
-                owner=OwnerChoices.USER.value,
-                eval_tags=req.tags or [],
-                config={},
-                description=req.description or "",
-                template_type="composite",
-                eval_type=infer_composite_eval_type(
-                    derive_eval_type(child) for child in children
-                ),
-                visible_ui=True,
-                aggregation_enabled=req.aggregation_enabled,
-                aggregation_function=req.aggregation_function,
-                composite_child_axis=req.composite_child_axis,
-            )
-
-            # Create child links with optional weights
-            child_items = []
-            child_map = {str(c.id): c for c in children}
-            weights = req.child_weights or {}
-            child_configs = req.child_configs or {}
-            for i, child_id in enumerate(req.child_template_ids):
-                child = child_map[child_id]
-                weight = weights.get(child_id, 1.0)
-                pinned_version = pinned_versions.get(child_id)
-                child_config = child_configs.get(child_id) or {}
-                CompositeEvalChild.objects.create(
-                    parent=parent,
-                    child=child,
-                    order=i,
-                    weight=weight,
-                    pinned_version=pinned_version,
-                    config=child_config,
-                )
-                child_items.append(
-                    CompositeChildItem(
-                        child_id=str(child.id),
-                        child_name=child.name,
-                        order=i,
-                        eval_type=derive_eval_type(child),
-                        weight=weight,
-                        pinned_version_id=(
-                            str(pinned_version.id) if pinned_version else None
-                        ),
-                        pinned_version_number=(
-                            pinned_version.version_number if pinned_version else None
-                        ),
-                        config=child_config,
-                    )
-                )
-
-            # Create initial version (V1) so created_by is tracked
+            # Create parent, child links, and initial version (V1) atomically.
             from model_hub.models.evals_metric import EvalTemplateVersion
 
             workspace = getattr(request, "workspace", None)
-            # Build the same config_snapshot that PATCH uses so V1
-            # captures children, weights, and aggregation settings.
-            links = list(
-                CompositeEvalChild.objects.filter(parent=parent, deleted=False)
-                .select_related("child")
-                .order_by("order")
-            )
-            config_snapshot = {
-                "aggregation_enabled": parent.aggregation_enabled,
-                "aggregation_function": parent.aggregation_function,
-                "composite_child_axis": parent.composite_child_axis or "",
-                "children": [
-                    {
-                        "child_id": str(link.child_id),
-                        "child_name": link.child.name,
-                        "order": link.order,
-                        "weight": link.weight,
-                        "config": link.config or {},
-                        "pinned_version_id": (
-                            str(link.pinned_version_id)
-                            if link.pinned_version_id
-                            else None
-                        ),
-                    }
-                    for link in links
-                ],
-            }
-            try:
+            with transaction.atomic():
+                parent = EvalTemplate.objects.create(
+                    name=cleaned_name,
+                    organization=organization,
+                    owner=OwnerChoices.USER.value,
+                    eval_tags=req.tags or [],
+                    config={},
+                    description=req.description or "",
+                    template_type="composite",
+                    eval_type=infer_composite_eval_type(
+                        derive_eval_type(child) for child in children
+                    ),
+                    visible_ui=True,
+                    aggregation_enabled=req.aggregation_enabled,
+                    aggregation_function=req.aggregation_function,
+                    composite_child_axis=req.composite_child_axis,
+                )
+
+                child_items = []
+                new_links = []
+                weights = req.child_weights or {}
+                child_configs = req.child_configs or {}
+                for i, child_id in enumerate(req.child_template_ids):
+                    child = child_map[child_id]
+                    weight = weights.get(child_id, 1.0)
+                    pinned_version = pinned_versions.get(child_id)
+                    child_config = child_configs.get(child_id) or {}
+                    new_links.append(
+                        CompositeEvalChild(
+                            parent=parent,
+                            child=child,
+                            order=i,
+                            weight=weight,
+                            pinned_version=pinned_version,
+                            config=child_config,
+                        )
+                    )
+                    child_items.append(
+                        CompositeChildItem(
+                            child_id=str(child.id),
+                            child_name=child.name,
+                            order=i,
+                            eval_type=derive_eval_type(child),
+                            weight=weight,
+                            pinned_version_id=(
+                                str(pinned_version.id) if pinned_version else None
+                            ),
+                            pinned_version_number=(
+                                pinned_version.version_number
+                                if pinned_version
+                                else None
+                            ),
+                            config=child_config,
+                        )
+                    )
+                links = CompositeEvalChild.objects.bulk_create(new_links)
+
+                config_snapshot = composite_versions.composite_version_snapshot(
+                    parent, links
+                )
                 EvalTemplateVersion.objects.create_version(
                     eval_template=parent,
                     prompt_messages=[],
@@ -5204,8 +5091,6 @@ class CompositeEvalCreateView(APIView):
                     workspace=workspace,
                     make_default=True,
                 )
-            except Exception as ver_err:
-                logger.warning(f"Failed to create V1 for composite: {ver_err}")
 
             response = CompositeCreateResponse(
                 id=str(parent.id),
@@ -5372,228 +5257,247 @@ class CompositeEvalDetailView(APIView):
             if parent.organization_id != organization.id:
                 return self._gm.not_found("Composite eval template not found.")
 
-            # Validate aggregation_function if provided
-            if (
-                req.aggregation_function is not None
-                and req.aggregation_function not in AGGREGATION_FUNCTIONS
-            ):
-                return self._gm.bad_request(
-                    f"Invalid aggregation_function. Must be one of: "
-                    f"{', '.join(AGGREGATION_FUNCTIONS)}"
-                )
-
-            # Validate composite_child_axis if provided (empty string = clear/legacy)
-            if (
-                req.composite_child_axis
-                and req.composite_child_axis not in COMPOSITE_CHILD_AXES
-            ):
-                return self._gm.bad_request(
-                    f"Invalid composite_child_axis. Must be one of: "
-                    f"{', '.join(COMPOSITE_CHILD_AXES)}"
-                )
-
-            # Validate & update name
-            if req.name is not None:
-                cleaned_name = req.name.strip()
-                if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, "
-                        "hyphens, or underscores."
-                    )
-                # Name uniqueness — exclude self
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned_name,
-                        organization=organization,
-                        deleted=False,
-                    )
-                    .exclude(id=parent.id)
-                    .exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
-                parent.name = cleaned_name
-
-            # Determine the effective axis for this update.
-            effective_axis = (
-                req.composite_child_axis
-                if req.composite_child_axis is not None
-                else (parent.composite_child_axis or "")
-            )
-
-            # If the axis is changing and the caller did not supply a new
-            # child list, every current child must still fit the new axis.
-            # Check this BEFORE mutating anything so we fail cleanly on 400.
-            if (
-                req.composite_child_axis is not None
-                and req.composite_child_axis != (parent.composite_child_axis or "")
-                and req.child_template_ids is None
-            ):
-                existing_links = CompositeEvalChild.objects.filter(
-                    parent=parent, deleted=False
-                ).select_related("child")
-                for link in existing_links:
-                    try:
-                        _validate_child_matches_axis(
-                            link.child, req.composite_child_axis
-                        )
-                    except ValueError as ve:
-                        return self._gm.bad_request(
-                            f"Cannot switch to '{req.composite_child_axis}' axis: {ve}"
-                        )
-
-            # Update simple fields
-            if req.description is not None:
-                parent.description = req.description
-            if req.tags is not None:
-                parent.eval_tags = req.tags
-            if req.aggregation_enabled is not None:
-                parent.aggregation_enabled = req.aggregation_enabled
-            if req.aggregation_function is not None:
-                parent.aggregation_function = req.aggregation_function
-            if req.composite_child_axis is not None:
-                parent.composite_child_axis = req.composite_child_axis
-
-            # Replace child list if provided
-            if req.child_template_ids is not None:
-                # Verify all child templates are accessible
-                child_qs = list(
-                    EvalTemplate.no_workspace_objects.filter(
-                        id__in=req.child_template_ids, deleted=False
-                    ).filter(
-                        Q(owner=OwnerChoices.SYSTEM.value)
-                        | Q(
-                            owner=OwnerChoices.USER.value,
-                            organization=organization,
-                        )
-                        & _request_workspace_filter(request)
-                    )
-                )
-                if len(child_qs) != len(req.child_template_ids):
-                    return self._gm.bad_request(
-                        "One or more child template IDs are invalid or not accessible."
-                    )
-                # Prevent nested composites
-                for c in child_qs:
-                    if c.template_type == "composite":
-                        return self._gm.bad_request(
-                            "Composite evals cannot contain other composite evals."
-                        )
-
-                # Enforce homogeneity against the effective axis
-                if effective_axis:
-                    for c in child_qs:
-                        try:
-                            _validate_child_matches_axis(c, effective_axis)
-                        except ValueError as ve:
-                            return self._gm.bad_request(str(ve))
-
-                parent.eval_type = infer_composite_eval_type(
-                    derive_eval_type(child) for child in child_qs
-                )
-                try:
-                    pinned_versions = (
-                        _resolve_child_pinned_versions(
-                            req.child_template_ids, req.child_pinned_versions
-                        )
-                        or {}
-                    )
-                except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
-
-                # Soft-delete existing children links, then recreate
-                CompositeEvalChild.objects.filter(parent=parent, deleted=False).update(
-                    deleted=True
-                )
-
-                child_map = {str(c.id): c for c in child_qs}
-                weights = req.child_weights or {}
-                child_configs = req.child_configs or {}
-                for i, child_id in enumerate(req.child_template_ids):
-                    child = child_map[child_id]
-                    CompositeEvalChild.objects.create(
-                        parent=parent,
-                        child=child,
-                        order=i,
-                        weight=weights.get(child_id, 1.0),
-                        pinned_version=pinned_versions.get(child_id),
-                        config=child_configs.get(child_id) or {},
-                    )
-            elif (
-                req.child_weights is not None
-                or req.child_pinned_versions is not None
-                or req.child_configs is not None
-            ):
-                existing_links = list(
-                    CompositeEvalChild.objects.filter(parent=parent, deleted=False)
-                )
-                try:
-                    pinned_versions = _resolve_child_pinned_versions(
-                        [str(link.child_id) for link in existing_links],
-                        req.child_pinned_versions,
-                    )
-                except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
-
-                for link in existing_links:
-                    cid = str(link.child_id)
-                    update_fields = []
-                    if req.child_weights is not None and cid in req.child_weights:
-                        link.weight = req.child_weights[cid]
-                        update_fields.append("weight")
-                    if pinned_versions is not None and cid in req.child_pinned_versions:
-                        link.pinned_version = pinned_versions.get(cid)
-                        update_fields.append("pinned_version")
-                    if req.child_configs is not None and cid in req.child_configs:
-                        link.config = req.child_configs[cid] or {}
-                        update_fields.append("config")
-                    if update_fields:
-                        link.save(update_fields=update_fields)
-
-            parent.save()
-
-            # Re-fetch children and return the updated detail response.
-            links = list(
-                CompositeEvalChild.objects.filter(parent=parent, deleted=False)
-                .select_related("child", "pinned_version")
-                .order_by("order")
-            )
-
-            # Create a new version snapshot for the composite
             from model_hub.models.evals_metric import EvalTemplateVersion
 
-            config_snapshot = {
-                "aggregation_enabled": parent.aggregation_enabled,
-                "aggregation_function": parent.aggregation_function,
-                "composite_child_axis": parent.composite_child_axis or "",
-                "children": [
-                    {
-                        "child_id": str(link.child_id),
-                        "child_name": link.child.name,
-                        "order": link.order,
-                        "weight": link.weight,
-                        "config": link.config or {},
-                        "pinned_version_id": (
-                            str(link.pinned_version_id)
-                            if link.pinned_version_id
-                            else None
-                        ),
-                    }
-                    for link in links
-                ],
-            }
-            workspace = getattr(parent, "workspace", None)
-            new_version = EvalTemplateVersion.objects.create_version(
-                eval_template=parent,
-                config_snapshot=config_snapshot,
-                criteria=parent.description or "",
-                model="",
-                user=request.user,
-                organization=organization,
-                workspace=workspace,
-                make_default=True,
-            )
+            with transaction.atomic():
+                # Lock and re-read through no_workspace_objects (Postgres rejects
+                # SELECT FOR UPDATE on BaseModelManager's workspace LEFT JOIN).
+                try:
+                    parent = (
+                        EvalTemplate.no_workspace_objects.select_for_update(
+                            of=("self",)
+                        )
+                        .select_related("organization", "workspace")
+                        .get(
+                            pk=parent.pk,
+                            deleted=False,
+                            template_type="composite",
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found("Composite eval template not found.")
+
+                # Validate aggregation_function if provided
+                if (
+                    req.aggregation_function is not None
+                    and req.aggregation_function not in AGGREGATION_FUNCTIONS
+                ):
+                    return self._gm.bad_request(
+                        f"Invalid aggregation_function. Must be one of: "
+                        f"{', '.join(AGGREGATION_FUNCTIONS)}"
+                    )
+
+                # Validate composite_child_axis if provided (empty string = clear/legacy)
+                if (
+                    req.composite_child_axis
+                    and req.composite_child_axis not in COMPOSITE_CHILD_AXES
+                ):
+                    return self._gm.bad_request(
+                        f"Invalid composite_child_axis. Must be one of: "
+                        f"{', '.join(COMPOSITE_CHILD_AXES)}"
+                    )
+
+                parent_update_fields = ["updated_at"]
+
+                # Validate & update name
+                if req.name is not None:
+                    cleaned_name = req.name.strip()
+                    if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
+                        return self._gm.bad_request(
+                            "Name can only contain lowercase letters, numbers, "
+                            "hyphens, or underscores."
+                        )
+                    # Name uniqueness — exclude self
+                    if (
+                        EvalTemplate.objects.filter(
+                            name=cleaned_name,
+                            organization=organization,
+                            deleted=False,
+                        )
+                        .exclude(id=parent.id)
+                        .exists()
+                    ):
+                        return self._gm.bad_request(
+                            "An evaluation with this name already exists."
+                        )
+                    parent.name = cleaned_name
+                    parent_update_fields.append("name")
+
+                # Determine the effective axis for this update.
+                effective_axis = (
+                    req.composite_child_axis
+                    if req.composite_child_axis is not None
+                    else (parent.composite_child_axis or "")
+                )
+
+                # If the axis is changing and the caller did not supply a new
+                # child list, every current child must still fit the new axis.
+                # Check this BEFORE mutating anything so we fail cleanly on 400.
+                if (
+                    req.composite_child_axis is not None
+                    and req.composite_child_axis != (parent.composite_child_axis or "")
+                    and req.child_template_ids is None
+                ):
+                    for link in (
+                        CompositeEvalChild.objects.filter(parent=parent, deleted=False)
+                        .select_related("child")
+                        .order_by("order")
+                    ):
+                        try:
+                            _validate_child_matches_axis(
+                                link.child, req.composite_child_axis
+                            )
+                        except ValueError as ve:
+                            return self._gm.bad_request(
+                                f"Cannot switch to '{req.composite_child_axis}' axis: {ve}"
+                            )
+
+                # Update simple fields on the locked copy
+                if req.description is not None:
+                    parent.description = req.description
+                    parent_update_fields.append("description")
+                if req.tags is not None:
+                    parent.eval_tags = req.tags
+                    parent_update_fields.append("eval_tags")
+                if req.aggregation_enabled is not None:
+                    parent.aggregation_enabled = req.aggregation_enabled
+                    parent_update_fields.append("aggregation_enabled")
+                if req.aggregation_function is not None:
+                    parent.aggregation_function = req.aggregation_function
+                    parent_update_fields.append("aggregation_function")
+                if req.composite_child_axis is not None:
+                    parent.composite_child_axis = req.composite_child_axis
+                    parent_update_fields.append("composite_child_axis")
+
+                # Replace child list if provided
+                links: list[CompositeEvalChild] | None = None
+                if req.child_template_ids is not None:
+                    # Verify all child templates are accessible
+                    child_map = composite_versions.find_composite_children(
+                        req.child_template_ids,
+                        organization=organization,
+                        user_child_scope=_request_workspace_filter(request),
+                    )
+                    if len(child_map) != len(req.child_template_ids):
+                        return self._gm.bad_request(
+                            "One or more child template IDs are invalid or not accessible."
+                        )
+                    child_qs = [child_map[cid] for cid in req.child_template_ids]
+                    # Prevent nested composites
+                    for c in child_qs:
+                        if c.template_type == "composite":
+                            return self._gm.bad_request(
+                                "Composite evals cannot contain other composite evals."
+                            )
+
+                    # Enforce homogeneity against the effective axis
+                    if effective_axis:
+                        for c in child_qs:
+                            try:
+                                _validate_child_matches_axis(c, effective_axis)
+                            except ValueError as ve:
+                                return self._gm.bad_request(str(ve))
+
+                    parent.eval_type = infer_composite_eval_type(
+                        derive_eval_type(child) for child in child_qs
+                    )
+                    parent_update_fields.append("eval_type")
+                    try:
+                        pinned_versions = (
+                            _resolve_child_pinned_versions(
+                                req.child_template_ids, req.child_pinned_versions
+                            )
+                            or {}
+                        )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                    # Soft-delete existing children links, then recreate
+                    CompositeEvalChild.objects.filter(
+                        parent=parent, deleted=False
+                    ).update(deleted=True)
+
+                    weights = req.child_weights or {}
+                    child_configs = req.child_configs or {}
+                    links = CompositeEvalChild.objects.bulk_create(
+                        [
+                            CompositeEvalChild(
+                                parent=parent,
+                                child=child_map[child_id],
+                                order=i,
+                                weight=weights.get(child_id, 1.0),
+                                pinned_version=pinned_versions.get(child_id),
+                                config=child_configs.get(child_id) or {},
+                            )
+                            for i, child_id in enumerate(req.child_template_ids)
+                        ]
+                    )
+                elif (
+                    req.child_weights is not None
+                    or req.child_pinned_versions is not None
+                    or req.child_configs is not None
+                ):
+                    existing_links = list(
+                        CompositeEvalChild.objects.filter(parent=parent, deleted=False)
+                        .select_related("child", "pinned_version")
+                        .order_by("order")
+                    )
+                    try:
+                        pinned_versions = _resolve_child_pinned_versions(
+                            [str(link.child_id) for link in existing_links],
+                            req.child_pinned_versions,
+                        )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                    changed_links: list[CompositeEvalChild] = []
+                    update_fields: set[str] = set()
+                    for link in existing_links:
+                        cid = str(link.child_id)
+                        changed = False
+                        if req.child_weights is not None and cid in req.child_weights:
+                            link.weight = req.child_weights[cid]
+                            update_fields.add("weight")
+                            changed = True
+                        if pinned_versions is not None and cid in pinned_versions:
+                            link.pinned_version = pinned_versions.get(cid)
+                            update_fields.add("pinned_version")
+                            changed = True
+                        if req.child_configs is not None and cid in req.child_configs:
+                            link.config = req.child_configs[cid] or {}
+                            update_fields.add("config")
+                            changed = True
+                        if changed:
+                            changed_links.append(link)
+                    if changed_links:
+                        CompositeEvalChild.objects.bulk_update(
+                            changed_links, sorted(update_fields)
+                        )
+                    links = existing_links
+
+                parent.save(update_fields=parent_update_fields)
+
+                if links is None:
+                    links = list(
+                        CompositeEvalChild.objects.filter(parent=parent, deleted=False)
+                        .select_related("child", "pinned_version")
+                        .order_by("order")
+                    )
+
+                config_snapshot = composite_versions.composite_version_snapshot(
+                    parent, links
+                )
+                workspace = getattr(parent, "workspace", None)
+                new_version = EvalTemplateVersion.objects.create_version(
+                    eval_template=parent,
+                    config_snapshot=config_snapshot,
+                    criteria=parent.description or "",
+                    model="",
+                    user=request.user,
+                    organization=organization,
+                    workspace=workspace,
+                    make_default=True,
+                )
             child_items = [
                 CompositeChildItem(
                     child_id=str(link.child_id),
@@ -6553,6 +6457,45 @@ def _pending_eval_usage_payload(template_id, page, page_size):
     }
 
 
+def _empty_eval_usage_payload(template_id, page, page_size):
+    """A complete Usage page with no runs and no rows."""
+
+    return {
+        "template_id": str(template_id),
+        "is_composite": False,
+        "completeness": EvalUsageReadCompleteness.COMPLETE.value,
+        "unavailable_fields": [],
+        "stats": {
+            "total_runs": 0,
+            "runs_period": 0,
+            "success_count": 0,
+            "error_count": 0,
+            "pass_rate": 0.0,
+        },
+        "chart": [],
+        "table": [],
+        "logs": {"total": 0, "page": page, "page_size": page_size},
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+        "query_completed_at": timezone.now().isoformat(),
+        "query_cached": False,
+    }
+
+
+def _refresh_scope_matches(request, cache_identity) -> bool:
+    """Whether a refresh computes the project scope it was scheduled for.
+
+    The exact-aggregation worker passes the ``source_scope`` of the identity
+    it refreshes. When the projects have changed since the read that
+    scheduled it, the refresh publishes nothing; the next read names the new
+    scope and schedules its own refresh.
+    """
+    if not hasattr(request, "_exact_source_scope"):
+        return True
+    return bool(request._exact_source_scope == cache_identity["source_scope"])
+
+
 # How a Usage payload lists trace-attached logs. Every payload this code
 # computes carries it. During a rolling deploy an older worker can take a
 # refresh job keyed by the new identity (it ignores ``trace_logs_by``) and cache
@@ -6715,27 +6658,7 @@ class EvalUsageStatsView(APIView):
             if APICallLog is None:
                 # OSS build — no usage app. Return an empty-but-contracted
                 # shape instead of a bare [] so the FE parses it uniformly.
-                empty = {
-                    "template_id": str(template_id),
-                    "is_composite": False,
-                    "completeness": EvalUsageReadCompleteness.COMPLETE.value,
-                    "unavailable_fields": [],
-                    "stats": {
-                        "total_runs": 0,
-                        "runs_period": 0,
-                        "success_count": 0,
-                        "error_count": 0,
-                        "pass_rate": 0.0,
-                    },
-                    "chart": [],
-                    "table": [],
-                    "logs": {"total": 0, "page": page, "page_size": page_size},
-                    "query_complete": True,
-                    "query_status": "complete",
-                    "query_sampled": False,
-                    "query_completed_at": timezone.now().isoformat(),
-                    "query_cached": False,
-                }
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
                 return self._gm.success_response(
                     EvalUsageStatsResponseResultSerializer(instance=empty).data
                 )
@@ -6744,6 +6667,19 @@ class EvalUsageStatsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             workspace = getattr(request, "workspace", None)
+            is_worker = getattr(request, "_exact_aggregation_worker", False)
+            if (
+                workspace is None
+                and not is_worker
+                and not reads_every_workspace(request)
+            ):
+                # With no current workspace a caller reads only their own
+                # workspaces: an organization Admin or Owner reads every one,
+                # anyone else none. Nothing is read or scheduled for them.
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
+                return self._gm.success_response(
+                    EvalUsageStatsResponseResultSerializer(instance=empty).data
+                )
 
             # System templates are global (organization=NULL) and must stay
             # readable — only user-owned templates are org- and
@@ -6814,11 +6750,21 @@ class EvalUsageStatsView(APIView):
                     source_project_ids, configured_project_ids
                 ),
             }
-            if clickhouse_usage_enabled:
+            if is_worker and not _refresh_scope_matches(request, cache_identity):
+                return self._gm.custom_error_response(
+                    503,
+                    "Evaluation usage could not be loaded exactly. Please retry.",
+                    code="eval_usage_scope_changed",
+                )
+            # Snapshots and their refreshes belong to one workspace. A request
+            # with no current workspace (an organization Admin or Owner here)
+            # reads its rows directly and schedules no refresh.
+            uses_snapshots = clickhouse_usage_enabled and workspace is not None
+            if uses_snapshots:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
                 if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
-                if not getattr(request, "_exact_aggregation_worker", False):
+                if not is_worker:
                     served_payload = read_or_schedule_exact_snapshot(
                         "eval-usage",
                         cache_identity,
@@ -7332,7 +7278,7 @@ class EvalUsageStatsView(APIView):
             if getattr(request, "_exact_aggregation_worker", False):
                 # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            if clickhouse_usage_enabled:
+            if uses_snapshots:
                 serialized = publish_exact_snapshot(
                     "eval-usage", cache_identity, serialized
                 )
@@ -7605,12 +7551,13 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
-            except Exception as eval_error:
+            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
-                logger.exception(
+                logger.error(
                     "trace_evaluation_execution_failed",
                     error_type=type(eval_error).__name__,
+                    exception_traceback=sanitized_exception_traceback(eval_error),
                 )
                 response = TraceEvalResponse(
                     template_id=str(template_id),
@@ -7624,10 +7571,11 @@ class TraceEvalView(APIView):
 
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Trace evaluation could not be completed")
 
@@ -7881,12 +7829,13 @@ class EvalPlayGroundAPIView(APIView):
                         # any other span of its trace, or the metadata of
                         # its trace's Postgres trace row is linked to a
                         # simulation call of this organization whose run
-                        # keeps no recordings, as the trace context is. A
-                        # trace over the trace detail's bound raises where
-                        # the span or a span read names a call or a
-                        # simulation mark, or the organization has any
-                        # simulation call, and no span context is handed
-                        # over.
+                        # keeps no recordings, as the trace context is. Its
+                        # trace is decided by every physical row of it, with
+                        # the evidence read, where the span names a call or
+                        # a simulation mark, or the organization has any
+                        # simulation call; a trace the read serves in strict
+                        # mode hands the span over with no URL at all, and a
+                        # read that fails hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )
@@ -7909,8 +7858,11 @@ class EvalPlayGroundAPIView(APIView):
                                 _s.trace_id, _s.project_id
                             ),
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no span context then
+                    logger.warning(
+                        "playground_span_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if trace_context is None and _trace_id:
                 try:
                     _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
@@ -8321,7 +8273,7 @@ class EvalPlayGroundAPIView(APIView):
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
                 return self._gm.bad_request(exc.user_message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8338,18 +8290,20 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
-                logger.exception(
+                logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
+                    exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(
                     "Evaluation could not be completed. Please retry."
                 )
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -8900,18 +8854,38 @@ class DuplicateEvalTemplateView(APIView):
                     get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
                 )
 
-            fields_to_copy = {
-                field.name: getattr(eval_template, field.name)
-                for field in eval_template._meta.fields
-                if field.name not in ["id", "created_at", "updated_at", "name"]
-            }
-            fields_to_copy["name"] = name
-            fields_to_copy["organization"] = org  # Explicitly set organization
-            fields_to_copy["created_at"] = timezone.now()
-            fields_to_copy["updated_at"] = timezone.now()
+            if eval_template.template_type == COMPOSITE:
+                try:
+                    new_eval_template = composite_versions.duplicate_composite(
+                        eval_template,
+                        name=name,
+                        organization=org,
+                        workspace=(
+                            getattr(request, "workspace", None)
+                            or get_current_workspace()
+                        ),
+                        user_child_scope=_request_workspace_filter(request),
+                        user=request.user,
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        get_error_message("MISSING_EVAL_TEMPLATE")
+                    )
+                except composite_versions.CompositeVersionNotRestorable as exc:
+                    return self._gm.bad_request(str(exc))
+            else:
+                fields_to_copy = {
+                    field.name: getattr(eval_template, field.name)
+                    for field in eval_template._meta.fields
+                    if field.name not in ["id", "created_at", "updated_at", "name"]
+                }
+                fields_to_copy["name"] = name
+                fields_to_copy["organization"] = org  # Explicitly set organization
+                fields_to_copy["created_at"] = timezone.now()
+                fields_to_copy["updated_at"] = timezone.now()
 
-            # Create the new EvalTemplate instance
-            new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                # Create the new EvalTemplate instance
+                new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
 
             return self._gm.success_response(
                 {
@@ -8968,7 +8942,11 @@ class TestEvaluationTemplateAPIView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_TEMPLATE_TYPE"))
 
             try:
-                config = prepare_user_eval_config(validated_data, True)
+                config = prepare_user_eval_config(
+                    validated_data, True, organization=org, workspace=workspace
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             except UnavailableModelError as exc:
                 # An LLM judge's provider is resolved here, before the runner
                 # (which logs the catalog misses it raises itself).
@@ -9129,7 +9107,7 @@ class TestEvaluationTemplateAPIView(APIView):
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - template test boundary; fixed reply, class only
             from model_hub.utils.jev_templates import jev_error_response
 
             jev_error = jev_error_response(exc)
@@ -9138,9 +9116,10 @@ class TestEvaluationTemplateAPIView(APIView):
                     "evaluation_template_test_jev_error", code=jev_error.data["code"]
                 )
                 return jev_error
-            logger.exception(
+            logger.error(
                 "evaluation_template_test_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation template test could not be completed"

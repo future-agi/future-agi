@@ -65,9 +65,10 @@ export default function FalconAIFullPage() {
     initializedRef.current = true;
 
     if (urlConversationId) {
-      setCurrentConversation(urlConversationId);
+      const isCurrent = setCurrentConversation(urlConversationId);
       getConversation(urlConversationId)
         .then((data) => {
+          if (!isCurrent()) return;
           const conv = data.result || data;
           // Normalize camelCase API response to snake_case for components
           const messages = (conv.messages || []).map((m) => ({

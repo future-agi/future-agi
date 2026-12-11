@@ -67,8 +67,8 @@ const MOVED = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
+    "e2e-images-frontend",
     "skills-receipts",
     "report",
     "db-reuse",
@@ -81,6 +81,8 @@ const MOVED = {
 // be skipped in a merge group makes its whole job ineligible. The Docker E2E
 // jobs relocate Docker's data-root before their builds, and that relocation is
 // unverified on the Blacksmith 4-vCPU disk layout until a trusted disk canary.
+// e2e-images-frontend skips disk relocation (frontend builds use < 5 GB), so
+// it is eligible for the Blacksmith pool above.
 const KEPT_HOSTED = {
   "backend-ci/migrated-database": "private package token",
   "backend-ci/extended-overlay": "private package token",
@@ -93,6 +95,8 @@ const KEPT_HOSTED = {
   "e2e-ci/error-feed":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   "e2e-ci/error-feed-db-control":
+    "Docker data-root relocation unverified on the 4-vCPU disk layout",
+  "e2e-ci/e2e-images":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
   "backend-ci/gce-rerun": "private package token",
@@ -120,7 +124,6 @@ const EXPLICIT_SUCCESS = {
   "e2e-ci": [
     "changes",
     "skill-packages",
-    "application-wheels",
     "lock-wheels",
     "campaign-executor",
     "skills-journeys",
@@ -151,8 +154,34 @@ const CACHE_LOGIN = [
   "|| github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
 ].join(" ");
 const PRIVATE_CONFIG = "${{ runner.temp }}/ghcr-ro";
+// The jobs that build each image once per run and hand it to the legs. They
+// are optional: a leg that cannot load an image builds its own, so no
+// condition reads their results. IMAGES_JOB holds the images every leg loads
+// (the services and both backend variants) and its result tells a leg whether
+// the run built any; FRONTEND_IMAGE_JOB builds the single shared frontend image
+// so backend-only legs like error-feed-db-control do not wait for it.
+const IMAGES_JOB = "e2e-images";
+const FRONTEND_IMAGE_JOB = "e2e-images-frontend";
+// The image jobs each leg waits for, and no others.
+const LEG_IMAGE_JOBS = {
+  e2e: [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  skills: [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  "campaign-executor": [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  "error-feed": [IMAGES_JOB, FRONTEND_IMAGE_JOB],
+  "error-feed-db-control": [IMAGES_JOB],
+};
+const IMAGE_JOBS = new Set([
+  IMAGES_JOB,
+  ...Object.values(LEG_IMAGE_JOBS).flat(),
+]);
 // Each image-building E2E job and its bake step, the only step after the login that reads the config.
 const CACHE_LOGIN_JOBS = {
+  ...Object.fromEntries(
+    [...IMAGE_JOBS].map((id) => [
+      id,
+      "Build the image once and save it for the legs",
+    ]),
+  ),
   e2e: "Build the stack images from PR code",
   skills: "Build the stack images from PR code",
   "campaign-executor": "Build the stack images from PR code",
@@ -374,7 +403,10 @@ test("a skipped or failed queue-pool never skips a job", () => {
         `${name}/${id}: ${condition}`,
       );
       for (const need of needsOf(jobs[id]).filter(
-        (need) => need !== "queue-pool" && need !== FORK_SIGNAL_JOB,
+        (need) =>
+          need !== "queue-pool" &&
+          need !== FORK_SIGNAL_JOB &&
+          !IMAGE_JOBS.has(need),
       ))
         assert.ok(
           condition.includes(`needs.${need}.result == 'success'`),
@@ -471,6 +503,9 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     "backend-ci/timings":
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    // Log mode for coverage-based selection: pull requests only, never a merge group.
+    "backend-ci/impact-log":
+      "${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}",
     // The GCE route (BACKEND_QUEUE_RUNNER gce or overflow, never a Blacksmith
     // value): the dispatcher, its read-only watchdog and the result reader
     // stay on hosted runners.
@@ -681,11 +716,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
           followsRunsOn(step.with["cache-key-prefix"], "mq-bs-", "");
         }
         if (step.uses?.startsWith("astral-sh/setup-uv@")) {
-          // These E2E steps already skip this cache on either pool.
-          const neverCached = [
-            "e2e-ci/skill-packages",
-            "e2e-ci/application-wheels",
-          ].includes(key);
+          // This E2E job already skips this cache on either pool.
+          const neverCached = key === "e2e-ci/skill-packages";
           assert.equal(
             step.with?.["enable-cache"],
             neverCached ? false : `\${{ ${STEP_HOSTED} }}`,
@@ -864,15 +896,62 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       [FORK_SIGNAL_JOB]: { outputs: forks === undefined ? {} : { forks } },
     },
   });
+  // Every job but the images job loads that job's artifacts.
+  const handedOver = (id) => !IMAGE_JOBS.has(id);
+  // No image job is left out of the table above.
+  assert.deepEqual(
+    Object.keys(workflow.jobs)
+      .filter((id) => id.startsWith("e2e-images"))
+      .sort(),
+    [...IMAGE_JOBS].sort(),
+  );
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
-    // The same hosted label and package read as before: nothing added.
-    assert.equal(job["runs-on"], "ubuntu-latest", id);
+    // Package read stays read-only (images reach legs through download-artifact's
+    // own run access). e2e-images-frontend uses the fork-gated Blacksmith pool
+    // (skipping Docker data-root relocation); the other Docker jobs stay hosted.
+    const expectedRunsOn = MOVED["e2e-ci"].includes(id)
+      ? `\${{ ${POOL} && '${OFF_POOL}' || 'ubuntu-latest' }}`
+      : "ubuntu-latest";
+    assert.equal(job["runs-on"], expectedRunsOn, id);
     assert.deepEqual(
       job.permissions,
       { contents: "read", packages: "read" },
       id,
     );
+    // A leg waits for the image jobs it loads from, and for no other, but
+    // never for their success. The frontend jobs are the core job's steps and
+    // env, with their own matrix entry.
+    assert.deepEqual(
+      needsOf(job)
+        .filter((need) => IMAGE_JOBS.has(need))
+        .sort(),
+      [...(LEG_IMAGE_JOBS[id] ?? [])].sort(),
+      id,
+    );
+    assert.doesNotMatch(String(job.if ?? ""), /e2e-images/, id);
+    // The shared frontend job builds the single default frontend image with no
+    // build-time variant flags; runtime container env enables UI flags per leg.
+    // It skips Docker data-root relocation so Blacksmith's disk layout works.
+    if (id === FRONTEND_IMAGE_JOB) {
+      assert.deepEqual(job.strategy.matrix.include, [
+        { image: "frontend", target: "frontend" },
+      ]);
+      assert.deepEqual(Object.keys(job.env ?? {}), ["E2E_STACK"]);
+      const reclaim = job.steps.find(
+        (step) => step.name === "Reclaim runner disk",
+      );
+      assert.equal(reclaim?.if, "matrix.image != 'frontend'");
+    }
+    if (!handedOver(id)) {
+      assert.deepEqual(job.steps, workflow.jobs[IMAGES_JOB].steps, id);
+      assert.deepEqual(job.env, workflow.jobs[IMAGES_JOB].env, id);
+      assert.equal(
+        job.strategy.matrix.include.length,
+        id === IMAGES_JOB ? 5 : 1,
+        id,
+      );
+    }
     assert.ok(needsOf(job).includes(FORK_SIGNAL_JOB), id);
     assert.doesNotMatch(
       JSON.stringify(job.env ?? {}),
@@ -979,9 +1058,20 @@ test("a fork pull request and a merge group not proved fork-free never log in to
     const bake = job.steps.findIndex((step) => step.name === bakeName);
     assert.ok(at < bake, id);
     assert.equal(job.steps[bake].if, undefined, id);
+    // A leg's bake step also gets the images job's result; the images job's
+    // step gets its matrix entry. No token reaches either.
     assert.deepEqual(
       job.steps[bake].env,
-      { DOCKER_CONFIG: PRIVATE_CONFIG },
+      handedOver(id)
+        ? {
+            DOCKER_CONFIG: PRIVATE_CONFIG,
+            E2E_IMAGES: "${{ needs.e2e-images.result }}",
+          }
+        : {
+            DOCKER_CONFIG: PRIVATE_CONFIG,
+            BAKE_SET: "${{ matrix.set }}",
+            TARGET: "${{ matrix.target }}",
+          },
       id,
     );
     assert.ok(

@@ -35,7 +35,7 @@ func TestExecuteJobDoesNotRequeueAToolRefusal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewMemoryStore(10)
-			s := &Scheduler{store: store, executeFunc: func(json.RawMessage) (json.RawMessage, error) { return nil, tc.err }}
+			s := &Scheduler{store: store, executeAs: func(*ScheduledJob) (json.RawMessage, error) { return nil, tc.err }}
 			job := ScheduledJob{ID: "sched-synthetic", Status: StatusRunning, MaxAttempts: 3, Request: json.RawMessage(`{}`)}
 			if err := store.Create(&job); err != nil {
 				t.Fatal(err)

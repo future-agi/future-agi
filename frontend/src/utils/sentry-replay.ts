@@ -1,13 +1,28 @@
 import { replayIntegration } from "@sentry-internal/replay";
 import { filterReplayRecordingEvent } from "./saml-telemetry-urls";
+import {
+  INSIGHTS_REPLAY_BLOCK_SELECTOR,
+  scrubInsightsRecordingEvent,
+} from "./insights-telemetry";
+import { dropOnExcludedPage } from "./sentry-replay-routes";
 
 // Keep Replay behind its own import boundary, separate from startup monitoring.
 export function createSentryReplay() {
   return replayIntegration({
     maskAllText: true,
     blockAllMedia: true,
+    // Insights page roots and their portals carry this attribute.
+    block: [INSIGHTS_REPLAY_BLOCK_SELECTOR],
     // Replay 9.28.1 index.js:6228–6234,6290: null skips buffering a Custom event.
-    // rrweb Meta and DOM snapshots do not pass through this hook.
-    beforeAddRecordingEvent: filterReplayRecordingEvent,
+    // rrweb Meta and DOM snapshots do not pass through this hook, so Replay is
+    // stopped on Insights and sign-in pages (sentry-replay-routes.js), and a
+    // segment that saw one of those pages is dropped whole before it is sent
+    // (insights-telemetry.js and saml-telemetry-urls.js event processors);
+    // this drops the Custom events made there before Replay stops.
+    beforeAddRecordingEvent: (event) => {
+      if (dropOnExcludedPage(event) === null) return null;
+      const kept = filterReplayRecordingEvent(event);
+      return kept === null ? null : scrubInsightsRecordingEvent(kept);
+    },
   });
 }

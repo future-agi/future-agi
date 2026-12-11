@@ -21,7 +21,7 @@ class EvalGroupSerializer(serializers.ModelSerializer):
             "created_by",
             "is_sample",
         ]
-        read_only_fields = ["organization", "workspace"]
+        read_only_fields = ["organization", "workspace", "is_sample"]
 
     def get_created_by(self, obj):
         """

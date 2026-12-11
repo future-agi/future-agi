@@ -91,6 +91,7 @@ const mockPreflightArgs = vi.fn();
 const mockLinkMutate = vi.fn();
 const mockObsMutate = vi.fn();
 const mockFetchDetailRaw = vi.fn();
+const mockRetry = vi.fn();
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   fetchAgentDetailRaw: (...args) => mockFetchDetailRaw(...args),
@@ -102,6 +103,7 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
     isLoading: enabled ? agentDetail.isLoading : false,
   }),
   useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
+  useRetryVersion: () => ({ mutate: mockRetry, isPending: false }),
   useBuildPreflight: (...args) => {
     mockPreflightArgs(...args);
     return preflight.byVersion[args[1]] ?? preflight.current;
@@ -172,6 +174,7 @@ beforeEach(() => {
   mockLinkMutate.mockReset();
   mockObsMutate.mockReset();
   mockFetchDetailRaw.mockReset();
+  mockRetry.mockReset();
   agentDetail.current = null;
   agentDetail.isLoading = false;
   preflight.byVersion = {};
@@ -213,6 +216,54 @@ describe("BuildEnvironmentDialog", () => {
     expect(buildButton()).toBeDisabled();
   });
 
+  it("gives a failed reading and the found check their next step", () => {
+    savedVersions["v9"] = {
+      id: "v9",
+      label: "v9",
+      check: "failed",
+      checkFailure: {
+        code: "agent_reading_call_limit",
+        message: "We stopped reading this agent",
+        retryable: false,
+        missing: [],
+        invalid: [],
+        files: [],
+      },
+    };
+    preflight.current = {
+      data: {
+        ok: false,
+        version_id: "v9",
+        checks: [
+          {
+            name: "version",
+            status: "blocked",
+            message: "v9 check failed: We stopped reading this agent",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent(
+      "Reading this agent took too many steps and was stopped before anything was saved.",
+    );
+    expect(card).toHaveTextContent(
+      "Once v9 reads without errors, check what we found on the Definition tab.",
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Retry read" }));
+    expect(mockRetry).toHaveBeenCalledWith(
+      { versionId: "v9" },
+      expect.any(Object),
+    );
+  });
+
   it("won't build when the preflight finds a problem, explains via button tooltip, and re-runs", async () => {
     const refetch = vi.fn();
     preflight.current = {
@@ -228,7 +279,7 @@ describe("BuildEnvironmentDialog", () => {
     renderDialog();
 
     const card = screen.getByTestId("build-env-preflight");
-    expect(card).toHaveTextContent("Needs attention — 1 of 2 checks failed");
+    expect(card).toHaveTextContent("Needs attention: 1 of 2 checks failed");
     expect(card).toHaveTextContent("No code is stored");
     expect(card).toHaveTextContent("Verified");
     expect(card).toHaveTextContent("Failed");
@@ -238,6 +289,122 @@ describe("BuildEnvironmentDialog", () => {
 
     fireEvent.click(within(card).getByRole("button", { name: "Re-run" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows In progress and Pending states instead of red Failed when v1 code reading is still running", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          {
+            name: "version",
+            status: "in_progress",
+            message:
+              "v1 is still checking. Wait for the check to pass before building.",
+          },
+          {
+            name: "code",
+            status: "ok",
+            message:
+              "the commit is pinned; its code is fetched on the first build",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Checks in progress: 2 of 4 checks pending");
+    expect(card).not.toHaveTextContent("Needs attention");
+    expect(card).not.toHaveTextContent("Failed");
+    expect(within(card).getByText("In progress")).toBeInTheDocument();
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(within(card).getAllByText("Verified")).toHaveLength(2);
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Wait for the checks to finish first");
+  });
+
+  it("shows Pending state when only a confirmation check remains", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          {
+            name: "code",
+            status: "ok",
+            message: "the commit's code is stored",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Pending: 1 of 4 checks pending");
+    expect(card).not.toHaveTextContent("Needs attention");
+    expect(card).not.toHaveTextContent("Failed");
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Complete the pending checks first");
+  });
+
+  it("counts only failed checks when a failed check appears alongside a pending check", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          {
+            name: "version",
+            status: "blocked",
+            message: "v1 check failed. Fix the issue and retry the check.",
+          },
+          {
+            name: "code",
+            status: "ok",
+            message: "the commit's code is stored",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Needs attention: 1 of 4 checks failed");
+    expect(within(card).getByText("Failed")).toBeInTheDocument();
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Fix what the preflight found first");
   });
 
   it("shows why the preflight failed and retries it", async () => {
@@ -879,7 +1046,9 @@ describe("BuildEnvironmentDialog", () => {
     preflight.current = rejected();
     renderDialog();
 
-    await screen.findByText(`The provider rejected ${KEY}`);
+    await screen.findByText(
+      `The provider rejected ${KEY}. Ask an editor to fix this.`,
+    );
     expect(buildButton()).toBeDisabled();
     await expectSubmitTooltip("Ask an editor to replace the rejected keys");
   });
@@ -890,7 +1059,9 @@ describe("BuildEnvironmentDialog", () => {
     renderDialog();
 
     expect(
-      await screen.findByText(`The provider rejected ${KEY}`),
+      await screen.findByText(
+        `The provider rejected ${KEY}. Ask an editor to fix this.`,
+      ),
     ).toBeVisible();
     expect(screen.queryByTestId("agent-keys-form")).toBeNull();
   });

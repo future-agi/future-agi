@@ -423,7 +423,15 @@ def version_at_head(
     runtime = _runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
-    if head_sha.lower() == str(source.get("commit_sha") or "").lower():
+    parent_stands = trigger == Trigger.PUSH or runtime.preflight_status not in (
+        Status.FAILED,
+        Status.DISCARDED,
+    )
+    if (
+        head_sha.lower() == str(source.get("commit_sha") or "").lower()
+        and parent_stands
+    ):
+        _restart_stalled_check(parent)
         return parent, False
     at_head = {
         key: value for key, value in {**source, "commit_sha": head_sha}.items() if value
@@ -1556,10 +1564,11 @@ def build_preflight(
     version = version or production_version(definition) or latest_version(definition)
     checks: list[dict[str, Any]] = []
 
-    def check(name: str, ok: bool, message: str) -> None:
-        checks.append(
-            {"name": name, "status": "ok" if ok else "blocked", "message": message}
+    def check(name: str, status: bool | str, message: str) -> None:
+        resolved = (
+            ("ok" if status else "blocked") if isinstance(status, bool) else status
         )
+        checks.append({"name": name, "status": resolved, "message": message})
 
     if version is None:
         check("version", False, "This agent has no version to build from yet")
@@ -1589,22 +1598,26 @@ def build_preflight(
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         if ready:
+            version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
+            version_status = "in_progress"
             version_message = f"{label} is still checking. Wait for the check to pass before building."
         elif runtime.preflight_status == Status.FAILED:
             from simulate.services.agent_version_steps import check_failure
 
             failure = check_failure(runtime)
             detail = str((failure or {}).get("message") or "").strip()
+            version_status = "blocked"
             version_message = (
                 f"{label} check failed: {detail}"
                 if detail
                 else f"{label} check failed. Fix the issue and retry the check."
             )
         else:
+            version_status = "blocked"
             version_message = f"{label} was {runtime.preflight_status}"
-        check("version", ready, version_message)
+        check("version", version_status, version_message)
     if runtime is not None:
         try:
             runtime_connection(runtime, runtime.agent_payload or {})
@@ -1690,12 +1703,12 @@ def build_preflight(
     if found_check_required(definition):
         check(
             "found_check",
-            False,
+            "pending",
             "check what we found about this agent first",
         )
     files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
-        "ok": not any(one["status"] == "blocked" for one in checks),
+        "ok": all(one["status"] in ("ok", "warning") for one in checks),
         "version_id": str(version.id),
         "checks": checks,
         "invalid": rejected,

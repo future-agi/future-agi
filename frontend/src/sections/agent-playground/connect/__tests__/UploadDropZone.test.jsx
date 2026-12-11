@@ -65,8 +65,15 @@ describe("UploadDropZone", () => {
       archive_artifact_id: "src-1",
     });
     expect(onScanned).toHaveBeenCalledWith({
-      folder: { name: "agent", files: 1, bytes: 1, sourceId: "src-1" },
+      folder: {
+        kind: "folder",
+        name: "agent",
+        files: 1,
+        bytes: 1,
+        sourceId: "src-1",
+      },
       scanId: "scan-1",
+      kind: "folder",
     });
   });
 
@@ -80,6 +87,28 @@ describe("UploadDropZone", () => {
 
     expect(await screen.findByText("Uploading 0%")).toBeInTheDocument();
     expect(screen.getByText("agent")).toBeInTheDocument();
+    expect(screen.getByText(/^1 file · /)).toBeInTheDocument();
+  });
+
+  it("shows a ZIP as a ZIP while it uploads", async () => {
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    const { container } = render(<UploadDropZone onScanned={vi.fn()} />);
+
+    fireEvent.change(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+      {
+        target: {
+          files: [
+            new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+          ],
+        },
+      },
+    );
+
+    expect(await screen.findByText("Uploading 0%")).toBeInTheDocument();
+    expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
+    expect(screen.getByText(/^ZIP · /)).toBeInTheDocument();
+    expect(screen.queryByText(/files? ·/)).toBeNull();
   });
 
   it("says why an upload failed and keeps the drop zone", async () => {
@@ -105,6 +134,24 @@ describe("UploadDropZone", () => {
     expect(
       screen.getByRole("button", { name: "Browse folder" }),
     ).toBeDisabled();
+  });
+
+  it("disables folder and ZIP upload controls and shows the reason when unavailableNote is set", () => {
+    const note =
+      "Code connections are unavailable because agent reading is turned off.";
+    const { container } = render(
+      <UploadDropZone onScanned={vi.fn()} disabled unavailableNote={note} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Browse folder" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
+    expect(folderInput(container)).toBeNull();
+    expect(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+    ).toBeNull();
+    expect(screen.getByText(note)).toBeInTheDocument();
   });
 
   it("drops its folder picker while the drawer is open", () => {
@@ -165,8 +212,15 @@ describe("UploadDropZone", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(onScanned).toHaveBeenCalledWith({
-      folder: { name: "agent", files: 1, bytes: 1, sourceId: "src-1" },
+      folder: {
+        kind: "folder",
+        name: "agent",
+        files: 1,
+        bytes: 1,
+        sourceId: "src-1",
+      },
       scanId: "scan-1",
+      kind: "folder",
     });
     expect(screen.queryByTestId("connect-upload-ready")).toBeNull();
   });
@@ -252,12 +306,14 @@ describe("UploadDropZone", () => {
     });
     expect(onScanned).toHaveBeenCalledWith({
       folder: {
+        kind: "zip",
         name: "rides-platform.zip",
         files: 4,
         bytes: 120,
         sourceId: "src-zip-1",
       },
       scanId: "scan-zip-1",
+      kind: "zip",
     });
   });
 
@@ -284,12 +340,14 @@ describe("UploadDropZone", () => {
     await waitFor(() => expect(onScanned).toHaveBeenCalled());
     expect(onScanned).toHaveBeenCalledWith({
       folder: {
+        kind: "zip",
         name: "agent.zip",
         files: 2,
         bytes: 64,
         sourceId: "src-zip-2",
       },
       scanId: "scan-zip-2",
+      kind: "zip",
     });
   });
 

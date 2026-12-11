@@ -449,7 +449,7 @@ func TestKnownRequestFieldsCoverEachDialect(t *testing.T) {
 	}
 
 	gem := geminitrans.KnownRequestFields()
-	for _, f := range []string{"contents", "systemInstruction", "generationConfig",
+	for _, f := range []string{"contents", "systemInstruction", "system_instruction", "generationConfig",
 		"tools", "toolConfig", "safetySettings", "cachedContent"} {
 		if _, ok := gem[f]; !ok {
 			t.Errorf("gemini field %q missing from KnownRequestFields", f)

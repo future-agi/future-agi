@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import {
   Alert,
@@ -27,10 +28,12 @@ import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   agentDetailQueryKey,
+  pollWhileChecking,
   toVersion,
   useAgentDetail,
   useAgentVersion,
   useBuildPreflight,
+  useRetryVersion,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -53,6 +56,17 @@ import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
 import { isHostedPollingSource } from "./autoTracerCatalog";
 import AgentTracingProjectNote from "./AgentTracingProjectNote";
 import AgentKeysForm from "./AgentKeysForm";
+import { NewVersionButton } from "./AgentDetailHeader";
+import { agentDetailPath } from "./agentDetailTabs";
+import { newVersionAction } from "./newVersionAction";
+import {
+  EDIT_FIXES,
+  FIX,
+  FIX_LABEL,
+  checkFix,
+  sentence,
+} from "./preflightFixes";
+import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -85,6 +99,9 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const isPendingStatus = (status) =>
+  status === "pending" || status === "in_progress";
+
 const checkToneOf = (status) => {
   if (status === "ok") {
     return { label: "Verified", color: "status.success.fg" };
@@ -92,10 +109,16 @@ const checkToneOf = (status) => {
   if (status === "warning") {
     return { label: "Warning", color: "status.warning.fg" };
   }
+  if (status === "in_progress") {
+    return { label: "In progress", color: "status.info.fg" };
+  }
+  if (status === "pending") {
+    return { label: "Pending", color: "status.neutral.fg" };
+  }
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
+function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -183,19 +206,40 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
     : checks;
   const ok = Boolean(preflight.data.ok);
   const failedCount = visibleChecks.filter(
-    (c) => c.status !== "ok" && c.status !== "warning",
+    (c) =>
+      c.status !== "ok" && c.status !== "warning" && !isPendingStatus(c.status),
   ).length;
+  const inProgressCount = visibleChecks.filter(
+    (c) => c.status === "in_progress",
+  ).length;
+  const pendingCount = visibleChecks.filter((c) =>
+    isPendingStatus(c.status),
+  ).length;
+  const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const checkNoun = `check${visibleChecks.length === 1 ? "" : "s"}`;
   const headerIcon =
-    ok && !warned ? "solar:check-circle-bold" : "solar:danger-triangle-bold";
+    ok && !warned
+      ? "solar:check-circle-bold"
+      : onlyPending
+        ? "solar:clock-circle-linear"
+        : "solar:danger-triangle-bold";
   const headerColor = !ok
-    ? "status.danger.fg"
+    ? onlyPending
+      ? inProgressCount > 0
+        ? "status.info.fg"
+        : "status.neutral.fg"
+      : "status.danger.fg"
     : warned
       ? "status.warning.fg"
       : "status.success.fg";
   const headerText = !ok
     ? failedCount > 0
-      ? `Needs attention — ${failedCount} of ${visibleChecks.length} check${visibleChecks.length === 1 ? "" : "s"} failed`
-      : "Needs attention"
+      ? `Needs attention: ${failedCount} of ${visibleChecks.length} ${checkNoun} failed`
+      : inProgressCount > 0
+        ? `Checks in progress: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+        : pendingCount > 0
+          ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+          : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -219,11 +263,19 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
           py: 1,
         }}
       >
-        <Iconify
-          icon={headerIcon}
-          width={16}
-          sx={{ color: headerColor, flexShrink: 0 }}
-        />
+        {onlyPending && inProgressCount > 0 ? (
+          <CircularProgress
+            size={14}
+            thickness={5}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        ) : (
+          <Iconify
+            icon={headerIcon}
+            width={16}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        )}
         <Typography
           sx={{ typography: "s2", fontWeight: 600, flex: 1, minWidth: 0 }}
         >
@@ -243,6 +295,7 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
       </Stack>
       {visibleChecks.map((check) => {
         const tone = checkToneOf(check.status);
+        const fix = fixOf ? fixOf(check) : { text: check.message };
         return (
           <Stack
             key={check.name}
@@ -256,17 +309,18 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
               borderColor: "divider",
             }}
           >
-            <Typography
-              sx={{
-                typography: "s2",
-                color: "text.secondary",
-                flex: 1,
-                minWidth: 0,
-                overflowWrap: "anywhere",
-              }}
-            >
-              {check.message}
-            </Typography>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  color: "text.secondary",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {fix.text}
+              </Typography>
+              {fix.action && <Box sx={{ mt: 0.75 }}>{fix.action}</Box>}
+            </Box>
             <Typography
               sx={{
                 typography: "s3",
@@ -290,6 +344,7 @@ PreflightCard.propTypes = {
   warned: PropTypes.bool.isRequired,
   isRefreshing: PropTypes.bool,
   onRerun: PropTypes.func,
+  fixOf: PropTypes.func,
 };
 
 /**
@@ -307,6 +362,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     open &&
       agent.id &&
       (agent.observeProject === undefined ||
+        agent.source === undefined ||
+        agent.versionCount === undefined ||
         agent.managedByEnvironment === undefined ||
         (agent.managedByEnvironment === true &&
           agent.managedBy === undefined) ||
@@ -334,7 +391,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
-  const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
+  // Polls while a version is checked, so one that passes becomes pickable.
+  const list = useAgentDefinitionVersions({
+    selectedAgentId: agent.id,
+    refetchInterval: pollWhileChecking,
+  });
   const versions = useMemo(
     () =>
       (list.data?.pages ?? [])
@@ -382,6 +443,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     enabled: !!chosen || !list.isLoading,
   });
   const blocked = !preflight.data?.ok;
+  // The version the preflight checked, read on its own: its failure says what fixes it.
+  const checkedId = preflight.data?.version_id ?? null;
+  const checked = useAgentVersion(agent.id, checkedId, { pollCheck: true });
+  const keyFailure = ["credentials_missing", "credentials_rejected"].includes(
+    checked.data?.check === "failed" ? checked.data.checkFailure?.code : null,
+  )
+    ? checked.data.checkFailure
+    : null;
   // A LiveKit or phone version without its prompt or dispatch name can't be
   // built; the preflight names it and says what to pick instead.
   const versionMissing =
@@ -391,9 +460,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       ? refusedAtBuild.names
       : preflight.data?.invalid ?? [];
   const keyRows = valuesToUpdate(
-    preflight.data?.missing ?? [],
-    rejectedKeys,
-    preflight.data?.credential_files ?? [],
+    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])],
+    [...rejectedKeys, ...(keyFailure?.invalid ?? [])],
+    [...(preflight.data?.credential_files ?? []), ...(keyFailure?.files ?? [])],
   );
   const production = versions.find((v) => v.isActive);
   // Which version this build uses, and whether it is the production one.
@@ -420,10 +489,101 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
   const showKeys =
     keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
-  const keysRef = useCallback(
-    (node) => node?.scrollIntoView?.({ block: "nearest" }),
-    [],
+  const keysNode = useRef(null);
+  const keysRef = useCallback((node) => {
+    keysNode.current = node;
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  const [versionMenuOpen, setVersionMenuOpen] = useState(false);
+  const retry = useRetryVersion(agent.id);
+  const { enqueueSnackbar } = useSnackbar();
+  const nextVersion = newVersionAction(resolvedAgent);
+  const fixCtx = {
+    versionId: checkedId,
+    version: checked.data ?? null,
+    // Only these sources make a version that is checked again from here.
+    newVersion: ["sync", "upload", "edit"].includes(nextVersion.kind)
+      ? nextVersion
+      : null,
+    hasOtherVersion: versions.some((v) => v.id !== checkedId),
+    keysShown: showKeys,
+    rejected: rejectedKeys,
+    fetching: preflight.isFetching,
+  };
+  const fixButton = (label, props) => (
+    <Button size="small" variant="outlined" color="inherit" {...props}>
+      {label}
+    </Button>
   );
+  const fixAction = (fix) => {
+    const label = fix.label ?? FIX_LABEL[fix.action];
+    switch (fix.action) {
+      case FIX.RETRY:
+        return fixButton(label, {
+          disabled: retry.isPending,
+          onClick: () =>
+            retry.mutate(
+              { versionId: checkedId },
+              {
+                onError: (e) =>
+                  enqueueSnackbar(errorMessage(e), { variant: "error" }),
+              },
+            ),
+        });
+      case FIX.NEW_VERSION:
+        // The version it makes is the one to check and build next.
+        return <NewVersionButton agent={resolvedAgent} onMade={setVersionId} />;
+      case FIX.KEYS:
+        return fixButton(label, {
+          onClick: () => {
+            keysNode.current?.scrollIntoView?.({
+              block: "nearest",
+              behavior: reduceMotion ? "auto" : "smooth",
+            });
+            keysNode.current?.querySelector("input, textarea")?.focus();
+          },
+        });
+      case FIX.PICK_VERSION:
+        return fixButton(label, { onClick: () => setVersionMenuOpen(true) });
+      case FIX.AGENTS:
+        return fixButton(label, {
+          component: RouterLink,
+          to: CONNECTED_AGENTS_PATH,
+          onClick: onClose,
+        });
+      case FIX.DEFINITION:
+        return fixButton(label, {
+          component: RouterLink,
+          to: agentDetailPath(agent.id, "definition"),
+          onClick: onClose,
+        });
+      default:
+        return null;
+    }
+  };
+  const fixOf = (check) => {
+    const fix = checkFix(check, fixCtx);
+    if (EDIT_FIXES.has(fix.action) && !canEdit) {
+      return {
+        text: `${sentence(fix.text)} Ask an editor to fix this.`,
+        action: null,
+      };
+    }
+    // Only keys are changed in the environment that manages the agent.
+    if (fix.action !== FIX.KEYS || !managed) {
+      return { text: fix.text, action: fixAction(fix) };
+    }
+    return {
+      text: fix.text,
+      action: managed.id
+        ? fixButton(`Open ${managed.name}`, {
+            component: RouterLink,
+            to: paths.dashboard.simulate.environments.detail(managed.id),
+            onClick: onClose,
+          })
+        : null,
+    };
+  };
   const keysSaved = (saved) => {
     setRefusedAtBuild(null);
     setErrorOpen(false);
@@ -431,9 +591,22 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     preflight.refetch();
   };
   // Nothing stops the build, so the person chooses: the button says so.
+  const preflightChecks = preflight.data?.checks ?? [];
   const warned =
-    !blocked &&
-    (preflight.data.checks ?? []).some((check) => check.status === "warning");
+    !blocked && preflightChecks.some((check) => check.status === "warning");
+  const preflightHasFailure = preflightChecks.some(
+    (check) =>
+      check.status !== "ok" &&
+      check.status !== "warning" &&
+      !isPendingStatus(check.status),
+  );
+  const preflightInProgress =
+    !preflightHasFailure &&
+    preflightChecks.some((check) => check.status === "in_progress");
+  const preflightPending =
+    !preflightHasFailure &&
+    !preflightInProgress &&
+    preflightChecks.some((check) => check.status === "pending");
   const reason =
     !canEdit && rejectedKeys.length
       ? "Ask an editor to replace the rejected keys"
@@ -454,7 +627,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     : rejectedKeys.length
                       ? "Replace the rejected keys first"
                       : preflight.data && !preflight.data.ok
-                        ? "Fix what the preflight found first"
+                        ? preflightInProgress
+                          ? "Wait for the checks to finish first"
+                          : preflightPending
+                            ? "Complete the pending checks first"
+                            : "Fix what the preflight found first"
                         : "";
   const canBuild =
     canEdit &&
@@ -574,7 +751,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     ? list.fetchNextPage()
                     : setVersionId(e.target.value)
                 }
-                SelectProps={{ displayEmpty: true }}
+                SelectProps={{
+                  displayEmpty: true,
+                  open: versionMenuOpen,
+                  onOpen: () => setVersionMenuOpen(true),
+                  onClose: () => setVersionMenuOpen(false),
+                }}
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
@@ -675,6 +857,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               preflight.refetch?.();
               list.refetch?.();
             }}
+            fixOf={fixOf}
           />
 
           {!isPhone && !waitingForDetail && projectStateKnown && (
@@ -706,7 +889,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             </Alert>
           )}
           {showKeys && (
-            <Box ref={keysRef}>
+            // Scrolled into view with room to spare above the footer's line.
+            <Box ref={keysRef} sx={{ scrollMarginBottom: "16px" }}>
               <AgentKeysForm
                 key={keyRows.map((row) => row.name).join(",")}
                 agentId={agent.id}

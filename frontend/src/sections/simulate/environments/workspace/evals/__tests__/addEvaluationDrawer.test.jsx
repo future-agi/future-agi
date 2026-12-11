@@ -338,7 +338,7 @@ describe("AddEvaluationDrawer — inside a run", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        expect.stringContaining("Reload this run to see the new verdicts."),
+        expect.stringContaining("This run updates when grading finishes."),
         { variant: "success" },
       ),
     );

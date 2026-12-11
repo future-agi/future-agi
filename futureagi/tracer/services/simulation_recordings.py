@@ -21,33 +21,54 @@ read is ``voice_call_links``. The voice-call detail's simulation context
 keeps its own lookup (``tracer.views.trace._simulation_context_for_voice_call``),
 which serves no recording: the gate decides the recordings of that response.
 
+A span that carries the simulation origin mark (``fi.simulation.origin``, in
+its attributes, its metadata or its resource attributes) is checked by the
+runs it names too (``_marked_runs``): a ``run_id`` (a hosted harness job's
+run, or the test execution the hosted runner names its run by) or a
+``run_test_id``. Where it matches no call, it keeps its recordings only where
+every run it names is a run of the organization that keeps them
+(``_recorded_runs``), and is otherwise served with no URL at all. Where it
+matches a call, a run of the organization that keeps no recordings withholds
+the call too.
+
 A page builds one ``PageRecordingGate`` from the attributes (and metadata)
 of all its rows: the provider ids are matched in the caller's organization
 in one query, the linked ids are resolved there in one more, deleted calls
 included, and the artifact levels of their run tests are asked at once, so a
 page costs at most three queries however many rows it has (two without
-provider ids), and none when no row is linked and none names a provider id.
-Where a row is withheld, the linked calls' own recording URLs are read on
-first use, two more queries for the page (``call_urls``), and left out of it
-under any key. Which linked calls are withheld is answered by
+provider ids), and none when no row is linked and none names a provider id
+or a run. Where a row is withheld, the linked calls' own recording URLs are
+read on first use, two more queries for the page (``call_urls``), and left
+out of it under any key, and cut out of its free text where it quotes them.
+Which linked calls are withheld is answered by
 ``simulate.utils.recording_visibility.withheld_linked_call_ids``. A span that
 names no call id (no link, or a link that is not a call id) is served as it
 is. A span whose call id names no call of the organization is served without
 recordings and with no URL at all: the link cannot be checked, and the call's
 own URLs cannot be read (``linked_call_recording_urls`` answers
 ``EVERY_URL_KEYS`` for it). So is a span that names a call where the
-organization is unknown (``withholds_every_url``). The span list builds its
-one gate from its rows and every span of their traces, read once for the page
-(``TracePageRecordingGate``), so a link held by a span off the page costs the
-page these lookups too. It asks once per request whether the organization
-has any call (``organization_has_calls``), and reads the spans of the page's
-traces only where it has one, or is unknown, or a row of the page names a
-call or a simulation mark (a provider id alone names no call of an
-organization with none): elsewhere no span can link a call of the
-organization. The list of trace rows gates each row by every span of its
-trace the same way, read once for the page (``withhold_trace_headers``), as
-the trace detail gates its header. A trace read with no span at all was not
-read whole either, as one over the bound is not.
+organization is unknown (``withholds_every_url``).
+
+A trace-wide surface decides each trace of its page by every physical row of
+the trace, superseded and deleted versions included, with one evidence read
+(``read_trace_evidence``): a size probe, then statements that return one row
+per trace, holding the number of its rows that name a link, a provider call
+id or a simulation mark, and the distinct per-span tuples of what they name.
+That output does not grow with the trace. The tuples are read by one
+``PageRecordingGate`` for the page, each as one span (``SpanEvidence``), so
+the gate's per-span rules apply unchanged (``TracePageRecordingGate``,
+``withhold_trace_headers``). A trace over ``EVIDENCE_MAX_ROWS``, one the page
+budget (``EVIDENCE_PAGE_ROWS``) sets aside, one whose own read overruns a
+per-query cap, and one with more than ``EVIDENCE_CAP`` distinct tuples are
+withheld. Every withheld trace is served in strict mode: no URL at all
+(``strict_mode_payload``). The read runs only where the organization has any
+simulation call, or is unknown, or a row of the page names a call or a
+simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
+its own links. The trace row list, whose rows name nothing of their spans,
+also starts it where one bounded probe finds a span of its traces with a
+resource mark path (``read_resource_marked_traces``). A read or a probe that
+fails or runs out of time raises ``TraceEvidenceUnavailable``: no verdict is
+reached, and the read it serves is unavailable rather than served.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
@@ -60,13 +81,21 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+import structlog
 from django.db import DatabaseError
 
 from tracer.services.postgres_read_policy import ApplicationPostgresReadError
+
+if TYPE_CHECKING:
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+logger = structlog.get_logger(__name__)
 
 # Spellings of a span's link to its simulation call, in the order read.
 SIMULATOR_CALL_EXECUTION_KEYS = (
@@ -75,6 +104,22 @@ SIMULATOR_CALL_EXECUTION_KEYS = (
     "call_execution_id",
     "callExecutionId",
 )
+# A link held as a nested object: ``{"fi": {"simulator": {<key>: <id>}}}``.
+_NESTED_LINK_PARENT = ("fi", "simulator")
+_NESTED_LINK_KEYS = ("call_execution_id", "callExecutionId")
+_LINK_PREFIX = ".".join(_NESTED_LINK_PARENT) + "."
+
+# The simulation origin mark and the runs a marked span names, read flat
+# (``fi.simulation.origin``) or nested (``{"fi": {"simulation": {...}}}``).
+_MARK_PARENT = ("fi", "simulation")
+_MARK_PREFIX = ".".join(_MARK_PARENT) + "."
+_MARK_ORIGIN = "origin"
+_RUN_REFERENCE_FIELDS = ("run_id", "run_test_id")
+
+# The containers of a span's attributes the link resolver looks inside.
+_EVAL_ATTRIBUTES_KEY = "eval_attributes"
+_RAW_LOG_KEY = "raw_log"
+_METADATA_KEY = "metadata"
 
 
 def _decoded_object(raw) -> dict:
@@ -105,6 +150,15 @@ def span_metadata_object(raw) -> dict:
     return _decoded_object(raw)
 
 
+def _nested(source: Any, path: Sequence[str]) -> Any:
+    """The value at ``path`` of nested dicts, ``None`` where a step is not a
+    dict."""
+    value = source
+    for part in path:
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
 def _link_values(source: dict) -> Iterator[str]:
     """Every link ``source`` holds, in the order read: each spelling of
     ``SIMULATOR_CALL_EXECUTION_KEYS``, then a nested ``fi.simulator``."""
@@ -112,14 +166,12 @@ def _link_values(source: dict) -> Iterator[str]:
         value = source.get(key)
         if value not in (None, ""):
             yield str(value)
-    fi = source.get("fi")
-    if isinstance(fi, dict):
-        simulator = fi.get("simulator")
-        if isinstance(simulator, dict):
-            for key in ("call_execution_id", "callExecutionId"):
-                value = simulator.get(key)
-                if value:
-                    yield str(value)
+    simulator = _nested(source, _NESTED_LINK_PARENT)
+    if isinstance(simulator, dict):
+        for key in _NESTED_LINK_KEYS:
+            value = simulator.get(key)
+            if value:
+                yield str(value)
 
 
 # Where a provider's raw call log keeps its call id, in the order read: Vapi
@@ -175,9 +227,9 @@ def _ordered_call_links(
 
     attributes = span_attributes if isinstance(span_attributes, dict) else {}
     if eval_attributes is None:
-        eval_attributes = attributes.get("eval_attributes")
+        eval_attributes = attributes.get(_EVAL_ATTRIBUTES_KEY)
     if raw_log is None:
-        raw_log = attributes.get("raw_log")
+        raw_log = attributes.get(_RAW_LOG_KEY)
     raw_log = _decoded_object(raw_log)
     sources = (
         attributes,
@@ -185,7 +237,7 @@ def _ordered_call_links(
         raw_log,
         span_metadata_object(metadata),
         processed_log,
-        _decoded_object(attributes.get("metadata")),
+        _decoded_object(attributes.get(_METADATA_KEY)),
     )
     links = tuple(
         dict.fromkeys(
@@ -261,6 +313,197 @@ def _call_id(value) -> str | None:
     return canonical_call_id(value)
 
 
+def _mark_and_runs(*sources: Any) -> tuple[bool, set[tuple[str, str]]]:
+    """Whether any of ``sources`` carries the simulation origin mark, and the
+    run references they hold, flat or nested (``fi.simulation.*``).
+
+    Each source is read as ``_decoded_object`` reads it: a dict, or JSON
+    text, such as a typed JSON column read through ``toJSONString``.
+    """
+    marked = False
+    refs: set[tuple[str, str]] = set()
+    for source in sources:
+        obj = _decoded_object(source)
+        nested = _nested(obj, _MARK_PARENT)
+        for values, prefix in ((obj, _MARK_PREFIX), (nested, "")):
+            if not isinstance(values, dict):
+                continue
+            marked |= bool(values.get(prefix + _MARK_ORIGIN))
+            for run_field in _RUN_REFERENCE_FIELDS:
+                if value := values.get(prefix + run_field):
+                    refs.add((run_field, str(value)))
+    return marked, refs
+
+
+def recording_resource_marks(source: Any) -> dict | None:
+    """Keep only the flat and nested resource fields that contribute a mark or run."""
+
+    def selected(values: dict, prefix: str) -> dict:
+        return {
+            prefix + name: value
+            for name in (_MARK_ORIGIN, *_RUN_REFERENCE_FIELDS)
+            if (value := values.get(prefix + name))
+        }
+
+    obj = _decoded_object(source)
+    marks = selected(obj, _MARK_PREFIX)
+    nested = _nested(obj, _MARK_PARENT)
+    if isinstance(nested, dict) and (inner := selected(nested, "")):
+        parent, group = _MARK_PARENT
+        marks[parent] = {group: inner}
+    return marks or None
+
+
+def _marked_runs(*sources: Any) -> set[tuple[str, str]] | None:
+    """Run references on an origin-marked span, including typed JSON paths.
+
+    ``None`` where no source carries the origin mark."""
+    marked, refs = _mark_and_runs(*sources)
+    return refs if marked else None
+
+
+# Memo key of a run reference a marked span names: whether its run keeps
+# recordings, and whether it names a run of the organization at all.
+_MARKED_RUN = "marked_run"
+
+
+def _look_up_runs(
+    organization_id: str, refs: set[tuple[str, str]]
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """``_recorded_runs`` of ``refs``, asked of Postgres, each lookup under
+    ``recording_visibility._bounded_lookup``."""
+    from simulate.models import HostedHarnessJob, RunTest, TestExecution
+    from simulate.services.harness_evals import harness_artifact_levels, recordings_kept
+    from simulate.utils.recording_visibility import _bounded_lookup
+
+    parsed: dict[tuple[str, str], uuid.UUID] = {}
+    for ref in refs:
+        try:
+            parsed[ref] = uuid.UUID(ref[1])
+        except ValueError:
+            continue
+    run_ids = [value for (name, _), value in parsed.items() if name == "run_id"]
+    test_refs = [value for (name, _), value in parsed.items() if name == "run_test_id"]
+    with _bounded_lookup():
+        jobs = {
+            run: (test, level)
+            for run, test, level in HostedHarnessJob._base_manager.filter(
+                organization_id=organization_id,
+                run_id__in=run_ids,
+            ).values_list("run_id", "run_test_id", "artifact_level")
+        }
+        executions = dict(
+            TestExecution._base_manager.filter(
+                run_test__organization_id=organization_id,
+                id__in=[run for run in run_ids if run not in jobs],
+            ).values_list("id", "run_test_id")
+        )
+        tests = set(
+            RunTest._base_manager.filter(
+                organization_id=organization_id,
+                id__in=test_refs,
+            ).values_list("id", flat=True)
+        )
+        test_ids = (
+            tests
+            | {test for test, _ in jobs.values() if test}
+            | {test for test in executions.values() if test}
+        )
+        levels = harness_artifact_levels(test_ids)
+    kept = {
+        ("run_test_id", test) for test in tests if recordings_kept(levels.get(test))
+    }
+    kept.update(
+        ("run_id", run)
+        for run, (test, level) in jobs.items()
+        if recordings_kept(level) and recordings_kept(levels.get(test))
+    )
+    kept.update(
+        ("run_id", execution)
+        for execution, test in executions.items()
+        if recordings_kept(levels.get(test))
+    )
+    resolved = {("run_test_id", test) for test in tests}
+    resolved.update(("run_id", run) for run in (*jobs, *executions))
+    return (
+        {ref for ref, value in parsed.items() if (ref[0], value) in kept},
+        {ref for ref, value in parsed.items() if (ref[0], value) in resolved},
+    )
+
+
+def _recorded_runs(
+    organization: Any, refs: set[tuple[str, str]], memo: dict
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Resolve a page's marked runs in its organization, including deleted runs.
+
+    Returns ``(kept, resolved)``: the references whose run keeps recordings,
+    and every reference that names a run of the organization at all. A
+    ``run_id`` names a hosted harness job's run, or else the test execution
+    the hosted runner puts in its target's simulation header. Each reference
+    is asked once per ``memo``; nothing is asked where the organization is
+    unknown or no reference is given.
+    """
+    if organization is None or not refs:
+        return set(), set()
+    organization_id = str(getattr(organization, "id", organization))
+    wanted = {ref for ref in refs if (_MARKED_RUN, organization_id, ref) not in memo}
+    if wanted:
+        kept, resolved = _look_up_runs(organization_id, wanted)
+        for ref in wanted:
+            memo[(_MARKED_RUN, organization_id, ref)] = (ref in kept, ref in resolved)
+    answers = {ref: memo[(_MARKED_RUN, organization_id, ref)] for ref in refs}
+    return (
+        {ref for ref, (is_kept, _) in answers.items() if is_kept},
+        {ref for ref, (_, is_resolved) in answers.items() if is_resolved},
+    )
+
+
+def _text_leaves_without(value: Any, urls) -> Any:
+    """``value`` with every one of ``urls`` (keys) cut out of its free text.
+
+    Each string leaf is read as ``text_without_recordings`` reads a cell, so
+    a recording URL quoted inside a note under a key that names no recording
+    is cut out of it, while the rest of the text and any other URL are kept.
+    Walked with an explicit stack; key and list order are kept.
+    """
+    from simulate.utils.recording_visibility import text_without_recordings
+
+    if not urls:
+        return value
+    urls = frozenset(urls)
+    if isinstance(value, str):
+        return text_without_recordings(value, urls)
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    root: Any = {} if isinstance(value, dict) else []
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        is_dict = isinstance(source, dict)
+        entries: Iterable[tuple[Any, Any]] = (
+            source.items() if isinstance(source, dict) else enumerate(source)
+        )
+        for key, child in entries:
+            if isinstance(child, (dict, list, tuple)):
+                copy: Any = {} if isinstance(child, dict) else []
+                stack.append((child, copy))
+            else:
+                copy = text_without_recordings(child, urls)
+            if is_dict:
+                target[key] = copy
+            else:
+                target.append(copy)
+    return root
+
+
+def _payload_text_without(payload: dict, urls) -> dict:
+    """``payload`` with ``urls`` cut out of its free text, in place."""
+    if urls:
+        for key, value in list(payload.items()):
+            payload[key] = _text_leaves_without(value, urls)
+    return payload
+
+
 class RecordingLookupUnavailable(ApplicationPostgresReadError):
     """A recording lookup failed or ran out of time, so no verdict was reached.
 
@@ -289,13 +532,37 @@ def recording_lookups():
         raise RecordingLookupUnavailable("recording lookup unavailable") from exc
 
 
+@dataclass(frozen=True)
+class SpanEvidence:
+    """What one span of a trace names, as the evidence read extracts it.
+
+    ``links`` are its call ids as ``canonical_call_id`` reads them,
+    ``provider_call_id`` its provider's call id, ``origin`` whether it carries
+    the simulation origin mark, and ``run_references`` the runs it names
+    (``(field, value)``, kept only where ``origin``). ``from_text`` is set
+    where a value the store could not read as JSON was decided by the link
+    resolver here from its text. A ``PageRecordingGate`` reads each as one
+    span.
+    """
+
+    links: frozenset[str] = frozenset()
+    provider_call_id: str | None = None
+    origin: bool = False
+    run_references: frozenset[tuple[str, str]] = frozenset()
+    from_text: bool = False
+
+
 class PageRecordingGate:
     """Which spans of one page are served without recordings, asked once.
 
     ``span_metadata``, when given, holds each row's span metadata in the
-    order of ``span_attributes``. ``memo``, shared by several gates, answers
-    every call, provider id, level and call URL already asked, so a gate
-    built for one more span of a primed page asks nothing.
+    order of ``span_attributes``, and ``span_resources`` each row's resource
+    attributes (read for the simulation origin mark and the runs it names
+    only). ``span_evidence`` holds spans the page has no row of, as the
+    evidence read extracts them (``SpanEvidence``): each is read as one span
+    more. ``memo``, shared by several gates, answers every call, provider id,
+    run, level and call URL already asked, so a gate built for one more span
+    of a primed page asks nothing.
     """
 
     def __init__(
@@ -306,6 +573,8 @@ class PageRecordingGate:
         provider_call_ids: Iterable[Any] = (),
         *,
         span_metadata: Iterable[Any] | None = None,
+        span_resources: Iterable[Any] = (),
+        span_evidence: Iterable[SpanEvidence] = (),
         memo: dict | None = None,
     ):
         # Looked up on the module, so a stand-in for a lookup is seen here.
@@ -315,14 +584,29 @@ class PageRecordingGate:
         self._memo = {} if memo is None else memo
         rows = list(span_attributes or ())
         metadata = list(span_metadata) if span_metadata is not None else []
+        resources = list(span_resources or ())
+        # Held, so the id of each is not reused while the gate is.
+        self._evidence = list(span_evidence or ())
         # The links of each attributes object, read once per page; the
         # object is held with them, so its id is not reused meanwhile.
         self._links: dict[int, tuple[Any, frozenset, Any]] = {}
         call_ids: set[str] = set()
         provider_ids: set[str] = set()
+        # Each origin-marked span: its identity, the runs it names, its
+        # links and its provider call id.
+        marked: list[tuple[int, set[tuple[str, str]], frozenset, str | None]] = []
         for index, attributes in enumerate(rows):
             row_metadata = metadata[index] if index < len(metadata) else None
             links, provider_call_id = span_call_links(attributes, metadata=row_metadata)
+            refs = _marked_runs(
+                attributes,
+                row_metadata,
+                resources[index] if index < len(resources) else None,
+            )
+            if refs is not None:
+                marked.append(
+                    (id(attributes), refs, links, _stripped(provider_call_id))
+                )
             if isinstance(attributes, dict):
                 # Its metadata's links included, so a later call that passes
                 # the attributes alone still reads them.
@@ -330,6 +614,15 @@ class PageRecordingGate:
             call_ids.update(links)
             if provider := _stripped(provider_call_id):
                 provider_ids.add(provider)
+        for element in self._evidence:
+            call_ids.update(element.links)
+            provider = _stripped(element.provider_call_id)
+            if provider:
+                provider_ids.add(provider)
+            if element.origin:
+                marked.append(
+                    (id(element), set(element.run_references), element.links, provider)
+                )
         call_ids.update(filter(None, map(_call_id, extra_call_ids)))
         provider_ids.update(filter(None, map(_stripped, provider_call_ids)))
         with recording_lookups():
@@ -340,13 +633,38 @@ class PageRecordingGate:
             )
             for found in self._by_provider_id.values():
                 call_ids.update(found)
-            self._withheld = (
+            self._withheld: set[str] = (
                 recording_visibility.withheld_linked_call_ids(
                     call_ids, organization, self._memo
                 )
                 if call_ids
                 else set()
             )
+            kept, resolved = _recorded_runs(
+                organization,
+                {ref for _, refs, _, _ in marked for ref in refs},
+                self._memo,
+            )
+        # Run references are checked on every marked span. Without a matched
+        # call, the origin alone cannot establish a level; a scoped run
+        # reference can, and conflicting references must all allow it. With a
+        # matched call, an origin with no reference, or a reference naming no
+        # run of the organization, leaves the call to decide, but a run of the
+        # organization that keeps no recordings withholds the span and its
+        # matched calls, so the calls' own recording URLs are left out too.
+        self._withheld_marks: set[int] = set()
+        for identity, refs, links, provider in marked:
+            matched = set(self._by_provider_id.get(provider or "") or ())
+            matched.update(
+                link
+                for link in links
+                if self._memo.get(recording_visibility._linked_key(link, organization))
+            )
+            if not matched:
+                if not refs or not refs <= kept:
+                    self._withheld_marks.add(identity)
+            elif refs & (resolved - kept):
+                self._withheld.update(matched)
         # The recording URLs of each attributes object, read once per page.
         self._source_urls: dict[int, tuple[Any, frozenset]] = {}
         # The withheld calls' own recording URLs, read on first use.
@@ -355,7 +673,7 @@ class PageRecordingGate:
     @property
     def withholds_any(self) -> bool:
         """Whether any span of the page is served without recordings."""
-        return bool(self._withheld)
+        return bool(self._withheld or self._withheld_marks)
 
     @property
     def withholds_every_url(self) -> bool:
@@ -366,8 +684,16 @@ class PageRecordingGate:
         URLs (``call_urls``) cannot be read and may be held by the span
         under a key that names no recording. Such a span is then served
         with every URL in it left out (``without_urls``), recording or not.
+        So is a marked span no call of the organization matches: its
+        recordings cannot be told from its other URLs.
         """
-        return self._organization is None and bool(self._withheld)
+        return bool(self._withheld_marks) or (
+            self._organization is None and self.withholds_any
+        )
+
+    def _omit_all_urls(self, attributes: Any) -> bool:
+        # With no attributable call, its recording aliases cannot be resolved.
+        return self._organization is None or id(attributes) in self._withheld_marks
 
     def _links_of(self, span_attributes: Any, metadata: Any = None):
         cached = (
@@ -414,11 +740,19 @@ class PageRecordingGate:
         """Whether the span with these attributes (and metadata), linked to
         this call, or pulled under this provider call id, is served without
         recordings."""
-        return bool(
+        return id(span_attributes) in self._withheld_marks or bool(
             self._withheld_calls(
                 span_attributes, call_execution_id, provider_call_id, metadata
             )
         )
+
+    def evidence_withholds(self, element: SpanEvidence) -> bool:
+        """Whether a span read as ``element`` (one of ``span_evidence``) is
+        served without recordings: by its mark, by any of its links, or by
+        its provider call id."""
+        if id(element) in self._withheld_marks:
+            return True
+        return bool(self._withheld_calls(None, element.links, element.provider_call_id))
 
     def call_urls(self, call_ids: Iterable[str] | None = None) -> frozenset:
         """The recording URLs the withheld calls hold themselves, as keys.
@@ -457,11 +791,13 @@ class PageRecordingGate:
 
     def attributes(self, span_attributes: Any, metadata: Any = None) -> Any:
         """A span's attributes as served: without recordings where withheld,
-        its linked calls' own recording URLs included.
+        its linked calls' own recording URLs included, and those cut out of
+        its free text where it quotes them.
 
         Read before any preview cuts them, so a raw provider payload held as
         text is still whole and can be read. Served with no URL at all where
-        the organization is unknown (``withholds_every_url``).
+        the organization is unknown, or where a marked span matches no call
+        (``withholds_every_url``).
         """
         from simulate.utils.recording_visibility import (
             without_recordings,
@@ -471,13 +807,11 @@ class PageRecordingGate:
         if not isinstance(span_attributes, dict):
             return span_attributes
         withheld = self._withheld_calls(span_attributes, metadata=metadata)
-        if not withheld:
+        if not withheld and id(span_attributes) not in self._withheld_marks:
             return span_attributes
-        served = without_recordings(
-            span_attributes,
-            self._urls_of(span_attributes) | self.call_urls(withheld),
-        )
-        return without_urls(served) if self.withholds_every_url else served
+        urls = self._urls_of(span_attributes) | self.call_urls(withheld)
+        served = _text_leaves_without(without_recordings(span_attributes, urls), urls)
+        return without_urls(served) if self._omit_all_urls(span_attributes) else served
 
     def payload(
         self,
@@ -492,8 +826,9 @@ class PageRecordingGate:
 
         The recording URLs of ``span_attributes`` are read once, shared with
         ``attributes``, and joined to those still in ``payload`` and to those
-        the withheld linked calls hold themselves (``call_urls``). Served
-        with no URL at all where the organization is unknown
+        the withheld linked calls hold themselves (``call_urls``), and cut
+        out of the payload's free text too. Served with no URL at all where
+        the organization is unknown, or where a marked span matches no call
         (``withholds_every_url``).
         """
         from simulate.utils.recording_visibility import (
@@ -505,14 +840,15 @@ class PageRecordingGate:
         withheld = self._withheld_calls(
             span_attributes, call_execution_id, provider_call_id, metadata
         )
-        if withheld:
+        if withheld or id(span_attributes) in self._withheld_marks:
             urls = (
                 recording_urls_in(payload)
                 | self._urls_of(span_attributes)
                 | self.call_urls(withheld)
             )
             withhold_span_payload(payload, urls=urls)
-            if self.withholds_every_url:
+            _payload_text_without(payload, urls)
+            if self._omit_all_urls(span_attributes):
                 withhold_every_url(payload)
         return payload
 
@@ -522,8 +858,9 @@ class PageRecordingGate:
         For a payload every span of which belongs to the one call the page
         is about: the recording URLs of ``payload``, of ``source`` and of
         every withheld call of the page are left out
-        (``withhold_span_payload``), and every URL where the organization is
-        unknown (``withholds_every_url``). Changes it in place.
+        (``withhold_span_payload``) and cut out of its free text, and every
+        URL where the organization is unknown or a marked span matches no
+        call (``withholds_every_url``). Changes it in place.
         """
         from simulate.utils.recording_visibility import (
             recording_urls_in,
@@ -532,79 +869,1189 @@ class PageRecordingGate:
         )
 
         urls = recording_urls_in(payload) | recording_urls_in(source)
-        withhold_span_payload(payload, urls=urls | self.call_urls())
+        urls |= self.call_urls()
+        withhold_span_payload(payload, urls=urls)
+        _payload_text_without(payload, urls)
         if self.withholds_every_url:
             withhold_every_url(payload)
         return payload
 
 
-# The columns of a span its links and recordings are read from: every column
-# the link resolver reads (``_ordered_call_links``).
-TRACE_LINK_COLUMNS = (
-    "trace_id",
-    "attrs_string",
-    "attrs_number",
-    "attrs_bool",
-    "attributes_extra",
-    "metadata",
+def strict_mode_value(value: Any) -> Any:
+    """``value`` as a withheld trace serves it, in strict mode: every entry
+    that names a recording and holds a URL left out, and every other URL
+    left out too, recording or not (``without_urls``). The one strict-mode
+    rule of every trace-wide surface."""
+    from simulate.utils.recording_visibility import EVERY_URL_KEYS, without_recordings
+
+    return without_recordings(value, EVERY_URL_KEYS)
+
+
+def strict_mode_payload(payload: dict) -> dict:
+    """``payload`` as a withheld trace serves it, in strict mode: its
+    recording fields read empty (``withhold_span_payload``) and no URL is
+    left in it at all (``withhold_every_url``). The one strict-mode rule of
+    every trace-wide surface. Changes it in place and returns it."""
+    from simulate.utils.recording_visibility import (
+        EVERY_URL_KEYS,
+        recording_urls_in,
+        withhold_every_url,
+        withhold_span_payload,
+    )
+
+    withhold_span_payload(payload, urls=EVERY_URL_KEYS | recording_urls_in(payload))
+    return withhold_every_url(payload)
+
+
+# --- The evidence read -----------------------------------------------------------
+
+# Bounds of the evidence read, set from a run that measured the read at these
+# bounds. Each is read when a read runs, so a test can set it low.
+#
+# The most distinct span tuples a trace's evidence may hold; more withholds
+# the trace.
+EVIDENCE_CAP: int = 256
+# The most physical rows of one trace the read counts and reads; a trace over
+# it is served in strict mode and not read.
+EVIDENCE_MAX_ROWS: int = 100_100
+# The most rows the evidence statements of one read take together; the
+# largest traces are set aside in strict mode until the rest fits.
+EVIDENCE_PAGE_ROWS: int = 100_100
+# The most rows one evidence statement takes; at least EVIDENCE_MAX_ROWS, so a
+# trace within the bound always fits one statement.
+EVIDENCE_BATCH_ROWS: int = 100_100
+# The session list's page probe read cap (``max_rows_to_read``).
+EVIDENCE_PROBE_READ_ROWS: int = 25_000_000
+# The per-query caps of every probe and evidence statement.
+EVIDENCE_MAX_BYTES_TO_READ: int = 4 * 1024**3
+EVIDENCE_MAX_MEMORY_USAGE: int = 2 * 1024**3
+EVIDENCE_MAX_RESULT_BYTES: int = 64 * 1024**2
+# The most bytes of one statement's text, its inlined keys included: well
+# below ClickHouse's max_query_size (256 KiB).
+EVIDENCE_STATEMENT_BYTES: int = 128 * 1024
+
+# Why a trace is served in strict mode without a gate verdict.
+STRICT_OVER_BOUND = "over_bound"
+STRICT_PAGE_BUDGET = "page_budget"
+STRICT_CAP_OVERRUN = "cap_overrun"
+STRICT_OVERFLOW = "overflow"
+STRICT_NO_ROWS = "no_rows"
+
+# How ClickHouse names a statement's own memory limit in a
+# MEMORY_LIMIT_EXCEEDED error: "Query memory limit exceeded" on the servers this
+# runs on (measured), "Memory limit (for query) exceeded" on older ones. The
+# server's total and a user's limit share the code but are named otherwise.
+_PER_QUERY_MEMORY_LIMITS = (
+    "Query memory limit exceeded",
+    "Memory limit (for query) exceeded",
 )
 
+# A trace by its ``(project_id, trace_id)``, as ``trace_evidence_key`` reads it.
+TraceKey = tuple[str, str]
 
-def trace_link_spans(trace_keys: Iterable[tuple[str, str]], execute) -> dict:
-    """Every span of each trace, for its links and recordings.
+# ``execute(sql, params, settings, timeout_ms)`` runs one statement and
+# returns its rows as dicts. It sends ``settings`` as they are, merged with no
+# setting of its caller, and stops the statement at ``timeout_ms``
+# (``evidence_execute``).
+EvidenceExecute = Callable[
+    [str, dict[str, Any], dict[str, Any], int], list[dict[str, Any]]
+]
 
-    ``trace_keys`` are ``(project_id, trace_id)`` pairs. ``execute(sql,
-    params, settings)`` runs one statement and returns its rows as dicts; the
-    span list runs it under its own read deadline and settings. The spans are
-    read in one query per project, their link-bearing columns only
-    (``TRACE_LINK_COLUMNS``, attributes_extra included;
-    ``CHSpanReader.trace_spans_query``), at most
-    ``trace_detail_reads._MAX_PHYSICAL_SPANS`` + 1 spans per trace, so a trace
-    over that bound can be told; each statement carries its own result row
-    limit, sized for that many spans of each of its traces, to merge over the
-    caller's settings. Returns, by pair, each span's attributes
-    (``merged_row_span_attributes``) and its metadata as JSON text, in the
-    order read. A trace with no span there is absent.
+
+class TraceEvidenceUnavailable(RuntimeError):
+    """The evidence read failed, ran out of time, or found no row of a trace
+    the page holds, so no verdict was reached.
+
+    The read it serves is unavailable: a caller answers it with its
+    unavailable path, never with the rows as they would be without the gate.
     """
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-    from tracer.services.clickhouse.v2.span_selectors import merged_row_span_attributes
 
-    by_project: dict[str, list[str]] = {}
-    for project_id, trace_id in trace_keys:
-        by_project.setdefault(str(project_id), []).append(str(trace_id))
-    spans: dict[tuple[str, str], list[tuple[dict, Any]]] = {}
-    for project_id, trace_ids in by_project.items():
-        sql, params, settings = CHSpanReader.trace_spans_query(
-            list(dict.fromkeys(trace_ids)),
-            project_id=project_id,
-            columns=list(TRACE_LINK_COLUMNS),
-            # Read at call time, as the trace detail reads its bound.
-            per_trace_limit=trace_detail_reads._MAX_PHYSICAL_SPANS + 1,
+
+@dataclass(frozen=True)
+class TraceEvidence:
+    """What the evidence read decided for each trace of its scope.
+
+    ``elements`` holds, by ``TraceKey``, each trace read within the bounds:
+    its distinct span tuples (``SpanEvidence``), none where no row of it
+    names anything. ``strict`` holds each trace served in strict mode with
+    no gate verdict, with its reason (``STRICT_*``). A session page scope
+    (``SessionPageScope``) also fills ``session_traces``, the traces of each
+    session of the page, and ``strict_sessions``, the sessions served in
+    strict mode as a whole.
+    """
+
+    elements: Mapping[TraceKey, tuple[SpanEvidence, ...]] = field(default_factory=dict)
+    strict: Mapping[TraceKey, str] = field(default_factory=dict)
+    session_traces: Mapping[str, frozenset[TraceKey]] = field(default_factory=dict)
+    strict_sessions: frozenset[str] = frozenset()
+
+
+@runtime_checkable
+class SessionPageScope(Protocol):
+    """The scope of a session list page, whose trace keys are derived inside
+    its own statements (built by the session list). ``read_trace_evidence``
+    hands it the caller's executor and deadline."""
+
+    def read_evidence(
+        self, *, execute: EvidenceExecute, deadline: ReadDeadline
+    ) -> TraceEvidence: ...
+
+
+def _key_text(value) -> str:
+    """``value`` as text, a UUID in its one canonical spelling."""
+    text = str(value)
+    try:
+        return str(uuid.UUID(text))
+    except (TypeError, ValueError):
+        return text
+
+
+def trace_evidence_key(project_id: Any, trace_id: Any) -> TraceKey:
+    """A trace's key in ``TraceEvidence``: its project id in its canonical
+    UUID spelling, and its trace id as stored."""
+    return (_key_text(project_id), str(trace_id))
+
+
+def _normal_key(key: Any) -> TraceKey | None:
+    if key is None:
+        return None
+    project_id, trace_id = key
+    return trace_evidence_key(project_id, trace_id)
+
+
+def is_cap_overrun(exc: BaseException) -> bool:
+    """Whether ``exc`` is a statement's own per-query cap overrun.
+
+    Only ``TOO_MANY_BYTES``, ``TOO_MANY_ROWS`` and ``TOO_MANY_ROWS_OR_BYTES``,
+    and ``MEMORY_LIMIT_EXCEEDED`` where its text names the per-query limit
+    (``Query memory limit exceeded``, or ``Memory limit (for query) exceeded``
+    on older servers). The server's total or a user's
+    memory limit, a deadline and every other error are not: they take the
+    surface's unavailable path.
+    """
+    from clickhouse_driver.errors import ErrorCodes
+
+    from tracer.services.clickhouse.read_budget import _clickhouse_error_code
+
+    if not isinstance(exc, Exception):
+        return False
+    code = _clickhouse_error_code(exc)
+    if code in (
+        int(ErrorCodes.TOO_MANY_BYTES),
+        int(ErrorCodes.TOO_MANY_ROWS),
+        int(ErrorCodes.TOO_MANY_ROWS_OR_BYTES),
+    ):
+        return True
+    if code != int(ErrorCodes.MEMORY_LIMIT_EXCEEDED):
+        return False
+    text = str(exc)
+    return any(wording in text for wording in _PER_QUERY_MEMORY_LIMITS)
+
+
+def evidence_statement_settings(result_rows: int) -> dict[str, Any]:
+    """The settings of one probe or evidence statement: its own, merged with
+    no setting of the caller. One thread, its own read, memory and result
+    caps, and ``max_result_rows`` of ``result_rows`` (the keys it lists)."""
+    return {
+        "max_threads": 1,
+        "max_bytes_to_read": EVIDENCE_MAX_BYTES_TO_READ,
+        "max_memory_usage": EVIDENCE_MAX_MEMORY_USAGE,
+        "max_result_bytes": EVIDENCE_MAX_RESULT_BYTES,
+        "max_result_rows": max(1, int(result_rows)),
+        "read_overflow_mode": "throw",
+        "result_overflow_mode": "throw",
+        # One JSON parser for the validity check and every extraction.
+        "allow_simdjson": 1,
+        # A row that names nothing is not decoded.
+        "short_circuit_function_evaluation": "force_enable",
+    }
+
+
+def probe_statement_settings(
+    result_rows: int, *, max_rows_to_read: int | None = None
+) -> dict[str, Any]:
+    """``evidence_statement_settings`` of a probe, with its read cap where
+    it has one (the session list's page probe)."""
+    settings = evidence_statement_settings(result_rows)
+    if max_rows_to_read is not None:
+        settings["max_rows_to_read"] = int(max_rows_to_read)
+    return settings
+
+
+# Settings the read path keeps itself, which a statement's own clause never
+# carries: the read-only mode and the statement's time limit.
+_READ_PATH_SETTINGS = frozenset({"readonly", "max_execution_time"})
+
+
+def _setting_word(text: str) -> bool:
+    """Whether ``text`` is a setting name or a word value: lower-case ASCII
+    letters and underscores only."""
+    return (
+        bool(text)
+        and text.isascii()
+        and text == text.lower()
+        and text.replace("_", "").isalpha()
+    )
+
+
+def _settings_clause(settings: Mapping[str, Any]) -> str:
+    """``settings`` as a statement's own ``SETTINGS`` clause, each verbatim.
+
+    Only setting names and whole-number or word values are written, so the
+    clause holds nothing a caller typed; anything else, and the read path's
+    own read-only mode or time limit, raises."""
+    parts: list[str] = []
+    for name, raw in settings.items():
+        if not isinstance(name, str) or not _setting_word(name):
+            raise ValueError("unexpected evidence setting")
+        if name in _READ_PATH_SETTINGS:
+            raise ValueError("evidence setting kept by the read path")
+        value = int(raw) if isinstance(raw, bool) else raw
+        if isinstance(value, int):
+            parts.append(f"{name} = {value}")
+        elif isinstance(value, str) and _setting_word(value):
+            parts.append(f"{name} = '{value}'")
+        else:
+            raise ValueError("unexpected evidence setting value")
+    if not parts:
+        raise ValueError("evidence statement without settings")
+    return "SETTINGS " + ", ".join(parts)
+
+
+@lru_cache(maxsize=64)
+def _holds_settings_clause(sql: str) -> bool:
+    """Whether ``sql`` holds a top-level ``SETTINGS`` clause of its own.
+    Asked once per statement text: the statements are built from a few
+    templates, and the scan reads every character."""
+    from tracer.services.clickhouse.server_readonly import without_query_settings
+
+    return without_query_settings(sql) != sql
+
+
+def _require_own_settings_honoured(client: Any) -> None:
+    """Raise ``TraceEvidenceUnavailable`` where ``client`` keeps its server's
+    read-only mode, which drops a statement's own settings."""
+    if getattr(client, "server_enforced_readonly", False):
+        logger.warning("trace_evidence_read_lane_declined")
+        raise TraceEvidenceUnavailable("evidence caps need a client that sends them")
+
+
+def evidence_execute(
+    sql: str, params: dict[str, Any], settings: dict[str, Any], timeout_ms: int
+) -> list[dict[str, Any]]:
+    """Run one probe or evidence statement on the trace store.
+
+    Outside the application read policy, which drops a statement's own read
+    and result caps (``application_read_settings``), on the client's guarded
+    read: its admission and transport wall, ``readonly`` 2, and
+    ``timeout_ms`` as the statement's ``max_execution_time``, under the
+    client's ceiling. That read drops ``max_rows_to_read`` and holds every
+    other cap to the client's own ceiling, so ``settings`` also travel
+    verbatim in the statement's own ``SETTINGS`` clause
+    (``_settings_clause``), which the server applies over them. Keys stay
+    bound parameters. A statement that holds a clause of its own is
+    refused. Returns its rows as dicts.
+
+    A client whose server keeps the read-only mode itself drops a statement's
+    own settings, so the evidence caps would not apply: nothing is sent and
+    ``TraceEvidenceUnavailable`` is raised.
+    """
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_context,
+    )
+    from tracer.services.clickhouse.v2.query_service import get_v2_query_client
+
+    if _holds_settings_clause(sql):
+        raise ValueError("evidence statement holds its own settings")
+    statement = f"{sql}\n{_settings_clause(settings)}"
+    client = get_v2_query_client()
+    _require_own_settings_honoured(client)
+    with application_read_context(False):
+        rows, columns, _ = client.execute_read(
+            statement, params, timeout_ms=timeout_ms, settings=settings
         )
-        for row in execute(sql, params, settings):
-            if row.get("trace_id") is None:
-                continue
-            spans.setdefault((project_id, str(row["trace_id"])), []).append(
-                (merged_row_span_attributes(row), row.get("metadata"))
+    names = [column[0] if isinstance(column, tuple) else column for column in columns]
+    return [dict(zip(names, row, strict=False)) for row in rows]
+
+
+# --- Evidence SQL, generated from the link resolver's constants ------------------
+
+
+def _sql_text(value: str) -> str:
+    """``value`` as a ClickHouse string literal."""
+    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{escaped}'"
+
+
+def _sql_array(values: Iterable[str]) -> str:
+    return "[" + ", ".join(_sql_text(value) for value in values) + "]"
+
+
+def _json_args(doc: str, path: Sequence[str]) -> str:
+    if not path:
+        return doc
+    return doc + ", " + ", ".join(_sql_text(part) for part in path)
+
+
+def _json_text(doc: str, path: Sequence[str]) -> str:
+    """The value at ``path`` of the JSON text ``doc`` as ``str(value)`` reads
+    it, ``''`` where it is absent or null."""
+    args = _json_args(doc, path)
+    kind = f"JSONType({args})"
+    return (
+        f"multiIf({kind} = 'String', JSONExtractString({args}), "
+        f"{kind} = 'Null', '', "
+        f"{kind} = 'Bool', if(JSONExtractBool({args}) = 1, 'True', 'False'), "
+        f"JSONExtractRaw({args}))"
+    )
+
+
+def _json_truthy(doc: str, path: Sequence[str]) -> str:
+    """Whether the value at ``path`` of the JSON text ``doc`` is truthy, as
+    ``bool(value)`` reads it."""
+    args = _json_args(doc, path)
+    kind = f"JSONType({args})"
+    return (
+        f"multiIf({kind} = 'String', JSONExtractString({args}) != '', "
+        f"{kind} = 'Bool', JSONExtractBool({args}) = 1, "
+        f"{kind} IN ('Int64', 'UInt64', 'Double'), JSONExtractFloat({args}) != 0, "
+        f"{kind} IN ('Array', 'Object'), JSONLength({args}) > 0, "
+        "0)"
+    )
+
+
+def _json_links(doc: str) -> list[str]:
+    """The links of the JSON object ``doc``, as ``_link_values`` reads them
+    (``''`` for none)."""
+    links = [_json_text(doc, (key,)) for key in SIMULATOR_CALL_EXECUTION_KEYS]
+    for key in _NESTED_LINK_KEYS:
+        path = (*_NESTED_LINK_PARENT, key)
+        links.append(f"if({_json_truthy(doc, path)}, {_json_text(doc, path)}, '')")
+    return links
+
+
+def _json_origin(doc: str) -> str:
+    """Whether the JSON object ``doc`` carries the origin mark, flat or
+    nested, as ``_mark_and_runs`` reads it."""
+    flat = _json_truthy(doc, (_MARK_PREFIX + _MARK_ORIGIN,))
+    nested = _json_truthy(doc, (*_MARK_PARENT, _MARK_ORIGIN))
+    return f"({flat} OR {nested})"
+
+
+def _json_references(doc: str) -> list[str]:
+    """The run references of the JSON object ``doc``, flat and nested, as
+    ``_mark_and_runs`` reads them (``(field, '')`` for none)."""
+    references = []
+    for run_field in _RUN_REFERENCE_FIELDS:
+        for path in ((_MARK_PREFIX + run_field,), (*_MARK_PARENT, run_field)):
+            references.append(
+                f"tuple({_sql_text(run_field)}, "
+                f"if({_json_truthy(doc, path)}, {_json_text(doc, path)}, ''))"
             )
-    return spans
+    return references
+
+
+def _attribute_text(key: str) -> str:
+    """The value of the span attribute ``key`` as ``str(value)`` reads it in
+    the attributes ``merged_row_span_attributes`` builds: ``attributes_extra``
+    over ``attrs_bool`` over ``attrs_number`` over ``attrs_string``."""
+    k = _sql_text(key)
+    return (
+        f"multiIf(JSONHas(ev_xo, {k}), {_json_text('ev_xo', (key,))}, "
+        f"mapContains(attrs_bool, {k}), "
+        f"if(attrs_bool[{k}] != 0, 'True', 'False'), "
+        f"mapContains(attrs_number, {k}), toString(attrs_number[{k}]), "
+        f"attrs_string[{k}])"
+    )
+
+
+def _attribute_truthy(key: str) -> str:
+    """Whether the span attribute ``key`` is truthy, read as
+    ``_attribute_text`` reads it."""
+    k = _sql_text(key)
+    return (
+        f"multiIf(JSONHas(ev_xo, {k}), {_json_truthy('ev_xo', (key,))}, "
+        f"mapContains(attrs_bool, {k}), attrs_bool[{k}] != 0, "
+        f"mapContains(attrs_number, {k}), attrs_number[{k}] != 0, "
+        f"attrs_string[{k}] != '')"
+    )
+
+
+def _container_input(key: str, text_flag: str) -> str:
+    """The text of the attribute ``key`` (an object the link resolver looks
+    inside), to decode: ``attributes_extra``'s value where it holds the key
+    (an object as JSON text, or a string where its text names a token),
+    nothing where a typed number or flag holds it, and ``attrs_string``'s
+    where ``text_flag`` selects it."""
+    k = _sql_text(key)
+    kind = f"JSONType(ev_xo, {k})"
+    return (
+        f"multiIf(JSONHas(ev_xo, {k}), "
+        f"multiIf({kind} = 'Object', JSONExtractRaw(ev_xo, {k}), "
+        f"{kind} = 'String' AND ev_c_x, JSONExtractString(ev_xo, {k}), ''), "
+        f"mapContains(attrs_bool, {k}) OR mapContains(attrs_number, {k}), '', "
+        f"{text_flag}, attrs_string[{k}], '')"
+    )
+
+
+def _named(name: str) -> str:
+    """Whether the key or JSON path ``name`` is a link spelling or a
+    ``fi.simulator.`` or ``fi.simulation.`` key."""
+    return (
+        f"(has({_sql_array(SIMULATOR_CALL_EXECUTION_KEYS)}, {name}) "
+        f"OR startsWith({name}, {_sql_text(_LINK_PREFIX)}) "
+        f"OR startsWith({name}, {_sql_text(_MARK_PREFIX)}))"
+    )
+
+
+def recording_resource_path_sql() -> str:
+    """Whether a resource path selects this span's resource attributes to read."""
+    return f"arrayExists(ev_path -> {_named('ev_path')}, JSONAllPaths(resource_attrs))"
+
+
+# Tokens that select a JSON text value to decode: each link spelling, bare,
+# and the nested ``"simulator"`` and ``"simulation"`` object keys.
+_TEXT_TOKENS = tuple(
+    dict.fromkeys(
+        (
+            *SIMULATOR_CALL_EXECUTION_KEYS,
+            *_NESTED_LINK_KEYS,
+            f'"{_NESTED_LINK_PARENT[-1]}"',
+            f'"{_MARK_PARENT[-1]}"',
+        )
+    )
+)
+# ``attributes_extra`` also holds the flat marks and the raw provider log.
+_EXTRA_TOKENS = (*_TEXT_TOKENS, _MARK_PREFIX, f'"{_RAW_LOG_KEY}"')
+# The top-level span attributes the resolver reads; a row decided from its
+# text hands these over with its ``attributes_extra``.
+_ATTRIBUTE_KEYS = tuple(
+    dict.fromkeys(
+        (
+            *SIMULATOR_CALL_EXECUTION_KEYS,
+            _EVAL_ATTRIBUTES_KEY,
+            _RAW_LOG_KEY,
+            _METADATA_KEY,
+            _MARK_PREFIX + _MARK_ORIGIN,
+            *(_MARK_PREFIX + run_field for run_field in _RUN_REFERENCE_FIELDS),
+        )
+    )
+)
+# The containers decoded, by the alias suffix of their columns.
+_CONTAINERS = (
+    ("eval", _EVAL_ATTRIBUTES_KEY, "ev_c_s_eval"),
+    ("raw", _RAW_LOG_KEY, "ev_c_s_raw"),
+    ("meta", _METADATA_KEY, "ev_c_s_meta"),
+)
+# One element of a trace's evidence: links, provider call id, origin, run
+# references, then, for a row decided from its text, a flag and its typed
+# attributes and ``attributes_extra`` text.
+_ELEMENT_TYPE = (
+    "Tuple(Array(String), String, UInt8, Array(Tuple(String, String)), UInt8, "
+    "Array(Tuple(String, String)), Array(Tuple(String, Float64)), "
+    "Array(Tuple(String, UInt8)), String)"
+)
+_ELEMENT_FIELDS = 9
+_REFERENCE_ARRAY = "Array(Tuple(String, String))"
+
+
+def _fallback_pairs(column: str, value_type: str) -> str:
+    """The entries of a typed map the link resolver reads, for a row decided
+    from its text (``ev_fb``); none for any other row."""
+    keys = _sql_array(_ATTRIBUTE_KEYS)
+    pairs = (
+        f"arrayFilter(ev_kv -> has({keys}, tupleElement(ev_kv, 1)), "
+        f"arrayZip(mapKeys({column}), mapValues({column})))"
+    )
+    array_type = f"Array(Tuple(String, {value_type}))"
+    return f"if(ev_fb, CAST({pairs}, '{array_type}'), CAST([], '{array_type}'))"
+
+
+def _let(names: Sequence[str], values: Sequence[str], body: str) -> str:
+    """``body`` with each of ``names`` bound to its value, computed once.
+
+    A lambda over one-element arrays: a value used many times in ``body`` is
+    one parameter there, not expanded into it at every use as an alias is.
+    """
+    head = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
+    arrays = ", ".join(f"[{value}]" for value in values)
+    return f"arrayElement(arrayMap({head} -> {body}, {arrays}), 1)"
+
+
+def _decoded_sql() -> str:
+    """For ``ev_t``, a text, ``(object, rejected)``: the JSON object it holds
+    as ``_decoded_object`` decodes it, up to twice (``'{}'`` for none), and
+    whether the store rejects it as JSON at either step while it holds a
+    ``{``. Only such text can decode to an object in Python, so it is handed
+    to the link resolver (``ev_fb``)."""
+    inner = (
+        "if(ev_t != '' AND isValidJSON(ev_t) AND JSONType(ev_t) = 'String', "
+        "trimBoth(JSONExtractString(ev_t)), '')"
+    )
+    body = (
+        "tuple(multiIf(ev_t = '' OR NOT isValidJSON(ev_t), '{}', "
+        "JSONType(ev_t) = 'Object', ev_t, "
+        "ev_s != '' AND isValidJSON(ev_s) AND JSONType(ev_s) = 'Object', ev_s, "
+        "'{}'), "
+        "(ev_t != '' AND NOT isValidJSON(ev_t) AND position(ev_t, '{') > 0) "
+        "OR (ev_s != '' AND NOT isValidJSON(ev_s) AND position(ev_s, '{') > 0))"
+    )
+    return _let(["ev_s"], [inner], body)
+
+
+def _found_sql() -> str:
+    """For a candidate row whose texts are decoded (``ev_xo``, ``ev_o_*``,
+    ``ev_m``, ``ev_r``, ``ev_fb``), ``(hit, element)``: whether it names a
+    link, a provider call id or the origin mark, or is decided from its text,
+    and its tuple (``_ELEMENT_TYPE``)."""
+    attribute_links = [_attribute_text(key) for key in SIMULATOR_CALL_EXECUTION_KEYS]
+    for key in _NESTED_LINK_KEYS:
+        path = (*_NESTED_LINK_PARENT, key)
+        attribute_links.append(
+            f"if({_json_truthy('ev_xo', path)}, {_json_text('ev_xo', path)}, '')"
+        )
+    document_links = "ev_doc -> [" + ", ".join(_json_links("ev_doc")) + "]"
+    attribute_part = (
+        "arrayConcat(["
+        + ", ".join(attribute_links)
+        + f"], arrayFlatten(arrayMap({document_links}, "
+        "[ev_o_eval, ev_o_raw, ev_o_meta])))"
+    )
+    metadata_part = f"arrayFlatten(arrayMap({document_links}, [ev_m]))"
+    links = (
+        "arraySort(arrayDistinct(arrayFilter(ev_link -> ev_link != '', "
+        f"arrayConcat(if(ev_fb, emptyArrayString(), {attribute_part}), "
+        f"{metadata_part}))))"
+    )
+    provider_ids = ", ".join(
+        _json_text("ev_o_raw", (key,)) for key in PROVIDER_CALL_ID_KEYS
+    )
+    provider = f"if(ev_fb, '', arrayFirst(ev_id -> ev_id != '', [{provider_ids}]))"
+    origin_key = _MARK_PREFIX + _MARK_ORIGIN
+    origin = (
+        f"(NOT ev_fb AND ({_attribute_truthy(origin_key)} OR "
+        f"{_json_truthy('ev_xo', (*_MARK_PARENT, _MARK_ORIGIN))})) "
+        f"OR {_json_origin('ev_m')} OR {_json_origin('ev_r')}"
+    )
+    attribute_references = []
+    for run_field in _RUN_REFERENCE_FIELDS:
+        flat = _MARK_PREFIX + run_field
+        nested = (*_MARK_PARENT, run_field)
+        attribute_references.append(
+            f"tuple({_sql_text(run_field)}, "
+            f"if({_attribute_truthy(flat)}, {_attribute_text(flat)}, ''))"
+        )
+        attribute_references.append(
+            f"tuple({_sql_text(run_field)}, "
+            f"if({_json_truthy('ev_xo', nested)}, {_json_text('ev_xo', nested)}, ''))"
+        )
+    empty_references = f"CAST([], '{_REFERENCE_ARRAY}')"
+    references = (
+        "if(ev_origin OR ev_fb, arraySort(arrayDistinct(arrayFilter("
+        "ev_ref -> tupleElement(ev_ref, 2) != '', arrayConcat("
+        f"if(ev_fb, {empty_references}, [{', '.join(attribute_references)}]), "
+        f"[{', '.join(_json_references('ev_m'))}], "
+        f"[{', '.join(_json_references('ev_r'))}])))), {empty_references})"
+    )
+    element = (
+        "CAST(tuple(ev_links, ev_provider, toUInt8(ev_origin), "
+        f"{references}, toUInt8(ev_fb), "
+        f"{_fallback_pairs('attrs_string', 'String')}, "
+        f"{_fallback_pairs('attrs_number', 'Float64')}, "
+        f"{_fallback_pairs('attrs_bool', 'UInt8')}, "
+        f"if(ev_fb, attributes_extra, '')), '{_ELEMENT_TYPE}')"
+    )
+    hit = "ev_fb OR notEmpty(ev_links) OR ev_provider != '' OR ev_origin"
+    return _let(
+        ["ev_links", "ev_provider", "ev_origin"],
+        [links, provider, origin],
+        f"tuple(toUInt8({hit}), {element})",
+    )
+
+
+def _row_sql() -> str:
+    """For a candidate row, ``(hit, element)`` (``_found_sql``), each text
+    read and decoded once: ``attributes_extra`` as
+    ``merged_row_span_attributes`` reads it, the ``metadata`` and
+    ``resource_attrs`` columns as JSON text where a path selects them, and
+    each container the link resolver looks inside, decoded as
+    ``_decoded_object`` decodes it."""
+    texts = ", ".join(
+        f"trimBoth({_container_input(key, flag)})" for _, key, flag in _CONTAINERS
+    )
+    decoded = [
+        f"tupleElement(arrayElement(ev_dec, {index}), 1)"
+        for index in range(1, len(_CONTAINERS) + 1)
+    ]
+    rejected = " OR ".join(
+        f"tupleElement(arrayElement(ev_dec, {index}), 2)"
+        for index in range(1, len(_CONTAINERS) + 1)
+    )
+    containers = _let(
+        [*(f"ev_o_{suffix}" for suffix, _, _ in _CONTAINERS), "ev_fb"],
+        [*decoded, f"ev_a_cand AND (ev_xbad OR {rejected})"],
+        _found_sql(),
+    )
+    with_decoded = _let(
+        ["ev_dec"], [f"arrayMap(ev_t -> {_decoded_sql()}, [{texts}])"], containers
+    )
+    with_extra = _let(
+        ["ev_xo", "ev_xbad"],
+        [
+            "if(ev_x != '' AND isValidJSON(ev_x) AND JSONType(ev_x) = 'Object', "
+            "ev_x, '{}')",
+            # Only text holding a ``{`` can decode to an object in Python.
+            "ev_x != '' AND NOT isValidJSON(ev_x) AND position(ev_x, '{') > 0",
+        ],
+        with_decoded,
+    )
+    return _let(
+        ["ev_x", "ev_m", "ev_r"],
+        [
+            "if(ev_a_cand, trimBoth(attributes_extra), '')",
+            "if(ev_c_m, toJSONString(metadata), '{}')",
+            "if(ev_c_r, toJSONString(resource_attrs), '{}')",
+        ],
+        with_extra,
+    )
+
+
+@lru_cache(maxsize=1)
+def evidence_aliases_sql() -> str:
+    """The ``WITH`` aliases of an evidence statement over rows of ``spans``.
+
+    Ending in ``ev_e`` (whether the row names a link, a provider call id or
+    the origin mark, or holds a value the store cannot read as JSON) and
+    ``ev_element`` (its tuple, ``_ELEMENT_TYPE``). A row is decoded only
+    where a candidate selects it: a typed map key that is a link spelling or
+    a ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
+    ``resource_attrs`` path that is one; a token in ``attributes_extra`` or
+    in the ``eval_attributes`` or ``metadata`` attribute text; a ``raw_log``
+    attribute.
+    """
+    aliases: list[tuple[str, str]] = []
+
+    def alias(name: str, expression: str) -> None:
+        aliases.append((name, expression))
+
+    key_test = _named("ev_key")
+    alias(
+        "ev_c_keys",
+        " OR ".join(
+            f"arrayExists(ev_key -> {key_test}, mapKeys({column}))"
+            for column in ("attrs_string", "attrs_number", "attrs_bool")
+        ),
+    )
+    alias("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})")
+    text_tokens = _sql_array(_TEXT_TOKENS)
+    alias(
+        "ev_c_s_eval",
+        f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
+        f"{text_tokens})",
+    )
+    alias(
+        "ev_c_s_meta",
+        f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
+    )
+    alias("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})")
+    path_test = _named("ev_path")
+    alias("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))")
+    alias("ev_c_r", recording_resource_path_sql())
+    alias(
+        "ev_a_cand",
+        "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",
+    )
+    alias("ev_cand", "ev_a_cand OR ev_c_m OR ev_c_r")
+    empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
+    # The texts of a row are read and decoded only where a candidate selects
+    # it; every value used more than once is bound once (``_let``).
+    alias("ev_out", f"if(ev_cand, {_row_sql()}, tuple(toUInt8(0), {empty}))")
+    alias("ev_e", "tupleElement(ev_out, 1) = 1")
+    alias("ev_element", "tupleElement(ev_out, 2)")
+    return ",\n    ".join(f"{expression} AS {name}" for name, expression in aliases)
+
+
+def evidence_aggregates_sql(cap: int) -> str:
+    """The evidence columns of a statement grouped by trace, over the
+    aliases of ``evidence_aliases_sql``: ``evidence_rows`` (the rows that
+    name anything) and ``evidence`` (at most ``cap`` + 1 distinct tuples)."""
+    return (
+        "countIf(ev_e) AS evidence_rows, "
+        f"groupUniqArrayIf({int(cap) + 1})(ev_element, ev_e) AS evidence"
+    )
+
+
+# The keys a probe or evidence statement lists: the project and trace ids
+# for the bloom and primary indexes, then the exact pairs. A pair no trace
+# can have keeps the pair list a list of pairs whatever its length.
+_KEY_FILTER = (
+    "FROM spans\n"
+    "PREWHERE project_id IN %(ev_projects)s AND trace_id IN %(ev_traces)s\n"
+    "WHERE (toString(project_id), trace_id) IN %(ev_pairs)s\n"
+    "GROUP BY project_id, trace_id"
+)
+_KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
+
+
+def probe_statement() -> str:
+    """The size probe: ``ev_rows``, the physical rows of each listed trace,
+    every version included, read from the key columns only."""
+    return f"SELECT {_KEY_COLUMNS}, count() AS ev_rows\n{_KEY_FILTER}"
+
+
+def resource_mark_statement() -> str:
+    """The resource mark probe: ``ev_resource_mark``, whether any physical
+    row of each listed trace, every version included, has a resource path
+    that is a simulation mark or link key (``recording_resource_path_sql``),
+    read from the resource attribute column only."""
+    return (
+        f"SELECT {_KEY_COLUMNS}, "
+        f"max({recording_resource_path_sql()}) AS ev_resource_mark\n{_KEY_FILTER}"
+    )
+
+
+def evidence_statement(cap: int) -> str:
+    """The evidence statement over the listed traces: one row per trace,
+    every physical row of it read, with no row limit, time window or
+    version collapse."""
+    aggregates = evidence_aggregates_sql(cap)
+    return (
+        f"WITH\n    {evidence_aliases_sql()}\n"
+        f"SELECT {_KEY_COLUMNS}, {aggregates}\n{_KEY_FILTER}"
+    )
+
+
+def _key_params(keys: Sequence[TraceKey]) -> dict[str, Any]:
+    return {
+        "ev_projects": tuple(dict.fromkeys(project for project, _ in keys)),
+        "ev_traces": tuple(dict.fromkeys(trace for _, trace in keys)),
+        "ev_pairs": (*keys, ("", "")),
+    }
+
+
+def _key_bytes(key: TraceKey) -> int:
+    """At most the bytes ``key`` adds to a statement's text, inlined."""
+    project_id, trace_id = key
+    return 2 * (len(project_id.encode()) + len(trace_id.encode())) + 16
+
+
+def _batches(
+    keys: Sequence[TraceKey], counts: Mapping[TraceKey, int], statement: str
+) -> list[list[TraceKey]]:
+    """``keys`` in statements of at most ``EVIDENCE_BATCH_ROWS`` counted rows
+    and ``EVIDENCE_STATEMENT_BYTES`` of text, in order."""
+    room = EVIDENCE_STATEMENT_BYTES - len(statement.encode())
+    batches: list[list[TraceKey]] = []
+    current: list[TraceKey] = []
+    rows = size = 0
+    for key in keys:
+        key_rows, key_size = counts.get(key, 0), _key_bytes(key)
+        if current and (
+            rows + key_rows > EVIDENCE_BATCH_ROWS or size + key_size > room
+        ):
+            batches.append(current)
+            current, rows, size = [], 0, 0
+        current.append(key)
+        rows += key_rows
+        size += key_size
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _statement_overran(
+    statement: str,
+    keys: Sequence[TraceKey],
+    settings: dict[str, Any],
+    rows: list[dict[str, Any]],
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    kind: str,
+) -> bool:
+    """Run ``statement`` over ``keys`` into ``rows``; ``True`` where it
+    overran a per-query cap (``is_cap_overrun``). Any other failure is
+    raised."""
+    try:
+        rows.extend(
+            execute(statement, _key_params(keys), settings, deadline.remaining_ms())
+        )
+    except Exception as exc:  # noqa: BLE001 - only a cap overrun is kept
+        if not is_cap_overrun(exc):
+            raise
+        logger.info(
+            "trace_evidence_cap_overrun",
+            statement=kind,
+            keys=len(keys),
+            error_type=type(exc).__name__,
+        )
+        return True
+    return False
+
+
+def _run_batches(
+    batches: Sequence[Sequence[TraceKey]],
+    statement: str,
+    settings_of: Callable[[int], dict[str, Any]],
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    kind: str,
+) -> tuple[list[dict[str, Any]], set[TraceKey]]:
+    """The rows of ``statement`` over each batch, and the keys whose own
+    one-trace statement overran a per-query cap. A batch of several keys
+    that overruns one is read again one trace at a time, under the same
+    deadline."""
+    rows: list[dict[str, Any]] = []
+    overrun: set[TraceKey] = set()
+    for batch in batches:
+        if not _statement_overran(
+            statement,
+            batch,
+            settings_of(len(batch)),
+            rows,
+            execute=execute,
+            deadline=deadline,
+            kind=kind,
+        ):
+            continue
+        if len(batch) == 1:
+            overrun.add(batch[0])
+            continue
+        for key in batch:
+            if _statement_overran(
+                statement,
+                [key],
+                settings_of(1),
+                rows,
+                execute=execute,
+                deadline=deadline,
+                kind=kind,
+            ):
+                overrun.add(key)
+    return rows, overrun
+
+
+def _row_key(row: Mapping[str, Any]) -> TraceKey:
+    return trace_evidence_key(row["ev_project_id"], row["ev_trace_id"])
+
+
+def span_evidence_of(item: Any) -> SpanEvidence:
+    """One element of a trace's ``evidence`` (``_ELEMENT_TYPE``) as a span.
+
+    A row the store decoded hands over what it names. A row holding a value
+    the store cannot read as JSON is decided here, by the link resolver, from
+    its typed attributes and ``attributes_extra`` text, as
+    ``merged_row_span_attributes`` merges them, joined to what its metadata
+    and resource attributes name.
+    """
+    from simulate.utils.recording_visibility import canonical_call_id
+    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+
+    values = list(item.values()) if isinstance(item, Mapping) else list(item)
+    if len(values) != _ELEMENT_FIELDS:
+        raise ValueError("unexpected evidence element")
+    (
+        links,
+        provider,
+        origin,
+        references,
+        from_text,
+        strings,
+        numbers,
+        flags,
+        extra,
+    ) = values
+    found = {
+        call_id
+        for link in links or ()
+        if (call_id := canonical_call_id(link)) is not None
+    }
+    provider_call_id = _stripped(provider)
+    marked = bool(origin)
+    refs = {(str(name), str(value)) for name, value in references or ()}
+    if from_text:
+        attributes = merge_span_attributes(
+            dict(strings or ()), dict(numbers or ()), dict(flags or ()), extra or ""
+        )
+        text_links, text_provider = span_call_links(attributes)
+        text_marked, text_refs = _mark_and_runs(attributes)
+        found.update(text_links)
+        provider_call_id = _stripped(text_provider)
+        marked = marked or text_marked
+        refs.update(text_refs)
+    return SpanEvidence(
+        links=frozenset(found),
+        provider_call_id=provider_call_id,
+        origin=marked,
+        run_references=frozenset(refs) if marked else frozenset(),
+        from_text=bool(from_text),
+    )
+
+
+def evidence_row_elements(row: Mapping[str, Any]) -> tuple[SpanEvidence, ...] | str:
+    """The evidence of one trace's row (``evidence_rows``, ``evidence``): its
+    span tuples, none where no row of it names anything, or
+    ``STRICT_OVERFLOW`` where it holds more than ``EVIDENCE_CAP``. A row
+    without either column raises: it decides nothing."""
+    rows, items = int(row["evidence_rows"]), list(row["evidence"])
+    if rows == 0 and not items:
+        return ()
+    if not items or len(items) > EVIDENCE_CAP:
+        return STRICT_OVERFLOW
+    return tuple(span_evidence_of(item) for item in items)
+
+
+def _sized(
+    counts: Mapping[TraceKey, int], *, page_budget: bool
+) -> tuple[list[TraceKey], dict[TraceKey, str]]:
+    """The keys to read, in order, and those set aside in strict mode: each
+    over ``EVIDENCE_MAX_ROWS``, then, with ``page_budget``, the largest until
+    the rest fit ``EVIDENCE_PAGE_ROWS`` (most rows first, ties by key), so
+    every retry of a page sets aside the same keys."""
+    strict = {
+        key: STRICT_OVER_BOUND
+        for key, rows in counts.items()
+        if rows > EVIDENCE_MAX_ROWS
+    }
+    rest = sorted(
+        (key for key in counts if key not in strict),
+        key=lambda key: (-counts[key], key),
+    )
+    if page_budget:
+        total = sum(counts[key] for key in rest)
+        while rest and total > EVIDENCE_PAGE_ROWS:
+            key = rest.pop(0)
+            strict[key] = STRICT_PAGE_BUDGET
+            total -= counts[key]
+    return sorted(rest), strict
+
+
+def _with_missing(
+    elements: dict[TraceKey, tuple[SpanEvidence, ...]],
+    strict: dict[TraceKey, str],
+    missing_keys: Sequence[TraceKey],
+    missing: Literal["unavailable", "strict"],
+) -> TraceEvidence:
+    if missing_keys:
+        logger.warning("trace_evidence_row_missing", keys=len(missing_keys))
+        if missing != "strict":
+            raise TraceEvidenceUnavailable("trace evidence row missing")
+        strict.update(dict.fromkeys(missing_keys, STRICT_NO_ROWS))
+    return TraceEvidence(elements=elements, strict=strict)
+
+
+def read_counted_trace_evidence(
+    counts: Mapping[TraceKey, int],
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    missing: Literal["unavailable", "strict"] = "unavailable",
+    page_budget: bool = True,
+) -> TraceEvidence:
+    """The evidence of traces whose physical rows are already counted
+    (``counts``, by ``trace_evidence_key``), after the size rules (``_sized``;
+    the page budget only with ``page_budget``).
+
+    The keys are read in statements of at most ``EVIDENCE_BATCH_ROWS``
+    counted rows; a statement of several traces that overruns a per-query
+    cap is read again one trace at a time, and a trace whose own statement
+    overruns one is served in strict mode. A trace the statements return no
+    row of raises ``TraceEvidenceUnavailable``, or, with ``missing`` of
+    ``"strict"``, is served in strict mode.
+    """
+    keys, strict = _sized(counts, page_budget=page_budget)
+    if strict:
+        logger.info("trace_evidence_set_aside", keys=len(strict))
+    cap = EVIDENCE_CAP
+    statement = evidence_statement(cap)
+    rows, overrun = _run_batches(
+        _batches(keys, counts, statement),
+        statement,
+        evidence_statement_settings,
+        execute=execute,
+        deadline=deadline,
+        kind="evidence",
+    )
+    strict.update(dict.fromkeys(overrun, STRICT_CAP_OVERRUN))
+    elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
+    wanted = set(keys)
+    for row in rows:
+        key = _row_key(row)
+        if key not in wanted or key in strict:
+            continue
+        found = evidence_row_elements(row)
+        if isinstance(found, str):
+            strict[key] = found
+        else:
+            elements[key] = found
+    missing_keys = [key for key in keys if key not in elements and key not in strict]
+    return _with_missing(elements, strict, missing_keys, missing)
+
+
+def _scope_keys(scope: Iterable[Any]) -> list[TraceKey]:
+    keys = (_normal_key(item) for item in scope)
+    return list(dict.fromkeys(key for key in keys if key is not None))
+
+
+def _read_key_evidence(
+    scope: Iterable[Any],
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    missing: Literal["unavailable", "strict"],
+    memo: dict | None,
+) -> TraceEvidence:
+    elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
+    strict: dict[TraceKey, str] = {}
+    todo: list[TraceKey] = []
+    for key in _scope_keys(scope):
+        known = memo.get(("trace_evidence", key)) if memo is not None else None
+        if isinstance(known, str):
+            strict[key] = known
+        elif isinstance(known, tuple):
+            elements[key] = known
+        else:
+            todo.append(key)
+    if todo:
+        probe = probe_statement()
+        rows, overrun = _run_batches(
+            _batches(todo, {}, probe),
+            probe,
+            probe_statement_settings,
+            execute=execute,
+            deadline=deadline,
+            kind="probe",
+        )
+        wanted = set(todo)
+        counts = {
+            key: int(row["ev_rows"])
+            for row in rows
+            if (key := _row_key(row)) in wanted and key not in overrun
+        }
+        read = read_counted_trace_evidence(
+            counts, execute=execute, deadline=deadline, missing="strict"
+        )
+        found_strict = {**dict.fromkeys(overrun, STRICT_CAP_OVERRUN), **read.strict}
+        for key, reason in found_strict.items():
+            if reason != STRICT_NO_ROWS:
+                strict[key] = reason
+        elements.update(read.elements)
+        if memo is not None:
+            for key in todo:
+                if key in read.elements:
+                    memo[("trace_evidence", key)] = read.elements[key]
+                elif key in strict:
+                    memo[("trace_evidence", key)] = strict[key]
+    missing_keys = [key for key in todo if key not in elements and key not in strict]
+    return _with_missing(elements, strict, missing_keys, missing)
+
+
+def read_trace_evidence(
+    scope: Iterable[Any] | SessionPageScope,
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    missing: Literal["unavailable", "strict"] = "unavailable",
+    memo: dict | None = None,
+) -> TraceEvidence:
+    """The evidence of every trace of ``scope``, for its recording verdict.
+
+    ``scope`` is the ``(project_id, trace_id)`` keys of a page (span-derived
+    surfaces and trace headers), or a session page scope
+    (``SessionPageScope``), which reads itself with ``execute`` and
+    ``deadline``. Every statement runs with ``execute``
+    (``EvidenceExecute``), under its own settings
+    (``evidence_statement_settings``), each sent with what is left of
+    ``deadline``.
+
+    A size probe counts each trace's physical rows. A trace over
+    ``EVIDENCE_MAX_ROWS``, or set aside by ``EVIDENCE_PAGE_ROWS``, is served
+    in strict mode and not read; the rest are read whole, every version of
+    every row, and each trace returns the distinct tuples of what its rows
+    name (``SpanEvidence``), or none. A trace with more than ``EVIDENCE_CAP``
+    tuples, or whose own statement overruns a per-query cap
+    (``is_cap_overrun``), is served in strict mode too (``TraceEvidence``
+    ``strict``). A trace the probe or the statements return no row of raises
+    ``TraceEvidenceUnavailable``, or, with ``missing`` of ``"strict"`` (the
+    trace headers), is served in strict mode. ``memo``, shared by the pages
+    of one request, answers each trace already read.
+
+    A deadline, a server-wide limit, a ClickHouse error or any other
+    failure raises ``TraceEvidenceUnavailable``: no verdict is reached.
+    Asks no Postgres lookup, so it may run off the request thread.
+    """
+    try:
+        if isinstance(scope, SessionPageScope):
+            return scope.read_evidence(execute=execute, deadline=deadline)
+        return _read_key_evidence(
+            scope, execute=execute, deadline=deadline, missing=missing, memo=memo
+        )
+    except TraceEvidenceUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
+        logger.warning("trace_evidence_unavailable", error_type=type(exc).__name__)
+        raise TraceEvidenceUnavailable("trace evidence unavailable") from exc
+
+
+def read_resource_marked_traces(
+    keys: Iterable[Any], *, execute: EvidenceExecute, deadline: ReadDeadline
+) -> frozenset[TraceKey]:
+    """The traces among ``keys`` that any physical row of which has a
+    resource path that is a simulation mark or link key.
+
+    One bounded statement per batch of keys (``resource_mark_statement``),
+    under the settings of a probe (``probe_statement_settings``) and what is
+    left of ``deadline``, as the size probe of the evidence read is sent. A
+    trace whose statement overruns a per-query cap is answered as marked: it
+    starts the evidence read, which sets it aside in strict mode. A deadline,
+    a ClickHouse error or any other failure raises
+    ``TraceEvidenceUnavailable``: no answer is reached, and the page is never
+    served as if no trace were marked. Asks no Postgres lookup.
+    """
+    todo = _scope_keys(keys)
+    if not todo:
+        return frozenset()
+    statement = resource_mark_statement()
+    try:
+        rows, overrun = _run_batches(
+            _batches(todo, {}, statement),
+            statement,
+            probe_statement_settings,
+            execute=execute,
+            deadline=deadline,
+            kind="resource_mark",
+        )
+        wanted = set(todo)
+        marked = {
+            key
+            for row in rows
+            if (key := _row_key(row)) in wanted and bool(row["ev_resource_mark"])
+        }
+    except Exception as exc:  # noqa: BLE001 - no answer: the read is unavailable
+        logger.warning("resource_mark_unavailable", error_type=type(exc).__name__)
+        raise TraceEvidenceUnavailable("trace resource marks unavailable") from exc
+    return frozenset(marked | overrun)
 
 
 def spans_name_a_link(
-    spans: Iterable[tuple[Any, Any]], links_of=None, *, provider_ids: bool = False
+    spans: Iterable[tuple[Any, ...]], links_of=None, *, provider_ids: bool = False
 ) -> bool:
     """Whether a span names a call or a simulation mark.
 
-    ``spans`` are ``(attributes, metadata)`` pairs; the mark is read in the
-    attributes and in the metadata. ``links_of(attributes, metadata)`` reads
-    a span's links (``span_call_links`` unless given). A provider call id
+    ``spans`` are ``(attributes, metadata)`` pairs or ``(attributes, metadata,
+    resources)`` triples; the mark is read in the attributes and in the
+    metadata, the origin mark with the runs it names included
+    (``_marked_runs``), which reads the resource attributes too where a triple
+    gives them. ``links_of(attributes, metadata)`` reads a
+    span's links (``span_call_links`` unless given). A provider call id
     alone counts only with ``provider_ids``: it names a call only where the
     organization has one, which callers ask separately. Asks nothing.
     """
     from tracer.services.simulation_visibility import is_marked_span_attributes
 
-    for attributes, meta in spans:
+    for attributes, meta, *rest in spans:
+        resources = rest[0] if rest else None
         links, provider_call_id = (
             links_of(attributes, meta)
             if links_of is not None
@@ -615,6 +2062,7 @@ def spans_name_a_link(
             or (provider_ids and _stripped(provider_call_id))
             or is_marked_span_attributes(attributes)
             or is_marked_span_attributes(span_metadata_object(meta))
+            or _marked_runs(attributes, meta, resources) is not None
         ):
             return True
     return False
@@ -622,20 +2070,22 @@ def spans_name_a_link(
 
 def spans_may_link_a_call(
     organization,
-    spans: Iterable[tuple[Any, Any]],
+    spans: Iterable[tuple[Any, ...]],
     memo: dict | None = None,
     links_of=None,
 ) -> bool:
-    """Whether a span of a trace not read whole may link a call.
+    """Whether the evidence read of a page's traces runs: whether a span of
+    them, read or not, may link a call.
 
-    ``True`` where one of ``spans``, ``(attributes, metadata)`` pairs, names
-    a call or a simulation mark (``spans_name_a_link``), or else where the
-    organization has any simulation call, or is unknown
-    (``organization_has_calls``: one query, asked only then, and kept in
-    ``memo``; one that fails raises ``RecordingLookupUnavailable``). A
-    provider call id alone counts only in the latter case: every call lookup
-    is scoped to the organization, so in a known organization with no
-    simulation call a provider call id names none.
+    ``True`` where one of ``spans``, ``(attributes, metadata)`` pairs or
+    ``(attributes, metadata, resources)`` triples, names a call or a
+    simulation mark (``spans_name_a_link``), or else where the organization
+    has any simulation run, or is unknown (``organization_has_calls``: one
+    query, asked only then, and kept in ``memo``; one that fails raises
+    ``RecordingLookupUnavailable``). A provider call id alone counts only in
+    the latter case: every call lookup is scoped to the organization, so in a
+    known organization with no simulation run a provider call id names none.
+    Never a verdict.
     """
     from simulate.utils import recording_visibility
 
@@ -645,43 +2095,30 @@ def spans_may_link_a_call(
         return recording_visibility.organization_has_calls(organization, memo)
 
 
-def _page_may_link_a_call(organization, sources, gate: PageRecordingGate) -> bool:
-    """Whether a span of the page not read may link a call.
-
-    As ``spans_may_link_a_call`` reads it, for a row of the page or a span
-    read for it (in its attributes or its metadata), the organization asked
-    once in the gate's memo, which the pages of one request share.
-    """
-    pairs = ((attributes, meta) for _, attributes, meta in sources)
-    return spans_may_link_a_call(organization, pairs, gate._memo, gate._links_of)
-
-
 class TracePageRecordingGate:
     """Which rows of one span page are served without recordings, by trace.
 
     A span is gated with its whole trace, as the trace detail gates it: where
-    any span of a trace on the page links a withheld call, every row of that
-    trace is served without recordings, a child span that links no call
-    itself (a TTS span holding a copy of the call's audio) included, with the
-    recording URLs of every span of the trace read and the withheld calls'
-    own left out. Each row's trace is its ``(project_id, trace_id)`` key; a
-    row with none is gated by its own links (``PageRecordingGate``).
+    any span of a trace on the page links a withheld call, or carries a mark
+    that withholds it, every row of that trace is served in strict mode
+    (``strict_mode_payload``), a child span that links no call itself (a TTS
+    span holding a copy of the call's audio) included. Each row's trace is
+    its ``(project_id, trace_id)`` key; a row with none is gated by its own
+    links (``PageRecordingGate``).
 
-    ``trace_spans`` holds every span of each trace on the page, read once for
-    the page (``trace_link_spans``): its rows on the page, its root and its
-    spans off the page. One gate is built from the page's rows and those
-    spans, so the page asks each call, provider id, level and call URL once;
-    ``memo``, shared by the pages of one request (``request_recording_memo``),
-    answers those already asked. A trace read with more than
-    ``trace_detail_reads._MAX_PHYSICAL_SPANS`` spans was not read whole, and a
-    span not read may link a call: where the page may hold one
-    (``_page_may_link_a_call``), its rows are served without recordings and
-    with no URL at all (``without_urls``), as are those of a trace of which
-    ``trace_spans``, when given, holds no span (no entry, or an empty one).
-    Elsewhere such a trace is served as any other trace is. ``trace_spans``
-    is not given where the span list did not read the page's traces (no row
-    of the page names a call or a simulation mark, and the organization has
-    no simulation call): each row is then gated by its own links.
+    ``evidence`` is the page's evidence read (``read_trace_evidence``): the
+    span tuples of every trace on the page, its rows on the page, its root
+    and its spans off the page included. One gate is built from the page's
+    rows and those tuples, so the page asks each call, provider id, run,
+    level and call URL once; ``memo``, shared by the pages of one request
+    (``request_recording_memo``), answers those already asked. A trace the
+    read serves in strict mode (over the evidence bounds, set aside by the
+    page budget, a cap overrun, more tuples than ``EVIDENCE_CAP``, or no
+    row) is withheld, as is a trace of the page the read decided nothing
+    of, and, where the organization is unknown, a trace with any evidence.
+    ``evidence`` is not given where the read did not run (no row of the page
+    names a call or a simulation mark, and the organization has no
+    simulation run): each row is then gated by its own links.
     """
 
     def __init__(
@@ -691,111 +2128,86 @@ class TracePageRecordingGate:
         trace_keys: Iterable[Any],
         *,
         span_metadata: Iterable[Any] | None = None,
-        trace_spans: dict | None = None,
+        span_resources: Iterable[Any] = (),
+        evidence: TraceEvidence | None = None,
         memo: dict | None = None,
     ):
-        from simulate.utils.recording_visibility import recording_urls_in
-        from tracer.services.clickhouse.v2 import trace_detail_reads
-
         rows = list(span_attributes or ())
-        keys = list(trace_keys)
+        keys = [_normal_key(key) for key in trace_keys]
         metadata = list(span_metadata) if span_metadata is not None else []
         metadata = (metadata + [None] * len(rows))[: len(rows)]
-        read = dict(trace_spans or {})
-        # Every span the page knows of, with its trace: the page's rows, then
-        # every span of their traces read for the page.
-        sources = [
-            *zip(keys, rows, metadata, strict=True),
-            *(
-                (key, attributes, meta)
-                for key, spans in read.items()
-                for attributes, meta in spans
-            ),
+        resources = (list(span_resources or ()) + [None] * len(rows))[: len(rows)]
+        by_trace: Mapping[TraceKey, tuple[SpanEvidence, ...]] = (
+            evidence.elements if evidence is not None else {}
+        )
+        elements = [
+            (key, element) for key, found in by_trace.items() for element in found
         ]
         gate = PageRecordingGate(
             organization,
-            [attributes for _, attributes, _ in sources],
-            span_metadata=[meta for _, _, meta in sources],
+            rows,
+            span_metadata=metadata,
+            span_resources=resources,
+            span_evidence=[element for _, element in elements],
             memo=memo,
         )
-        bound = trace_detail_reads._MAX_PHYSICAL_SPANS
-        # A trace read with more spans than the bound, or with none, was not
-        # read whole.
-        over_bound = {
-            key for key, spans in read.items() if not spans or len(spans) > bound
-        }
-        if trace_spans is not None:
-            # A trace on the page of which the read found no span was not read
-            # either: it is served as a trace over the bound is.
-            over_bound.update(
-                key for key in keys if key is not None and key not in read
+        withheld: set[TraceKey] = set()
+        if evidence is not None:
+            withheld.update(evidence.strict)
+            withheld.update(
+                key for key, element in elements if gate.evidence_withholds(element)
             )
-        # A span not read can link a call only where the page may hold one:
-        # elsewhere a trace not read whole is served as any other trace is.
-        if over_bound and not _page_may_link_a_call(organization, sources, gate):
-            over_bound = set()
-        self._over_bound = over_bound
-        withheld = set(over_bound)
+            # A trace of the page the read decided nothing of has no verdict.
+            withheld.update(
+                key
+                for key in keys
+                if key is not None
+                and key not in evidence.elements
+                and key not in evidence.strict
+            )
+            if organization is None:
+                # No link can be checked: any evidence withholds the trace.
+                withheld.update(
+                    key for key, found in evidence.elements.items() if found
+                )
         withheld.update(
             key
-            for key, attributes, meta in sources
+            for key, attributes, meta in zip(keys, rows, metadata, strict=True)
             if key is not None and gate.withholds(attributes, metadata=meta)
         )
         self._gate = gate
-        self._every_url = gate.withholds_every_url
-        # Trace key -> the recording URLs (keys) its rows are served without:
-        # the withheld calls' own and those of every span of the trace read.
-        self._trace_urls: dict[Any, set] = {}
-        if withheld:
-            call_urls = gate.call_urls()
-            for key in withheld:
-                self._trace_urls[key] = set(call_urls)
-            for key, attributes, meta in sources:
-                if key in withheld:
-                    self._trace_urls[key].update(recording_urls_in(attributes))
-                    self._trace_urls[key].update(recording_urls_in(meta))
+        self._withheld = frozenset(withheld)
 
     def withholds_trace(self, trace_key: Any) -> bool:
-        """Whether the rows of this trace are served without recordings."""
-        return trace_key is not None and trace_key in self._trace_urls
+        """Whether the rows of this trace are served in strict mode."""
+        key = _normal_key(trace_key)
+        return key is not None and key in self._withheld
 
-    def _withholds_every_url(self, trace_key: Any) -> bool:
-        return self._every_url or trace_key in self._over_bound
+    def withholds(self, span_attributes: Any, trace_key: Any = None) -> bool:
+        """Whether a row is served without recordings: by its trace, or by
+        its own links where it has no trace."""
+        if trace_key is not None:
+            return self.withholds_trace(trace_key)
+        return self._gate.withholds(span_attributes)
 
     def attributes(self, span_attributes: Any, trace_key: Any = None) -> Any:
-        """A row's attributes as served: without recordings where its trace
-        is withheld (``PageRecordingGate.attributes`` for a row with no
-        trace). Read before any preview cuts them."""
-        from simulate.utils.recording_visibility import (
-            without_recordings,
-            without_urls,
-        )
-
-        urls = self._trace_urls.get(trace_key) if trace_key is not None else None
-        if urls is None or not isinstance(span_attributes, dict):
+        """A row's attributes as served: in strict mode where its trace is
+        withheld (``PageRecordingGate.attributes`` for any other row). Read
+        before any preview cuts them."""
+        if not self.withholds_trace(trace_key):
             return self._gate.attributes(span_attributes)
-        served = without_recordings(span_attributes, urls)
-        return without_urls(served) if self._withholds_every_url(trace_key) else served
+        return strict_mode_value(span_attributes)
 
     def payload(
         self, payload: dict, span_attributes: Any = None, trace_key: Any = None
     ) -> dict:
-        """``payload``, built from the row, as served: without recordings
-        where its trace is withheld (``withhold_span_payload``), the URLs
-        still in ``payload`` included. Changes it in place."""
-        from simulate.utils.recording_visibility import (
-            recording_urls_in,
-            withhold_every_url,
-            withhold_span_payload,
-        )
-
-        urls = self._trace_urls.get(trace_key) if trace_key is not None else None
-        if urls is None:
+        """``payload``, built from the row, as served: in strict mode where
+        its trace is withheld (``strict_mode_payload``;
+        ``PageRecordingGate.payload`` for any other row). Changes it in
+        place."""
+        if not self.withholds_trace(trace_key):
             return self._gate.payload(payload, span_attributes)
-        withhold_span_payload(payload, urls=urls | recording_urls_in(payload))
-        if self._withholds_every_url(trace_key):
-            withhold_every_url(payload)
-        return payload
+        return strict_mode_payload(payload)
 
 
 def withhold_trace_spans(
@@ -830,34 +2242,31 @@ def withhold_trace_spans(
     return trace_urls
 
 
-def _key_text(value) -> str:
-    """``value`` as text, a UUID in its one canonical spelling."""
-    text = str(value)
-    try:
-        return str(uuid.UUID(text))
-    except (TypeError, ValueError):
-        return text
-
-
 def withhold_trace_headers(
-    organization, headers: Iterable[Any], execute, memo: dict | None = None
+    organization,
+    headers: Iterable[Any],
+    execute: EvidenceExecute,
+    memo: dict | None = None,
+    *,
+    deadline: ReadDeadline,
 ) -> None:
-    """Serve the trace rows of a page without recordings where their trace is
+    """Serve the trace rows of a page in strict mode where their trace is
     withheld, as the trace detail serves its header.
 
     ``headers`` are serialized trace rows (``id``, ``project``, ``metadata``,
-    ``input``, ``output``). A row's trace is decided by every span of it, read
-    once for the page with ``execute`` (``trace_link_spans``), and by a link
-    its own metadata holds (``TracePageRecordingGate``). The spans are read
-    only where the organization has any simulation call, or is unknown, or a
-    row's metadata names a call or a simulation mark
-    (``spans_may_link_a_call``); elsewhere each row is gated by its own links.
-    A row whose trace the read found no span of was not read whole: it is
-    served without recordings and with no URL at all, as a trace over the
-    bound is. A withheld row loses the recording URLs of every span of its
-    trace, of the withheld calls and its own, under any key
-    (``withhold_span_payload``), and every URL where the organization is
-    unknown or its trace was not read whole. Changes the rows in place.
+    ``input``, ``output``). A row's trace is decided by every physical row of
+    it, read once for the page with ``execute`` under ``deadline``
+    (``read_trace_evidence``), and by a link or a mark its own metadata holds
+    (``TracePageRecordingGate``). The trace is read only where the
+    organization has any simulation run, or is unknown, or a row's metadata
+    names a call or a simulation mark (``spans_may_link_a_call``), or a span
+    of one of the page's traces has a resource mark path
+    (``read_resource_marked_traces``, one bounded probe asked only where the
+    others do not start the read); elsewhere each row is gated by its own
+    links. Where it is read, a row whose trace has no row in the trace store
+    is served in strict mode. A withheld row is served with no URL at all
+    (``strict_mode_payload``). A read or a probe that fails raises
+    ``TraceEvidenceUnavailable``. Changes the rows in place.
     """
     rows = [row for row in headers or () if isinstance(row, dict)]
     if not rows:
@@ -874,26 +2283,26 @@ def withhold_trace_headers(
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
     attributes: list[dict] = [{} for _ in rows]
-    trace_keys = list(dict.fromkeys(filter(None, keys)))
-    trace_spans = None
-    if trace_keys and spans_may_link_a_call(
-        organization, list(zip(attributes, metadata, strict=True)), memo
+    trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
+    evidence: TraceEvidence | None = None
+    # A trace marked only in the resource attributes of its spans names
+    # nothing in its row: one bounded probe of the page's traces finds it, and
+    # is asked only where nothing else starts the read.
+    if trace_keys and (
+        spans_may_link_a_call(
+            organization, list(zip(attributes, metadata, strict=True)), memo
+        )
+        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
     ):
-        read = {
-            (_key_text(project_id), _key_text(trace_id)): spans
-            for (project_id, trace_id), spans in trace_link_spans(
-                trace_keys, execute
-            ).items()
-        }
-        # A trace the read found no span of is left out, so the gate takes
-        # it for one not read whole.
-        trace_spans = {key: read[key] for key in trace_keys if read.get(key)}
+        evidence = read_trace_evidence(
+            trace_keys, execute=execute, deadline=deadline, missing="strict"
+        )
     gate = TracePageRecordingGate(
         organization,
         attributes,
         keys,
         span_metadata=metadata,
-        trace_spans=trace_spans,
+        evidence=evidence,
         memo=memo,
     )
     for row, row_attributes, key in zip(rows, attributes, keys, strict=True):

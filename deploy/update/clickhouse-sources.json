@@ -373,6 +373,11 @@
       "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
     },
     {
+      "pattern": "fi-collector/pkg/auth/metering_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): both tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "08c8df5c9c53d20d12b8b968693abe07c9b0aab6fdf42895d147b5a85ad3c7fa"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
       "sha256": "c23e3a70ea8513b7dc8e2854aa18e97a44297e28b4ea10a84f6046352f8d5525"
@@ -459,8 +464,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS message do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED and INVITE_PENDING_EXPIRED messages do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "af8edc7b57f7c263996c38c53ebb8addb48870529c48f2a4cc2c535feaf62e1b"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -479,8 +484,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "cbd81841c00b34c74347524d3a0c4c4b7ea909beccdd0be8e071fa9bf9621d91"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "d1a2c308794a390a96a6ed961f503907fb3871ae4330c7e1de3994087d5482b6"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

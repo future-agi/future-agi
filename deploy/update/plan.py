@@ -17,7 +17,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Collection, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from .envfile import _SPACES as DOTENV_SPACES
 from .envfile import _VALUE_RE as TAG_VALUE_RE
+from .envfile import _definitions as dotenv_definitions
 from .envfile import example_keys
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, VERSION_VARIABLES, Installation, component_for
 from .manifest import (ManifestError, _skipped_in_directory_hash, component_tag, deployment_hashes, is_version,
@@ -38,9 +40,8 @@ IDENTITY_KEYS = ("mode", "production", "env_file", "project")
 
 # A Compose variable reference: $VAR or ${VAR...}; $$ is a literal dollar sign.
 _REFERENCE_RE = re.compile(r"\$(?:\$|\{([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))")
-# Definitions ./bin/install's merge (awk -F=, keyed on the text before the first '=') reads correctly.
-_DEFINITION_LINE_RE = re.compile(r"(?P<indent>[ \t]*)(?P<export>export[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)"
-                                 r"(?P<before>[ \t]*)=(?P<after>[ \t]*)")
+# ./bin/install's merge reads a .env line as Compose does (export, blanks and a BOM included), but each line on its
+# own: _install_cannot_merge names the definitions that misreads.
 _BOM = "\ufeff"
 _GITHUB_LATEST_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/releases/latest/download/([^/?#]+)$")
 # Compose pull_policy values that make `up` pull an image again even when it is on the host.
@@ -254,20 +255,33 @@ def _same_install(record: Mapping[str, Any], identity: Mapping[str, Any]) -> boo
 
 
 def _install_cannot_merge(path: Path) -> List[str]:
-    """What in this .env ./bin/install's merge misreads (its keys come out wrong, so it adds empty duplicates)."""
+    """What in this .env ./bin/install's merge misreads.
+
+    The merge takes each line on its own for one [export ]KEY=value. So it misses a key Compose reads from a
+    `KEY: value` definition or from one after a closing quote, and adds the example's line for it, which then wins;
+    and it takes a line inside a quoted value that spans lines for a definition.
+    """
 
     try:
         text = path.read_bytes().decode("utf-8", "surrogateescape")
     except OSError:
         return []
-    found = ["a byte order mark"] if text.startswith(_BOM) else []
-    for line in text.lstrip(_BOM).split("\n"):
-        match = _DEFINITION_LINE_RE.match(line)
-        if not match:
-            continue
-        for group, kind in (("export", "an export prefix"), ("before", "spaces around ="),
-                            ("after", "spaces around ="), ("indent", "leading indentation")):
-            if match.group(group) and kind not in found:
+    first = 1 if text.startswith(_BOM) else 0
+    found: List[str] = []
+    for definition in dotenv_definitions(text):
+        # The value starts past the '=' or ':' and the spaces after it.
+        separator = definition.token
+        while text[separator - 1] in DOTENV_SPACES:
+            separator -= 1
+        kinds: List[str] = []
+        if text[separator - 1] == ":":
+            kinds.append("`KEY: value` definitions")
+        if definition.start > first and text[definition.start - 1] != "\n":
+            kinds.append("definitions after a closing quote")
+        if definition.quote and "\n" in text[definition.token:definition.token_end]:
+            kinds.append("quoted values that span lines")
+        for kind in kinds:
+            if kind not in found:
                 found.append(kind)
     return found
 
@@ -1193,7 +1207,8 @@ def build_plan(manifest: Mapping[str, Any], verification: Verification, installa
                 reasons.append(
                     f".env lacks settings this release's .env.example adds ({', '.join(missing)}). Copy them from "
                     ".env.example into .env by hand, then check again: ./bin/install cannot merge this .env (it "
-                    f"misreads definitions written with {_join(unmergeable)} and would add empty duplicates of them)")
+                    f"misreads {_join(unmergeable)}, so it could add a setting .env has again, overriding it, or "
+                    "leave out one it lacks)")
             else:
                 reasons.append(
                     f".env lacks settings this release's .env.example adds ({', '.join(missing)}). Run "

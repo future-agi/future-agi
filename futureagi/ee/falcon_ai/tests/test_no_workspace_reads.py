@@ -5,6 +5,10 @@ conversation, message and memory lookups return nothing or 404, and the skill
 list keeps only skills with no workspace (builtins and organization-level
 skills). Organization Admins and Owners read every workspace of the
 organization. A request with a workspace reads that workspace's rows.
+
+Creating, changing and deleting memories and skills needs a workspace of the
+organization, for Admins too. A workspace of another organization is refused by
+every memory and skill view.
 """
 
 import uuid
@@ -15,6 +19,7 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -388,3 +393,125 @@ class TestSkillsWithoutWorkspace:
         assert skills.a.slug not in slugs
         assert detail_a.status_code == status.HTTP_404_NOT_FOUND
         assert detail_b.status_code == status.HTTP_200_OK
+
+
+_NEW_MEMORY = {"key": "synthetic_new_note", "value": "synthetic new note"}
+_NEW_SKILL = {
+    "name": "Synthetic new skill",
+    "instructions": "synthetic skill instructions",
+    "trigger_phrases": ["synthetic trigger"],
+}
+_RENAME = {"name": "Synthetic renamed skill"}
+
+
+def _writes(user, organization, workspace, memory, skill):
+    """Every memory and skill write, as ``user`` with this workspace."""
+    return {
+        "memory create": _call(
+            MemoryListView.as_view(),
+            user,
+            organization,
+            workspace,
+            method="post",
+            data=_NEW_MEMORY,
+        ),
+        "memory delete": _call(
+            MemoryDeleteView.as_view(),
+            user,
+            organization,
+            workspace,
+            method="delete",
+            memory_id=memory.id,
+        ),
+        "skill create": _call(
+            SkillListView.as_view(),
+            user,
+            organization,
+            workspace,
+            method="post",
+            data=_NEW_SKILL,
+        ),
+        "skill change": _call(
+            SkillDetailView.as_view(),
+            user,
+            organization,
+            workspace,
+            method="patch",
+            data=_RENAME,
+            skill_id=skill.id,
+        ),
+        "skill delete": _call(
+            SkillDetailView.as_view(),
+            user,
+            organization,
+            workspace,
+            method="delete",
+            skill_id=skill.id,
+        ),
+    }
+
+
+def _assert_nothing_written(memory, skill):
+    assert _memory_exists(memory)
+    assert not FalconMemory.no_workspace_objects.filter(key=_NEW_MEMORY["key"]).exists()
+    skill.refresh_from_db()
+    assert skill.name != _RENAME["name"]
+    assert not Skill.no_workspace_objects.filter(name=_NEW_SKILL["name"]).exists()
+
+
+class TestWritesWithoutWorkspace:
+    def test_admin_without_workspace_writes_nothing(self, scope, memories, skills):
+        memory_a, _ = memories
+
+        responses = _writes(scope.admin, scope.org, None, memory_a, skills.org_level)
+
+        for write, response in responses.items():
+            assert response.status_code == status.HTTP_403_FORBIDDEN, write
+        _assert_nothing_written(memory_a, skills.org_level)
+
+    def test_member_without_workspace_changes_no_skill(self, scope, memories, skills):
+        # The member can read the organization-level skill without a
+        # workspace, but changing it needs one.
+        memory_a, _ = memories
+
+        responses = _writes(scope.member, scope.org, None, memory_a, skills.org_level)
+
+        assert responses["memory delete"].status_code == status.HTTP_404_NOT_FOUND
+        for write in ("memory create", "skill create", "skill change", "skill delete"):
+            assert responses[write].status_code == status.HTTP_403_FORBIDDEN, write
+        _assert_nothing_written(memory_a, skills.org_level)
+
+
+@pytest.fixture
+def foreign_workspace(scope):
+    """A workspace of another organization."""
+    other = Organization.objects.create(
+        name=f"Synthetic other organization {uuid.uuid4().hex[:8]}"
+    )
+    return _workspace(other, scope.admin, "foreign")
+
+
+class TestWorkspaceOfAnotherOrganization:
+    @pytest.mark.parametrize("who", ["member", "admin"])
+    def test_every_view_refuses_it(
+        self, scope, memories, skills, foreign_workspace, who
+    ):
+        user = getattr(scope, who)
+        memory_a, _ = memories
+
+        reads = {
+            "memory list": _call(
+                MemoryListView.as_view(), user, scope.org, foreign_workspace
+            ),
+            "skill list": _call(
+                SkillListView.as_view(), user, scope.org, foreign_workspace
+            ),
+            "skill detail": _skill_detail(
+                user, scope.org, foreign_workspace, skills.org_level
+            ),
+        }
+        writes = _writes(user, scope.org, foreign_workspace, memory_a, skills.a)
+
+        for name, response in {**reads, **writes}.items():
+            assert response.status_code == status.HTTP_403_FORBIDDEN, name
+        _assert_nothing_written(memory_a, skills.a)

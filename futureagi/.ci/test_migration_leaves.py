@@ -621,10 +621,14 @@ class WorkflowTest(unittest.TestCase):
         )
         # A "no" fails the changes job: no frontend job starts, and Frontend
         # Develop Pass fails.
-        for job in ("quality-and-tests", "build-check"):
+        for job in ("quality-and-tests", "vitest", "build-check"):
             self.assertIn("\n    needs: changes\n", self.job(workflow, job))
         self.assertIn(
-            "success:true:success:success|success:false:skipped:skipped) exit 0 ;;",
+            "\n    needs: [changes, vitest]\n", self.job(workflow, "vitest-count")
+        )
+        self.assertIn(
+            "success:true:success:success:success:success"
+            "|success:false:skipped:skipped:skipped:skipped) exit 0 ;;",
             self.job(workflow, "frontend-develop-pass"),
         )
 
