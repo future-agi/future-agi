@@ -3039,7 +3039,9 @@ def _emit_episode_usage(
     """
     if server_platform_failure:
         return
-    server_min_amount = max(1, int(server_move_count)) if (billable or server_move_count > 0) else 0
+    server_min_amount = (
+        max(1, int(server_move_count)) if (billable or server_move_count > 0) else 0
+    )
     if record is None:
         if server_min_amount <= 0:
             return

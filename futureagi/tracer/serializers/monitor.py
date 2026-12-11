@@ -113,12 +113,16 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     notification_emails = serializers.ListField(
         child=serializers.EmailField(), required=False, allow_empty=True
     )
-    slack_webhook_url = serializers.URLField(
-        required=False, allow_null=True, allow_blank=True
-    )
-    webhook_url = serializers.URLField(
-        required=False, allow_null=True, allow_blank=True
-    )
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor
@@ -672,12 +676,16 @@ class UserAlertMonitorMetricOptionsResponseSerializer(serializers.Serializer):
 class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
-    slack_webhook_url = serializers.URLField(
-        required=False, allow_blank=True, allow_null=True
-    )
-    webhook_url = serializers.URLField(
-        required=False, allow_blank=True, allow_null=True
-    )
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor

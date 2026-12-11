@@ -189,8 +189,15 @@ class BootSummaryTest(RunDir):
         )
 
     def test_telemetry(self):
+        # Telemetry is opt-in (off by default); what the opt-out sends is the
+        # single registration ping (wire_reference.toml [opt_out]).
         self.assertEqual(
             self.row("Telemetry"),
+            "off: one registration ping (instance id, version, deployment type, "
+            "timestamp) only",
+        )
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"),
             "on: owner, admin and staff emails once, then usage counts every 6 h, "
             "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
             "turns it off",
@@ -199,16 +206,22 @@ class BootSummaryTest(RunDir):
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
                 f"every {shown},",
-                self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
+                self.row(
+                    "Telemetry",
+                    FUTURE_AGI_TELEMETRY_DISABLED="false",
+                    FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours,
+                ),
                 hours,
             )
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
-                "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
+                "Telemetry",
+                FUTURE_AGI_TELEMETRY_DISABLED="false",
+                FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/",
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
+        # Explicit opt-out keeps telemetry off.
         self.assertEqual(
             self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
             "off: one registration ping (instance id, version, deployment type, "

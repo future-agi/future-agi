@@ -104,7 +104,7 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             await self._lkapi.room.create_room(room_request)
             logger.info("lk_connector.room_created room=%s", self._room_name)
-        except Exception:
+        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError):
             logger.error(
                 "lk_connector.room_create_failed call_id=%s room=%s",
                 self._call_id,
@@ -112,13 +112,16 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             try:
                 await self._lkapi.aclose()
-            except Exception:
-                pass
+            except (aiohttp.ClientError, OSError, RuntimeError):
+                logger.debug("lk_connector.api_close_failed room=%s", self._room_name)
             if self._http_session is not None and not self._http_session.closed:
                 try:
                     await self._http_session.close()
-                except Exception:
-                    pass
+                except (aiohttp.ClientError, OSError, RuntimeError):
+                    logger.debug(
+                        "lk_connector.http_session_close_failed room=%s",
+                        self._room_name,
+                    )
             self._lkapi = None
             self._http_session = None
             raise RuntimeError(
@@ -343,8 +346,11 @@ class LiveKitBridgeConnector(ProviderConnector):
         if self._http_session is not None and not self._http_session.closed:
             try:
                 await self._http_session.close()
-            except Exception:
-                pass
+            except (aiohttp.ClientError, OSError, RuntimeError):
+                logger.debug(
+                    "lk_connector.http_session_close_failed room=%s",
+                    self._room_name,
+                )
             self._http_session = None
 
     @property

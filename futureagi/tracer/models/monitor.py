@@ -18,8 +18,6 @@ def encrypt_delivery_credential(value: str | None) -> str | None:
     """Encrypt a monitor delivery credential at rest with Fernet (OME-1927)."""
     if value is None or value == "":
         return value
-    if not isinstance(value, str):
-        return value
     if value.startswith(ENCRYPTED_DELIVERY_PREFIX):
         return value
     token = CredentialManager.encrypt({"v": value}).decode("ascii")
@@ -29,8 +27,6 @@ def encrypt_delivery_credential(value: str | None) -> str | None:
 def decrypt_delivery_credential(value: str | None) -> str | None:
     """Decrypt a monitor delivery credential (with legacy plaintext fallback)."""
     if value is None or value == "":
-        return value
-    if not isinstance(value, str):
         return value
     if not value.startswith(ENCRYPTED_DELIVERY_PREFIX):
         return value

@@ -433,7 +433,10 @@ class FileUploadView(APIView):
             return _gm.bad_request("File type not allowed")
 
         content_type = (
-            (file.content_type or "application/octet-stream").split(";")[0].strip().lower()
+            (file.content_type or "application/octet-stream")
+            .split(";")[0]
+            .strip()
+            .lower()
         )
         if content_type == "application/octet-stream":
             ext_map = {

@@ -617,7 +617,9 @@ class DeterministicAgent:
                     max_bytes=50 * 1024 * 1024,
                 )
                 if not (200 <= resp.status_code < 300):
-                    raise ValueError(f"Failed to fetch PDF URL (HTTP {resp.status_code})")
+                    raise ValueError(
+                        f"Failed to fetch PDF URL (HTTP {resp.status_code})"
+                    )
                 data_uri = (
                     "data:application/pdf;base64,"
                     f"{base64.b64encode(resp.content).decode('utf-8')}"
@@ -626,7 +628,9 @@ class DeterministicAgent:
                     "type": "file",
                     "file": {"file_data": data_uri, "format": "application/pdf"},
                 }
-            elif self._is_url_like(input_val) and not val_str.lower().startswith("data:"):
+            elif self._is_url_like(input_val) and not val_str.lower().startswith(
+                "data:"
+            ):
                 pdf_block = {
                     "type": "file",
                     "file": {"file_id": input_val, "format": "application/pdf"},

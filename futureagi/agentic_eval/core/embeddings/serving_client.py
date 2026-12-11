@@ -361,9 +361,7 @@ class ModelServingClient:
                     .lower()
                 )
                 mime = (
-                    content_type
-                    if content_type.startswith("image/")
-                    else "image/jpeg"
+                    content_type if content_type.startswith("image/") else "image/jpeg"
                 )
                 encoded = base64.b64encode(resp.content).decode("utf-8")
                 return f"data:{mime};base64,{encoded}"
@@ -415,9 +413,7 @@ class ModelServingClient:
                     .lower()
                 )
                 mime = (
-                    content_type
-                    if content_type.startswith("audio/")
-                    else "audio/mpeg"
+                    content_type if content_type.startswith("audio/") else "audio/mpeg"
                 )
                 encoded = base64.b64encode(resp.content).decode("utf-8")
                 return f"data:{mime};base64,{encoded}"

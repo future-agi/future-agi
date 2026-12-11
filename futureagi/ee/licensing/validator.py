@@ -139,21 +139,19 @@ def derive_heartbeat_key(license_key: str) -> bytes:
     """
     return hmac.new(
         _HEARTBEAT_HMAC_DOMAIN,
-        license_key.encode("utf-8"),
+        license_key.encode(),
         hashlib.sha256,
     ).digest()
 
 
-def derive_activation_proof(
-    license_key: str, instance_id: str, timestamp: str
-) -> str:
+def derive_activation_proof(license_key: str, instance_id: str, timestamp: str) -> str:
     """Compute a timestamped, domain-separated HMAC proof of license key possession."""
     key = hmac.new(
         _ACTIVATION_HMAC_DOMAIN,
-        license_key.encode("utf-8"),
+        license_key.encode(),
         hashlib.sha256,
     ).digest()
-    msg = f"{instance_id}:{timestamp}".encode("utf-8")
+    msg = f"{instance_id}:{timestamp}".encode()
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
@@ -161,7 +159,7 @@ def verify_hmac_constant_time(expected: str, supplied: str) -> bool:
     """Constant-time hex HMAC comparison."""
     if not expected or not supplied:
         return False
-    return hmac.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
+    return hmac.compare_digest(expected.encode(), supplied.encode())
 
 
 def _snapshot_from_payload(

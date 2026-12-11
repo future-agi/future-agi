@@ -67,8 +67,10 @@ def _check_livekit_host_ssrf(hostname: str) -> None:
     from tfc.utils.ssrf_guard import IPClass, classify_ip
 
     host_clean = hostname.strip().rstrip(".").lower()
-    if not host_clean or host_clean in _BLOCKED_LIVEKIT_HOSTS or any(
-        host_clean.endswith(sfx) for sfx in _BLOCKED_LIVEKIT_HOST_SUFFIXES
+    if (
+        not host_clean
+        or host_clean in _BLOCKED_LIVEKIT_HOSTS
+        or any(host_clean.endswith(sfx) for sfx in _BLOCKED_LIVEKIT_HOST_SUFFIXES)
     ):
         raise serializers.ValidationError(
             "LiveKit URL must point to a public host, not a local or internal address."

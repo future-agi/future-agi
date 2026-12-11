@@ -626,10 +626,7 @@ def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
     if isinstance(value, tuple):
         return tuple(_scrub_reading_value(item, tokens) for item in value)
     if isinstance(value, dict):
-        return {
-            k: _scrub_reading_value(v, tokens)
-            for k, v in value.items()
-        }
+        return {k: _scrub_reading_value(v, tokens) for k, v in value.items()}
     return value
 
 
@@ -657,9 +654,19 @@ def _collected(
         failure = _crashed(run) if run.exit_code else _invalid(error)
         return _scrub_reading_value(failure, secrets), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return _scrub_reading_value(reading.failure, secrets), None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(reading.failure, secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _scrub_reading_value(_crashed(run), secrets), None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(_crashed(run), secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     return (
         None,
         _scrub_reading_value(reading.agent, secrets),

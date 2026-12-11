@@ -32,7 +32,7 @@ def _validate_public_media_url(url: str) -> None:
     if not infos:
         raise ValueError("Media URL host resolved to no addresses")
     for info in infos:
-        addr = info[4][0]
+        addr = str(info[4][0])
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
         if (
             ip.is_private
@@ -71,9 +71,7 @@ def safe_download_media_bytes(
         if cl is not None:
             try:
                 if int(cl) > max_bytes:
-                    raise ValueError(
-                        f"Media payload exceeds {max_bytes} byte limit"
-                    )
+                    raise ValueError(f"Media payload exceeds {max_bytes} byte limit")
             except ValueError as exc:
                 if "exceeds" in str(exc):
                     raise
@@ -122,8 +120,7 @@ def download_audio_from_url(
                     # Check if it's already an MP3 file
                     if (
                         audio_url.lower().endswith(".mp3")
-                        or resp_headers.get("Content-Type", "").lower()
-                        == "audio/mpeg"
+                        or resp_headers.get("Content-Type", "").lower() == "audio/mpeg"
                     ):
                         # Verify it's a valid MP3 file
                         try:
@@ -209,7 +206,9 @@ def download_audio_from_url(
             status_code = getattr(getattr(e, "response", None), "status_code", 0)
             if 500 <= status_code < 600:
                 logger.error(
-                    f"Server error (status {status_code}). Retrying in {2**attempt} seconds..."
+                    "Server error (status %s). Retrying in %s seconds...",
+                    status_code,
+                    2**attempt,
                 )
                 time.sleep(2**attempt)
             else:
