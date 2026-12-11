@@ -216,6 +216,7 @@ from tracer.services.filter_principal_context import (
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
+    recording_resource_marks,
     trace_row_metadata,
 )
 from tracer.utils.annotations import build_annotation_subqueries
@@ -1309,8 +1310,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     ):
         """Retrieve span detail from ClickHouse with eval metrics."""
         from tracer.constants.provider_logos import PROVIDER_LOGOS
-        from tracer.services.clickhouse.v2.trace_detail_reads import read_span_detail
+        from tracer.services.clickhouse.v2.trace_detail_reads import (
+            TRACE_DETAIL_DEADLINE_MS,
+            read_span_detail,
+        )
 
+        # The recording evidence read below runs under what is left of the
+        # detail's wall, as the trace detail's does.
+        read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
         config_by_id = {}
 
         def _resolve_eval_config_ids(project_id):
@@ -1534,6 +1541,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 memo,
                 trace_spans=trace_evidence,
                 trace_metadata=trace_row_metadata(row["trace_id"], row["project_id"]),
+                span_resource=recording_resource_marks(
+                    observation_span.get("resource_attributes")
+                ),
             )
             return self._gm.success_response(
                 {
@@ -1687,8 +1697,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # scores: with no URL at all, so every recording of the trace and of
         # the withheld calls is cut out of their text where it is quoted, as
         # is every other URL.
-        from model_hub.utils.eval_playground_span_context import _span_gate
+        from model_hub.utils.eval_playground_span_context import (
+            TraceSpanEvidence,
+            _span_gate,
+        )
         from simulate.utils.recording_visibility import recording_urls_in, without_urls
+        from tracer.services import simulation_recordings
         from tracer.services.clickhouse.v2.query_builders.trace_detail import (
             _without_quoted_recordings,
         )
@@ -1696,6 +1710,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         organization = _get_request_organization(request)
         recording_memo: dict = {}
+        # Span id -> the mark and run fields of its resource attributes (only
+        # spans that hold any); a stand-in read holding none reads empty.
+        resource_marks = getattr(detail_read, "resource_json_by_span", None) or {}
         trace_spans = [
             {
                 "span_attributes": merge_span_attributes(
@@ -1705,16 +1722,61 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     candidate.get("span_attributes"),
                 ),
                 "metadata": candidate.get("metadata_json"),
+                # Gate input only: the marks held in the span's resource
+                # attributes, never served.
+                "resource_marks": resource_marks.get(str(candidate.get("id"))),
             }
             for candidate in detail_read.spans
         ]
         trace_metadata = trace_row_metadata(row["trace_id"], row["project_id"])
-        recording_gate = _span_gate(
-            observation_span, organization, recording_memo, trace_spans, trace_metadata
+        span_resource = resource_marks.get(str(row["id"]))
+        # A deleted or superseded stored row of the trace is not served, yet
+        # the recording verdict of the trace detail and the lists reads every
+        # stored row: read their evidence, not their content, as the trace
+        # detail does. A read that fails leaves the span unavailable.
+        span_evidence = TraceSpanEvidence()
+        if getattr(detail_read, "has_unserved_span_rows", False):
+            evidence_key = simulation_recordings.trace_evidence_key(
+                row["project_id"], row["trace_id"]
+            )
+            try:
+                evidence = simulation_recordings.read_trace_evidence(
+                    [evidence_key],
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=read_deadline,
+                )
+            except simulation_recordings.TraceEvidenceUnavailable as exc:
+                from tracer.services.clickhouse.v2.trace_detail_reads import (
+                    TraceDetailReadUnavailable,
+                )
+
+                raise TraceDetailReadUnavailable(
+                    "recording_evidence_unavailable"
+                ) from exc
+            if evidence_key in evidence.strict:
+                span_evidence = TraceSpanEvidence(strict=True)
+            else:
+                span_evidence = TraceSpanEvidence(
+                    elements=tuple(evidence.elements.get(evidence_key, ()))
+                )
+        # Where the evidence read serves the trace in strict mode, or the
+        # organization is unknown and a stored row names anything, the span is
+        # served with no URL at all, as ``span_for_run`` serves it.
+        strict_mode = span_evidence.strict or (
+            organization is None and bool(span_evidence.elements)
         )
-        if recording_gate.withholds_any:
+        recording_gate = _span_gate(
+            observation_span,
+            organization,
+            recording_memo,
+            trace_spans,
+            trace_metadata,
+            span_evidence=span_evidence.elements,
+            span_resource=span_resource,
+        )
+        if strict_mode or recording_gate.withholds_any:
             urls = (
-                set(recording_gate.call_urls())
+                (set() if strict_mode else set(recording_gate.call_urls()))
                 | recording_urls_in(observation_span)
                 | recording_urls_in(evals_metrics)
                 | recording_urls_in(trace_metadata)
@@ -1732,6 +1794,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 recording_memo,
                 trace_spans=trace_spans,
                 trace_metadata=trace_metadata,
+                span_resource=span_resource,
+                span_evidence=span_evidence,
             )
         return self._gm.success_response(
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
@@ -1975,8 +2039,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         return self._gm.bad_request("cost must be a finite number")
                     if not math.isfinite(reported_cost):
                         return self._gm.bad_request("cost must be a finite number")
-                    observation_span["cost"] = reported_cost
-                    continue
+                    # A negative amount is dropped, as on the OTLP path, and the
+                    # estimate below is used instead.
+                    if reported_cost >= 0:
+                        observation_span["cost"] = reported_cost
+                        continue
 
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0

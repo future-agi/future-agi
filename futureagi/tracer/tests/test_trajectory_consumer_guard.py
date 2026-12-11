@@ -965,7 +965,8 @@ def test_trace_explorer_keeps_the_marker_and_both_callers_refuse(
     # it fills from _fetch_full_span.
     refused = tool._span_detail([{**marked, "observation_type": "llm"}], marked["id"])
     assert refused.is_error and refused.error_code == "CONTENT_UNAVAILABLE"
-    monkeypatch.setattr(trace_explorer, "_fetch_full_span", lambda _id: marked)
+    # The DB-backed span_detail below asks with raise_unavailable=True.
+    monkeypatch.setattr(trace_explorer, "_fetch_full_span", lambda _id, **_kw: marked)
     refused = tool._span_detail(
         [{"id": marked["id"], "name": "root", "observation_type": "llm"}],
         marked["id"],

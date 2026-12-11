@@ -960,6 +960,31 @@ def test_an_export_that_fails_after_its_headers_says_it_is_incomplete():
 
 
 @pytest.mark.django_db
+def test_an_open_export_ends_incomplete_once_the_member_is_removed(
+    auth_client, user, observe_project, answered_run, settings
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.tests._asgi_stream import asgi_bodies
+
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    task, _ = answered_run
+    response = auth_client.get(
+        EXPORT, {"project_id": str(observe_project.id), "eval_task_id": str(task.id)}
+    )
+    assert response.status_code == 200
+
+    def remove_member():
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
+
+    # Sent through Django's ASGI handler, as production serves it.
+    bodies = asgi_bodies(response, remove_member)
+    rest = [body.decode() for body in bodies[1:]]
+    assert rest == [summary_service.EXPORT_INCOMPLETE]
+
+
+@pytest.mark.django_db
 def test_an_exported_excerpt_that_starts_like_a_formula_is_quoted(
     auth_client, observe_project, answered_run
 ):

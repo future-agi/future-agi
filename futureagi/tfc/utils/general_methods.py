@@ -158,14 +158,7 @@ class GeneralMethods:
         :return:
         """
         try:
-            if client_ip.trusted_proxies_configured():
-                return client_ip.get_client_ip(request)[0]
-            x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-            if x_forwarded_for:
-                ip = x_forwarded_for.split(",")[0]
-            else:
-                ip = request.META.get("REMOTE_ADDR")
-            return ip
+            return client_ip.get_client_ip(request)[0]
         except Exception as e:
             logger.error(e, exc_info=True)
             return False

@@ -65,8 +65,12 @@ def _assert_errored(custom_eval_config, rows, stub_run_eval):
         .first()
     )
     assert eval_log is not None
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
     assert eval_log.error is True
-    assert "items_not_yet_visible" in eval_log.error_message
+    # The run records the fixed failure reason, never the refusal's own text.
+    assert EVALUATION_FAILED_REASON in eval_log.error_message
+    assert "items_not_yet_visible" not in eval_log.error_message
     assert stub_run_eval.requests == []
     [row] = rows
     assert row.status == APICallStatusChoices.ERROR.value
