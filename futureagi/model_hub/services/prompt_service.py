@@ -363,17 +363,6 @@ def create_prompt_version(
 
     version = PromptVersion.objects.create(**create_version_kwargs)
 
-    if set_default:
-        version_mgr = (
-            PromptVersion.no_workspace_objects
-            if workspace is not None
-            else PromptVersion.objects
-        )
-        version_mgr.filter(
-            original_template=template,
-            deleted=False,
-        ).exclude(id=version.id).update(is_default=False)
-
     return {
         "template": template,
         "version": version,
@@ -407,7 +396,7 @@ def delete_prompt_template(template: Any, now: datetime | None = None) -> dateti
 
 def set_default_prompt_version(*, template, version_id=None, version_name=None):
     """Set an existing live version as default without creating a new version."""
-    from model_hub.models.run_prompt import PromptVersion
+    from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
     lookup = {"original_template": template, "deleted": False}
     if version_id is not None:
@@ -418,18 +407,13 @@ def set_default_prompt_version(*, template, version_id=None, version_name=None):
         raise ValueError("Either version_id or version_name is required.")
 
     with transaction.atomic():
+        try:
+            PromptTemplate.lock_for_default_selection(template.pk)
+        except PromptTemplate.DoesNotExist:
+            raise PromptVersion.DoesNotExist from None
         version_obj = PromptVersion.no_workspace_objects.select_for_update().get(
             **lookup
         )
-        now = timezone.now()
-        PromptVersion.no_workspace_objects.filter(
-            original_template=template,
-            deleted=False,
-        ).exclude(id=version_obj.id).update(
-            is_default=False,
-            updated_at=now,
-        )
         version_obj.is_default = True
-        version_obj.updated_at = now
         version_obj.save(update_fields=["is_default", "updated_at"])
     return version_obj
