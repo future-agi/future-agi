@@ -20,16 +20,15 @@ def _validate_key_metadata(value):
 
 
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
-    status = serializers.SerializerMethodField()
-
-    def get_status(self, obj):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
         if (
-            obj.status == "active"
-            and obj.expires_at is not None
-            and obj.expires_at <= timezone.now()
+            data.get("status") == "active"
+            and instance.expires_at is not None
+            and instance.expires_at <= timezone.now()
         ):
-            return "expired"
-        return obj.status
+            data["status"] = "expired"
+        return data
 
     class Meta:
         model = AgentccAPIKey
