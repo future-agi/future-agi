@@ -1209,7 +1209,7 @@ def _feed_recording_gate(
     root_ids = list(dict.fromkeys([*keys, *also_ids]))
     try:
         roots = _get_root_spans_batch(root_ids, project_id, include_heavy=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
         # No row is read, so no verdict is reached: the read is unavailable.
         raise recordings.TraceEvidenceUnavailable(
             "feed gate root read unavailable"
@@ -2434,7 +2434,10 @@ def _finding_span_context(findings_by_trace: dict, project_id: str) -> dict:
 
     Each is read with what the recording gate reads of a row besides what
     the reel serves: its typed attributes, ``attributes_extra`` and metadata
-    (``_feed_recording_gate``)."""
+    (``_feed_recording_gate``). A read that fails raises
+    ``TraceEvidenceUnavailable``: the gate counts each span as a row of its
+    trace, so no verdict is reached, and the read it serves is unavailable
+    rather than served."""
     wanted = {
         (trace_id, step["span"])
         for trace_id, findings in findings_by_trace.items()
@@ -2468,9 +2471,15 @@ def _finding_span_context(findings_by_trace: dict, project_id: str) -> dict:
                         ],
                     )
                 )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
+        from tracer.services import simulation_recordings as recordings
+
         logger.warning("omega_reel_span_context_unavailable", exc_info=True)
-        return {}
+        # The gate counts each span as a row of its trace, so with none read
+        # no verdict is reached: the read is unavailable.
+        raise recordings.TraceEvidenceUnavailable(
+            "feed attributed span read unavailable"
+        ) from exc
     return {
         (str(row["trace_id"]), str(row["id"])): row
         for row in rows
@@ -3073,7 +3082,8 @@ def _fetch_representative_traces(
 
     ``sources``, where given, is filled with what the cards serve that is
     read from more than a card's own root span (``_CardSources``), for the
-    recording gate.
+    recording gate. A read of the attributed spans of an Omega issue that
+    fails raises ``TraceEvidenceUnavailable`` (``_finding_span_context``).
     """
     if pass_reel is None:
         pass_reel = _fetch_success_trace_pass_reel(cluster_id, project_id)
@@ -3247,7 +3257,10 @@ def get_overview(
     judge reason by every trace of the session as well, and each pattern
     summary key moment by the trace it is read from. A withheld trace, and
     every trace where ``organization`` is ``None``, is served in strict
-    mode, with no URL at all (``_FeedRecordingGate.card``).
+    mode, with no URL at all (``_FeedRecordingGate.card``). A read of those
+    attributed spans that fails raises ``TraceEvidenceUnavailable``, as a
+    read of the gate does: no verdict is reached, and the tab is unavailable
+    rather than served.
     """
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:

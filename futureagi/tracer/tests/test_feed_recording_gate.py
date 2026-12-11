@@ -13,7 +13,9 @@ trace is linked to a simulation call whose run keeps no recordings, or to an
 id that names no call of the organization, or carries a simulation mark no
 call matches, everything the feed serves of it is served in strict mode, with
 no URL at all, on the signed-in issue page and on the public issue link alike;
-a trace that links no call is served as before. The RCA (synthesis, fix and
+a trace that links no call is served as before. The passing trace's preview
+and the pass reel of every card are read from the passing trace, so they are
+gated by it, whatever the card's own trace. The RCA (synthesis, fix and
 trail) is always served in strict mode, whatever traces it cites and whatever
 the organization, the rest of its text kept. A step text highlighting split
 into segments is served with none of a URL split across them, and a card
@@ -31,7 +33,17 @@ strict mode, as the RCA always is.
 
 An Omega step's span previews are read from its attributed span on the live
 overview, and are gated with the step's trace, the attributed span's own links
-counted as a row of it.
+counted as a row of it. Where that span's read fails, no verdict is reached:
+the issue page answers its overview unavailable, and the public link leaves the
+overview out, as it does any tab whose read fails.
+
+The trace detail's Error Feed annotation of a span quotes the investigation of
+its trace: the finding's statement and the attributions' explanations. It is
+served as the trace detail serves the trace, on the signed-in trace detail and
+on the public issue link's trace alike: with no URL at all where the trace is
+withheld, and as stored where it is kept. Where a recording lookup fails, the
+trace detail answers unavailable and the public link's trace is not found,
+with none of the annotation.
 
 The trace store's reads are stood in for; Postgres runs for real.
 """
@@ -49,11 +61,13 @@ from rest_framework import status
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.tests.test_eval_playground_call_recording_gate import (
     NO_RECORDING_LEVELS,
+    RECORDING_LEVELS,
     RECORDING_URL,
     evidence_execute_for,
 )
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType
+from tracer.models.trace import Trace
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -62,26 +76,36 @@ from tracer.models.trace_error_analysis import (
 )
 from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.models.trace_investigation import (
+    TraceInvestigationAttempt,
+    TraceInvestigationAttribution,
+    TraceInvestigationFinding,
     TraceInvestigationGroupingStatus,
+    TraceInvestigationJob,
     TraceInvestigationKeyMoment,
     TraceInvestigationReport,
     TraceInvestigationSource,
 )
 from tracer.queries import feed
+from tracer.services.clickhouse.v2 import trace_detail_reads
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_MARK_KEY,
     SIMULATION_ORIGIN_VALUE,
 )
 from tracer.tests.test_grouping_snapshot import _saved_report
-from tracer.tests.test_simulation_call_recordings import linked_call
+from tracer.tests.test_simulation_call_recordings import (
+    KEPT_LEVELS,
+    linked_call,
+    span_row,
+)
 
 pytestmark = pytest.mark.django_db
 
 CLUSTER_ID = "E-RECORDINGS-1"
 # The member trace linked to a simulation call whose run keeps no recordings.
 CALL_TRACE = str(uuid.uuid4())
-# A member trace and the issue's passing trace, neither linked to a call.
+# A member trace and the issue's passing trace, neither linked to a call
+# unless a test links the passing trace (``make_issue``).
 PLAIN_TRACE = str(uuid.uuid4())
 WORKING_TRACE = str(uuid.uuid4())
 # A URL a trace that links no call holds: it is served as it is.
@@ -125,7 +149,8 @@ class _TraceStore:
     attributes the probe finds a mark in. Where ``failure`` is set, the probe
     and the evidence read raise it. Where ``root_failure`` is set, a read of
     root spans with their heavy columns (the recording gate's own) raises it;
-    a lean read does not.
+    a lean read does not. Where ``span_failure`` is set, a read of spans by
+    id (the attributed spans an Omega reel reads) raises it.
     """
 
     def __init__(self):
@@ -136,6 +161,7 @@ class _TraceStore:
         self.sessions: dict[str, list[str]] = {}
         self.failure: Exception | None = None
         self.root_failure: Exception | None = None
+        self.span_failure: Exception | None = None
 
     def __enter__(self):
         return self
@@ -215,6 +241,8 @@ class _TraceStore:
 
     def list_by_ids(self, span_ids, *, include_heavy=True, columns=None, **_):
         """The spans of ``span_ids``, each with ``columns`` only."""
+        if self.span_failure is not None:
+            raise self.span_failure
         return [
             {
                 key: "" if key in LEAN_COLUMNS and not include_heavy else value
@@ -341,8 +369,8 @@ def _scan_report(project, trace_id, kevinified, verbatim):
 
 @pytest.fixture
 def make_issue(observe_project, organization, workspace, trace_store):
-    """``make_issue(level, link)``: a scanner issue of two member traces and
-    its passing trace.
+    """``make_issue(level, link, working_linked=False)``: a scanner issue of
+    two member traces and its passing trace.
 
     ``CALL_TRACE`` is the newest member, so the detail shows it as the
     representative trace. Where ``level`` is given, it is linked to a
@@ -352,12 +380,15 @@ def make_issue(observe_project, organization, workspace, trace_store):
     span's attributes, ``"extra"`` nested in its root span's
     attributes_extra only, ``"child"`` in a child span only, ``"resource"``
     (a simulation mark, no call) in a child span's resource attributes only,
-    or ``"none"`` nowhere. ``PLAIN_TRACE`` and the passing ``WORKING_TRACE``
-    link no call. Each member's root input and output, scan key moment and
-    judge reason quote a URL of its trace.
+    or ``"none"`` nowhere. ``PLAIN_TRACE`` links no call. The passing
+    ``WORKING_TRACE`` links none either, unless ``working_linked``: then it
+    links the same call in its root span's attributes, as ``CALL_TRACE`` does
+    with ``link`` of ``"root"``. Each member's root input and output, scan key
+    moment and judge reason, and the passing trace's root input and output,
+    quote a URL of its trace.
     """
 
-    def make(level=None, link="root"):
+    def make(level=None, link="root", working_linked=False):
         if level is None:
             call_id = str(uuid.uuid4())
         else:
@@ -375,14 +406,14 @@ def make_issue(observe_project, organization, workspace, trace_store):
             first_seen=now - timedelta(days=1),
             last_seen=now,
         )
-        trace_store.add_trace(
-            observe_project,
-            WORKING_TRACE,
-            {
-                "input.value": f"working input {KEPT_URL}",
-                "output.value": f"working output {KEPT_URL}",
-            },
-        )
+        working_url = RECORDING_URL if working_linked else KEPT_URL
+        working_attributes = {
+            "input.value": f"working input {working_url}",
+            "output.value": f"working output {working_url}",
+        }
+        if working_linked:
+            working_attributes[SIMULATION_MARK_KEY] = call_id
+        trace_store.add_trace(observe_project, WORKING_TRACE, working_attributes)
         for trace_id, url, joined in (
             (PLAIN_TRACE, KEPT_URL, now - timedelta(hours=1)),
             (CALL_TRACE, RECORDING_URL, now),
@@ -685,6 +716,67 @@ def test_a_trace_withheld_by_what_its_root_attributes_do_not_name_carries_no_url
     _assert_detail_gated(data["issue"])
     _assert_overview_gated(data["overview"])
     _assert_rows_gated(data["traces"]["traces"])
+
+
+def _assert_working_preview_withheld(detail):
+    """The passing trace's preview carries no URL, its text otherwise served;
+    the representative preview is the withheld member's, with no URL."""
+    success = detail["success_trace"]
+    assert success["trace_id"] == WORKING_TRACE
+    for field in ("input", "output"):
+        assert "://" not in success[field], field
+    assert success["input"].startswith("working input")
+    assert success["output"].startswith("working output")
+    representative = detail["representative_trace"]
+    assert representative["trace_id"] == CALL_TRACE
+    assert "://" not in json.dumps(representative)
+
+
+def _assert_pass_reels_withheld(overview):
+    """Every card's pass reel, read from the withheld passing trace, carries
+    no URL, its text otherwise served; the card whose own trace links no call
+    keeps the rest of what it serves."""
+    cards = {card["id"]: card["evidence"] for card in overview["representative_traces"]}
+    assert set(cards) == {CALL_TRACE, PLAIN_TRACE}
+    for trace_id, evidence in cards.items():
+        reel = evidence["pass_reel"]
+        assert "://" not in json.dumps(reel), trace_id
+        texts = [step["text"] for step in reel]
+        assert len(texts) == 2, trace_id
+        assert texts[0].startswith("working input"), trace_id
+        assert texts[1].startswith("working output"), trace_id
+    assert "://" not in json.dumps(cards[CALL_TRACE])
+    kept = cards[PLAIN_TRACE]
+    assert (kept["input"], kept["output"], kept["judge_reason"]) == (
+        f"caller asked about {KEPT_URL}",
+        f"agent answered with {KEPT_URL}",
+        f"The reply quoted {KEPT_URL}",
+    )
+    assert [step["raw"] for step in kept["fail_reel"]] == [f"here it is: {KEPT_URL}"]
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_withheld_passing_trace_is_served_with_no_url_on_every_card(
+    api_client, auth_client, make_issue, error_feed_licensed, level
+):
+    # The passing trace links the call as the representative member does: its
+    # preview, and the pass reel of every card, the kept member's included,
+    # are read from it.
+    cluster = make_issue(level, working_linked=True)
+    token = _share_issue(auth_client, cluster)
+
+    detail = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/")
+    overview = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/overview/")
+    shared = api_client.get(f"/tracer/shared/{token}/")
+
+    for response in (detail, overview, shared):
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert RECORDING_URL not in response.content.decode()
+    data = shared.json()["data"]
+    for issue in (detail.json()["result"], data["issue"]):
+        _assert_working_preview_withheld(issue)
+    for tab in (overview.json()["result"], data["overview"]):
+        _assert_pass_reels_withheld(tab)
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
@@ -992,6 +1084,43 @@ def test_omega_step_previews_are_withheld_by_the_attributed_spans_own_link(
     assert "://" not in json.dumps(step)
 
 
+def test_overview_is_unavailable_when_the_attributed_span_read_fails(
+    api_client,
+    auth_client,
+    observe_project,
+    omega_issue,
+    trace_store,
+    error_feed_licensed,
+):
+    # Only the attributed span links a call, nested in its attributes_extra:
+    # where its read fails, the gate has no row of it, so no verdict is
+    # reached.
+    cluster, trace_id = omega_issue
+    trace_store.add_trace(observe_project, trace_id, {"input.value": "refund order"})
+    trace_store.add_attributed_span(
+        trace_id,
+        {
+            "input.value": f"refund using {RECORDING_URL}",
+            "output.value": f"refunded after {RECORDING_URL}",
+        },
+        extra=_nested_link(str(uuid.uuid4())),
+    )
+    token = _share_issue(auth_client, cluster)
+    trace_store.span_failure = RuntimeError("trace store unavailable")
+
+    page = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/overview/")
+    shared = api_client.get(f"/tracer/shared/{token}/")
+
+    _assert_unavailable(page)
+    # The public link leaves the overview out, as it does any tab whose read
+    # fails, and serves the rest of the issue.
+    assert shared.status_code == status.HTTP_200_OK, shared.json()
+    assert RECORDING_URL not in shared.content.decode()
+    data = shared.json()["data"]
+    assert data["issue"]["row"]["cluster_id"] == cluster.cluster_id
+    assert data["overview"] is None
+
+
 # ---------------------------------------------------------------------------
 # Session judge reason
 # ---------------------------------------------------------------------------
@@ -1078,3 +1207,276 @@ def test_a_session_judge_reason_is_withheld_by_any_trace_of_the_session(
     assert "://" not in evidence["judge_reason"]
     # The latest trace links no call: what the card shows of it is kept.
     assert evidence["input"] == f"caller asked about {KEPT_URL}"
+
+
+# ---------------------------------------------------------------------------
+# Trace detail's Error Feed annotation
+# ---------------------------------------------------------------------------
+
+# What the investigation of a trace states of it, each quoting a URL of the
+# trace: the finding's statement and an attribution's explanation.
+STATEMENT = f"The refund tool returned {RECORDING_URL}"
+EXPLANATION = f"The agent read out {RECORDING_URL}"
+# The note a trace's Postgres trace row holds in its metadata: a trace header
+# built from the root span holds none.
+TRACE_ROW_NOTE = "read from the trace row"
+
+
+def _investigated_issue(project, trace_id):
+    """An issue (``CLUSTER_ID``) of ``trace_id`` and the trace's current
+    Omega investigation, whose finding states ``STATEMENT``. Its origin
+    attribution, on the span ``origin``, explains nothing, so the statement
+    is served there; its symptom attribution, on the span ``root``, explains
+    ``EXPLANATION``."""
+    now = timezone.now()
+    cluster = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id=CLUSTER_ID,
+        source=ClusterSource.SCANNER,
+        error_type="tool_failure",
+        issue_group="Tool Failures",
+        title="Refund tool call failed",
+        first_seen=now - timedelta(days=1),
+        last_seen=now,
+    )
+    job = TraceInvestigationJob.no_workspace_objects.create(
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+        trace_id=trace_id,
+        not_before=now,
+    )
+    attempt = TraceInvestigationAttempt.no_workspace_objects.create(
+        job=job,
+        generation=1,
+        worker_id="worker-detail-1",
+        engine_version="omega-ef-v20.9",
+        lease_token_digest="0" * 64,
+        lease_expires_at=now,
+        read_cutoff=now,
+        memory_snapshot_id="mem-detail-1",
+        memory_digest="sha256:" + "0" * 64,
+    )
+    report = TraceInvestigationReport.no_workspace_objects.create(
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+        trace_id=trace_id,
+        source=TraceInvestigationSource.OMEGA,
+        job=job,
+        attempt=attempt,
+        idempotency_key=f"inv:{trace_id}:1",
+        contract_version="omega-investigation/v1",
+        execution_status="completed",
+        outcome="failure",
+        coverage_scope="full_trace",
+        observed_span_count=2,
+        read_complete=True,
+        future_arrivals_known=False,
+        model_calls=1,
+        input_tokens=10,
+        output_tokens=10,
+        cost_status="settled",
+        grouping_status=TraceInvestigationGroupingStatus.COMPLETED,
+        is_current=True,
+        recorded_at=now,
+        evidence_digest="sha256:" + "1" * 64,
+        result_digest="sha256:" + "2" * 64,
+    )
+    finding = TraceInvestigationFinding.no_workspace_objects.create(
+        id=uuid.uuid4(),
+        report=report,
+        finding_id="F1",
+        ordinal=0,
+        kind="tool_call_failure",
+        statement=STATEMENT,
+        recovery="unrecovered",
+        cluster=cluster,
+    )
+    for role, span_id, explanation in (
+        ("origin", "origin", ""),
+        ("symptom", "root", EXPLANATION),
+    ):
+        TraceInvestigationAttribution.no_workspace_objects.create(
+            finding=finding,
+            role=role,
+            status="supported",
+            span_id=span_id,
+            explanation=explanation,
+        )
+    ErrorClusterTraces.objects.create(
+        cluster=cluster, trace_id=trace_id, finding=finding
+    )
+    return cluster
+
+
+@pytest.fixture
+def investigated_trace(observe_project, organization, workspace, monkeypatch):
+    """``investigated_trace(level, trace_row=False)``: a trace whose root span
+    (``root``) links a simulation call whose run is kept at artifact level
+    ``level``, with one child span (``origin``), as the trace detail reads it
+    (stood in for), and its issue (``_investigated_issue``). With
+    ``trace_row``, the trace also has a Postgres trace row, whose metadata
+    holds ``TRACE_ROW_NOTE``. Returns the trace id and the issue."""
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: object(),
+    )
+
+    def make(level, trace_row=False):
+        trace_id = str(uuid.uuid4())
+        if trace_row:
+            Trace.objects.create(
+                id=trace_id,
+                project=observe_project,
+                name="call",
+                metadata={"note": TRACE_ROW_NOTE},
+            )
+        call = linked_call(organization, workspace, level)
+        root = span_row(
+            observe_project,
+            {SIMULATION_MARK_KEY: str(call.id)},
+            span_id="root",
+            trace_id=trace_id,
+        )
+        origin = span_row(
+            observe_project,
+            {"tool.name": "issue_refund"},
+            span_id="origin",
+            trace_id=trace_id,
+            parent="root",
+        )
+        read = trace_detail_reads.TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(root, origin),
+            eval_config_ids=(),
+            evals=(),
+            annotations=(),
+            query_count=3,
+            elapsed_ms=1.0,
+        )
+        monkeypatch.setattr(trace_detail_reads, "read_trace_detail", _returning(read))
+        return trace_id, _investigated_issue(observe_project, trace_id)
+
+    return make
+
+
+def _error_feed_of(detail):
+    """The ``error_feed`` annotation of each span of a trace detail, by span
+    id."""
+    [root] = detail["observation_spans"]
+    return {
+        entry["observation_span"]["id"]: entry["observation_span"]["error_feed"]
+        for entry in (root, *root["children"])
+        if "error_feed" in entry["observation_span"]
+    }
+
+
+@pytest.mark.parametrize("trace_row", [False, True], ids=["no_trace_row", "trace_row"])
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_the_error_feed_annotation_of_a_withheld_trace_carries_no_url(
+    api_client,
+    auth_client,
+    investigated_trace,
+    trace_store,
+    error_feed_licensed,
+    level,
+    trace_row,
+):
+    # The annotation is withheld whether the trace header is read from a
+    # Postgres trace row or built from the root span.
+    trace_id, cluster = investigated_trace(level, trace_row=trace_row)
+    token = _share_issue(auth_client, cluster)
+
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
+
+    for response in (detail, shared):
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert RECORDING_URL not in response.content.decode()
+        result = response.json()["result"]
+        if trace_row:
+            # The header served is the trace row's, as withheld.
+            assert result["trace"]["metadata"]["note"] == TRACE_ROW_NOTE
+        annotations = _error_feed_of(result)
+        assert set(annotations) == {"root", "origin"}
+        assert "://" not in json.dumps(annotations)
+        # The rest of the annotation is served.
+        origin, root = annotations["origin"], annotations["root"]
+        assert (origin["step"], origin["role"]) == (2, "origin_span")
+        assert origin["headline"].startswith("The refund tool returned")
+        assert origin["clean_error_message"].startswith("The refund tool returned")
+        assert (root["step"], root["role"]) == (1, "symptom_span")
+        assert root["headline"].startswith("The agent read out")
+        assert root["clean_error_title"] == "Refund tool call failed"
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_the_error_feed_annotation_of_a_kept_trace_is_served_as_stored(
+    api_client,
+    auth_client,
+    investigated_trace,
+    trace_store,
+    error_feed_licensed,
+    level,
+):
+    trace_id, cluster = investigated_trace(level)
+    token = _share_issue(auth_client, cluster)
+
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
+
+    for response in (detail, shared):
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert _error_feed_of(response.json()["result"]) == {
+            "root": {
+                "step": 1,
+                "role": "symptom_span",
+                "alias": "S0",
+                "headline": EXPLANATION,
+                "clean_error_title": "Refund tool call failed",
+                "clean_error_message": EXPLANATION,
+            },
+            "origin": {
+                "step": 2,
+                "role": "origin_span",
+                "alias": "S1",
+                "headline": STATEMENT,
+                "clean_error_title": "Refund tool call failed",
+                "clean_error_message": STATEMENT,
+            },
+        }
+
+
+def test_the_error_feed_annotation_is_not_served_where_the_level_lookup_fails(
+    api_client,
+    auth_client,
+    investigated_trace,
+    trace_store,
+    monkeypatch,
+    error_feed_licensed,
+):
+    # The run keeps its recordings, but its level cannot be read.
+    trace_id, cluster = investigated_trace(RECORDING_LEVELS[-1])
+    token = _share_issue(auth_client, cluster)
+    for name in ("harness_artifact_level", "harness_artifact_levels"):
+        monkeypatch.setattr(
+            f"simulate.services.harness_evals.{name}", _lookup_unavailable
+        )
+
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
+
+    # The trace detail answers its failed lookup unavailable; the public link
+    # answers it as any read it cannot complete.
+    assert detail.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    body = detail.json()
+    assert body["code"] == "service_unavailable"
+    assert body["detail"] == "Trace details are temporarily unavailable. Please retry."
+    assert shared.status_code == status.HTTP_404_NOT_FOUND
+    for response in (detail, shared):
+        served = response.content.decode()
+        assert "The refund tool returned" not in served
+        assert "The agent read out" not in served
+        assert "://" not in served
