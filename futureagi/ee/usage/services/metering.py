@@ -156,7 +156,11 @@ def _check_cloud_v2_usage_admission(
         if found is not None:
             org_ref = found
     except Exception:  # noqa: BLE001 - unit-test / DB-less fallback
-        pass
+        logger.debug(
+            "check_usage_v2_org_lookup_fallback",
+            org_id=org_id,
+            exc_info=True,
+        )
 
     v2_res = check_v2_usage_admission(
         org_ref,
