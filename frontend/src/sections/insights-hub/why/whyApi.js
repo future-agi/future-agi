@@ -926,15 +926,26 @@ export function metricLabel(explanation) {
  * something moved, e.g. "Why did error rate rise from 2.1% to 35%?".
  */
 export function questionOf(explanation) {
+  const result = explanation?.result;
+  const change = changeOf(result);
+  if (!change) return shortQuestionOf(explanation);
+  const label = metricLabel(explanation) || "this number";
+  const unit = unitOf(result);
+  const verb = change.delta < 0 ? "drop" : "rise";
+  const [before, after] = formatPair(change.before, change.after, unit);
+  return `Why did ${label} ${verb} from ${before} to ${after}?`;
+}
+
+/**
+ * The question without its levels, as a hand-off names the explanation it
+ * came from: "Why did error rate rise?", "Did error rate change?" when
+ * nothing moved, or "Why did error rate change?" before it was read.
+ */
+export function shortQuestionOf(explanation) {
   const label = metricLabel(explanation) || "this number";
   const result = explanation?.result;
   const change = changeOf(result);
-  if (change) {
-    const unit = unitOf(result);
-    const verb = change.delta < 0 ? "drop" : "rise";
-    const [before, after] = formatPair(change.before, change.after, unit);
-    return `Why did ${label} ${verb} from ${before} to ${after}?`;
-  }
+  if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
   // The change point ran and found nothing that moved.
   if (result?.change) return `Did ${label} change?`;
   return `Why did ${label} change?`;
@@ -2481,8 +2492,8 @@ export function scopeText(explanation) {
 
 // The seed both hand-offs share: the explanation's scope (the whole
 // project, its window as a custom range), the windows it compares, the
-// split by version, and the page's question and id, so the page it opens
-// can name the explanation and go back to it.
+// split by version, and the page's question without its levels and id, so
+// the page it opens can name the explanation and go back to it.
 function scopeSeed(explanation) {
   const windows = changeWindows(explanation);
   const scope = explanation?.request?.scope;
@@ -2493,7 +2504,7 @@ function scopeSeed(explanation) {
     ...(windows ? { dateOption: "Custom", window: windows.window } : {}),
     label: scopeText(explanation),
     source: WHY_SEED_SOURCE,
-    title: questionOf(explanation),
+    title: shortQuestionOf(explanation),
     explanationId:
       id === undefined || id === null || id === "" ? null : String(id),
     windows: windows ? { before: windows.before, after: windows.after } : null,

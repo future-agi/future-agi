@@ -40,6 +40,7 @@ import {
   questionOf,
   rolloutFor,
   rolloutOf,
+  shortQuestionOf,
   shouldRetry,
   shownChecks,
   shownConfidence,
@@ -620,6 +621,16 @@ describe("numbers and words", () => {
       "Why did cost change?",
     );
     expect(questionOf(null)).toBe("Why did this number change?");
+  });
+
+  it("names a hand-off's explanation by its question without the levels", () => {
+    expect(shortQuestionOf(explanation())).toBe("Why did Task completion drop?");
+    expect(
+      shortQuestionOf(
+        explanation({ result: { change: { onset: null, is_noise: true } } }),
+      ),
+    ).toBe("Did Task completion change?");
+    expect(shortQuestionOf(null)).toBe("Why did this number change?");
   });
 
   it("says the slowest 1 in 20 where the saved label says p95", () => {
