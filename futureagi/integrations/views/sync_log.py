@@ -1,6 +1,7 @@
 import math
 
 import structlog
+from django.db import models
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -15,9 +16,81 @@ from integrations.serializers.contracts import (
     SyncLogListResponseSerializer,
 )
 from integrations.serializers.sync_log import SyncLogSerializer
+from integrations.services.export_failures import exception_fields
+from tfc.middleware.workspace_context import no_workspace_access_bound
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
-from tfc.utils.base_viewset import BaseModelViewSetMixin, without_workspace
+from tfc.utils.base_viewset import BaseModelViewSetMixin
+
+try:
+    from tfc.utils.base_viewset import active_request_organization
+except ImportError:
+    _UNSET = object()
+
+    def active_request_organization(request):
+        organization = getattr(request, "organization", _UNSET)
+        if organization is not _UNSET:
+            return organization or None
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            return None
+        from accounts.utils import get_user_organization
+
+        return get_user_organization(user)
+
+
+try:
+    from tfc.utils.base_viewset import request_workspace_q
+except ImportError:
+
+    def request_workspace_q(request, workspace_lookup, model=None):
+        no_rows = models.Q(pk__in=[])
+        workspace = getattr(request, "workspace", None)
+        if no_workspace_access_bound() or getattr(request, "no_workspace_access", False):
+            return no_rows
+        if workspace is None and getattr(request, "auth_scope", None) is not None:
+            return no_rows
+        if workspace:
+            if getattr(workspace, "is_default", False):
+                return (
+                    models.Q(**{workspace_lookup: workspace})
+                    | models.Q(
+                        **{
+                            f"{workspace_lookup}__is_default": True,
+                            f"{workspace_lookup}__organization": workspace.organization,
+                        }
+                    )
+                    | models.Q(**{f"{workspace_lookup}__isnull": True})
+                )
+            return models.Q(**{workspace_lookup: workspace})
+        organization = active_request_organization(request)
+        user = getattr(request, "user", None)
+        if (
+            not organization
+            or user is None
+            or not getattr(user, "is_authenticated", False)
+            or not user.can_access_organization(organization)
+        ):
+            return no_rows
+        if user.has_global_workspace_access(organization):
+            return models.Q()
+        from accounts.models.workspace import WorkspaceMembership
+
+        workspace_ids, default_is_accessible = [], False
+        for workspace_id, is_default in WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            is_active=True,
+            workspace__organization=organization,
+            workspace__is_active=True,
+        ).values_list("workspace_id", "workspace__is_default"):
+            workspace_ids.append(workspace_id)
+            default_is_accessible = default_is_accessible or is_default
+        if not workspace_ids:
+            return no_rows
+        q = models.Q(**{f"{workspace_lookup}_id__in": workspace_ids})
+        if default_is_accessible:
+            q |= models.Q(**{f"{workspace_lookup}__isnull": True})
+        return q
 
 logger = structlog.get_logger(__name__)
 
@@ -39,20 +112,19 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        # Only the organization the request was authenticated for; never fall
-        # back to the user's profile organization.
-        organization = getattr(self.request, "organization", None)
+        organization = active_request_organization(self.request)
         if organization is None:
             return SyncLog.objects.none()
-        queryset = SyncLog.objects.filter(
-            connection__organization=organization,
-            connection__deleted=False,
-        ).order_by("-started_at")
-        workspace = getattr(self.request, "workspace", None)
-        if workspace:
-            queryset = queryset.filter(connection__workspace=workspace)
-        else:
-            queryset = without_workspace(queryset, self.request)
+        queryset = (
+            SyncLog.objects.filter(
+                request_workspace_q(self.request, "connection__workspace"),
+                connection__organization=organization,
+                connection__deleted=False,
+                deleted=False,
+            )
+            .select_related("connection")
+            .order_by("-started_at")
+        )
 
         query_data = getattr(self.request, "validated_query_data", {})
         connection_id = query_data.get(
@@ -106,7 +178,7 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
                 }
             )
         except Exception as e:
-            logger.exception("Error listing sync logs", error=str(e))
+            logger.warning("Error listing sync logs", **exception_fields(e))
             return Response(
                 build_error_envelope(
                     "Failed to list sync logs.",

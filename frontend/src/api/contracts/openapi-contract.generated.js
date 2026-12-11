@@ -99057,6 +99057,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        credentials_unreadable: {
+          title: "Credentials unreadable",
+          type: "boolean",
+          readOnly: true,
+        },
         external_project_name: {
           title: "External project name",
           type: "string",
@@ -99223,6 +99228,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 3600,
           minimum: 60,
+        },
+        credentials: {
+          title: "Credentials",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 500,
+            minLength: 1,
+          },
         },
       },
     },
@@ -188641,6 +188655,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status message",
           type: "string",
           "x-nullable": true,
+        },
+        credentials_unreadable: {
+          title: "Credentials unreadable",
+          type: "boolean",
+          readOnly: true,
         },
         external_project_name: {
           title: "External project name",

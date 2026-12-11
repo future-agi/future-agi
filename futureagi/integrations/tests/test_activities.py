@@ -116,8 +116,11 @@ class TestPollActiveIntegrations:
         poll_active_integrations()
 
     @patch("integrations.temporal.activities.dispatch_connection_sync")
-    def test_skips_error_status(self, mock_dispatch, error_connection):
-        """Error connections are not polled for sync."""
+    def test_waits_out_the_retry_delay_of_an_error_connection(
+        self, mock_dispatch, error_connection
+    ):
+        """A connection that has just entered Error is retried only after its
+        sync interval (test_export_recovery.py covers the retries)."""
         poll_active_integrations()
         mock_dispatch.assert_not_called()
 
@@ -380,7 +383,9 @@ class TestSyncIntegrationConnection:
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "Authentication" in (integration_connection.status_message or "")
+        assert integration_connection.status_message == (
+            "Langfuse refused the credentials (HTTP 401). Replace them in Edit, then Sync Now."
+        )
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -621,14 +626,27 @@ class TestSyncIntegrationConnection:
         integration_connection,
     ):
         """Credential decryption failure sets connection to ERROR."""
-        mock_cred_mgr.decrypt.side_effect = ValueError("Failed to decrypt")
+        mock_cred_mgr.decrypt.side_effect = ValueError(
+            "Failed to decrypt synthetic-sensitive-value"
+        )
         mock_get_tf.return_value = LangfuseTransformer()
 
         sync_integration_connection(str(integration_connection.id))
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "decrypt" in (integration_connection.status_message or "").lower()
+        assert "synthetic-sensitive-value" not in (
+            integration_connection.status_message or ""
+        )
+        log = SyncLog.objects.filter(connection=integration_connection).latest(
+            "started_at"
+        )
+        assert log.error_details == {
+            "kind": "unexpected",
+            "type": "ValueError",
+            "http_status": None,
+            "vendor_code": None,
+        }
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")

@@ -6162,6 +6162,7 @@ export interface IntegrationConnectionListApi {
   host_url: string;
   status?: IntegrationConnectionListApiStatus;
   status_message?: string;
+  readonly credentials_unreadable?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -6355,6 +6356,7 @@ export interface IntegrationConnectionDetailApi {
   host_url: string;
   status?: IntegrationConnectionDetailApiStatus;
   status_message?: string;
+  readonly credentials_unreadable?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -6552,6 +6554,10 @@ export interface SlackChannelsResponseApi {
   result: SlackChannelsResultApi;
 }
 
+export type IntegrationConnectionUpdateApiCredentials = {
+  [key: string]: string;
+};
+
 export interface IntegrationConnectionUpdateApi {
   /**
    * @minLength 1
@@ -6579,6 +6585,7 @@ export interface IntegrationConnectionUpdateApi {
    * @maximum 3600
    */
   sync_interval_seconds?: number;
+  credentials?: IntegrationConnectionUpdateApiCredentials;
 }
 
 export interface IntegrationEmptyRequestApi {

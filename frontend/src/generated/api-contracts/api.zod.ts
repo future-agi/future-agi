@@ -12696,6 +12696,7 @@ export const IntegrationsConnectionsListResponse = zod.object({
           .enum(["active", "paused", "error", "syncing", "backfilling"])
           .optional(),
         status_message: zod.string().optional(),
+        credentials_unreadable: zod.boolean().optional(),
         external_project_name: zod
           .string()
           .min(1)
@@ -13068,6 +13069,7 @@ export const IntegrationsConnectionsReadResponse = zod.object({
     .enum(["active", "paused", "error", "syncing", "backfilling"])
     .optional(),
   status_message: zod.string().optional(),
+  credentials_unreadable: zod.boolean().optional(),
   external_project_name: zod
     .string()
     .min(1)
@@ -13125,6 +13127,8 @@ export const integrationsConnectionsUpdateBodyHostUrlMax = 500;
 export const integrationsConnectionsUpdateBodySyncIntervalSecondsMin = 60;
 export const integrationsConnectionsUpdateBodySyncIntervalSecondsMax = 3600;
 
+export const integrationsConnectionsUpdateBodyCredentialsMaxOne = 500;
+
 export const IntegrationsConnectionsUpdateBody = zod.object({
   display_name: zod
     .string()
@@ -13152,6 +13156,15 @@ export const IntegrationsConnectionsUpdateBody = zod.object({
     .number()
     .min(integrationsConnectionsUpdateBodySyncIntervalSecondsMin)
     .max(integrationsConnectionsUpdateBodySyncIntervalSecondsMax)
+    .optional(),
+  credentials: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(integrationsConnectionsUpdateBodyCredentialsMaxOne),
+    )
     .optional(),
 });
 
@@ -13205,6 +13218,7 @@ export const IntegrationsConnectionsUpdateResponse = zod.object({
       .enum(["active", "paused", "error", "syncing", "backfilling"])
       .optional(),
     status_message: zod.string().optional(),
+    credentials_unreadable: zod.boolean().optional(),
     external_project_name: zod
       .string()
       .min(1)
@@ -13263,6 +13277,8 @@ export const integrationsConnectionsPartialUpdateBodyHostUrlMax = 500;
 export const integrationsConnectionsPartialUpdateBodySyncIntervalSecondsMin = 60;
 export const integrationsConnectionsPartialUpdateBodySyncIntervalSecondsMax = 3600;
 
+export const integrationsConnectionsPartialUpdateBodyCredentialsMaxOne = 500;
+
 export const IntegrationsConnectionsPartialUpdateBody = zod.object({
   display_name: zod
     .string()
@@ -13290,6 +13306,15 @@ export const IntegrationsConnectionsPartialUpdateBody = zod.object({
     .number()
     .min(integrationsConnectionsPartialUpdateBodySyncIntervalSecondsMin)
     .max(integrationsConnectionsPartialUpdateBodySyncIntervalSecondsMax)
+    .optional(),
+  credentials: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(integrationsConnectionsPartialUpdateBodyCredentialsMaxOne),
+    )
     .optional(),
 });
 
@@ -13343,6 +13368,7 @@ export const IntegrationsConnectionsPartialUpdateResponse = zod.object({
       .enum(["active", "paused", "error", "syncing", "backfilling"])
       .optional(),
     status_message: zod.string().optional(),
+    credentials_unreadable: zod.boolean().optional(),
     external_project_name: zod
       .string()
       .min(1)
@@ -13467,6 +13493,7 @@ export const IntegrationsConnectionsPauseResponse = zod.object({
       .enum(["active", "paused", "error", "syncing", "backfilling"])
       .optional(),
     status_message: zod.string().optional(),
+    credentials_unreadable: zod.boolean().optional(),
     external_project_name: zod
       .string()
       .min(1)
@@ -13566,6 +13593,7 @@ export const IntegrationsConnectionsResumeResponse = zod.object({
       .enum(["active", "paused", "error", "syncing", "backfilling"])
       .optional(),
     status_message: zod.string().optional(),
+    credentials_unreadable: zod.boolean().optional(),
     external_project_name: zod
       .string()
       .min(1)

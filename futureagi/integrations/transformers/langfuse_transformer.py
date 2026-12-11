@@ -1,6 +1,7 @@
 import logging
 import math
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
@@ -13,6 +14,32 @@ from tracer.utils.adapters.base import (
 from tracer.utils.adapters.base import guess_provider as _guess_provider
 from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
 from tracer.utils.otel import SpanAttributes
+
+try:
+    from tracer.services.clickhouse.v2.adapter import dimension_value
+except ImportError:
+    _MAX_DIMENSION_LEN = 256
+
+    def _format_float(value: float) -> str:
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "+Inf" if value > 0 else "-Inf"
+        text = format(Decimal(repr(value)), "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return text
+
+    def dimension_value(value: Any) -> str:
+        if value is None or isinstance(value, (dict, list, tuple)):
+            return ""
+        if isinstance(value, bool):
+            text = "true" if value else "false"
+        elif isinstance(value, float):
+            text = _format_float(value)
+        else:
+            text = str(value)
+        return text[:_MAX_DIMENSION_LEN]
 
 # Langfuse observation type -> FutureAGI observation_type
 OBSERVATION_TYPE_MAP = {
@@ -171,6 +198,22 @@ class LangfuseTransformer(BaseTraceTransformer):
                 trace_session_id=raw_trace.get("sessionId"),
             )
 
+            # Langfuse environment / release become the hot ``environment`` /
+            # ``release`` span columns (the CH adapter reads these keys first).
+            # The observation's own environment wins over its trace's.
+            # Rendered like the adapter / collector derivation (no ".0" on
+            # integral floats, maps/lists skipped, capped at 256 chars).
+            environment = dimension_value(obs.get("environment")) or dimension_value(
+                raw_trace.get("environment")
+            )
+            if environment:
+                eval_attrs["langfuse.environment"] = environment
+            release = dimension_value(obs.get("release")) or dimension_value(
+                raw_trace.get("release")
+            )
+            if release:
+                eval_attrs["langfuse.release"] = release
+
             raw_metadata = obs.get("metadata") or {}
             metadata = (
                 dict(raw_metadata)
@@ -242,10 +285,14 @@ class LangfuseTransformer(BaseTraceTransformer):
         for score in scores:
             data_type = (score.get("dataType") or "").upper()
             value = score.get("value")
-            number = _score_number(value)
             text = score.get("stringValue") or ""
-            if not text and number is None and isinstance(value, str):
+            if data_type == "CATEGORICAL" and isinstance(value, str):
+                number = None
                 text = value
+            else:
+                number = _score_number(value)
+                if not text and number is None and isinstance(value, str):
+                    text = value
 
             eval_dict = {
                 "langfuse_score_id": score.get("id", str(uuid.uuid4())),
