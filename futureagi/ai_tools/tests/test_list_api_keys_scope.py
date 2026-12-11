@@ -1,9 +1,11 @@
-"""Role and workspace scoping for the native list_api_keys tool."""
+"""Role, workspace, and output-field scoping for the native list_api_keys tool."""
 
+import json
 import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.contrib.auth.models import AnonymousUser
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -20,6 +22,7 @@ from tfc.tests.sign_in import SignedInClient
 SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 LOGIN_URL = "/accounts/token/"
 PASSWORD = "testpassword123"
+NEUTRAL_DENIAL = "You do not have permission to see API keys."
 
 
 def _make_user(
@@ -29,11 +32,12 @@ def _make_user(
     org_level=Level.MEMBER,
     ws_grants=(),
     prefix="keys-tool",
+    display_name=None,
 ):
     user = User.objects.create_user(
         email=f"{prefix}-{uuid.uuid4().hex[:8]}@futureagi.com",
         password=PASSWORD,
-        name=prefix,
+        name=display_name or f"{prefix} display",
         organization=organization,
         organization_role=org_role,
     )
@@ -84,6 +88,15 @@ def _ctx(user, organization, workspace):
     )
 
 
+def _assert_neutral_denial(result, hidden_markers):
+    assert result.is_error is True
+    assert result.error_code == "PERMISSION_DENIED"
+    assert result.data is None
+    assert result.content == f"**Permission Denied:** {NEUTRAL_DENIAL}"
+    for marker in hidden_markers:
+        assert marker not in result.content
+
+
 @pytest.fixture
 def key_env(db):
     clear_workspace_context()
@@ -93,12 +106,14 @@ def key_env(db):
         org_role=OrganizationRoles.OWNER,
         org_level=Level.OWNER,
         prefix="keys-owner",
+        display_name="Org Owner Name",
     )
     admin = _make_user(
         org,
         org_role=OrganizationRoles.ADMIN,
         org_level=Level.ADMIN,
         prefix="keys-admin",
+        display_name="Org Admin Name",
     )
     default_ws = Workspace.no_workspace_objects.create(
         name=f"Default WS {uuid.uuid4().hex[:6]}",
@@ -127,6 +142,7 @@ def key_env(db):
             (ws_a, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER),
         ],
         prefix="member-a",
+        display_name="Member Alpha Name",
     )
     member_b = _make_user(
         org,
@@ -134,6 +150,7 @@ def key_env(db):
             (ws_b, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER),
         ],
         prefix="member-b",
+        display_name="Member Beta Name",
     )
     default_member = _make_user(
         org,
@@ -141,6 +158,7 @@ def key_env(db):
             (default_ws, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER),
         ],
         prefix="default-member",
+        display_name="Default Member Name",
     )
     ws_viewer_a = _make_user(
         org,
@@ -180,7 +198,7 @@ def key_env(db):
         workspace=ws_b,
         type="coding_agent",
         user=None,
-        minted_by=owner,
+        minted_by=member_b,
         simulation_environment_id=uuid.uuid4(),
     )
     system_key = OrgApiKey.no_workspace_objects.create(
@@ -205,14 +223,6 @@ def key_env(db):
         type="platform_emit",
         user=None,
     )
-    deleted_key_a = OrgApiKey.no_workspace_objects.create(
-        name="soft-deleted-key-ws-a",
-        organization=org,
-        workspace=ws_a,
-        type="user",
-        user=member_a,
-    )
-    OrgApiKey.no_workspace_objects.filter(id=deleted_key_a.id).update(deleted=True)
 
     return SimpleNamespace(
         org=org,
@@ -233,7 +243,6 @@ def key_env(db):
         system_key=system_key,
         ingest_key=ingest_key,
         platform_emit_key=platform_emit_key,
-        deleted_key_a=deleted_key_a,
     )
 
 
@@ -249,51 +258,59 @@ def test_workspace_viewer_and_org_viewer_are_denied_with_no_inventory(key_env):
         env.system_key.name,
     ]
 
+    contents = set()
     for viewer, ws in (
         (env.ws_viewer_a, env.ws_a),
         (env.org_viewer, env.ws_a),
         (env.org_viewer, None),
     ):
         result = run_tool("list_api_keys", {}, _ctx(viewer, env.org, ws))
-        assert result.is_error is True
-        assert result.error_code == "PERMISSION_DENIED"
-        assert result.data is None
-        assert "Viewers can't see API keys." in result.content
-        for marker in secret_markers:
-            assert marker not in result.content
+        _assert_neutral_denial(result, secret_markers)
+        contents.add(result.content)
+    assert len(contents) == 1
 
     rest_resp = _jwt_client(env.ws_viewer_a, env.org, env.ws_a).get(SECRET_KEYS_URL)
     assert rest_resp.status_code == status.HTTP_403_FORBIDDEN
 
 
 @pytest.mark.django_db
-def test_writable_member_matches_rest_inventory_and_excludes_sibling_keys(key_env):
+def test_writable_member_matches_rest_inventory_and_field_scope(key_env):
     env = key_env
     result = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, env.ws_a))
 
     assert not result.is_error, result.content
-    tool_ids = {row["id"] for row in result.data["api_keys"]}
+    rows_by_id = {row["id"]: row for row in result.data["api_keys"]}
+    tool_ids = set(rows_by_id)
     expected_ids = {str(env.key_a.id), str(env.coding_agent_key.id)}
     assert tool_ids == expected_ids
     assert result.data["total"] == len(expected_ids)
 
-    for hidden in (
-        env.key_b,
-        env.system_key,
-        env.ingest_key,
-        env.platform_emit_key,
-        env.deleted_key_a,
-    ):
+    for hidden in (env.key_b, env.system_key, env.ingest_key, env.platform_emit_key):
         assert str(hidden.id) not in tool_ids
         assert hidden.name not in result.content
         assert hidden.api_key[:8] not in result.content
 
+    # Workspace name appears only for in-scope workspaces; owner appears as
+    # REST's display name, never an email address.
+    assert rows_by_id[str(env.key_a.id)]["workspace"] == env.ws_a.name
+    assert rows_by_id[str(env.coding_agent_key.id)]["workspace"] == "—"
+    assert rows_by_id[str(env.key_a.id)]["user"] == env.member_a.name
+    assert rows_by_id[str(env.coding_agent_key.id)]["user"] == env.member_b.name
+
+    rendered = result.content + json.dumps(result.data)
+    assert env.ws_b.name not in rendered
+    assert env.member_a.email not in rendered
+    assert env.member_b.email not in rendered
+    assert env.owner.email not in rendered
+
     rest_resp = _jwt_client(env.member_a, env.org, env.ws_a).get(SECRET_KEYS_URL)
     assert rest_resp.status_code == status.HTTP_200_OK, rest_resp.content
     rest_payload = rest_resp.json()["result"]
-    rest_ids = {row["id"] for row in rest_payload["table"]}
-    assert rest_ids == tool_ids
+    rest_by_id = {row["id"]: row for row in rest_payload["table"]}
+    assert set(rest_by_id) == tool_ids
     assert rest_payload["metadata"]["total_rows"] == result.data["total"]
+    for key_id, row in rows_by_id.items():
+        assert row["user"] == (rest_by_id[key_id]["created_by"] or "—")
 
 
 @pytest.mark.django_db
@@ -313,7 +330,8 @@ def test_default_workspace_member_matches_rest_and_excludes_sibling_personal_key
         "list_api_keys", {}, _ctx(env.default_member, env.org, env.default_ws)
     )
     assert not result.is_error, result.content
-    tool_ids = {row["id"] for row in result.data["api_keys"]}
+    rows_by_id = {row["id"]: row for row in result.data["api_keys"]}
+    tool_ids = set(rows_by_id)
     expected_ids = {
         str(key_default.id),
         str(env.system_key.id),
@@ -321,8 +339,16 @@ def test_default_workspace_member_matches_rest_and_excludes_sibling_personal_key
     }
     assert tool_ids == expected_ids
     assert result.data["total"] == len(expected_ids)
-    assert env.key_a.name not in result.content
-    assert env.key_b.name not in result.content
+    assert rows_by_id[str(key_default.id)]["workspace"] == env.default_ws.name
+    assert rows_by_id[str(env.system_key.id)]["workspace"] == "—"
+    assert rows_by_id[str(env.coding_agent_key.id)]["workspace"] == "—"
+
+    rendered = result.content + json.dumps(result.data)
+    assert env.key_a.name not in rendered
+    assert env.key_b.name not in rendered
+    assert env.ws_b.name not in rendered
+    assert env.default_member.email not in rendered
+    assert env.member_b.email not in rendered
 
     rest_client = _jwt_client(env.default_member, env.org, env.default_ws)
     rest_resp = rest_client.get(SECRET_KEYS_URL)
@@ -335,19 +361,126 @@ def test_default_workspace_member_matches_rest_and_excludes_sibling_personal_key
 @pytest.mark.django_db
 def test_member_without_workspace_seat_or_workspace_is_denied(key_env):
     env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
 
     wrong_ws = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, env.ws_b))
-    assert wrong_ws.is_error is True
-    assert wrong_ws.error_code == "PERMISSION_DENIED"
-    assert wrong_ws.data is None
-    assert env.key_b.name not in wrong_ws.content
+    _assert_neutral_denial(wrong_ws, hidden)
 
     no_ws = run_tool("list_api_keys", {}, _ctx(env.seatless_member, env.org, None))
-    assert no_ws.is_error is True
-    assert no_ws.error_code == "PERMISSION_DENIED"
-    assert no_ws.data is None
-    assert env.key_a.name not in no_ws.content
-    assert env.key_b.name not in no_ws.content
+    _assert_neutral_denial(no_ws, hidden)
+
+    # Both checks return the exact same neutral message without saying which failed.
+    assert wrong_ws.content == no_ws.content
+
+
+@pytest.mark.django_db
+def test_no_org_context_is_denied_neutrally(key_env):
+    env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
+
+    for actor, ws in ((env.member_a, env.ws_a), (env.owner, None)):
+        result = run_tool("list_api_keys", {}, _ctx(actor, None, ws))
+        _assert_neutral_denial(result, hidden)
+
+
+@pytest.mark.django_db
+def test_unauthenticated_actor_is_denied_neutrally(key_env):
+    env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
+
+    for actor in (None, AnonymousUser()):
+        result = run_tool("list_api_keys", {}, _ctx(actor, env.org, env.ws_a))
+        _assert_neutral_denial(result, hidden)
+
+
+@pytest.mark.django_db
+def test_foreign_org_workspace_is_denied_neutrally(key_env):
+    env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
+    other_org = Organization.objects.create(name=f"Foreign Org {uuid.uuid4().hex[:6]}")
+    other_ws = Workspace.no_workspace_objects.create(
+        name=f"Foreign WS {uuid.uuid4().hex[:6]}",
+        organization=other_org,
+        is_default=False,
+        is_active=True,
+        created_by=env.owner,
+    )
+    # Give member_a a real writable seat in other_ws so is_read_only_user passes
+    # and only the workspace.organization_id != org.id guard blocks the call.
+    other_org_mem = OrganizationMembership.no_workspace_objects.create(
+        user=env.member_a,
+        organization=other_org,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=env.member_a,
+        workspace=other_ws,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=other_org_mem,
+        is_active=True,
+    )
+
+    result = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, other_ws))
+    _assert_neutral_denial(result, hidden)
+
+
+@pytest.mark.django_db
+def test_deleted_workspace_is_denied_neutrally(key_env):
+    env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
+    deleted_ws = Workspace.no_workspace_objects.create(
+        name=f"Deleted WS {uuid.uuid4().hex[:6]}",
+        organization=env.org,
+        is_default=False,
+        is_active=True,
+        created_by=env.owner,
+    )
+    org_mem_a = OrganizationMembership.no_workspace_objects.get(
+        user=env.member_a, organization=env.org
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=env.member_a,
+        workspace=deleted_ws,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=org_mem_a,
+        is_active=True,
+    )
+    Workspace.no_workspace_objects.filter(id=deleted_ws.id).update(deleted=True)
+    deleted_ws = Workspace.all_objects.get(id=deleted_ws.id)
+
+    result = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, deleted_ws))
+    _assert_neutral_denial(result, hidden)
+
+
+@pytest.mark.django_db
+def test_inactive_workspace_is_denied_neutrally(key_env):
+    env = key_env
+    hidden = [env.key_a.name, env.key_b.name, env.coding_agent_key.name]
+    inactive_ws = Workspace.no_workspace_objects.create(
+        name=f"Inactive WS {uuid.uuid4().hex[:6]}",
+        organization=env.org,
+        is_default=False,
+        is_active=False,
+        created_by=env.owner,
+    )
+    org_mem_a = OrganizationMembership.no_workspace_objects.get(
+        user=env.member_a, organization=env.org
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=env.member_a,
+        workspace=inactive_ws,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=org_mem_a,
+        is_active=True,
+    )
+
+    result = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, inactive_ws))
+    _assert_neutral_denial(result, hidden)
 
 
 @pytest.mark.django_db
@@ -370,19 +503,25 @@ def test_org_admin_and_owner_respect_workspace_and_see_all_when_unselected(key_e
 
     admin_ws_a = run_tool("list_api_keys", {}, _ctx(env.admin, env.org, env.ws_a))
     assert not admin_ws_a.is_error, admin_ws_a.content
-    admin_ids = {row["id"] for row in admin_ws_a.data["api_keys"]}
-    assert admin_ids == {str(env.key_a.id), str(env.coding_agent_key.id)}
+    admin_rows = {row["id"]: row for row in admin_ws_a.data["api_keys"]}
+    assert set(admin_rows) == {str(env.key_a.id), str(env.coding_agent_key.id)}
+    assert admin_rows[str(env.key_a.id)]["workspace"] == env.ws_a.name
+    assert admin_rows[str(env.coding_agent_key.id)]["workspace"] == "—"
 
     owner_all = run_tool("list_api_keys", {}, _ctx(env.owner, env.org, None))
     assert not owner_all.is_error, owner_all.content
-    owner_ids = {row["id"] for row in owner_all.data["api_keys"]}
-    assert owner_ids == {
+    owner_rows = {row["id"]: row for row in owner_all.data["api_keys"]}
+    assert set(owner_rows) == {
         str(env.key_a.id),
         str(env.key_b.id),
         str(env.coding_agent_key.id),
         str(env.system_key.id),
     }
-    assert str(other_key.id) not in owner_ids
+    assert owner_rows[str(env.key_a.id)]["workspace"] == env.ws_a.name
+    assert owner_rows[str(env.key_b.id)]["workspace"] == env.ws_b.name
+    assert owner_rows[str(env.coding_agent_key.id)]["workspace"] == env.ws_b.name
+    assert owner_rows[str(env.system_key.id)]["workspace"] == "—"
+    assert str(other_key.id) not in owner_rows
     assert other_key.name not in owner_all.content
 
 

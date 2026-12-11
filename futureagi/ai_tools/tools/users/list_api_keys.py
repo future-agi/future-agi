@@ -13,11 +13,30 @@ from ai_tools.formatting import (
 )
 from ai_tools.registry import register_tool
 
+_ACCESS_DENIED_MESSAGE = "You do not have permission to see API keys."
+
+
+def _workspace_in_scope(key_workspace, active_workspace) -> bool:
+    if key_workspace is None or getattr(key_workspace, "deleted", False):
+        return False
+    if active_workspace is None:
+        return True
+    if key_workspace.id == active_workspace.id:
+        return True
+    return bool(
+        getattr(active_workspace, "is_default", False)
+        and getattr(key_workspace, "is_default", False)
+        and key_workspace.organization_id == active_workspace.organization_id
+    )
+
 
 class ListApiKeysInput(PydanticBaseModel):
     key_type: Optional[str] = Field(
         default=None,
-        description="Filter by key type: 'system', 'user', or 'mcp'",
+        description=(
+            "Filter by key type: 'system', 'user', 'mcp', "
+            "'coding_agent', or 'rl_trainer'"
+        ),
     )
     limit: int = Field(default=20, ge=1, le=100, description="Max results to return")
 
@@ -26,8 +45,9 @@ class ListApiKeysInput(PydanticBaseModel):
 class ListApiKeysTool(BaseTool):
     name = "list_api_keys"
     description = (
-        "Lists API keys for the current organization. Shows key prefix (masked), "
-        "type, associated workspace, creation date, and enabled status."
+        "Lists API keys visible in the active workspace (plus organization "
+        "coding-agent keys). Shows key prefix (masked), type, in-scope "
+        "workspace, owner name, creation date, and status."
     )
     category = "users"
     input_model = ListApiKeysInput
@@ -37,7 +57,7 @@ class ListApiKeysTool(BaseTool):
 
         from accounts.models.user import OrgApiKey
         from tfc.constants.levels import Level
-        from tfc.permissions.utils import is_read_only_user, viewer_denied_message
+        from tfc.permissions.utils import is_read_only_user
         from tfc.utils.base_model import workspace_scope_q
 
         actor = context.user
@@ -49,7 +69,7 @@ class ListApiKeysTool(BaseTool):
             or actor is None
             or not getattr(actor, "is_authenticated", False)
         ):
-            return ToolResult.permission_denied(viewer_denied_message("see API keys"))
+            return ToolResult.permission_denied(_ACCESS_DENIED_MESSAGE)
 
         if workspace is not None:
             if (
@@ -58,36 +78,31 @@ class ListApiKeysTool(BaseTool):
                 or not workspace.is_active
                 or is_read_only_user(actor, workspace)
             ):
-                return ToolResult.permission_denied(
-                    viewer_denied_message("see API keys")
-                )
+                return ToolResult.permission_denied(_ACCESS_DENIED_MESSAGE)
         else:
             org_level = actor.get_membership_level(org)
-            if org_level is None or org_level < Level.MEMBER:
-                return ToolResult.permission_denied(
-                    viewer_denied_message("see API keys")
-                )
-            if not actor.has_global_workspace_access(org):
-                return ToolResult.permission_denied(
-                    "Ask an admin to add you to a workspace."
-                )
+            if (
+                org_level is None
+                or org_level < Level.MEMBER
+                or not actor.has_global_workspace_access(org)
+            ):
+                return ToolResult.permission_denied(_ACCESS_DENIED_MESSAGE)
 
         # Sandbox ingest keys and the platform's own emit keys belong to the
         # platform, so they are never listed, whatever ``key_type`` asks for.
         # Ordinary keys follow the active workspace's visibility rules, matching
         # REST, while coding-agent keys stay organization-wide so they remain
         # discoverable and revocable from any workspace.
-        qs = OrgApiKey.no_workspace_objects.filter(
-            organization=org,
-            deleted=False,
-        ).exclude(type__in=("ingest", "platform_emit"))
+        qs = OrgApiKey.no_workspace_objects.filter(organization=org).exclude(
+            type__in=("ingest", "platform_emit")
+        )
 
         if workspace is not None:
             qs = qs.filter(
                 workspace_scope_q(OrgApiKey, workspace) | Q(type="coding_agent")
             )
 
-        qs = qs.select_related("workspace", "user").order_by("-created_at")
+        qs = qs.select_related("workspace", "user", "minted_by").order_by("-created_at")
 
         if params.key_type:
             qs = qs.filter(type=params.key_type.lower())
@@ -104,8 +119,13 @@ class ListApiKeysTool(BaseTool):
                 status = "expired"
             else:
                 status = "active" if key.enabled else "inactive"
-            workspace_name = key.workspace.name if key.workspace else "—"
-            user_email = key.user.email if key.user else "—"
+            workspace_name = (
+                key.workspace.name
+                if _workspace_in_scope(key.workspace, workspace)
+                else "—"
+            )
+            owner = key.user or key.minted_by
+            owner_name = getattr(owner, "name", None) or "—"
 
             rows.append(
                 [
@@ -114,7 +134,7 @@ class ListApiKeysTool(BaseTool):
                     key.type,
                     masked_key,
                     workspace_name,
-                    user_email,
+                    owner_name,
                     format_status(status),
                     format_datetime(key.created_at),
                 ]
@@ -126,7 +146,7 @@ class ListApiKeysTool(BaseTool):
                     "type": key.type,
                     "key_prefix": masked_key,
                     "workspace": workspace_name,
-                    "user": user_email,
+                    "user": owner_name,
                     "enabled": key.enabled,
                     "expires_at": (
                         key.expires_at.isoformat() if key.expires_at else None
