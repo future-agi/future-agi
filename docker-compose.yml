@@ -322,6 +322,16 @@ services:
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"

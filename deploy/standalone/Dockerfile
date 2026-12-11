@@ -39,7 +39,7 @@ ARG FI_COLLECTOR_IMAGE=futureagi/fi-collector:latest
 ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
 # Temporal CLI; `temporal server start-dev` is a single-binary server. Pinned
 # by digest (multi-arch index), like MinIO: this binary runs as root.
-ARG TEMPORAL_IMAGE=temporalio/temporal:1.9.1@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
+ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
 # Same frozen MinIO build (pinned by digest) as docker-compose.distributed.yml.
 ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
 
@@ -71,6 +71,7 @@ RUN mkdir -p /etc/futureagi \
 # config and GCP key (docker-compose.yml). Bind mounts keep the host's file
 # mode, so the directory is what keeps eval code out.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nginx-light redis-server \
     && rm -rf /var/lib/apt/lists/* /var/log/nginx/* /etc/nginx/sites-enabled/default \
     && pip install --no-cache-dir supervisor==4.3.0 falcon==4.3.1 gunicorn==23.0.0 \
