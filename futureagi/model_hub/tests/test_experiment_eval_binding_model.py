@@ -44,7 +44,9 @@ def test_create_eval_instance_applies_binding_run_config_model_before_prepare_ev
             fake_evaluator_cls,
             eval_template=eval_template,
             config={},
-            runtime_config={"run_config": {"model": "openrouter/anthropic/claude-3.5-sonnet"}},
+            runtime_config={
+                "run_config": {"model": "openrouter/anthropic/claude-3.5-sonnet"}
+            },
             use_working_copy=True,
         )
 

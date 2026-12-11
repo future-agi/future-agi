@@ -28,7 +28,9 @@ def test_validate_provider_api_key_accepts_200_and_openrouter_auth_endpoint(sett
     settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
     fake_resp = SimpleNamespace(status_code=200)
 
-    with patch("model_hub.utils.provider_key_probe.requests.get", return_value=fake_resp) as mock_get:
+    with patch(
+        "model_hub.utils.provider_key_probe.requests.get", return_value=fake_resp
+    ) as mock_get:
         validate_provider_api_key("openrouter", "sk-or-valid-key")
 
     mock_get.assert_called_once()
@@ -38,7 +40,9 @@ def test_validate_provider_api_key_accepts_200_and_openrouter_auth_endpoint(sett
     assert kwargs["allow_redirects"] is False
 
 
-def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(settings):
+def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(
+    settings,
+):
     settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
 
     with patch(
@@ -57,9 +61,14 @@ def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(
 
     google_bad = MagicMock(status_code=400)
     google_bad.json.return_value = {
-        "error": {"details": [{"reason": "API_KEY_INVALID"}], "message": "API key not valid."}
+        "error": {
+            "details": [{"reason": "API_KEY_INVALID"}],
+            "message": "API key not valid.",
+        }
     }
-    with patch("model_hub.utils.provider_key_probe.requests.get", return_value=google_bad):
+    with patch(
+        "model_hub.utils.provider_key_probe.requests.get", return_value=google_bad
+    ):
         with pytest.raises(ProviderKeyValidationError, match=KEY_REJECTED_MESSAGE):
             validate_provider_api_key("gemini", "AIza-invalid")
 
@@ -67,11 +76,15 @@ def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(
         "model_hub.utils.provider_key_probe.requests.get",
         side_effect=requests.exceptions.Timeout("timed out"),
     ):
-        with pytest.raises(ProviderKeyValidationError, match=KEY_PROBE_UNREACHABLE_MESSAGE):
+        with pytest.raises(
+            ProviderKeyValidationError, match=KEY_PROBE_UNREACHABLE_MESSAGE
+        ):
             validate_provider_api_key("anthropic", "sk-ant-timeout")
 
 
-def test_validate_provider_api_key_allows_deepgram_403_and_skips_when_disabled(settings):
+def test_validate_provider_api_key_allows_deepgram_403_and_skips_when_disabled(
+    settings,
+):
     settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
     with patch(
         "model_hub.utils.provider_key_probe.requests.get",

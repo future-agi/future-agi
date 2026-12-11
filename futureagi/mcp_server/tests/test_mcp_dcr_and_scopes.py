@@ -127,7 +127,9 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_register
             "mcp_server.oauth_utils.generate_refresh_token",
             side_effect=AssertionError("refresh token should not be generated"),
         ),
-        patch("mcp_server.oauth_provider._store_token_pair", side_effect=_capture_store),
+        patch(
+            "mcp_server.oauth_provider._store_token_pair", side_effect=_capture_store
+        ),
     ):
         token = await provider.exchange_authorization_code(client, auth_code)
 
