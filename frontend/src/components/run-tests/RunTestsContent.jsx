@@ -23,9 +23,11 @@ import { useNavigate } from "react-router-dom";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
 import SvgColor from "src/components/svg-color";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import OverflowCellText from "src/components/data-table/OverflowCellText";
+import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
 import { ShowComponent } from "src/components/show";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 
@@ -278,9 +280,15 @@ const RunTestsContent = ({
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // "" lists every agent type; "voice" or "text" lists one.
+  const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [testToDelete, setTestToDelete] = useState(null);
+
+  // Every prompt simulation runs as Chat, so a type filter there would only
+  // ever list all of them or none.
+  const showAgentTypeFilter = simulationType !== SIMULATION_TYPE.PROMPT;
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
@@ -345,8 +353,18 @@ const RunTestsContent = ({
     if (simulationType === SIMULATION_TYPE.PROMPT && promptTemplateId) {
       params.prompt_template_id = promptTemplateId;
     }
+    if (agentType) {
+      params.agent_type = agentType;
+    }
     return params;
-  }, [page, pageSize, debouncedSearchQuery, simulationType, promptTemplateId]);
+  }, [
+    page,
+    pageSize,
+    debouncedSearchQuery,
+    simulationType,
+    promptTemplateId,
+    agentType,
+  ]);
 
   const { isPending, isError, isFetching, refetch, data } = useQuery({
     queryKey: [
@@ -356,6 +374,7 @@ const RunTestsContent = ({
       page,
       pageSize,
       debouncedSearchQuery,
+      agentType,
     ],
     queryFn: () => axios.get(endpoints.runTests.list, { params: queryParams }),
     select: (d) => d.data,
@@ -365,8 +384,17 @@ const RunTestsContent = ({
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
-  const showEmptyScreen =
-    !isPending && data && total === 0 && debouncedSearchQuery === "";
+  // The first-run screen is only for a list with no simulations at all. A
+  // search or agent type that matches nothing keeps the toolbar and its
+  // actions, so it can be changed back.
+  const hasFilters = debouncedSearchQuery !== "" || agentType !== "";
+  const showEmptyScreen = !isPending && data && total === 0 && !hasFilters;
+
+  // A narrower list can have fewer pages than the one being shown.
+  const handleAgentTypeChange = useCallback((value) => {
+    setAgentType(value);
+    setPage(0);
+  }, []);
   // A failed list must read as an error, not as "No tests found". A failed
   // refresh keeps the list already on screen; only a failed read with nothing
   // to show gets the error line and Try again.
@@ -601,15 +629,8 @@ const RunTestsContent = ({
           />
         ) : (
           <>
-            {/* Search + create */}
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 2,
-              }}
-            >
+            {/* Search, agent type, then the actions on the right. */}
+            <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
               <ShowComponent condition={showSearch}>
                 <FormSearchField
                   value={searchQuery}
@@ -625,9 +646,13 @@ const RunTestsContent = ({
                   }}
                 />
               </ShowComponent>
-              <ShowComponent condition={!showSearch}>
-                <Box />
+              <ShowComponent condition={showAgentTypeFilter}>
+                <AgentTypeFilter
+                  value={agentType}
+                  onChange={handleAgentTypeChange}
+                />
               </ShowComponent>
+              <Box sx={{ flex: 1 }} />
               <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
                 <ShowComponent condition={showHeader}>
                   <Button
@@ -663,7 +688,7 @@ const RunTestsContent = ({
                   {createButtonText}
                 </Button>
               </Box>
-            </Box>
+            </ListToolbar>
 
             {showError ? (
               <Box

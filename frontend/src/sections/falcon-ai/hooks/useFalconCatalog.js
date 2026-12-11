@@ -28,6 +28,7 @@ function loadCatalog(force = false) {
       const data = await fetchConnectors();
       if (!canApply()) return;
       useFalconStore.getState().setConnectors(data.results || data || []);
+      if (data?.partial) failed = true;
     } catch {
       // Optional catalog.
       failed = true;

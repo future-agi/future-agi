@@ -17,8 +17,12 @@
 // Data only: ShortcutSheet renders it, KeyHintTooltip calls keyLabel(),
 // useShortcuts / useRowKeyboardNav resolve events with actionForEvent().
 
+import { isShortcutShown } from "src/utils/launchVisibility";
+
 const liveOn = (e, surface) =>
-  surface ? Boolean(e.surfaces[surface]) : Object.keys(e.surfaces).length > 0;
+  surface
+    ? Boolean(e.surfaces[surface]) && isShortcutShown(surface, e.action)
+    : Object.keys(e.surfaces).some((s) => isShortcutShown(s, e.action));
 
 const IS_MAC =
   typeof navigator !== "undefined" &&

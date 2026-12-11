@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import { enqueueSnackbar } from "notistack";
 import {
   useGetSharedLinkDetail,
@@ -454,6 +455,8 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               <Typography
                 noWrap
                 title={shareUrl}
+                // The link names its share token, so replay leaves it out.
+                className={REPLAY_BLOCK_CLASS}
                 sx={{
                   flex: 1,
                   fontSize: 12,

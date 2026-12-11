@@ -172,4 +172,36 @@ describe("DatasetAccessGate", () => {
     );
     expect(screen.getByText("the dataset page")).toBeTruthy();
   });
+
+  it("clears a prior dataset denial when moving from denied dataset A to pending dataset B (OME-1855)", () => {
+    state.query = {
+      data: undefined,
+      error: { ...denial, dataset_id: "ds-a", dataset_name: "Dataset A" },
+      isLoading: false,
+    };
+    const { rerender } = render(
+      <MemoryRouter>
+        <DatasetAccessGate datasetId="ds-a">
+          <div>dataset content</div>
+        </DatasetAccessGate>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("dataset-access-denied")).toBeTruthy();
+    expect(
+      screen.getByText("You don't have access to “Dataset A”"),
+    ).toBeTruthy();
+
+    // Navigate to dataset B while B's access query is still loading.
+    state.query = { data: undefined, error: null, isLoading: true };
+    rerender(
+      <MemoryRouter>
+        <DatasetAccessGate datasetId="ds-b">
+          <div>dataset content</div>
+        </DatasetAccessGate>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId("dataset-access-denied")).toBeNull();
+    expect(screen.queryByText(/Dataset A/)).toBeNull();
+    expect(screen.getByText("dataset content")).toBeTruthy();
+  });
 });

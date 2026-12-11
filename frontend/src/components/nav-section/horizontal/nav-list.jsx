@@ -6,7 +6,10 @@ import Stack from "@mui/material/Stack";
 import Popover from "@mui/material/Popover";
 
 import { usePathname } from "src/routes/hooks";
-import { useActiveLink } from "src/routes/hooks/use-active-link";
+import {
+  useActiveLink,
+  withActiveMatch,
+} from "src/routes/hooks/use-active-link";
 
 import NavItem from "./nav-item";
 import InertNavItem from "../inert-nav-item";
@@ -18,10 +21,14 @@ export default function NavList({ data, depth, slotProps }) {
 
   const pathname = usePathname();
 
-  const active = useActiveLink(
-    data.activePath || data.path,
-    !!data.children,
-    data.activeExcludes,
+  const active = withActiveMatch(
+    useActiveLink(
+      data.activePath || data.path,
+      !!data.children,
+      data.activeExcludes,
+    ),
+    data,
+    pathname,
   );
 
   const [openMenu, setOpenMenu] = useState(false);

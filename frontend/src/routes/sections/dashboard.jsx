@@ -76,6 +76,9 @@ const DeveloperSettingsPage = lazyWithRetry(
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
+const FalconAIConnectorsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
+);
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
@@ -854,14 +857,26 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old addresses of Connectors (moved to Gateway > Connectors); keep saved links working.
+    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/gateway/connectors" replace />,
+      element: <Navigate to="/dashboard/settings/connectors" replace />,
     },
     {
       path: "connectors",
-      element: <Navigate to="/dashboard/gateway/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <FalconAIConnectorsPage />
+        </RoleProtection>
+      ),
     },
   ];
 

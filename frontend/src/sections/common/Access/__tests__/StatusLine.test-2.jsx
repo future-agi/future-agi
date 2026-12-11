@@ -36,7 +36,7 @@ const LEVELS = [
   { key: "view", label: "View", perms: ["view"] },
   { key: "none", label: "No access", perms: [] },
 ];
-const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@acme.ai" };
+const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@example.com" };
 const view = {
   dataset_id: "ds",
   dataset_name: "Golden",

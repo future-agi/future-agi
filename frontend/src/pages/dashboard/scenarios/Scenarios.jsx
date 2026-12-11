@@ -14,8 +14,10 @@ import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import PageHeader from "src/components/page-header";
+import ListToolbar from "src/components/list-toolbar";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
 import DeleteScenarioDialog from "src/components/scenarios/DeleteScenarioDialog";
 import EditScenarioDialog from "src/components/scenarios/EditScenarioDialog";
 import ScenarioActionMenu from "src/components/scenarios/ScenariosActionMenu";
@@ -99,6 +101,8 @@ function Scenarios() {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // "" lists every agent type; "voice" or "text" lists one.
+  const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -110,13 +114,14 @@ function Scenarios() {
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery],
+    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery, agentType],
     queryFn: () =>
       axios.get(endpoints.scenarios.list, {
         params: {
           page: page + 1,
           limit: pageSize,
           search: debouncedSearchQuery,
+          ...(agentType && { agent_type: agentType }),
         },
       }),
     select: (d) => d.data,
@@ -135,8 +140,17 @@ function Scenarios() {
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
-  const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+  // The first-run screen is only for a workspace with no scenarios at all. A
+  // search or agent type that matches nothing keeps the toolbar, so it can be
+  // changed back.
+  const hasFilters = debouncedSearchQuery !== "" || agentType !== "";
+  const showEmptyScreen = !isLoading && data && total === 0 && !hasFilters;
+
+  // A narrower list can have fewer pages than the one being shown.
+  const handleAgentTypeChange = useCallback((value) => {
+    setAgentType(value);
+    setPage(0);
+  }, []);
 
   const handleRowClick = useCallback(
     (row) => {
@@ -327,15 +341,9 @@ function Scenarios() {
           <SimulationScenarioEmptyScreen underHeader />
         ) : (
           <>
-            {/* Search: not while the read failed (it would read as an empty result) */}
+            {/* Search & agent type filter: not while the read failed */}
             {!isError && (
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
+              <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
                 <FormSearchField
                   size="small"
                   placeholder="Search"
@@ -349,7 +357,11 @@ function Scenarios() {
                     setPage(0);
                   }}
                 />
-              </Box>
+                <AgentTypeFilter
+                  value={agentType}
+                  onChange={handleAgentTypeChange}
+                />
+              </ListToolbar>
             )}
 
             {/* Table */}

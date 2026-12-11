@@ -1,27 +1,44 @@
-// The one hook the access gates use (W4-SCOPE §6 A1 "UI gates"):
+// The one hook the access gates use:
 // useDatasetAccess(datasetId) -> {can: {view, download, edit, run, manage},
-// reason(perm), ask, isLoading, view}. While the access view loads, or when
-// it can't be read, `can` allows the four dataset permissions (the server's
-// guard still refuses, and a door never shows a reason it can't name) and
-// withholds manage (no admin control shows before the server says so).
+// reason(perm), ask, isLoading, isError, error, unavailable, status, view}.
+// Fails closed: while the access view loads or when the endpoint/view is
+// unavailable, every permission defaults to false and `status` is explicitly
+// "loading" or "unavailable" rather than assuming actions are permitted.
 import { useCallback, useMemo } from "react";
 import { useDatasetAccessQuery } from "src/api/develop/dataset-access";
 import { reasonFor } from "./accessModel";
 
-const OPEN = Object.freeze({
-  view: true,
-  download: true,
-  edit: true,
-  run: true,
+const DENIED = Object.freeze({
+  view: false,
+  download: false,
+  edit: false,
+  run: false,
   manage: false,
 });
 
 export default function useDatasetAccess(datasetId) {
-  const { data: view, isLoading } = useDatasetAccessQuery(datasetId);
+  const {
+    data: view,
+    isLoading,
+    isError,
+    error,
+  } = useDatasetAccessQuery(datasetId);
+  const hasPerms = Boolean(view?.me?.perms);
   const can = useMemo(
-    () => (view?.me?.perms ? { ...OPEN, ...view.me.perms } : OPEN),
-    [view],
+    () => (hasPerms ? { ...DENIED, ...view.me.perms } : DENIED),
+    [hasPerms, view],
   );
+  const status = isLoading ? "loading" : hasPerms ? "ready" : "unavailable";
   const reason = useCallback((perm) => reasonFor(perm, view), [view]);
-  return { can, reason, ask: view?.ask ?? [], isLoading, view: view ?? null };
+  return {
+    can,
+    reason,
+    ask: view?.ask ?? [],
+    isLoading,
+    isError,
+    error: error ?? null,
+    unavailable: status === "unavailable",
+    status,
+    view: view ?? null,
+  };
 }

@@ -187,10 +187,7 @@ export default function AlertsListView() {
   const handleRowSelectionChange = useCallback(
     (newSelection) => {
       setRowSelection(newSelection);
-      const newSelected = Object.keys(newSelection)
-        .filter((k) => newSelection[k])
-        .map((k) => items[parseInt(k, 10)])
-        .filter(Boolean);
+      const newSelected = items.filter((item) => Boolean(newSelection[item.id]));
       setSelectedRows(newSelected);
     },
     [items, setSelectedRows],

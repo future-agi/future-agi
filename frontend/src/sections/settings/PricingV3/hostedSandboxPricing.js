@@ -685,13 +685,13 @@ export const WHY_OMEGA_PILLARS = Object.freeze([
 export const HOSTED_SANDBOX_COPY = Object.freeze({
   sectionTitle: "Active-Only Sandboxes, GPUs & Full-Stack Platform Rates",
   sectionDescription:
-    "One unified credit wallet (1 credit = $1 USD) across all 12 Future AGI & Omega 2.0 surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; 0%-markup model credits sit outside the minimum.",
+    "One unified credit wallet (1 credit = $1 USD) across Future AGI & Omega 2.0 surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; AI Gateway 0%-markup model credits sit outside the minimum.",
   plansHeading: "Unified platform plans",
   ratesHeading: "Active-only sandbox & storage rates",
   gpuHeading: "On-demand GPU rates (9 tiers · T4 to B200)",
   deploymentsHeading: "AI Gateway, MCP, Living Memory, Observe, Evals, Voice & Console",
   deploymentsDescription:
-    "Every surface billed transparently in credits (1 credit = $1) with $0/seat across all plans, $0 approval-wait, $0 Zero-Vector Memory recalls, and 0.0% direct LLM markup.",
+    "Billed transparently in credits (1 credit = $1) with $0/seat across all plans, $0 approval-wait, $0 Zero-Vector Memory recalls, and 0% model markup on AI Gateway.",
   calculatorHeading: "Interactive monthly cost & TCO savings calculator",
 });
 

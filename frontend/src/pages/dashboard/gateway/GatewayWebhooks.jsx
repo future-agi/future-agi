@@ -1,7 +1,14 @@
 import React from "react";
+import { Helmet } from "react-helmet-async";
 import WebhookManagementSection from "src/sections/gateway/webhooks/WebhookManagementSection";
 
-// The page frame sets the browser-tab title.
-const GatewayWebhooks = () => <WebhookManagementSection />;
+const GatewayWebhooks = () => (
+  <>
+    <Helmet>
+      <title>Gateway Webhooks | Future AGI</title>
+    </Helmet>
+    <WebhookManagementSection />
+  </>
+);
 
 export default GatewayWebhooks;
