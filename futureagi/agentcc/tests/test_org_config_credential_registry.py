@@ -35,7 +35,7 @@ from agentcc.mcp_settings import (
 )
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
-from agentcc.services import outbound_settings
+from agentcc.services import org_config_secrets, outbound_settings
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -1258,6 +1258,137 @@ def test_azure_sas_placeholder_with_a_new_connection_string_is_refused():
 
 
 # ---------------------------------------------------------------------------
+# Each target of each entry
+# ---------------------------------------------------------------------------
+
+# A target the entry does not hold.
+UNSET = object()
+STORED_URL = "https://store.example.com/v1"
+MOVED_URL = "https://store-2.example.com/v1"
+REDIS_1 = "redis-1.example.com:6379"
+REDIS_2 = "redis-2.example.com:6379"
+AZURE_MOVED = "BlobEndpoint=https://elsewhere.example.com/"
+
+# Where each entry holds its credential, as a dotted path, and the stored
+# value: one for each collection of the registry but MCP servers.
+ENTRY_CREDENTIALS = {
+    ("a2a", "agents"): ("auth.token", "test-a2a-token-1"),
+    ("cache", "redis"): ("password", REDIS_PASSWORD),
+    ("cache", "s3"): ("secret_access_key", S3_SECRET),
+    ("cache", "azure_blob"): ("sas_token", AZURE_SAS),
+    ("cache", "azureBlob"): ("sasToken", AZURE_SAS),
+    ("cache", "gcs"): ("credentials_file", "test-gcs-credentials-1"),
+    ("cache", "semantic.qdrant"): ("api_key", QDRANT_KEY),
+    ("cache", "semantic.weaviate"): ("api_key", "test-weaviate-key-1"),
+    ("cache", "semantic.pinecone"): ("api_key", "test-pinecone-key-1"),
+    ("alerting", "channels"): ("headers.Authorization", f"Bearer {CHANNEL_HEADER}"),
+    ("audit", "sinks"): ("headers.X-Audit-Token", AUDIT_HEADER),
+}
+# What an entry of a collection added later holds.
+NEW_CREDENTIAL = ("password", "test-new-credential-1")
+
+# A target change sent with the credential as the placeholder, which is
+# refused: the section, the collection and the target (dotted paths), the
+# target's stored value and the one sent, and a note for the case id.
+CHANGED_TARGETS = [
+    ("a2a", "agents", "url", STORED_URL, MOVED_URL),
+    ("a2a", "agents", "auth.type", "bearer", "api_key"),
+    ("a2a", "agents", "auth.type", UNSET, "bearer", "from-unset"),
+    ("a2a", "agents", "auth.header", "Authorization", "X-Other-Header"),
+    ("cache", "redis", "address", REDIS_1, REDIS_2),
+    ("cache", "redis", "addresses", [REDIS_1, REDIS_2], [REDIS_2, REDIS_1], "reorder"),
+    ("cache", "redis", "addresses", [REDIS_1], [REDIS_1, REDIS_2], "extend"),
+    ("cache", "redis", "mode", "single", "cluster"),
+    ("cache", "redis", "mode", UNSET, "cluster", "from-unset"),
+    ("cache", "redis", "tls", False, True),
+    ("cache", "redis", "tls", UNSET, True, "from-unset"),
+    ("cache", "s3", "bucket", "test-bucket", "other-bucket"),
+    ("cache", "s3", "region", "us-east-1", "eu-west-1"),
+    ("cache", "s3", "endpoint", STORED_URL, MOVED_URL),
+    ("cache", "azure_blob", "container", "test-container", "other-container"),
+    ("cache", "azure_blob", "connection_string", AZURE_CONNECTION, AZURE_MOVED),
+    ("cache", "azure_blob", "connectionString", AZURE_CONNECTION, AZURE_MOVED),
+    ("cache", "azureBlob", "container", "test-container", "other-container"),
+    ("cache", "azureBlob", "connection_string", AZURE_CONNECTION, AZURE_MOVED),
+    ("cache", "azureBlob", "connectionString", AZURE_CONNECTION, AZURE_MOVED),
+    ("cache", "gcs", "bucket", "test-bucket", "other-bucket"),
+    ("cache", "gcs", "project", "test-project", "other-project"),
+    ("cache", "semantic.qdrant", "url", STORED_URL, MOVED_URL),
+    ("cache", "semantic.weaviate", "url", STORED_URL, MOVED_URL),
+    ("cache", "semantic.pinecone", "url", STORED_URL, MOVED_URL),
+    ("alerting", "channels", "type", "webhook", "slack"),
+    ("alerting", "channels", "type", UNSET, "slack", "from-unset"),
+    ("alerting", "channels", "url", STORED_URL, MOVED_URL),
+    ("audit", "sinks", "type", "webhook", "file"),
+    ("audit", "sinks", "type", UNSET, "webhook", "from-unset"),
+    ("audit", "sinks", "url", STORED_URL, MOVED_URL),
+    ("audit", "sinks", "path", "/var/log/test-audit.log", "/var/log/other.log"),
+]
+
+# A target sent as the value an unset one reads as: unchanged, so the
+# placeholder keeps the stored credential.
+DEFAULT_TARGETS = [
+    ("a2a", "agents", "auth.type", UNSET, "none", "unset-as-default"),
+    ("cache", "redis", "mode", UNSET, "single", "unset-as-default"),
+    ("cache", "redis", "tls", UNSET, False, "unset-as-default"),
+    ("alerting", "channels", "type", UNSET, "webhook", "unset-as-default"),
+    ("audit", "sinks", "type", UNSET, "stdout", "unset-as-default"),
+]
+
+
+def _target_case(refused, section, collection, target, stored, sent, *note):
+    words = ("refused" if refused else "kept", section, collection, target, *note)
+    return pytest.param(
+        section, collection, target, stored, sent, refused, id="-".join(words)
+    )
+
+
+def _target_cases():
+    cases = [_target_case(True, *row) for row in CHANGED_TARGETS]
+    cases += [_target_case(False, *row) for row in DEFAULT_TARGETS]
+    listed = {row[:3] for row in CHANGED_TARGETS}
+    for collection in org_config_secrets._COLLECTIONS:
+        if collection.section == "mcp":
+            # A server URL is compared by its own rule, covered above.
+            continue
+        for path in collection.targets:
+            row = (collection.section, ".".join(collection.path), ".".join(path))
+            if row not in listed:
+                # A target no row above names: a change to it is refused too.
+                cases.append(_target_case(True, *row, "test-1", "test-2", "unlisted"))
+    return cases
+
+
+TARGET_CASES = _target_cases()
+
+
+@pytest.mark.parametrize(
+    ("section", "collection", "target", "stored", "sent", "refused"), TARGET_CASES
+)
+def test_placeholder_is_kept_only_while_the_target_is_unchanged(
+    section, collection, target, stored, sent, refused
+):
+    # The entry is sent back with its credential as the placeholder and differs
+    # from the stored one in this one target only.
+    held, credential = ENTRY_CREDENTIALS.get((section, collection), NEW_CREDENTIAL)
+    place = tuple(held.split("."))
+    saved = _nested(place, credential)
+    read = _nested(place, S)
+    for entry, value in ((saved, stored), (read, sent)):
+        if value is not UNSET:
+            _set(entry, tuple(target.split(".")), value)
+    path = tuple(collection.split("."))
+
+    if refused:
+        with pytest.raises(OrgConfigSecretTargetChanged) as refusal:
+            restore_entry_secrets(section, collection, read, saved, path)
+        assert credential not in str(refusal.value)
+    else:
+        restored = restore_entry_secrets(section, collection, read, saved, path)
+        assert _at(restored, place) == credential
+
+
+# ---------------------------------------------------------------------------
 # Addresses and list matching
 # ---------------------------------------------------------------------------
 
@@ -1485,6 +1616,41 @@ class TestPathKeys:
         assert response.status_code == 400
         assert "mcp.servers.keyed.auth.token" in json.dumps(response.data)
         assert _versions(organization) == 1
+
+    def test_new_version_from_a_read_keeps_the_mcp_path_key_and_token(
+        self, organization, auth_client, org_config_push, public_dns
+    ):
+        # A new version also puts the URL back before agentcc.mcp_settings
+        # compares it with the saved one, so the token sent back is kept too.
+        _config(organization, mcp={"servers": {"keyed": _keyed_server()}})
+        read = auth_client.get(ACTIVE).data["result"]["mcp"]
+        server = read["servers"]["keyed"]
+        assert server["url"] == f"https://mcp.example.com/k/{S}/sse"
+        assert server["auth"]["token"] == S
+
+        response = auth_client.post(ORG_CONFIGS, {"mcp": read}, format="json")
+
+        assert response.status_code == 200, response.data
+        active = _active(organization)
+        assert active.version == 2
+        assert active.mcp == {"servers": {"keyed": _keyed_server()}}
+
+    def test_new_version_with_a_changed_mcp_path_key_and_the_token_kept_is_refused(
+        self, organization, auth_client, org_config_push, public_dns
+    ):
+        # As on update: the new URL holds no placeholder, so the token rule
+        # refuses.
+        _config(organization, mcp={"servers": {"keyed": _keyed_server()}})
+        read = auth_client.get(ACTIVE).data["result"]["mcp"]
+        read["servers"]["keyed"]["url"] = _keyed_server(OTHER_PATH_KEY)["url"]
+
+        response = auth_client.post(ORG_CONFIGS, {"mcp": read}, format="json")
+
+        assert response.status_code == 400
+        assert "mcp.servers.keyed.auth.token" in json.dumps(response.data)
+        assert "test-keyed-token-1" not in _body(response)
+        assert _versions(organization) == 1
+        org_config_push.assert_not_called()
 
     def test_a2a_path_key_is_masked_and_kept_on_save(
         self, organization, auth_client, viewer_client, gateway_push
