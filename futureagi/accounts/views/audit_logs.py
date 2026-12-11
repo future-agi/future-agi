@@ -11,6 +11,7 @@ from rest_framework.request import Request
 
 from accounts.middleware.require_2fa import Require2FAMiddleware
 from accounts.models.audit_log import AuditLog
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from tfc.constants.levels import Level
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.permissions.utils import get_org_membership
@@ -34,7 +35,14 @@ class AuditLogListView(ListAPIView):
     """List audit events for an organization administered by the caller."""
 
     http_method_names = ["get"]
-    permission_classes = [IsAuthenticated]
+    # These events cover the whole organization, so they are read as the
+    # organization key is: not with a workspace-bound API key, which acts only in
+    # its own workspace, nor from a session support started for the user.
+    permission_classes = [
+        IsAuthenticated,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
     serializer_class = AuditLogSerializer
     pagination_class = AuditLogPagination
 

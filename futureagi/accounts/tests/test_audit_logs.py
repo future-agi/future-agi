@@ -7,17 +7,22 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
+from accounts.authentication import bearer_is_support_session
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from accounts.models.user import User
+from accounts.models.organization import Organization
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
+from accounts.services.sos_service import start_sos_session
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.tests._api_key_tenant import add_user, join, make_organization
+from accounts.tests._api_key_tenant import add_user, join, make_key, make_organization
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+from tfc.tests.sign_in import SignedInClient
 
 pytestmark = pytest.mark.django_db
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -218,3 +223,100 @@ def test_audit_log_list_is_read_only(organization):
     client = _session(admin)
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert client.generic(method, URL).status_code == 405
+
+
+def _event(organization: Organization) -> AuditLog:
+    return AuditLog.objects.create(
+        organization=organization,
+        action=AuditAction.MEMBER_INVITED,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+
+
+def _admin_with_events() -> tuple[Organization, User, set[str]]:
+    """An Admin of an organization holding two events, and the ids of those
+    events. Another organization holds a third event."""
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    held = {str(_event(organization).pk), str(_event(organization).pk)}
+    _event(make_organization())
+    return organization, admin, held
+
+
+def _admin_key(organization: Organization, admin: User) -> OrgApiKey:
+    """The Admin's own key, bound to a new workspace of the organization."""
+    key = make_key(organization, admin, key_type="user", user=admin)
+    assert key.workspace_id is not None
+    return key
+
+
+def _key_client(key: OrgApiKey) -> APIClient:
+    # SignedInClient clears the workspace context each request sets.
+    client = SignedInClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+def _listed_ids(response) -> set[str]:
+    assert response.status_code == 200, response.content
+    return {row["id"] for row in response.json()["results"]}
+
+
+def _assert_refused_without_events(response, held: set[str]) -> None:
+    assert response.status_code == 403, response.content
+    assert "results" not in response.json()
+    body = response.content.decode()
+    assert not any(event_id in body for event_id in held)
+
+
+def test_an_admins_workspace_bound_key_is_refused():
+    # A workspace-bound key acts only in its own workspace; the audit log covers
+    # the whole organization.
+    organization, admin, held = _admin_with_events()
+    key = _admin_key(organization, admin)
+
+    response = _key_client(key).get(URL)
+
+    _assert_refused_without_events(response, held)
+    assert response.data["detail"] == RefusesWorkspaceBoundKey.message
+
+
+def test_an_admins_key_without_a_workspace_reads_the_organizations_events():
+    organization, admin, held = _admin_with_events()
+    key = _admin_key(organization, admin)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+
+    response = _key_client(key).get(URL)
+
+    assert _listed_ids(response) == held
+
+
+def test_the_system_key_reads_the_organizations_events():
+    # The system key acts as the organization's earliest member, here the Admin.
+    # Its workspace is a default, not a limit.
+    organization, admin, held = _admin_with_events()
+    key = make_key(organization, admin, key_type="system")
+    assert key.workspace_id is not None
+
+    response = _key_client(key).get(URL)
+
+    assert _listed_ids(response) == held
+
+
+def test_a_support_session_for_an_admin_is_refused():
+    # A session support started for the Admin signs in as the Admin but is not
+    # the Admin's own sign-in, so it may not read the organization's audit log.
+    # The Admin's own sign-in reads it.
+    _, admin, held = _admin_with_events()
+    access = start_sos_session(admin, source="test")["access"]
+    assert bearer_is_support_session(admin, access) is True
+    client = SignedInClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    response = client.get(URL)
+
+    _assert_refused_without_events(response, held)
+    assert response.json()["code"] == "support_session"
+    assert response.data["detail"] == RefusesSupportSession.message
+    assert _listed_ids(_session(admin).get(URL)) == held
