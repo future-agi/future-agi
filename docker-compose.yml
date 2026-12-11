@@ -46,7 +46,11 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.
+      # Standalone's bootstrap sets NO_STARTUP_DB_MUTATIONS=false + SERVICE_TYPE=bootstrap
+      # on its child commands, and requires STARTUP_DB_MUTATION_MODE=operator when
+      # ENV_TYPE=production so clean-VM `docker compose up` bootstraps without crashlooping.
       NO_STARTUP_DB_MUTATIONS: "true"
+      STARTUP_DB_MUTATION_MODE: ${STARTUP_DB_MUTATION_MODE:-operator}
       FI_SKIP_CH25_MIGRATION: "1"
       # Postgres -> ClickHouse change data capture: capture triggers plus a
       # Temporal drain inside the app, no PeerDB.

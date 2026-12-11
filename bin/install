@@ -1134,6 +1134,22 @@ count_applied_migrations() {
   $DC logs --tail 2000 "$APP_SVC" 2>/dev/null | grep -ac 'Applying ' || true
 }
 
+last_bootstrap_failure() {
+  # Fail fast when standalone bootstrap logs a fatal error instead of waiting
+  # out the full readiness window; clear if a later retry finished bootstrap.
+  local logs
+  logs=$($DC logs --tail 60 "${APP_SVC}" 2>/dev/null | LC_ALL=C tr -d '\r' || true)
+  printf '%s\n' "$logs" | LC_ALL=C awk '
+    index($0, "[bootstrap] FAILED:") {
+      fail = substr($0, index($0, "[bootstrap] FAILED:"))
+    }
+    index($0, "[bootstrap] bootstrap done") {
+      fail = ""
+    }
+    END { if (fail != "") print fail }
+  '
+}
+
 save_readiness_diagnostics() {
   $DC ps -a >&3 2>&1 || true
   if (( DISTRIBUTED == 1 )); then
@@ -1261,12 +1277,20 @@ while true; do
   # Extend only while the backend is itself the unmet gate and its migration
   # count is still climbing, so a stuck peer service can never hide behind it.
   if (( backend_healthy == 0 )); then
-    migrations_applied=$(count_applied_migrations)
-    if (( migrations_applied > last_migrations_applied )); then
-      last_migrations_applied="$migrations_applied"
-      say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
-      deadline=$(( now + ready_timeout ))
-      (( deadline > hard_deadline )) && deadline=$hard_deadline
+    if [[ -z "$fatal_reason" ]]; then
+      bootstrap_failure=$(last_bootstrap_failure)
+      if [[ -n "$bootstrap_failure" ]]; then
+        fatal_reason="$bootstrap_failure"
+      fi
+    fi
+    if [[ -z "$fatal_reason" ]]; then
+      migrations_applied=$(count_applied_migrations)
+      if (( migrations_applied > last_migrations_applied )); then
+        last_migrations_applied="$migrations_applied"
+        say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
+        deadline=$(( now + ready_timeout ))
+        (( deadline > hard_deadline )) && deadline=$hard_deadline
+      fi
     fi
   fi
 
