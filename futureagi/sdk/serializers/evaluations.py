@@ -6,6 +6,42 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
 
+def _composite_accepted_keys(eval_template):
+    """Collect the union of accepted input keys across a composite's active children.
+
+    Returns ``(has_children, accepted, named)``.
+    """
+    from model_hub.models.evals_metric import CompositeEvalChild
+
+    links = list(
+        CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
+        .select_related("child")
+        .order_by("order")
+    )
+    if not links:
+        return False, [], []
+
+    accepted: list[str] = []
+    named: list[str] = []
+    for link in links:
+        child = link.child
+        child_config = child.config or {}
+        child_declared = list(child_config.get("required_keys") or [])
+        child_optional = list(child_config.get("optional_keys") or [])
+        child_keys = [*child_declared, *child_optional]
+        child_named = [
+            key for key in child_keys if isinstance(key, str) and key.strip()
+        ]
+        accepted.extend(child_keys)
+        named.extend(child_named)
+
+    return (
+        True,
+        list(dict.fromkeys(accepted)),
+        list(dict.fromkeys(named)),
+    )
+
+
 class ConfigureEvaluationsSerializer(serializers.Serializer):
     eval_templates = serializers.CharField()
     inputs = serializers.DictField()
@@ -71,34 +107,52 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
                         }
                     )
 
-        required_keys = eval_template.config.get("required_keys", [])
-        optional_keys = eval_template.config.get("optional_keys", [])
-        compulsory_keys = set(required_keys) - set(optional_keys)
-        is_user_custom_eval = bool(eval_template.config.get("custom_eval", False))
-
         if not isinstance(inputs, dict):
             raise serializers.ValidationError(
                 {"inputs": "Inputs must be a dictionary."}
             )
 
-        extra_keys = set(inputs.keys()) - set(required_keys)
-        if extra_keys:
-            raise serializers.ValidationError(
-                {
-                    "inputs": f"Unexpected keys provided: {', '.join(extra_keys)}. Accepted keys are: {', '.join(required_keys)}"
-                }
-            )
-
-        # System evals: every required key must be present in the SDK
-        # payload. User-built custom evals get the partial-input rule —
-        # missing keys flow through and the shared validator at execute
-        # time decides whether to fail (all-empty) or run with a warning.
-        if not is_user_custom_eval:
-            missing_keys = [key for key in compulsory_keys if key not in inputs]
-            if missing_keys:
+        if getattr(eval_template, "template_type", None) == "composite":
+            has_children, accepted, named = _composite_accepted_keys(eval_template)
+            if not has_children:
                 raise serializers.ValidationError(
-                    {"inputs": f"Missing required keys: {', '.join(missing_keys)}"}
+                    {"inputs": "Composite eval has no children."}
                 )
+            extra_keys = sorted(set(inputs.keys()) - set(accepted))
+            if extra_keys:
+                provided = f"Unexpected keys provided: {', '.join(extra_keys)}."
+                if named:
+                    message = f"{provided} Accepted keys are: {', '.join(named)}"
+                else:
+                    message = (
+                        f"{provided} Composite evaluation '{eval_template.name}' "
+                        "declares no input keys."
+                    )
+                raise serializers.ValidationError({"inputs": message})
+        else:
+            required_keys = eval_template.config.get("required_keys", [])
+            optional_keys = eval_template.config.get("optional_keys", [])
+            compulsory_keys = set(required_keys) - set(optional_keys)
+            is_user_custom_eval = bool(eval_template.config.get("custom_eval", False))
+
+            extra_keys = set(inputs.keys()) - set(required_keys)
+            if extra_keys:
+                raise serializers.ValidationError(
+                    {
+                        "inputs": f"Unexpected keys provided: {', '.join(extra_keys)}. Accepted keys are: {', '.join(required_keys)}"
+                    }
+                )
+
+            # System evals: every required key must be present in the SDK
+            # payload. User-built custom evals get the partial-input rule —
+            # missing keys flow through and the shared validator at execute
+            # time decides whether to fail (all-empty) or run with a warning.
+            if not is_user_custom_eval:
+                missing_keys = [key for key in compulsory_keys if key not in inputs]
+                if missing_keys:
+                    raise serializers.ValidationError(
+                        {"inputs": f"Missing required keys: {', '.join(missing_keys)}"}
+                    )
 
         if inputs:
             input_values = list(inputs.values())

@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from typing import Any
 
@@ -237,6 +238,109 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
+def _run_composite_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    organization=None,
+):
+    """Execute a composite EvalTemplate via the shared composite runner.
+
+    Returns the same dict shape as ``_run_eval`` so both sync and async SDK
+    evaluation paths work uniformly.
+    """
+    from model_hub.models.evals_metric import CompositeEvalChild
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        prepare_composite_child,
+    )
+
+    organization = _evaluation_organization(user, organization)
+    child_links = list(
+        CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
+        .select_related("child", "pinned_version")
+        .order_by("order")
+    )
+    if not child_links:
+        raise StandaloneEvaluationError("Composite eval has no children.")
+
+    prepared_children = {
+        str(link.child_id): prepare_composite_child(link, org=organization)
+        for link in child_links
+    }
+    _params = (eval_config or {}).get("params") or {}
+    if isinstance(_params, dict) and _params:
+        _engine_runtime_config = {
+            **(eval_config or {}),
+            **{k: v for k, v in _params.items() if k not in ("params",)},
+        }
+    else:
+        _engine_runtime_config = eval_config or {}
+
+    start_time = time.time()
+    try:
+        outcome = execute_composite_children_sync(
+            parent=eval_template,
+            child_links=child_links,
+            mapping=dict(inputs) if inputs else {},
+            config=_engine_runtime_config,
+            org=organization,
+            workspace=workspace,
+            model=model,
+            source="standalone_v2",
+            prepared_children=prepared_children,
+        )
+    except (EvaluationDenied, StandaloneEvalRequestError):
+        raise
+    except Exception as e:
+        logger.exception(
+            f"Standalone Composite Eval | Failed: user: {user.id}, error: {e}"
+        )
+        raise StandaloneEvaluationError(e) from e
+
+    runtime_ms = int((time.time() - start_time) * 1000)
+    if (
+        getattr(eval_template, "aggregation_enabled", True)
+        and outcome.aggregate_score is not None
+    ):
+        value: Any = outcome.aggregate_score
+        output_type = "score"
+        failure = outcome.aggregate_pass is False
+    else:
+        value = outcome.summary or ""
+        output_type = (eval_template.config or {}).get("output", "text")
+        failure = bool(outcome.child_results) and all(
+            cr.status == "failed" for cr in outcome.child_results
+        )
+
+    data: dict[str, Any] = {
+        "aggregate_score": outcome.aggregate_score,
+        "aggregate_pass": outcome.aggregate_pass,
+        "summary": outcome.summary,
+        "children": [cr.model_dump() for cr in outcome.child_results],
+    }
+    jury_report = getattr(outcome, "jury_report", None)
+    if jury_report is not None:
+        data["jury"] = jury_report
+
+    logger.info(f"Standalone Composite Eval | Completed: user: {user.id}")
+    return {
+        "data": data,
+        "failure": failure,
+        "reason": outcome.summary or "",
+        "runtime": runtime_ms,
+        "model": model,
+        "metrics": None,
+        "metadata": None,
+        "output": output_type,
+        "value": value,
+    }
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -258,6 +362,16 @@ def _run_eval(
     from tfc.constants.api_calls import APICallTypeChoices
 
     organization = _evaluation_organization(user, organization)
+    if getattr(eval_template, "template_type", None) == "composite":
+        return _run_composite_eval(
+            eval_template,
+            inputs,
+            model,
+            user,
+            workspace,
+            eval_config=eval_config,
+            organization=organization,
+        )
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, organization=organization
