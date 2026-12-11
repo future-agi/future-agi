@@ -866,7 +866,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page, chat or the API, and rerunning or resuming a run, fixes, verification, releases and build retries are all refused with `platform_telephony_paused` (HTTP 503) before any run row is created or reset. Every launch of such a job is still refused with that code, so runs started another way are covered too, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page, chat or the API, rerunning or resuming a run, and build retries are refused with `platform_telephony_paused` (HTTP 503) before any run row is created or reset. A fix, verification or release adaptation is still accepted, but it creates no run row and ends failed with that code. Every launch of such a job is still refused with that code, so runs started another way are covered too, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
