@@ -105,6 +105,7 @@ from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SC
 from simulate.temporal.client import (
     cancel_agent_fix_workflow,
     cancel_hosted_harness_gateway_workflow,
+    signal_agent_fix_ended,
     start_agent_fix_workflow,
 )
 from simulate.utils.websocket_notifications import (
@@ -1192,6 +1193,8 @@ def close_fix_run(
     check runs are canceled, rejected candidates are set aside (never deleted), and the
     dataset rows its variations' runs added are removed. The cleanup runs on every call,
     so a close that failed halfway finishes on the next."""
+    should_signal_ended = False
+    closed_segment = 0
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
         if expected_segment is not None and resume_segment(locked) != expected_segment:
@@ -1221,17 +1224,44 @@ def close_fix_run(
             schedule_epoch_update(locked, event="state_changed")
             schedule_org_queue_changed(locked.organization_id)
             if not _is_verify_change(locked) and not is_recheck(locked):
+                should_signal_ended = True
+                closed_segment = resume_segment(locked)
                 transaction.on_commit(_promote_queued_after_close)
-    _cancel_open_check_runs(locked)
-    _set_aside_rejected(locked)
-    if locked.state not in AgentFixRun.PAUSE_STATES:
-        drop_variation_rows(locked)
-    # Imported here: the variations step imports this module.
-    from simulate.services.agent_fix_variations import stop_writing
+    try:
+        _cancel_open_check_runs(locked)
+        _set_aside_rejected(locked)
+        if locked.state not in AgentFixRun.PAUSE_STATES:
+            drop_variation_rows(locked)
+        # Imported here: the variations step imports this module.
+        from simulate.services.agent_fix_variations import stop_writing
 
-    stop_writing(locked)
-    notify_fix_run_completed(locked.id)
+        stop_writing(locked)
+        notify_fix_run_completed(locked.id)
+    finally:
+        if should_signal_ended:
+            transaction.on_commit(
+                partial(
+                    _signal_ended_after_close,
+                    locked.id,
+                    segment=closed_segment,
+                    state=str(state),
+                ),
+                robust=True,
+            )
     return locked
+
+
+def _signal_ended_after_close(fix_run_id: Any, *, segment: int, state: str) -> None:
+    try:
+        signal_agent_fix_ended(str(fix_run_id), segment=segment, state=state)
+    except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback watch recovers
+        logger.warning(
+            "agent_fix_ended_signal_failed",
+            fix_run=str(fix_run_id),
+            segment=segment,
+            state=state,
+            exc_info=True,
+        )
 
 
 def _promote_queued_after_close() -> None:
@@ -1244,16 +1274,21 @@ def _promote_queued_after_close() -> None:
         logger.exception("agent_fix_close_promote_failed")
 
 
+def cancel_check_run_workflow(run_id: Any) -> None:
+    """Best-effort cancel signal for a check run's HostedHarnessGatewayWorkflow."""
+    try:
+        cancel_hosted_harness_gateway_workflow(str(run_id))
+    except Exception:  # noqa: BLE001 - the run's own deadline still ends it
+        logger.exception("agent_fix_check_run_cancel_failed", run=str(run_id))
+
+
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
     open_runs = HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run).exclude(
         state__in=FINISHED_RUN_STATES
     )
     for run in open_runs:
         request_cancellation(run, "fix_ended")
-        try:
-            cancel_hosted_harness_gateway_workflow(str(run.id))
-        except Exception:  # noqa: BLE001 - the run's own deadline still ends it
-            logger.exception("agent_fix_check_run_cancel_failed", run=str(run.id))
+        cancel_check_run_workflow(run.id)
 
 
 def _set_aside_rejected(fix_run: AgentFixRun) -> None:
