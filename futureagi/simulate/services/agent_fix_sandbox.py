@@ -29,7 +29,11 @@ from simulate.selectors.agent_fix import (
     recent_lost_models,
     resume_segment,
 )
-from simulate.services.agent_fix_runs import close_fix_run, stop_if_budget_exhausted
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    schedule_org_queue_changed,
+    stop_if_budget_exhausted,
+)
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,
@@ -54,6 +58,7 @@ from simulate.services.hosted_sandbox import (
 )
 from simulate.temporal.client import signal_agent_fix_admitted
 from simulate.temporal.types.agent_fix import AgentFixLaunch, Observation
+from simulate.utils.websocket_notifications import schedule_epoch_update
 
 logger = structlog.get_logger(__name__)
 
@@ -678,6 +683,7 @@ def _promote_queued_locked(
 
     now = timezone.now()
     promoted_targets: list[tuple[UUID, int]] = []
+    promoted_orgs: set[UUID] = set()
     skip_set = set(skip_signal_ids)
     # Lock promoted rows in deterministic ID order after acquiring the advisory lock.
     locked_rows = list(
@@ -713,7 +719,12 @@ def _promote_queued_locked(
                 "updated_at",
             ]
         )
+        schedule_epoch_update(row, event="state_changed")
+        promoted_orgs.add(row.organization_id)
         promoted_targets.append((row.id, seg))
+
+    for org_id in promoted_orgs:
+        schedule_org_queue_changed(org_id)
 
     to_signal = tuple(
         (fix_id, seg)

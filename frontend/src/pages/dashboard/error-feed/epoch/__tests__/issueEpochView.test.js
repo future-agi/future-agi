@@ -260,6 +260,28 @@ describe("a launched epoch", () => {
     expect(epochSentence(status)).toMatch(/Proven on the targets only/);
   });
 
+  it("surfaces the variations count failure on too_few_cases when variations already ran", () => {
+    const serverMsg =
+      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          failure: { code: "fix_targets_too_few", message: serverMsg },
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toBe(serverMsg);
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toMatch(/even after writing variations.*12-scenario minimum/);
+  });
+
   it.each([
     ["no_improvement", "No safe improvement", /Nothing changed/],
     ["not_reproduced", "Could not reproduce", /did not fail often enough/],

@@ -7,6 +7,7 @@ import {
   isReadyToShip,
   isShipped,
   noSafeHeadline,
+  ranVariations,
   shipLabel,
   stageLabel,
   stageOf,
@@ -263,6 +264,11 @@ function epochText(fix) {
         return `${name} was stopped${whenEnded(fix)}. ${earlierWinnerNote(fix)}`;
       return `${name} was stopped${whenEnded(fix)}. Nothing changed.`;
     case "too_few_cases":
+      if (ranVariations(fix)) {
+        return fix.failure?.message
+          ? sentence(fix.failure.message)
+          : "Too few scenarios failed even after writing variations to reach the 12-scenario minimum. Run Epoch again and pick other traces.";
+      }
       return "Too few of the issue's scenarios failed on the current version to search for a change. Run Epoch again and pick other traces.";
     case "failed":
       if (isReadyToShip(fix))
