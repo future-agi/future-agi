@@ -1,12 +1,11 @@
 import { render } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { HelmetProvider } from "react-helmet-async";
+import * as ReactQuery from "@tanstack/react-query";
+import * as ReactHelmetAsync from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import PropTypes from "prop-types";
 import { palette } from "src/theme/palette";
-
 
 const testTheme = createTheme({
   palette: palette("light"),
@@ -15,26 +14,69 @@ const testTheme = createTheme({
 
 /**
  * Custom render function that includes common providers
- * This makes testing components that rely on context much easier
+ * This makes testing components that rely on context much easier.
+ *
+ * QueryClientProvider and HelmetProvider are applied defensively so existing
+ * test suites that partially mock `@tanstack/react-query` or
+ * `react-helmet-async` (for example mocking only `{ Helmet }`) continue to
+ * render without crashing on an undefined provider export.
  */
-const customRender = (ui, options = {}) => {
-  const { theme: customTheme = testTheme, ...renderOptions } = options;
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+function safeExport(mod, key) {
+  try {
+    return mod && Object.prototype.hasOwnProperty.call(mod, key)
+      ? mod[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-  const Wrapper = ({ children }) => (
-    <HelmetProvider>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <ThemeProvider theme={customTheme}>
-            <CssBaseline />
-            {children}
-          </ThemeProvider>
-        </BrowserRouter>
-      </QueryClientProvider>
-    </HelmetProvider>
-  );
+const customRender = (ui, options = {}) => {
+  const {
+    theme: customTheme = testTheme,
+    queryClient: providedQueryClient,
+    ...renderOptions
+  } = options;
+
+  const QueryClientCtor = safeExport(ReactQuery, "QueryClient");
+  const QueryClientProviderComp = safeExport(ReactQuery, "QueryClientProvider");
+  const HelmetProviderComp = safeExport(ReactHelmetAsync, "HelmetProvider");
+
+  const queryClient =
+    providedQueryClient ||
+    (typeof QueryClientCtor === "function"
+      ? new QueryClientCtor({
+          defaultOptions: {
+            queries: { retry: false },
+            mutations: { retry: false },
+          },
+        })
+      : null);
+
+  const Wrapper = ({ children }) => {
+    let tree = (
+      <BrowserRouter>
+        <ThemeProvider theme={customTheme}>
+          <CssBaseline />
+          {children}
+        </ThemeProvider>
+      </BrowserRouter>
+    );
+
+    if (queryClient && typeof QueryClientProviderComp === "function") {
+      tree = (
+        <QueryClientProviderComp client={queryClient}>
+          {tree}
+        </QueryClientProviderComp>
+      );
+    }
+
+    if (typeof HelmetProviderComp === "function") {
+      tree = <HelmetProviderComp>{tree}</HelmetProviderComp>;
+    }
+
+    return tree;
+  };
 
   Wrapper.propTypes = {
     children: PropTypes.node.isRequired,
