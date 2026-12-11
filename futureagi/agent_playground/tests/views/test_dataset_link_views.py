@@ -13,9 +13,11 @@ from agent_playground.models.choices import (
     PortDirection,
 )
 from agent_playground.models.graph import Graph
+from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
 # =============================================================================
@@ -671,6 +673,37 @@ class TestDatasetExecute:
             response = authenticated_client.post(url, data={}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_unusable_link_answers_with_the_fixed_message(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """No run starts while a link of the active version may not be used,
+        and the answer carries only the fixed message."""
+        node = Node(
+            graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
+        )
+        node.save(skip_validation=True)
+        store_reference(node, other_org_active_graph_version)
+        start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+
+        with patch(start_path) as start:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        text = response.content.decode()
+        assert REFERENCE_NOT_FOUND_MESSAGE in text
+        assert other_org_active_graph_version.graph.name not in text
+        assert str(other_org_active_graph_version.id) not in text
+        start.assert_not_called()
+        runs = GraphExecution.all_objects.filter(graph_version=active_graph_version)
+        assert not runs.exists()
 
     def test_bad_request_empty_row_ids_does_not_dispatch(
         self,

@@ -11,6 +11,7 @@ from agent_playground.models.choices import GraphExecutionStatus, NodeType
 from agent_playground.models.node import Node
 from agent_playground.services.engine import GraphAnalyzer
 from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground import client
 from tfc.temporal.agent_playground.client import (
     GraphExecutionWorkflowStartError,
@@ -42,6 +43,28 @@ def test_start_graph_execution_marks_failed_when_temporal_start_raises(
     assert graph_execution.completed_at is not None
     assert "Failed to start graph execution workflow" in graph_execution.error_message
     assert "temporal unavailable" in graph_execution.error_message
+
+
+@pytest.mark.unit
+def test_start_refuses_a_version_whose_link_may_not_be_used(
+    active_graph_version, other_org_active_graph_version, store_reference
+):
+    """No run is created or dispatched while a link of the version may not be
+    used, and the error is the fixed message only."""
+    node = Node(
+        graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
+    )
+    node.save(skip_validation=True)
+    store_reference(node, other_org_active_graph_version)
+
+    with patch.object(client, "start_workflow_sync") as start:
+        with pytest.raises(ValueError) as exc_info:
+            start_graph_execution(str(active_graph_version.id), {})
+
+    assert str(exc_info.value) == REFERENCE_NOT_FOUND_MESSAGE
+    start.assert_not_called()
+    runs = GraphExecution.all_objects.filter(graph_version=active_graph_version)
+    assert not runs.exists()
 
 
 @pytest.mark.django_db(transaction=True)
