@@ -12,7 +12,12 @@ from agentcc.serializers.shadow import (
     AgentccShadowExperimentSerializer,
     AgentccShadowResultSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    withholds_workspace_rows,
+    workspace_q,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -289,9 +294,35 @@ class AgentccShadowResultViewSet(
     queryset = AgentccShadowResult.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    def _visible_experiments(self):
+        request = getattr(self, "request", None)
+        experiments = AgentccShadowExperiment.no_workspace_objects.filter(deleted=False)
+        if request is None or withholds_workspace_rows(request):
+            return experiments.none()
+
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            experiments = experiments.filter(
+                workspace_q(workspace, "workspace", AgentccShadowExperiment)
+            )
+        elif not self._no_workspace_read_allowed(request):
+            return experiments.none()
+
+        return for_request_organization(experiments, request)
+
     def get_queryset(self):
-        qs = super().get_queryset().filter(deleted=False)
-        experiment_id = self.request.query_params.get("experiment")
+        request = getattr(self, "request", None)
+        qs = AgentccShadowResult.no_workspace_objects.filter(
+            deleted=False,
+            experiment__isnull=False,
+        )
+        if request is None or withholds_workspace_rows(request):
+            return qs.none()
+
+        qs = for_request_organization(qs, request).filter(
+            experiment__in=self._visible_experiments()
+        )
+        experiment_id = request.query_params.get("experiment")
         if experiment_id:
             qs = qs.filter(experiment_id=experiment_id)
         return qs
