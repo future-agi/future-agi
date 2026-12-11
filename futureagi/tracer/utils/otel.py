@@ -16,6 +16,7 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from model_hub.models.choices import OwnerChoices, StatusType
 from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.attribute_text import text_attribute
@@ -36,7 +37,6 @@ from tracer.utils.skill_attributes import (
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.ai_model import AIModel
-from model_hub.models.choices import StatusType
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
@@ -1353,15 +1353,45 @@ def get_or_create_project(
 
 
 def _get_eval_template(eval_template_name, project):
-    eval_template = EvalTemplate.no_workspace_objects.filter(
-        Q(name=eval_template_name, organization=project.organization)
-        | Q(name=eval_template_name, organization=None)
-    ).first()
+    if not isinstance(eval_template_name, str) or not eval_template_name:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
 
-    if not eval_template:
-        raise Exception(f"EvalTemplate '{eval_template_name}' not found")
+    organization_id = getattr(project, "organization_id", None)
+    if organization_id is None:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
 
-    return eval_template
+    try:
+        workspace = getattr(project, "workspace", None)
+    except Workspace.DoesNotExist:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found") from None
+
+    if workspace is not None:
+        if (
+            not _in_organization(workspace, organization_id)
+            or not getattr(workspace, "is_active", True)
+            or getattr(workspace, "deleted", False)
+        ):
+            raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
+        workspace_q = workspace_scope_q(EvalTemplate, workspace)
+        in_workspace = Q(organization_id=organization_id) & workspace_q
+    else:
+        in_workspace = Q(organization_id=organization_id, workspace__isnull=True)
+
+    builtin = Q(
+        owner=OwnerChoices.SYSTEM.value,
+        organization__isnull=True,
+        workspace__isnull=True,
+    )
+    templates = EvalTemplate.no_workspace_objects.filter(in_workspace | builtin)
+
+    try:
+        return templates.get(name=eval_template_name)
+    except EvalTemplate.DoesNotExist:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found") from None
+    except EvalTemplate.MultipleObjectsReturned:
+        raise ValueError(
+            f"More than one EvalTemplate matches name '{eval_template_name}'"
+        ) from None
 
 
 def _process_eval_tags(eval_tags, project, skip_invalid_mappings: bool = False):
