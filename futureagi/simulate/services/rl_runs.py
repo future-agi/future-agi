@@ -157,9 +157,27 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
-    """The latest active lock of the caller's environment named ``env_name``. Path B runs the
-    environment itself, from its source, so its lock needs no sealed release."""
+def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
+    env_digest = lock.environment_version.hash
+    suite_digest = lock.suite_version.hash
+    return release_digest in (
+        env_digest,
+        suite_digest,
+        f"{env_digest}:{suite_digest}",
+    )
+
+
+def _authored_lock(
+    request,
+    env_name: str | None,
+    *,
+    lock_id: str | None = None,
+    release_digest: str | None = None,
+    from_headers: bool = True,
+) -> HarnessLockedVersion:
+    """The matching active lock of the caller's environment named ``env_name`` (newest when no
+    pin is sent). Path B runs the environment itself, from its source, so its lock needs no
+    sealed release."""
     not_found = _refuse(
         "environment_not_found",
         f"No locked environment named {env_name!r}.",
@@ -191,9 +209,51 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
-    lock = named[0]
-    rl_sessions.verify_lock_pin(request, lock)
-    return lock
+    if from_headers:
+        header_lock_id, header_digest = rl_sessions.pin_from_request(request)
+        lock_id = _resolve_pin_value(header_lock_id, lock_id, "lock_id")
+        release_digest = _resolve_pin_value(
+            header_digest, release_digest, "release_digest"
+        )
+    if lock_id is not None:
+        normalized_lock_id = rl_sessions.normalize_lock_id(lock_id)
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == normalized_lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        if release_digest is not None and not _lock_matches_digest(
+            match, release_digest
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Lock {match.id} is not on release digest {release_digest!r}.",
+                409,
+            )
+        return match
+    if release_digest is not None:
+        matches = [lock for lock in named if _lock_matches_digest(lock, release_digest)]
+        if not matches:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on release digest {release_digest!r}.",
+                409,
+            )
+        if len(matches) > 1:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} has multiple active locks for release digest"
+                f" {release_digest!r}; pass"
+                " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                409,
+            )
+        return matches[0]
+    return named[0]
 
 
 def _key_id(request) -> str | None:
@@ -209,6 +269,19 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     HostedHarnessSecret.no_workspace_objects.filter(
         organization_id=organization_id, name=name
     ).delete()
+
+
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
 
 
 def start_run(
@@ -229,8 +302,16 @@ def start_run(
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
+    )
+    body_digest = (body.get("release_digest") or "").strip() or None
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        lock_id=body_lock_id,
+        release_digest=body_digest,
     )
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():

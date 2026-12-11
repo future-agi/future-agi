@@ -21,11 +21,17 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
-import { fData } from "src/utils/format-number";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  FOLDER_KIND,
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "./uploadKind";
 
 /**
- * Drop or browse a folder right on the New agent page. The folder is uploaded
+ * Drop or browse a folder or ZIP right on the New agent page. It is uploaded
  * and read for agents here, then the caller opens the drawer on the agents it
  * found, so picking the folder is no longer a drawer screen of its own.
  */
@@ -74,6 +80,7 @@ export default function UploadDropZone({
       return;
     }
     const summary = {
+      kind: zip ? ZIP_KIND : FOLDER_KIND,
       name: prepared.name,
       files: prepared.files?.length,
       bytes: prepared.totalBytes,
@@ -105,7 +112,11 @@ export default function UploadDropZone({
           if (!mounted.current) return;
           setStage("idle");
           setFolder(null);
-          const result = { folder: stored, scanId: data.id };
+          const result = {
+            folder: stored,
+            scanId: data.id,
+            kind: stored.kind,
+          };
           if (movedOn.current) {
             setReady(result);
             return;
@@ -170,10 +181,6 @@ export default function UploadDropZone({
     if (inert || disabled || busy) return;
     zipRef.current?.click();
   };
-  const folderDetails = (item) =>
-    item?.files == null
-      ? fData(item?.bytes)
-      : `${item.files} file${item.files === 1 ? "" : "s"} · ${fData(item.bytes)}`;
 
   return (
     <Stack spacing={1} sx={{ m: 1 }}>
@@ -201,7 +208,7 @@ export default function UploadDropZone({
           <Stack spacing={1.25} data-testid="connect-upload-progress">
             <Stack direction="row" alignItems="center" spacing={1.25}>
               <Iconify
-                icon="solar:folder-with-files-linear"
+                icon={uploadIconOf(folder)}
                 width={20}
                 sx={{ color: "text.secondary" }}
               />
@@ -210,7 +217,7 @@ export default function UploadDropZone({
                   {folder?.name}
                 </Typography>
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {folderDetails(folder)}
+                  {uploadDetailsOf(folder)}
                 </Typography>
               </Box>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -232,7 +239,7 @@ export default function UploadDropZone({
             data-testid="connect-upload-ready"
           >
             <Iconify
-              icon="solar:folder-with-files-linear"
+              icon={uploadIconOf(ready.folder)}
               width={20}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
@@ -241,7 +248,7 @@ export default function UploadDropZone({
                 {ready.folder.name}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {`Uploaded and read · ${folderDetails(ready.folder)}`}
+                {`Uploaded and read · ${uploadDetailsOf(ready.folder)}`}
               </Typography>
             </Box>
             <Button
@@ -256,7 +263,11 @@ export default function UploadDropZone({
             </Button>
             <IconButton
               size="small"
-              aria-label="Discard this folder"
+              aria-label={
+                kindOf(ready.folder) === ZIP_KIND
+                  ? "Discard this ZIP"
+                  : "Discard this folder"
+              }
               onClick={dismissReady}
             >
               <Iconify icon="solar:close-linear" width={16} />

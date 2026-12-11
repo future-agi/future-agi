@@ -199,6 +199,13 @@ function envelope(draft, name) {
   return payload;
 }
 
+function codeEnvelope(draft, name) {
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+  return base;
+}
+
 function repoPayload(draft, name) {
   const parsed = parseGitHubInput(draft.value);
   if (!parsed) return { skipped: "Repository must be owner/repo" };
@@ -219,9 +226,7 @@ function repoPayload(draft, name) {
     source.installation_id = String(draft.installationId).trim();
   }
 
-  const base = envelope(draft, name);
-  const entry = String(draft.entry || "").trim();
-  if (entry) base.metadata.agent_entry = entry;
+  const base = codeEnvelope(draft, name);
 
   return {
     payload: {
@@ -316,9 +321,10 @@ function uploadPayload(draft, name) {
   if (!draft.archive_artifact_id) {
     return { skipped: "Code upload preflight needs the uploaded archive" };
   }
+  const base = codeEnvelope(draft, name);
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -328,41 +334,6 @@ function uploadPayload(draft, name) {
       },
     },
   };
-}
-
-// The auto connector launches from the source (or its subfolder on GitHub), not
-// a single file. Only rely on auto-detection when a complete scan of that
-// immutable source shows the picked agent is the only one inside its folder.
-const isAgentInFolder = (agent, folder) => {
-  if (!folder) return true;
-  const agentFolder = normalizeSubfolder(agent?.subfolder);
-  if (agentFolder === folder || agentFolder.startsWith(`${folder}/`)) return true;
-  const agentEntry = normalizeSubfolder(agent?.entry);
-  return agentEntry.startsWith(`${folder}/`);
-};
-
-export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || !scan.agents?.length) return null;
-  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
-  if (!picked?.entry) return null;
-  const pickedFolder = kind === "github" ? normalizeSubfolder(picked.subfolder) : "";
-  if (pickedFolder && !isValidSubfolder(pickedFolder)) return null;
-  const inScope = scan.agents.filter((agent) => isAgentInFolder(agent, pickedFolder));
-  if (inScope.length !== 1) return null;
-  const [agent] = inScope;
-  return agent.entry === picked.entry &&
-    normalizeSubfolder(agent.subfolder) === normalizeSubfolder(picked.subfolder)
-    ? agent.entry
-    : null;
-}
-
-export function codeSelectionError({ entry, scannedEntry, standalone }) {
-  // The standalone connector already sends its selected entry to the connect API;
-  // preflight must not impose the build drawer's single-agent gate.
-  if (standalone || !entry) return null;
-  return entry === scannedEntry
-    ? null
-    : "Code builds need a single agent. Isolate its code and run Find agents again.";
 }
 
 function cuaEndpointPayload(draft, name) {
@@ -413,10 +384,6 @@ function cuaEndpointPayload(draft, name) {
 
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
-  if (draft.kind === "repo" || draft.kind === "upload") {
-    const skipped = codeSelectionError(draft);
-    if (skipped) return { skipped };
-  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);

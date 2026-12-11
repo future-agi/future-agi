@@ -2182,15 +2182,24 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
-# A read that raises when unset (``os.environ["X"]``): always strictly required.
-_HARD_API_KEY_READS = _hard_env_reads(_API_KEY)
+# A read that raises when unset (``os.environ["X"]``), or a nullable read with no default
+# passed straight to a key argument (``api_key=os.getenv("X")``): always strictly required.
+_HARD_API_KEY_READS = (
+    *_hard_env_reads(_API_KEY),
+    re.compile(
+        r"""[(,]\s*(?:api_key|api_secret|secret|token)\s*=\s*(?:os\.)?"""
+        r"""(?:environ\.get|getenv)\s*\(\s*["']"""
+        + _API_KEY
+        + r"""["']\s*\)(?=\s*[,)])"""
+    ),
+)
 # A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
 # required when alone or for a dedicated service, while multiple model-provider keys
 # read only this way form an OR choice in preflight.
 _NULLABLE_API_KEY_READS = _nullable_js_env_reads(_API_KEY)
 _API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
-# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
-# is listed as optional: asked for, never required.
+# Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
+# its key is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
@@ -4014,9 +4023,11 @@ def _authoring_egress_domains(
 def _package_install_egress_domains() -> list[str]:
     """The Python package index hosts a code agent's build installs from.
 
-    The override setting is a list or tuple of concrete public hostnames. A value of
-    any other type, a wildcard, and a private or reserved host are not used; with
-    nothing valid left the defaults apply.
+    The defaults apply only when the override setting is unset. A configured override
+    is a list or tuple of plain public DNS hostnames. A value of any other type, an
+    entry that is not a plain hostname, and a private or reserved host are not used;
+    with nothing valid left the list is empty, and a run that installs packages fails
+    with agent_install_egress.
     """
     defaults = ["pypi.org", "files.pythonhosted.org"]
     configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
@@ -4024,14 +4035,14 @@ def _package_install_egress_domains() -> list[str]:
         return defaults
     if not isinstance(configured, (list, tuple)):
         structlog_logger.warning(
-            "package_egress_override_ignored", dropped=1, reason="invalid_type"
+            "package_egress_override_empty", dropped=1, reason="invalid_type"
         )
-        return defaults
+        return []
     valid: list[str] = []
     dropped = 0
     for entry in configured:
         host = entry.strip().lower().rstrip(".") if isinstance(entry, str) else ""
-        if not host or "*" in host:
+        if not _is_plain_dns_hostname(host):
             dropped += 1
             continue
         try:
@@ -4040,11 +4051,40 @@ def _package_install_egress_domains() -> list[str]:
             dropped += 1
             continue
         valid.append(host)
+    if not valid:
+        structlog_logger.warning(
+            "package_egress_override_empty", dropped=dropped, reason="no_valid_host"
+        )
+        return []
     if dropped:
         structlog_logger.warning(
             "package_egress_override_entries_dropped", dropped=dropped
         )
-    return list(dict.fromkeys(valid)) or defaults
+    return list(dict.fromkeys(valid))
+
+
+_DNS_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_NOT_IN_A_HOSTNAME = frozenset(":/,*@_")
+
+
+def _is_plain_dns_hostname(host: str) -> bool:
+    """A lower-case dotted DNS name of letters, digits and inner hyphens; not an IP."""
+    if not host or len(host) > 253 or "." not in host:
+        return False
+    if any(ch in _NOT_IN_A_HOSTNAME or ch.isspace() for ch in host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return False
+    labels = host.split(".")
+    if not all(_DNS_LABEL.fullmatch(label) for label in labels):
+        return False
+    # A top-level label starts with a letter, which rules out the numeric forms of an
+    # address (hex, octal, zero-padded) that parse as a host elsewhere.
+    return labels[-1][0].isalpha()
 
 
 def _with_certify_egress(
@@ -4074,9 +4114,17 @@ def _with_package_install_egress(
     allowed_domains: Iterable[str], *, max_domains: int | None
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    merged = _normalize_egress_domains(
-        [*allowed_domains, *_package_install_egress_domains()]
-    )
+    package_hosts = _package_install_egress_domains()
+    if not package_hosts:
+        # A configured override with no valid host leaves the run no index to install
+        # from, so the run fails visibly rather than launching without one.
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, but the configured package "
+            "index setting has no valid host",
+            status_code=422,
+        )
+    merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
             "agent_install_egress",
@@ -5017,13 +5065,18 @@ class HostedHarnessGateway:
         # Decided before the attempt is registered or a sandbox exists, and applied in one
         # step below, so a failure anywhere in it leaves the secrets, the egress list and
         # the document exactly as they were.
-        export_plan = _plan_observability_export(
-            job,
-            payload,
-            selected_snapshot=selected_snapshot,
-            allowed_domains=allowed_domains,
-            max_egress_domains=self.client.max_egress_domains,
-        )
+        # A run that fails at launch plans no export, so no hidden project or key is made
+        # for it.
+        if install_egress_error is not None:
+            export_plan = _ExportPlan()
+        else:
+            export_plan = _plan_observability_export(
+                job,
+                payload,
+                selected_snapshot=selected_snapshot,
+                allowed_domains=allowed_domains,
+                max_egress_domains=self.client.max_egress_domains,
+            )
         simulation_mark, mark_accepted = _simulation_mark(
             job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
         )
