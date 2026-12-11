@@ -7703,6 +7703,33 @@ def _prepare_eval_only_rerun_for_execution(
     raise _EvalOnlyRerunAlreadyRunning()
 
 
+def _assert_no_eval_only_rerun_in_progress(test_execution_id: Any) -> None:
+    with transaction.atomic():
+        locked_execution = (
+            TestExecution.objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if locked_execution is None:
+            raise Http404("Test execution not found")
+        exec_meta = (
+            locked_execution.execution_metadata
+            if isinstance(locked_execution.execution_metadata, dict)
+            else {}
+        )
+        active_wf = exec_meta.get("active_rerun_workflow_id")
+        if (
+            locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
+            or has_active_eval_only_claim(exec_meta, now=timezone.now())
+            or (
+                locked_execution.status == TestExecution.ExecutionStatus.RUNNING
+                and isinstance(active_wf, str)
+                and active_wf.startswith("rerun-coord-eval-")
+            )
+        ):
+            raise _EvalOnlyRerunAlreadyRunning()
+
+
 def _has_open_grading_calls(test_execution_id: Any, *, stamped_at: Any) -> bool:
     from simulate.services.scoring_status import (
         CALL_TERMINAL_STATUSES,
@@ -7785,8 +7812,28 @@ def _complete_eval_only_rerun_dispatch(
             and isinstance(claim, Mapping)
             and claim.get("token") == claim_token
         )
+        has_other_token = (
+            isinstance(claim, Mapping)
+            and bool(claim.get("token"))
+            and claim.get("token") != claim_token
+        )
+        has_active_workflow = bool(exec_meta.get("active_rerun_workflow_id"))
+        # A concurrent stale save of execution_metadata (e.g. grid GET writing
+        # column_order) can erase our claim without another owner taking over.
+        unowned_still_ours = (
+            locked_execution is not None
+            and not has_other_token
+            and not has_active_workflow
+            and (
+                locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
+                or (
+                    pre_rerun_status == TestExecution.ExecutionStatus.RUNNING
+                    and locked_execution.status == TestExecution.ExecutionStatus.RUNNING
+                )
+            )
+        )
 
-        if token_matches and locked_execution is not None:
+        if locked_execution is not None and (token_matches or unowned_still_ours):
             if locked_execution.status in (
                 TestExecution.ExecutionStatus.CANCELLING,
                 TestExecution.ExecutionStatus.CANCELLED,
@@ -7807,6 +7854,17 @@ def _complete_eval_only_rerun_dispatch(
                     update_fields.extend(["status", "picked_up_by_executor"])
                 locked_execution.save(update_fields=update_fields)
                 outcome = "recorded"
+        elif (
+            locked_execution is not None
+            and not has_other_token
+            and not has_active_workflow
+            and locked_execution.status
+            in (
+                TestExecution.ExecutionStatus.CANCELLING,
+                TestExecution.ExecutionStatus.CANCELLED,
+            )
+        ):
+            outcome = "cancelled"
         else:
             outcome = "superseded"
 
@@ -8378,6 +8436,14 @@ class CallExecutionRerunView(APIView):
                 )
 
             if rerun_type == "call_and_eval":
+                try:
+                    _assert_no_eval_only_rerun_in_progress(test_execution.id)
+                except _EvalOnlyRerunAlreadyRunning:
+                    return self._gm.custom_error_response(
+                        status.HTTP_409_CONFLICT,
+                        _EVAL_ONLY_ALREADY_RUNNING_MESSAGE,
+                    )
+
                 from simulate.services.hosted_harness import HostedHarnessError
                 from simulate.services.native_run_budget import (
                     prepare_native_chosen_call_rerun,
@@ -8939,6 +9005,24 @@ class TestExecutionRerunView(APIView):
                     )
                     continue
 
+                try:
+                    _assert_no_eval_only_rerun_in_progress(test_execution.id)
+                except _EvalOnlyRerunAlreadyRunning:
+                    any_evaluating_conflict = True
+                    results.append(
+                        _skipped_execution_result(
+                            test_execution.id, _EVAL_ONLY_ALREADY_RUNNING_MESSAGE
+                        )
+                    )
+                    continue
+                except Http404:
+                    results.append(
+                        _skipped_execution_result(
+                            test_execution.id, "Test execution not found"
+                        )
+                    )
+                    continue
+
                 call_executions = CallExecution.objects.filter(
                     test_execution=test_execution
                 )
@@ -8987,6 +9071,7 @@ class TestExecutionRerunView(APIView):
 
                 # Start Temporal RerunCoordinatorWorkflow for this test execution
                 if successful_reruns:
+                    attempted_dispatch_count += 1
                     active_workflow_id = None
                     if test_execution.execution_metadata:
                         active_workflow_id = test_execution.execution_metadata.get(
@@ -9105,8 +9190,7 @@ class TestExecutionRerunView(APIView):
                 )
 
             if (
-                rerun_type == "eval_only"
-                and attempted_dispatch_count == 0
+                attempted_dispatch_count == 0
                 and any_evaluating_conflict
                 and not any(r["failed_reruns"] for r in results)
             ):

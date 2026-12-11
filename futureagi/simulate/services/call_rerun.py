@@ -366,6 +366,21 @@ def stage_eval_only_calls_locked(
     return successful_ids, failed_reruns, snapshot_ids_by_call
 
 
+def _has_newer_kept_attempt(metadata: Mapping[str, Any], stamped_at: Any) -> bool:
+    if stamped_at is None:
+        return False
+    attempts = metadata.get(ATTEMPTS_KEY)
+    if not isinstance(attempts, Mapping):
+        return False
+    for attempt in attempts.values():
+        if not isinstance(attempt, Mapping):
+            continue
+        kept_at = parse_stamp(attempt.get("kept_at"))
+        if kept_at is not None and kept_at > stamped_at:
+            return True
+    return False
+
+
 def restore_eval_only_rerun_state(
     call_execution_ids,
     dispatch_error_message,
@@ -377,23 +392,36 @@ def restore_eval_only_rerun_state(
 
     A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
     (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A call re-staged
-    by a newer request or reset back into a call phase is skipped completely so its slots and flags are left alone.
+    by a newer request, reset for a newer call-and-eval attempt, or back in a call phase is skipped completely so its
+    slots and flags are left alone.
 
     The rows the rerun kept of the verdicts it replaced stay, even for the
     calls put back: the job may have reached Temporal before the error came
     back, and would then grade the calls again.
     """
     with transaction.atomic():
-        calls = (
+        calls = list(
             CallExecution.objects.select_for_update()
             .filter(id__in=call_execution_ids)
             .order_by("id")
         )
+        newer_call_rerun_ids: set[Any] = set()
+        if stamped_at is not None and calls:
+            newer_call_rerun_ids = set(
+                CallExecutionSnapshot.objects.filter(
+                    call_execution_id__in=[call.id for call in calls],
+                    rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+                    snapshot_timestamp__gt=stamped_at,
+                ).values_list("call_execution_id", flat=True)
+            )
         for call_execution in calls:
             metadata = call_execution.call_metadata
             metadata = dict(metadata) if isinstance(metadata, dict) else {}
-            if call_execution.status in _CALL_PHASE_STATUSES or has_newer_eval_stamp(
-                metadata, stamped_at
+            if (
+                call_execution.status in _CALL_PHASE_STATUSES
+                or has_newer_eval_stamp(metadata, stamped_at)
+                or call_execution.id in newer_call_rerun_ids
+                or _has_newer_kept_attempt(metadata, stamped_at)
             ):
                 continue
 

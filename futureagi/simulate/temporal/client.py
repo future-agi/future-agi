@@ -569,8 +569,9 @@ async def _rerun_call_executions_async(
 
     client = await get_client()
 
-    # Check if there's an active rerun workflow we can merge into
-    if active_workflow_id:
+    eval_prefix = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+    # Check if there's an active rerun workflow we can merge into (same mode only)
+    if active_workflow_id and (active_workflow_id.startswith(eval_prefix) == eval_only):
         try:
             handle = client.get_workflow_handle(active_workflow_id)
             # Check if workflow is still running by querying its status
