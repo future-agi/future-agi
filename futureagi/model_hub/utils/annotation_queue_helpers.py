@@ -1247,6 +1247,50 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
+def dataset_row_matches_item_scope(item, row) -> bool:
+    """Whether *row*'s dataset belongs to *item*'s organization and workspace."""
+    try:
+        dataset = getattr(row, "dataset", None)
+    except ObjectDoesNotExist:
+        return False
+    if dataset is None:
+        return False
+
+    item_org_id = getattr(item, "organization_id", None)
+    dataset_org_id = getattr(dataset, "organization_id", None)
+    if dataset_org_id is None:
+        dataset_org = getattr(dataset, "organization", None)
+        dataset_org_id = getattr(dataset_org, "pk", None)
+    if (
+        item_org_id is None
+        or dataset_org_id is None
+        or str(dataset_org_id) != str(item_org_id)
+    ):
+        return False
+
+    item_ws_id = getattr(item, "workspace_id", None)
+    item_ws = None
+    if item_ws_id is None and getattr(item, "queue_id", None) is not None:
+        queue = getattr(item, "queue", None)
+        if queue is not None:
+            item_ws_id = getattr(queue, "workspace_id", None)
+            if item_ws_id is not None:
+                item_ws = getattr(queue, "workspace", None)
+    if item_ws_id is None:
+        return True
+
+    dataset_ws_id = getattr(dataset, "workspace_id", None)
+    if dataset_ws_id is None:
+        dataset_ws = getattr(dataset, "workspace", None)
+        dataset_ws_id = getattr(dataset_ws, "pk", None)
+    if dataset_ws_id is not None:
+        return str(dataset_ws_id) == str(item_ws_id)
+
+    if item_ws is None:
+        item_ws = getattr(item, "workspace", None)
+    return bool(getattr(item_ws, "is_default", False))
+
+
 def dataset_cells_by_row(items):
     """Batch the dataset-row cell read for a render/export page: ``{row_id(str): [Cell]}``.
 
@@ -1639,7 +1683,7 @@ def resolve_source_preview(item, *, ch_cache=None):
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             return {
                 "type": "dataset_row",
@@ -2352,7 +2396,7 @@ def resolve_source_content(
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             data = {
                 "type": "dataset_row",
@@ -3597,11 +3641,24 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
 def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
-    dataset = Dataset.objects.get(
-        id=dataset_id,
-        organization=rule.organization,
-        deleted=False,
-    )
+    queue = getattr(rule, "queue", None)
+    workspace_id = getattr(queue, "workspace_id", None)
+    if queue is not None and workspace_id:
+        workspace_q = Q(workspace=queue.workspace)
+        if getattr(queue.workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+        dataset = Dataset.objects.get(
+            workspace_q,
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
+    else:
+        dataset = Dataset.objects.get(
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
     rows = Row.objects.filter(dataset=dataset, deleted=False)
     columns = {
         str(col.id): col
@@ -4023,6 +4080,18 @@ def filter_call_executions_to_workspace(qs, workspace):
     return qs.filter(workspace_q)
 
 
+def filter_dataset_rows_to_workspace(qs, workspace):
+    """Keep the dataset rows the per-item add would accept for ``workspace``.
+
+    A row's workspace is its dataset's workspace. It must equal ``workspace``;
+    a dataset with no workspace is kept only when ``workspace`` is the default one.
+    """
+    workspace_q = Q(dataset__workspace=workspace)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(dataset__workspace__isnull=True)
+    return qs.filter(workspace_q, dataset__deleted=False)
+
+
 def _evaluate_rule_inner(rule, dry_run, user, cap):
     from model_hub.models.annotation_queues import QueueItem
 
@@ -4070,6 +4139,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             )
     if queue.workspace_id and rule.source_type == "call_execution":
         qs = filter_call_executions_to_workspace(qs, queue.workspace)
+    if queue.workspace_id and rule.source_type == "dataset_row":
+        qs = filter_dataset_rows_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +
