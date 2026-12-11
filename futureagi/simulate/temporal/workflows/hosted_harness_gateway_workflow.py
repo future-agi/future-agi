@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from datetime import timedelta
 
@@ -8,6 +9,18 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 from simulate.temporal.constants import QUEUE_RUNNER
+from simulate.temporal.types.hosted_harness_gateway import (
+    DEFAULT_POLL_INTERVAL_SECONDS as _DEFAULT_POLL_INTERVAL_SECONDS,
+)
+from simulate.temporal.types.hosted_harness_gateway import (
+    DEFAULT_STEADY_POLL_MAX_SECONDS as _DEFAULT_STEADY_POLL_MAX_SECONDS,
+)
+from simulate.temporal.types.hosted_harness_gateway import (
+    MAX_POLL_CAP_SECONDS as _MAX_POLL_CAP_SECONDS,
+)
+from simulate.temporal.types.hosted_harness_gateway import (
+    MAX_POLL_INITIAL_SECONDS as _MAX_POLL_INITIAL_SECONDS,
+)
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
     HostedHarnessGatewayCheckpoint,
@@ -21,28 +34,106 @@ from simulate.temporal.types.hosted_harness_gateway import (
 
 # At roughly 11 history events per poll, leave room below Temporal's 51,200 limit.
 _MAX_POLL_TURNS = 2_000
+# Bounds 2**step well below float overflow while exceeding any allowed cap.
+_MAX_STEADY_POLL_STEP = 10
+# Post-terminal fast-poll schedule for backed-off steady-state runs when HTTP terminal
+# lands slightly before the guest exits; caps back at 15s if the guest hangs on exit.
+_TERMINAL_POLL_SCHEDULE_SECONDS = (3.0, 5.0, 15.0)
+# Workflows started before terminal signaling + steady-state backoff replay with fixed 15s sleeps.
+_TERMINAL_SIGNAL_PATCH = "hosted-harness-terminal-signal-v1"
+
+
+def _clamp_poll_seconds(
+    value: float | None, default: float, *, low: float, high: float
+) -> float:
+    if value is None or not math.isfinite(value):
+        return default
+    return min(max(value, low), high)
 
 
 @workflow.defn
 class HostedHarnessGatewayWorkflow:
     def __init__(self) -> None:
         self.cancel_requested = False
+        self.terminal_signaled_any = False
+        self.terminal_signaled_attempts: set[str] = set()
 
     @workflow.signal
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    @workflow.signal
+    def terminal_received(self, attempt_id: str | None = None) -> None:
+        if attempt_id is None:
+            self.terminal_signaled_any = True
+        else:
+            self.terminal_signaled_attempts.add(str(attempt_id))
+
+    def _has_terminal_signal(self, attempt_id: str) -> bool:
+        return (
+            self.terminal_signaled_any or attempt_id in self.terminal_signaled_attempts
+        )
+
+    def _consume_terminal_signal(self, attempt_id: str) -> None:
+        self.terminal_signaled_any = False
+        self.terminal_signaled_attempts.discard(attempt_id)
+
+    async def _wait_poll(self, attempt_id: str, wait_seconds: float) -> bool:
+        """Sleep up to ``wait_seconds``, waking immediately on cancel or attempt terminal signal.
+
+        Returns True when woken by a terminal signal for ``attempt_id``.
+        """
+        if self.cancel_requested:
+            return False
+        if self._has_terminal_signal(attempt_id):
+            self._consume_terminal_signal(attempt_id)
+            return True
+        bounded_wait = _clamp_poll_seconds(
+            wait_seconds,
+            _DEFAULT_POLL_INTERVAL_SECONDS,
+            low=1.0,
+            high=_MAX_POLL_CAP_SECONDS,
+        )
+        try:
+            await workflow.wait_condition(
+                lambda: self.cancel_requested or self._has_terminal_signal(attempt_id),
+                timeout=timedelta(seconds=bounded_wait),
+            )
+        except TimeoutError:
+            return False
+        if self._has_terminal_signal(attempt_id):
+            self._consume_terminal_signal(attempt_id)
+            return True
+        return False
+
     @workflow.run
     async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
         turns = 0
-        attempt_id = None
+        attempt_id: str | None = None
         backoff = input.initial_backoff_seconds
+        steady_poll_step = 0
+        terminal_seen = False
+        terminal_poll_step = 0
+        terminal_signal_enabled = False
         if input.checkpoint is not None:
             attempt_id = input.checkpoint.attempt_id
             backoff = input.checkpoint.backoff_seconds
             # A cancel signal can also arrive before run() starts.
             if input.checkpoint.cancel_requested:
                 self.cancel_requested = True
+            steady_poll_step = max(
+                0, min(input.checkpoint.steady_poll_step, _MAX_STEADY_POLL_STEP)
+            )
+            terminal_seen = input.checkpoint.terminal_seen
+            terminal_poll_step = max(
+                0,
+                min(
+                    input.checkpoint.terminal_poll_step,
+                    len(_TERMINAL_POLL_SCHEDULE_SECONDS) - 1,
+                ),
+            )
+            if input.checkpoint.terminal_signaled and attempt_id is not None:
+                self.terminal_signaled_attempts.add(attempt_id)
             input = replace(input, checkpoint=None)
 
         while True:
@@ -160,16 +251,24 @@ class HostedHarnessGatewayWorkflow:
                     )
                     and workflow.patched(f"hosted-harness-poll-rollover-{turns}")
                 ):
-                    workflow.continue_as_new(
-                        replace(
-                            input,
-                            checkpoint=HostedHarnessGatewayCheckpoint(
-                                attempt_id=attempt_id,
-                                backoff_seconds=backoff,
-                                cancel_requested=self.cancel_requested,
-                            ),
+                    checkpoint = (
+                        HostedHarnessGatewayCheckpoint(
+                            attempt_id=attempt_id,
+                            backoff_seconds=backoff,
+                            cancel_requested=self.cancel_requested,
+                            steady_poll_step=steady_poll_step,
+                            terminal_seen=terminal_seen,
+                            terminal_poll_step=terminal_poll_step,
+                            terminal_signaled=self._has_terminal_signal(attempt_id),
+                        )
+                        if terminal_signal_enabled
+                        else HostedHarnessGatewayCheckpoint(
+                            attempt_id=attempt_id,
+                            backoff_seconds=backoff,
+                            cancel_requested=self.cancel_requested,
                         )
                     )
+                    workflow.continue_as_new(replace(input, checkpoint=checkpoint))
                 turns += 1
                 if self.cancel_requested:
                     outcome = await workflow.execute_activity(
@@ -215,7 +314,16 @@ class HostedHarnessGatewayWorkflow:
                         attempt_id,
                         exc,
                     )
-                    await workflow.sleep(timedelta(seconds=15))
+                    if workflow.patched(_TERMINAL_SIGNAL_PATCH):
+                        terminal_signal_enabled = True
+                        if await self._wait_poll(
+                            attempt_id, _DEFAULT_POLL_INTERVAL_SECONDS
+                        ):
+                            terminal_seen = True
+                    else:
+                        await workflow.sleep(
+                            timedelta(seconds=_DEFAULT_POLL_INTERVAL_SECONDS)
+                        )
                     continue
                 if outcome.done:
                     return HostedHarnessGatewayOutput(
@@ -226,7 +334,54 @@ class HostedHarnessGatewayWorkflow:
                     # gateway parked the job in RETRY_WAIT. Back off, then
                     # relaunch a fresh attempt (new sandbox + capability token).
                     break
-                await workflow.sleep(timedelta(seconds=15))
+                if workflow.patched(_TERMINAL_SIGNAL_PATCH):
+                    terminal_signal_enabled = True
+                    if outcome.terminal_pending:
+                        terminal_seen = True
+                    if terminal_seen and outcome.steady_state:
+                        idx = min(
+                            terminal_poll_step,
+                            len(_TERMINAL_POLL_SCHEDULE_SECONDS) - 1,
+                        )
+                        wait_seconds = _TERMINAL_POLL_SCHEDULE_SECONDS[idx]
+                        terminal_poll_step = min(
+                            terminal_poll_step + 1,
+                            len(_TERMINAL_POLL_SCHEDULE_SECONDS) - 1,
+                        )
+                    elif outcome.steady_state:
+                        initial = _clamp_poll_seconds(
+                            outcome.poll_initial_seconds,
+                            _DEFAULT_POLL_INTERVAL_SECONDS,
+                            low=1.0,
+                            high=_MAX_POLL_INITIAL_SECONDS,
+                        )
+                        cap = _clamp_poll_seconds(
+                            outcome.poll_max_seconds,
+                            max(initial, _DEFAULT_STEADY_POLL_MAX_SECONDS),
+                            low=initial,
+                            high=_MAX_POLL_CAP_SECONDS,
+                        )
+                        step = min(steady_poll_step, _MAX_STEADY_POLL_STEP)
+                        wait_seconds = min(initial * (2**step), cap)
+                        steady_poll_step = min(
+                            steady_poll_step + 1, _MAX_STEADY_POLL_STEP
+                        )
+                    else:
+                        steady_poll_step = 0
+                        wait_seconds = _DEFAULT_POLL_INTERVAL_SECONDS
+                    if await self._wait_poll(attempt_id, wait_seconds):
+                        terminal_seen = True
+                else:
+                    await workflow.sleep(
+                        timedelta(seconds=_DEFAULT_POLL_INTERVAL_SECONDS)
+                    )
             await workflow.sleep(timedelta(seconds=backoff))
             backoff = min(backoff * 2, input.max_backoff_seconds)
+            # Clear terminal wake state before relaunching so a retry attempt never
+            # consumes a prior attempt's signal or fast-poll schedule.
+            self.terminal_signaled_any = False
+            self.terminal_signaled_attempts.clear()
+            steady_poll_step = 0
+            terminal_seen = False
+            terminal_poll_step = 0
             attempt_id = None

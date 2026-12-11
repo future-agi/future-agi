@@ -32,7 +32,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
 
-from simulate.credential_validation import filter_user_environment_names
+from simulate.credential_validation import (
+    filter_user_environment_names,
+    user_env_choices,
+)
 from simulate.models import (
     AgentDefinition,
     AgentScan,
@@ -1404,7 +1407,8 @@ def _connector_credential_readiness(
     verifiable = VALIDATED_API_KEYS - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`; other scan names are always required.
+    # required, over `scan_required_envs`, except a model key the scan requires;
+    # other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
@@ -1413,8 +1417,8 @@ def _connector_credential_readiness(
     conditional_keys = (
         (safe_optional_keys | safe_nullable_keys) - hard_keys
     ) & verifiable
-    safe_scan_required = (
-        set(filter_user_environment_names(scan_required_envs)) - conditional_keys
+    safe_scan_required = set(filter_user_environment_names(scan_required_envs)) - (
+        conditional_keys - LLM_API_KEYS
     )
     file_aliases = (
         set()
@@ -2694,6 +2698,8 @@ def _environment_agent_maker(
     agent_reused=False,
     source_fingerprint=None,
     admitted=None,
+    form_required_names=(),
+    form_required_choices=(),
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -2729,6 +2735,20 @@ def _environment_agent_maker(
             organization, payload, secret_submitted, analysis, workspace=workspace
         )
     )
+
+    if (
+        form_required_names or form_required_choices
+    ) and check.required_variable_names is not None:
+        required = sorted({*check.required_variable_names, *form_required_names})
+        check = CreationCheck(
+            report=check.report,
+            required_variable_names=required,
+            required_variable_choices=user_env_choices(
+                [*(check.required_variable_choices or []), *form_required_choices],
+                required,
+            )
+            or None,
+        )
 
     if (payload.get("metadata") or {}).get("adaptation"):
         return _secret_ref_minter(secret_values)
@@ -3597,6 +3617,8 @@ class HostedHarnessProvider:
 
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
+        form_required_names = payload.pop("required_env_names", None) or []
+        form_required_choices = payload.pop("required_env_choices", None) or []
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
         selection = payload.pop("source_selection", None)
@@ -3988,6 +4010,8 @@ class HostedHarnessProvider:
                         agent_reused=agent_reused,
                         source_fingerprint=source_fingerprint,
                         admitted=admitted,
+                        form_required_names=form_required_names,
+                        form_required_choices=form_required_choices,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)

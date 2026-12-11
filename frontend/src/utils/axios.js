@@ -1730,6 +1730,8 @@ export const endpoints = {
     scan: apiPath("/simulate/agents/scan/"),
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
+    scanStop: (id) =>
+      apiPath("/simulate/agents/scan/{scan_id}/stop/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
     connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),

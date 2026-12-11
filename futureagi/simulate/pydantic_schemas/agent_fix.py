@@ -316,6 +316,10 @@ class FixRequest(BaseModel):
     # When continued after out_of_budget: previous budget and new total lineage budget (USD).
     continued_from_budget_usd: float | None = Field(default=None, gt=0)
     lineage_budget_usd: float | None = Field(default=None, gt=0)
+    # Sub-goals excused by the suite proof per scenario when the fix launched, frozen so
+    # inventory, baseline, and candidate check runs grade against one consistent set.
+    # None on runs created before this field existed (readers fall back to the live proof).
+    excused_sub_goals: dict[str, list[str]] | None = None
 
 
 class InventoryScenario(BaseModel):
