@@ -19,10 +19,12 @@ export function releaseFeatures(status) {
   const catalog = features?.catalog === true;
   const credentialVault = features?.credential_vault === true;
   const virtualServers = features?.virtual_servers === true;
+  const clientOAuth = features?.client_oauth === true;
   return {
     catalog,
     credentialVault,
     virtualServers,
+    clientOAuth,
     catalogConnect: catalog && credentialVault && virtualServers,
   };
 }
@@ -40,6 +42,7 @@ export function releaseSwitchesOff(status) {
     catalog: off("catalog"),
     credentialVault: off("credential_vault"),
     virtualServers: off("virtual_servers"),
+    clientOAuth: off("client_oauth"),
   };
 }
 

@@ -28,6 +28,8 @@ export default function ConnectTab({ gatewayId }) {
   const features = useMCPReleaseFeatures(gatewayId);
   const virtualServers =
     features.shown?.virtualServers ?? features.virtualServers;
+  const clientOAuthOff =
+    features.off?.clientOAuth === true || features.clientOAuth === false;
   const { gateway, hosted, deploymentModeConfirmed } = useGatewayContext();
   // Creating or revoking a gateway key is Owner or Admin only (the keys API's
   // is_gateway_admin); anyone else is sent to the keys they can already see.
@@ -54,11 +56,11 @@ export default function ConnectTab({ gatewayId }) {
   const generated = useMemo(() => {
     if (!slug || !baseUrl) return { rows: [] };
     try {
-      return { rows: clientInstalls(baseUrl, slug) };
+      return { rows: clientInstalls(baseUrl, slug, { clientOAuth: !clientOAuthOff }) };
     } catch (error) {
       return { rows: [], error: error.message };
     }
-  }, [slug, baseUrl]);
+  }, [slug, baseUrl, clientOAuthOff]);
   if (!virtualServers) return null;
   if (isLoading)
     return <Typography typography="s2">Loading virtual servers…</Typography>;
@@ -89,7 +91,12 @@ export default function ConnectTab({ gatewayId }) {
         install.
       </Alert>
     );
-  const row = generated.rows.find((item) => item.id === client) || generated.rows[0];
+  const requestedRow =
+    generated.rows.find((item) => item.id === client) || generated.rows[0];
+  const row =
+    requestedRow?.oauthUnavailable
+      ? generated.rows.find((item) => !item.oauthUnavailable) || requestedRow
+      : requestedRow;
   const copySnippet = async () => {
     try {
       await navigator.clipboard.writeText(row.snippet);
@@ -111,6 +118,13 @@ export default function ConnectTab({ gatewayId }) {
       {config?.mcp?.enabled !== true && (
         <Alert severity="info">These snippets do not turn MCP on.</Alert>
       )}
+      {clientOAuthOff && (
+        <Alert severity="info">
+          Browser OAuth sign-in is disabled on this gateway
+          (client_oauth: false). Use a scoped gateway API key (Recommended), or
+          ask an administrator to enable MCP client OAuth on the gateway.
+        </Alert>
+      )}
       <TextField
         select
         size="small"
@@ -129,15 +143,21 @@ export default function ConnectTab({ gatewayId }) {
         select
         size="small"
         label="Client"
-        value={client}
+        value={row.id}
         onChange={(event) => {
           setClient(event.target.value);
           setSnippetCopied(false);
         }}
       >
         {generated.rows.map((item) => (
-          <MenuItem key={item.id} value={item.id}>
-            {item.name}
+          <MenuItem
+            key={item.id}
+            value={item.id}
+            disabled={Boolean(item.oauthUnavailable)}
+          >
+            {item.oauthUnavailable
+              ? `${item.name} (Requires client OAuth)`
+              : item.name}
           </MenuItem>
         ))}
       </TextField>
