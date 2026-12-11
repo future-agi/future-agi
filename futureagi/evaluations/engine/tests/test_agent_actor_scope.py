@@ -1,4 +1,6 @@
-"""An agent eval's tool scope comes from the acting user and the template."""
+"""An agent eval's tool scope: the acting user, in the run's own organization and
+workspace, then the template's (its workspace only within the same organization);
+never the caller's config."""
 
 import uuid
 from types import SimpleNamespace
@@ -320,3 +322,213 @@ def test_sdk_protect_eval_runs_as_the_authenticated_user(monkeypatch):
 
 def _agent_kwargs(got):
     return {k: got[k] for k in ("user_id", "organization_id", "workspace_id")}
+
+
+def _tool_context(got):
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+    return AgentEvaluator(rule_prompt="x", **_agent_kwargs(got))._build_tool_context()
+
+
+def _sibling_workspace(organization, created_by):
+    from accounts.models.workspace import Workspace
+
+    return Workspace.objects.create(
+        name=f"Sibling Workspace {uuid.uuid4().hex[:6]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=created_by,
+    )
+
+
+def _workspace_member(organization, memberships):
+    """An organization Member with a membership in each given workspace."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Workspace Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    for workspace, is_active in memberships:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=org_membership,
+            is_active=is_active,
+        )
+    return member
+
+
+def _set_up_keeps_the_dict(**kwargs):
+    return kwargs["config"], None
+
+
+@pytest.fixture(params=["resolves", "keeps_dict"])
+def config_set_up(request):
+    """The config set-up create_eval_instance runs first: the real one, or one
+    that hands the given dict back as it is, so the ids the instance gets are
+    the ones create_eval_instance writes itself."""
+    if request.param == "resolves":
+        yield
+        return
+    with patch(
+        "evaluations.engine.instance.prepare_eval_config", _set_up_keeps_the_dict
+    ):
+        yield
+
+
+@pytest.mark.django_db
+def test_sibling_workspace_caller_gets_the_caller_workspace(
+    config_set_up, organization, user, workspace
+):
+    sibling = _sibling_workspace(organization, user)
+
+    got = _build(
+        _template(organization, workspace),
+        dict(FOREIGN),
+        actor_user_id=str(user.id),
+        organization_id=str(organization.id),
+        workspace_id=str(sibling.id),
+    )
+    context = _tool_context(got)
+
+    assert got["organization_id"] == str(organization.id)
+    assert got["workspace_id"] == str(sibling.id)
+    assert context.user == user
+    assert context.organization == organization
+    assert context.workspace == sibling
+
+
+@pytest.mark.django_db
+def test_config_dict_tenant_ids_are_replaced_by_the_resolved_ones(config_set_up):
+    org = SimpleNamespace(id=uuid.uuid4())
+    template = _template(org, SimpleNamespace(id=uuid.uuid4()))
+    run_workspace_id = str(uuid.uuid4())
+
+    got = _build(
+        template,
+        dict(FOREIGN),
+        actor_user_id="actor",
+        organization_id=str(org.id),
+        workspace_id=run_workspace_id,
+    )
+
+    assert got["user_id"] == "actor"
+    assert got["organization_id"] == str(org.id)
+    assert got["workspace_id"] == run_workspace_id
+
+
+@pytest.mark.django_db
+def test_no_run_tenant_ids_gives_the_template_scope(
+    config_set_up, organization, user, workspace
+):
+    got = _build(
+        _template(organization, workspace), dict(FOREIGN), actor_user_id=str(user.id)
+    )
+    context = _tool_context(got)
+
+    assert got["organization_id"] == str(organization.id)
+    assert got["workspace_id"] == str(workspace.id)
+    assert context.user == user
+    assert context.workspace == workspace
+
+
+@pytest.mark.django_db
+def test_template_from_another_org_gives_the_run_org_and_no_workspace(
+    config_set_up, organization, user
+):
+    other_org = SimpleNamespace(id=uuid.uuid4())
+    other_ws = SimpleNamespace(id=uuid.uuid4())
+
+    got = _build(
+        _template(other_org, other_ws),
+        dict(FOREIGN),
+        actor_user_id=str(user.id),
+        organization_id=str(organization.id),
+    )
+    context = _tool_context(got)
+
+    assert got["user_id"] == str(user.id)
+    assert got["organization_id"] == str(organization.id)
+    assert got["workspace_id"] is None
+    assert context.user is None
+    assert context.workspace is None
+
+
+@pytest.mark.django_db
+def test_no_actor_gets_no_tools_even_with_a_member_in_the_config(
+    config_set_up, organization, user, workspace
+):
+    sibling = _sibling_workspace(organization, user)
+
+    got = _build(
+        _template(organization, workspace),
+        {**FOREIGN, "user_id": str(user.id)},
+        organization_id=str(organization.id),
+        workspace_id=str(sibling.id),
+    )
+    context = _tool_context(got)
+
+    assert got["user_id"] is None
+    assert got["organization_id"] == str(organization.id)
+    assert got["workspace_id"] == str(sibling.id)
+    assert context.user is None
+    assert context.organization is None
+    assert context.workspace is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("run_membership", "user_active"),
+    [(None, True), (False, True), (True, False)],
+    ids=["no_membership", "inactive_membership", "inactive_user"],
+)
+def test_actor_who_cannot_use_the_run_workspace_gets_no_tools(
+    run_membership, user_active, config_set_up, organization, user, workspace
+):
+    from accounts.models.user import User
+
+    sibling = _sibling_workspace(organization, user)
+    # An active membership in the template's workspace. In the run's workspace
+    # (the sibling): none, an inactive one, or an active one held by an
+    # inactive user.
+    memberships = [(workspace, True)]
+    if run_membership is not None:
+        memberships.append((sibling, run_membership))
+    member = _workspace_member(organization, memberships)
+    if not user_active:
+        User.objects.filter(pk=member.pk).update(is_active=False)
+
+    got = _build(
+        _template(organization, workspace),
+        {**FOREIGN, "user_id": str(user.id)},
+        actor_user_id=str(member.id),
+        organization_id=str(organization.id),
+        workspace_id=str(sibling.id),
+    )
+    context = _tool_context(got)
+
+    assert got["user_id"] == str(member.id)
+    assert got["workspace_id"] == str(sibling.id)
+    assert context.user is None
+    assert context.organization is None
+    assert context.workspace is None

@@ -40,7 +40,9 @@ class EvalRequest:
     organization_id: str | None = None
     workspace_id: str | None = None
     # The authenticated or recorded user the run acts as. An agent evaluator's
-    # tool scope comes from this user and the template, never from the config.
+    # tool scope is this user in the run's own organization and workspace, then
+    # the template's (its workspace only within the same organization); never
+    # the caller's config.
     user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (

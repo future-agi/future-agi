@@ -873,17 +873,12 @@ def create_eval_instance(
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
     if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
-        # Tool scope comes from the template and the acting user, never from
-        # the caller's config.
+        # Tool scope: the acting user, in the run's own organization and
+        # workspace, then the template's (its workspace only within the same
+        # organization). Values in the caller's config never set the scope.
         config["user_id"] = str(actor_user_id) if actor_user_id else None
-        config["organization_id"] = (
-            str(effective_template.organization.id)
-            if effective_template.organization
-            else None
-        )
-        template_workspace = getattr(effective_template, "workspace", None)
-        config["workspace_id"] = (
-            str(template_workspace.id) if template_workspace else None
+        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+            effective_template, organization_id, workspace_id
         )
     if config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
