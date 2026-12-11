@@ -391,41 +391,7 @@ expect_running() { # step, label, version, digest
   fi
 }
 
-# Image digest of REF (repo:tag, Docker Hub or ghcr.io): crane, else the
-# registry's HTTP API (anonymous; HEAD requests do not count against limits).
-registry_digest() {
-  python3 - "$1" <<'PY'
-import json, sys, urllib.request
-ref = sys.argv[1]
-name, tag = ref.rsplit(":", 1)
-if name.startswith("ghcr.io/"):
-    registry, repo = "ghcr.io", name[len("ghcr.io/"):]
-    token_url = f"https://ghcr.io/token?scope=repository:{repo}:pull"
-else:
-    registry, repo = "registry-1.docker.io", name
-    token_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
-token = json.load(urllib.request.urlopen(token_url, timeout=30))["token"]
-accept = ", ".join([
-    "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
-    "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"])
-request = urllib.request.Request(f"https://{registry}/v2/{repo}/manifests/{tag}", method="HEAD",
-                                 headers={"Authorization": f"Bearer {token}", "Accept": accept})
-print(urllib.request.urlopen(request, timeout=30).headers["Docker-Content-Digest"])
-PY
-}
-resolve_digest() {
-  local ref=$1 out=""
-  if command -v crane >/dev/null 2>&1; then
-    out=$(crane digest "$ref" 2>/dev/null)
-  elif ((DOCKER_OK == 1)); then
-    out=$(docker run --rm --name "$PROJECT-crane-$$-$RANDOM" "$CRANE_IMAGE" digest "$ref" 2>/dev/null)
-  fi
-  if [[ ! "$out" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    out=$(registry_digest "$ref" 2>/dev/null)
-  fi
-  [[ "$out" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-  printf '%s\n' "$out"
-}
+source "$SCRIPT_DIR/standalone_digest.sh" || exit 2
 
 # Copy bin/update and deploy/update/ into DEST when its release lacks them.
 overlay_updater() {
@@ -731,20 +697,7 @@ overlay_updater "$RELEASE_SRC" || die "overlay of $RELEASE_SRC failed"
 args=(--version "$TO_VERSION" --source-sha "$(git -C "$CHECKOUT" rev-parse "$TO_VERSION^{commit}")"
   --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --helm-chart "$HELM_CHART"
   --repo-root "$RELEASE_SRC" --output "$RELEASE_DIR/future-agi-update-manifest.json")
-: >"$RUN_DIR/30-digests.txt"
-while IFS='=' read -r component spec; do
-  repo=${spec%%:*}
-  suffix=""
-  [[ "$spec" == *:* ]] && suffix=${spec#*:}
-  ref="$repo:$TO_VERSION$suffix"
-  digest=$(resolve_digest "$ref") || die "cannot resolve the digest of $ref"
-  printf '%-18s %s@%s\n' "$component" "$ref" "$digest" >>"$RUN_DIR/30-digests.txt"
-  args+=(--component "$component=docker.io/$ref@$digest")
-  [[ "$component" == standalone ]] && SIGNED_DIGEST=$digest
-done <<<"$COMPONENTS"
-helm_digest=$(resolve_digest "ghcr.io/future-agi/charts/futureagi:${TO_VERSION#v}") || die "cannot resolve the Helm chart digest"
-printf '%-18s %s@%s\n' helm "ghcr.io/future-agi/charts/futureagi:${TO_VERSION#v}" "$helm_digest" >>"$RUN_DIR/30-digests.txt"
-args+=(--helm-digest "$helm_digest")
+append_manifest_digests
 python3 "$UPDATER_SRC/scripts/generate_update_manifest.py" "${args[@]}" 2>"$RUN_DIR/31-generate.log"
 check 3 "generate_update_manifest.py writes a valid manifest" "$RELEASE_DIR/future-agi-update-manifest.json" \
   test -s "$RELEASE_DIR/future-agi-update-manifest.json"

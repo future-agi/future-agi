@@ -837,7 +837,41 @@ def test_the_harness_is_sent_every_key_the_environment_has_used(user, workspace)
         {"name": name, "scenario_key": name, "tests": "t"} for name in ("one", "two")
     ]
     job = _job(user, workspace, suite)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state"])
     index_scenarios(job, suite)
     index_scenarios(job, [suite[0]], prune=True)
     document = _with_used_scenario_keys({"metadata": {"name": "x"}}, job)
     assert document["metadata"] == {"name": "x", "used_scenario_keys": ["one", "two"]}
+
+
+def test_a_retried_build_writes_its_cases_again_under_their_own_keys(user, workspace):
+    """TH-13989: a build that failed after its harness wrote its cases is tried again from
+    the world. The cases the failed attempt indexed were never run, so they are not keys
+    taken from the new attempt: the same case written again keeps its key and its row,
+    instead of coming back as a `-2` copy beside it."""
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.hosted_harness_gateway import _with_used_scenario_keys
+
+    suite = [
+        {"name": name, "scenario_key": name, "tests": "t"} for name in ("one", "two")
+    ]
+    job = _job(user, workspace, suite)
+    job.state = HostedHarnessJob.State.FAILED
+    job.save(update_fields=["state"])
+    index_scenarios(job, suite)
+    rows = {
+        row.scenario_key: row.id
+        for row in HostedHarnessScenario.all_objects.filter(job=job)
+    }
+
+    for _retry in range(2):
+        document = _with_used_scenario_keys({"metadata": {}}, job)
+        assert document["metadata"]["used_scenario_keys"] == []
+        # The retried attempt writes the same cases; ALK keys them by name.
+        index_scenarios(job, suite)
+        assert {
+            row.scenario_key: row.id
+            for row in HostedHarnessScenario.all_objects.filter(job=job)
+        } == rows

@@ -111,7 +111,9 @@ describe("TrialsPicker with a custom value out of range", () => {
     await user.type(input, "20");
 
     expect(
-      screen.getByText("Up to 1000 runs at once: 60 × 20 is 1200"),
+      screen.getByText(
+        "A run allows up to 1,000 calls; 60 × 20 is 1,200. Select fewer scenarios or lower the repeats.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
   });

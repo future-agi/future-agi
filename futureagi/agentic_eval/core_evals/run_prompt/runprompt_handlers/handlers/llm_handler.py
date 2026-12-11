@@ -25,6 +25,7 @@ from asgiref.sync import sync_to_async
 from model_hub.utils.websocket_manager import WebSocketManager
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
 )
@@ -703,7 +704,9 @@ class LLMHandler(BaseModelHandler):
                 )
 
         context = self._error_context()
-        concise_error = handle_api_error(error, self.logger, context)
+        concise_error = self._streamed_error_message(
+            error, handle_api_error(error, self.logger, context)
+        )
 
         # Send error message
         self._ws_send_error(ws_manager, concise_error)
@@ -749,7 +752,9 @@ class LLMHandler(BaseModelHandler):
                 )
 
         context = self._error_context()
-        concise_error = handle_api_error(error, self.logger, context)
+        concise_error = self._streamed_error_message(
+            error, handle_api_error(error, self.logger, context)
+        )
 
         # Send error message
         await self._ws_send_error_async(ws_manager, concise_error)
@@ -766,6 +771,19 @@ class LLMHandler(BaseModelHandler):
             self.logger.exception(f"Failed to cache error response: {cache_error}")
 
         raise Exception(concise_error) from error
+
+    def _streamed_error_message(self, error: Exception, concise_error: str) -> str:
+        """The message streamed and cached for a failed row. When the provider
+        rejected the organization's saved key, that is the same clear message
+        the row fails with, not the provider's raw text."""
+        auth_error = find_provider_auth_error(error)
+        if self.context.uses_saved_provider_key and auth_error is not None:
+            from model_hub.services.provider_key_auth import (
+                provider_key_rejected_message,
+            )
+
+            return provider_key_rejected_message(self.context.provider)
+        return concise_error
 
     def _error_context(self) -> ErrorContext:
         return ErrorContext(

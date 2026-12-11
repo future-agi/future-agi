@@ -116,9 +116,7 @@ async function signIn(method = "password") {
   }
   await user.type(await screen.findByLabelText("Email address"), "user@example.com");
   await user.type(screen.getByLabelText("Password"), "password");
-  await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
-  );
+  await user.click(screen.getByRole("button", { name: "Log in", exact: true }));
 }
 
 describe("login return path", () => {
@@ -247,11 +245,11 @@ describe("password success notice on the login page", () => {
     );
     window.history.replaceState({}, "", path);
     renderLogin();
-    await screen.findByRole("button", { name: "Continue", exact: true });
-    const shown = mocks.enqueue.mock.calls.filter(
-      ([message]) => message === "New password set successfully",
-    );
-    expect(shown).toHaveLength(times);
+    await screen.findByRole("button", { name: "Log in", exact: true });
+    // The login card shows the notice inline.
+    expect(
+      screen.queryAllByText("New password set successfully"),
+    ).toHaveLength(times);
   });
 });
 
@@ -270,7 +268,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });
@@ -292,7 +290,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });

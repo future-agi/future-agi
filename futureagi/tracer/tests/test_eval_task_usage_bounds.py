@@ -171,6 +171,33 @@ class TestEvalTaskUsageQuerySerializer:
         assert not serializer.is_valid()
         assert "non_field_errors" in serializer.errors
 
+    def test_accepts_366_local_dates_with_offsets_over_two_hours_apart(self):
+        # 2027-01-01 through 2028-01-01, each bound in its own offset. The end
+        # is three hours behind the start, so 366 days and three hours elapse.
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2027-01-01T00:00:00+11:00",
+                "end_date": "2028-01-02T00:00:00+08:00",
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_rejects_367_local_dates_within_366_elapsed_days(self):
+        # 2027-01-01 through 2028-01-02, each bound in its own offset. The end
+        # is a day ahead of the start, so exactly 366 days elapse.
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2027-01-01T00:00:00-11:00",
+                "end_date": "2028-01-03T00:00:00+13:00",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "non_field_errors" in serializer.errors
+
     def test_legacy_limit_alias_and_independent_aggregation_bounds(self):
         legacy = EvalTaskUsageQuerySerializer(
             data={"eval_task_id": str(uuid4()), "limit": 75}
@@ -362,6 +389,30 @@ def test_usage_chart_fits_the_longest_accepted_range():
     assert len(chart) == 368
     assert chart[0]["timestamp"] == datetime(2027, 1, 1, tzinfo=UTC).isoformat()
     assert chart[-1]["timestamp"] == datetime(2028, 1, 3, tzinfo=UTC).isoformat()
+
+
+def test_usage_chart_fits_366_local_dates_at_the_widest_offsets():
+    # 2027-01-01 through 2028-01-01, starting at +14:00 and ending at -12:00:
+    # 367 days and two hours elapse, touching 368 UTC dates.
+    serializer = EvalTaskUsageQuerySerializer(
+        data={
+            "eval_task_id": str(uuid4()),
+            "start_date": "2027-01-01T00:00:00+14:00",
+            "end_date": "2028-01-02T00:00:00-12:00",
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+    chart = _build_usage_chart(
+        [],
+        serializer.validated_data["start_date"],
+        serializer.validated_data["end_date"],
+        timedelta(days=1),
+    )
+
+    assert len(chart) == 368
+    assert chart[0]["timestamp"] == datetime(2026, 12, 31, tzinfo=UTC).isoformat()
+    assert chart[-1]["timestamp"] == datetime(2028, 1, 2, tzinfo=UTC).isoformat()
 
 
 def test_usage_aggregations_consume_only_the_supplied_finite_rows():

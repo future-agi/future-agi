@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,15 +21,15 @@ type KeyRevocationPublisher interface {
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
-	adminToken          string
+	checkBearer         adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
 }
 
 // NewKeyHandlers creates key admin handlers.
-func NewKeyHandlers(keyStore *auth.KeyStore, adminToken string) *KeyHandlers {
+func NewKeyHandlers(keyStore *auth.KeyStore, checkBearer adminBearerCheck) *KeyHandlers {
 	return &KeyHandlers{
-		keyStore:   keyStore,
-		adminToken: adminToken,
+		keyStore:    keyStore,
+		checkBearer: checkBearer,
 	}
 }
 
@@ -40,14 +39,13 @@ func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if h.adminToken == "" {
+	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
+	if !configured {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + h.adminToken
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))

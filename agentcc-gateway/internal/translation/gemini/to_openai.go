@@ -33,7 +33,10 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
 	}
-	view, _ := req.canonicalInput()
+	view, _, err := req.canonicalInput()
+	if err != nil {
+		return nil, err
+	}
 	decls, _, err := req.functionDeclarations()
 	if err != nil {
 		return nil, err
@@ -66,7 +69,10 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
 	}
-	view, drops := req.canonicalInput()
+	view, drops, err := req.canonicalInput()
+	if err != nil {
+		return nil, nil, err
+	}
 	toolDrops, err := req.appendCanonicalTools(view)
 	drops = append(drops, toolDrops...)
 	if len(req.SafetySettings) > 0 {
@@ -78,13 +84,21 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	return view, drops, err
 }
 
-func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []string) {
+func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []string, error) {
 	var drops []string
 	out := &models.ChatCompletionRequest{}
 
+	system, err := req.systemInstruction()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = req.foldProtoParts(); err != nil {
+		return nil, nil, err
+	}
+
 	// ── 1. systemInstruction → role:"system" at index 0 ──────────────────────
-	if req.SystemInstruction != nil {
-		text := flattenPartsText(req.SystemInstruction.Parts)
+	if system != nil {
+		text := flattenPartsText(system.Parts)
 		if text != "" {
 			textBytes, _ := json.Marshal(text)
 			out.Messages = append(out.Messages, models.Message{
@@ -163,7 +177,7 @@ func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []str
 		}
 	}
 
-	return out, drops
+	return out, drops, nil
 }
 
 // functionDeclarations reads the declared functions out of tools[], with a

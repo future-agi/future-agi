@@ -85,10 +85,13 @@ test('ESC-E2E-005: Share workspace settings across projects and enforce scope pe
       expect(denied.status).toBe(403);
     }
     const foreign = scopeActors.withWorkspace(scopeActors.ownerB, actor.workspaceId);
-    // Existing workspace middleware rejects an org/workspace mismatch before
-    // the settings view, using its established conflict response.
-    expect((await scopeActors.send(foreign, 'PATCH', SETTINGS_PATH,
-      { revision: initial.revision + 1, min_findings: 99 })).status).toBe(409);
+    // accounts/authentication.py refuses a workspace header outside the selected
+    // organization (accounts/services/scope_selection.py:selection_denied) before
+    // the settings view runs; it never falls back to B's own workspace.
+    const refused = await scopeActors.send<{ code: string }>(foreign, 'PATCH', SETTINGS_PATH,
+      { revision: initial.revision + 1, min_findings: 99 });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('tenant_selection_unavailable');
     await expectStored(scopeProbe, actor, custom, initial.revision + 1);
     expect(numbers((await readSettings(scopeActors, actor)).values)).toEqual(custom);
   } finally {

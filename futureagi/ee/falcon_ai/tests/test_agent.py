@@ -717,6 +717,9 @@ class TestApiKeyCreatedFromFalcon:
         consumer = FalconAIConsumer()
         consumer.user = falcon_context.user
         consumer.organization = falcon_context.organization
+        consumer.organization_id = str(falcon_context.organization.pk)
+        consumer.workspace = falcon_context.workspace
+        consumer.scope = {"user": falcon_context.user}
         await consumer._save_assistant_message(
             str(conversation.id), result, mode=result["mode"]
         )

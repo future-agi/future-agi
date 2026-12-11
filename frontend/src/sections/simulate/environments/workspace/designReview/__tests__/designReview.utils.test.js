@@ -32,8 +32,8 @@ describe("removed items", () => {
       ],
     };
     expect(removedItems(review)).toEqual([
-      { editId: "e1", kind: "use_case", label: "Check an order." },
-      { editId: "e3", kind: "tool", label: "lookup_order" },
+      { editId: "e1", kind: "use_case", id: "u1", label: "Check an order." },
+      { editId: "e3", kind: "tool", id: "t1", label: "lookup_order" },
     ]);
   });
 });
