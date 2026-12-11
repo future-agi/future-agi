@@ -3529,7 +3529,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             update_fields = ["commit_message", "updated_at", "is_draft"]
             if validated_data.get("set_default"):
                 with transaction.atomic():
-                    PromptTemplate.lock_for_default_selection(template.pk)
+                    # Same template lock as set_default and the label writers,
+                    # taken before any version row is written.
+                    PromptTemplate.objects.filter(id=template.id).select_for_update(
+                        of=("self",)
+                    ).first()
                     PromptVersion.objects.filter(
                         original_template=template,
                         deleted=False,
