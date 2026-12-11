@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import Section from "src/components/section";
 import {
+  Alert,
   Stack,
   Typography,
   TextField,
@@ -12,8 +13,12 @@ import {
   Divider,
   Chip,
   Box,
+  Link,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+
+const CACHE_SETUP_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
 
 // ---------- Collapsible section ----------
 const CollapsibleSection = ({
@@ -559,6 +564,18 @@ const CacheConfigTab = ({ cache, onChange }) => {
 
   return (
     <Stack spacing={2}>
+      <Alert severity="info" data-testid="cache-config-runtime-notice">
+        Response caching requires <code>GATEWAY_CACHE_ENABLED=true</code> (and{" "}
+        <code>REDIS_URL</code> for Redis backends) on the gateway runtime.{" "}
+        <Link
+          href={CACHE_SETUP_DOCS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="cache-config-docs-link"
+        >
+          Gateway response cache setup guide
+        </Link>
+      </Alert>
       {/* ===================== CACHE ENABLED + BASICS ===================== */}
       <CollapsibleSection
         title="Cache Settings"
