@@ -1,3 +1,5 @@
+import threading
+import time
 from uuid import uuid4
 
 import structlog
@@ -71,6 +73,48 @@ _AUTH_STACK_PROBES = (
     ("token_crypto", _auth_token_crypto_up),
 )
 
+# The endpoint is public and unthrottled, so a burst of requests shares one
+# probe result per process for this many seconds.
+_AUTH_PROBE_RESULT_SECONDS = 5.0
+_auth_probe_lock = threading.Lock()
+# "checked_at": monotonic time of the last probe; "failure": its result.
+_auth_probe_result: dict = {}
+
+
+def _probe_auth_stack() -> str | None:
+    """Run every probe in order; return the first failing component, or None."""
+    for component, probe in _AUTH_STACK_PROBES:
+        try:
+            # Fail closed: an exception, or a probe that answers anything
+            # but True, is a down dependency. Nothing it raises may escape
+            # as a 401 or a 500.
+            failure = None if probe() is True else "unexpected_result"
+        except Exception as exc:  # noqa: BLE001 - any failure is a down dependency
+            # Error text can carry hosts and ports, so only the type is kept.
+            failure = type(exc).__name__
+        if failure is not None:
+            logger.warning(
+                "auth_stack_health_probe_failed",
+                component=component,
+                error_type=failure,
+            )
+            return component
+    return None
+
+
+def _auth_stack_failure() -> str | None:
+    """The latest probe result, probing again once it is older than
+    ``_AUTH_PROBE_RESULT_SECONDS``. Requests that arrive while a probe runs
+    wait for it and share its result."""
+    with _auth_probe_lock:
+        checked_at = _auth_probe_result.get("checked_at")
+        now = time.monotonic()
+        if checked_at is None or now - checked_at >= _AUTH_PROBE_RESULT_SECONDS:
+            _auth_probe_result["failure"] = _probe_auth_stack()
+            _auth_probe_result["checked_at"] = time.monotonic()
+        failure: str | None = _auth_probe_result["failure"]
+        return failure
+
 
 class HealthCheckView(APIView):
     """
@@ -114,6 +158,8 @@ class AuthStackHealthView(APIView):
     # authentication_classes is left at the project default on purpose: with
     # no credentials it authenticates no one, as it does for sign-up.
     permission_classes = [AllowAny]
+    # Unthrottled: a probe result answers every request to the same process
+    # for a few seconds, so a burst of requests costs one round of probes.
     throttle_classes = []
     _gm = GeneralMethods()
 
@@ -125,25 +171,11 @@ class AuthStackHealthView(APIView):
         }
     )
     def get(self, request, *args, **kwargs):
-        for component, probe in _AUTH_STACK_PROBES:
-            try:
-                # Fail closed: an exception, or a probe that answers anything
-                # but True, is a down dependency. Nothing it raises may escape
-                # as a 401 or a 500.
-                failure = None if probe() is True else "unexpected_result"
-            except Exception as exc:  # noqa: BLE001 - any failure is a down dependency
-                # Error text can carry hosts and ports, so only the type is kept.
-                failure = type(exc).__name__
-            if failure is not None:
-                logger.warning(
-                    "auth_stack_health_probe_failed",
-                    component=component,
-                    error_type=failure,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    AUTH_STACK_UNAVAILABLE_MESSAGE,
-                )
+        if _auth_stack_failure() is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                AUTH_STACK_UNAVAILABLE_MESSAGE,
+            )
         return self._gm.success_response(AUTH_STACK_OK_MARKER)
 
 

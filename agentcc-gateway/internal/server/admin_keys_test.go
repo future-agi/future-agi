@@ -16,14 +16,14 @@ import (
 func newTestHandlers(adminToken string) *KeyHandlers {
 	cfg := config.AuthConfig{Keys: []config.AuthKeyConfig{}}
 	ks := auth.NewKeyStore(cfg)
-	return NewKeyHandlers(ks, adminToken)
+	return NewKeyHandlers(ks, testAdminBearerCheck(adminToken))
 }
 
 // helper: create keystore pre-loaded with keys
 func newTestHandlersWithKeys(adminToken string, keys []config.AuthKeyConfig) *KeyHandlers {
 	cfg := config.AuthConfig{Keys: keys}
 	ks := auth.NewKeyStore(cfg)
-	return NewKeyHandlers(ks, adminToken)
+	return NewKeyHandlers(ks, testAdminBearerCheck(adminToken))
 }
 
 // helper: set admin auth header
@@ -543,7 +543,7 @@ func TestUpdateKey_NotFound(t *testing.T) {
 func TestCreateAndAuthenticate(t *testing.T) {
 	cfg := config.AuthConfig{Keys: []config.AuthKeyConfig{}}
 	ks := auth.NewKeyStore(cfg)
-	h := NewKeyHandlers(ks, "admin-secret")
+	h := NewKeyHandlers(ks, testAdminBearerCheck("admin-secret"))
 
 	// Create a key via the handler
 	payload := `{"name":"auth-test","owner":"tester","models":["gpt-4"]}`

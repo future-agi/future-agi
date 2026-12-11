@@ -198,14 +198,14 @@ class AgentLoop:
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
                 returning partial content. Chat keeps its error callback behavior.
-            tools_override: If provided, replaces the mode-detected tools list.
-                Used by AgentEvaluator to restrict available tools.
+            tools_override: If provided, only these tools may run. An empty list
+                permits no tool calls.
         """
 
         self.tool_context.require_foreground_execution()
 
-        # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
-        # first turn, hand off to the dedicated cluster-analysis agent: it streams
+        # 0. Cluster-RCA delegation. Without a tool override, the cluster-rca skill
+        # hands the first turn to the dedicated cluster-analysis agent: it streams
         # its own investigation over this socket and caches the synthesis. Falcon
         # answers the follow-up turns (which arrive without the skill) against that
         # synthesis. Falls through to the normal loop if no cluster is in context.
@@ -216,7 +216,8 @@ class AgentLoop:
             m.get("role") == "assistant" for m in (history_messages or [])
         )
         if (
-            skill is not None
+            tools_override is None
+            and skill is not None
             and getattr(skill, "slug", None) == "cluster-rca"
             and _is_first_turn
         ):
@@ -237,7 +238,7 @@ class AgentLoop:
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
         if tools_override is not None:
-            self.tools = tools_override
+            self.tools = list(tools_override)
         else:
             self.tools = load_tools_for_mode(self.mode, active_skill=skill)
 
@@ -560,7 +561,9 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
+                # With an override, both active and deferred tools come from
+                # the caller. Only ordinary runs consult the shared registry.
+                tool = tool_registry.get(tool_name) if tools_override is None else None
                 # Fall back to agent's own tool list (for MCP tools not in registry)
                 if not tool:
                     tool = next((t for t in self.tools if t.name == tool_name), None)
@@ -650,6 +653,12 @@ class AgentLoop:
                         result.content if result else "No result",
                         result.is_error if result else True,
                     )
+                elif tools_override is not None:
+                    name = exec_info["tool_name"]
+                    refusal = ToolResult.permission_denied(
+                        f"Tool '{name}' is not enabled for this run."
+                    )
+                    return refusal.content, refusal.is_error
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])

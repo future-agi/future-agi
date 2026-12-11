@@ -116,6 +116,13 @@ def _connection(connection_id, organization, workspace):
     return connection
 
 
+def _same_id(value, stored) -> bool:
+    """Whether a submitted reference ID names the one the rule already stores."""
+    if value in (None, ""):
+        return stored is None
+    return str(value) == str(stored)
+
+
 def _channel(connection, channel_id: str, *, join_public: bool = False) -> str:
     if not isinstance(channel_id, str) or not channel_id or len(channel_id) > 80:
         raise FeedAlertError("Choose a Slack channel.", field="slack_channel_id")
@@ -357,7 +364,19 @@ class FeedAlertRuleSerializer(serializers.Serializer):
         try:
             _validate_trigger(trigger_type, trigger_value)
             filters = _validate_filters(merged.get("filters", {}))
-            project = _project(merged.get("project_id"), organization, workspace)
+            # An edit that keeps a rule's project, or its Slack connection and
+            # channel, does not look them up again, so a paused connection or a
+            # deleted project does not lock the rule. Creating a rule, turning
+            # one back on or changing a reference checks each one.
+            recheck = current is None or (enabled and not current.enabled)
+            if (
+                current is not None
+                and not recheck
+                and _same_id(merged.get("project_id"), current.project_id)
+            ):
+                project = current.project
+            else:
+                project = _project(merged.get("project_id"), organization, workspace)
             email_recipients = _validate_email_recipients(
                 merged.get("email_recipients")
             )
@@ -395,18 +414,32 @@ class FeedAlertRuleSerializer(serializers.Serializer):
                     field="cooldown_seconds",
                 )
             if slack_enabled:
-                connection = _connection(
-                    merged.get("slack_connection_id"), organization, workspace
-                )
                 channel_id = merged.get("slack_channel_id") or ""
-                channel_name = (
-                    current.slack_channel_name
-                    if current is not None
-                    and current.slack_connection_id == connection.id
-                    and current.slack_channel_id == channel_id
+                if (
+                    current is not None
+                    and not recheck
+                    and current.slack_enabled
+                    and current.slack_connection_id is not None
                     and current.slack_channel_name
-                    else _channel(connection, channel_id, join_public=True)
-                )
+                    and _same_id(
+                        merged.get("slack_connection_id"), current.slack_connection_id
+                    )
+                    and channel_id == current.slack_channel_id
+                ):
+                    connection = current.slack_connection
+                    channel_name = current.slack_channel_name
+                else:
+                    connection = _connection(
+                        merged.get("slack_connection_id"), organization, workspace
+                    )
+                    channel_name = (
+                        current.slack_channel_name
+                        if current is not None
+                        and current.slack_connection_id == connection.id
+                        and current.slack_channel_id == channel_id
+                        and current.slack_channel_name
+                        else _channel(connection, channel_id, join_public=True)
+                    )
             else:
                 connection = None
                 channel_id = ""
