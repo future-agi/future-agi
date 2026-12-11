@@ -531,6 +531,11 @@ def provider_request():
             {"ANTHROPIC_API_KEY": "k"},
             "https://api.anthropic.com/v1/models?limit=1",
         ),
+        (
+            "gemini",
+            {"GEMINI_API_KEY": "k"},
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+        ),
     ],
 )
 def test_probe_without_a_base_calls_the_provider(
@@ -611,6 +616,245 @@ def test_anthropic_probe_honours_the_agent_base(provider_request, base):
         "x-api-key": "gateway-key",
         "anthropic-version": "2023-06-01",
     }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    ("base_values", "url"),
+    [
+        (
+            {"GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com/"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GEMINI_BASE_URL": "https://gateway.example.com"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {"GEMINI_BASE_URL": "https://gateway.example.com/"},
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+        (
+            {
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+                "GEMINI_BASE_URL": "https://other.example.com",
+            },
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+        ),
+    ],
+)
+def test_gemini_probe_honours_the_agent_base(provider_request, base_values, url):
+    result = probe("gemini", {"GEMINI_API_KEY": "gateway-key", **base_values})
+
+    assert result.ok is True
+    name = next(iter(base_values))
+    assert result.message == f"Gemini at {name} accepted GEMINI_API_KEY"
+    assert provider_request.call_args.args[1] == url
+    assert provider_request.call_args.kwargs["headers"] == {
+        "x-goog-api-key": "gateway-key"
+    }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_without_model_list_passes_via_generate_content(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import (
+        GEMINI_FALLBACK_MODEL,
+        INVALID_PROBE_KEY,
+    )
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[2].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+    for call in provider_request.call_args_list:
+        assert "googleapis.com" not in call.args[1]
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_fallback_prefers_configured_model(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=200)]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GOOGLE_GENAI_MODEL": "vertex_ai/gemini-2.5-pro",
+        },
+    )
+
+    assert result.ok is True
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/gemini-2.5-pro:generateContent",
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_refusing_key_on_fallback_is_rejected(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=401)]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("GEMINI_API_KEY",)
+    assert (
+        result.message
+        == "Gemini at GOOGLE_GEMINI_BASE_URL rejected GEMINI_API_KEY (HTTP 401)"
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_passes_when_invalid_key_control_returns_api_key_invalid(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        _google_error("API_KEY_INVALID"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_unverified_when_invalid_key_also_returns_400(provider_request):
+    bad_req = Mock(
+        status_code=400,
+        json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+    )
+    provider_request.side_effect = [Mock(status_code=404), bad_req, bad_req]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.unverified is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_api_key_invalid_on_first_call_stops_immediately(
+    provider_request,
+):
+    provider_request.return_value = _google_error("API_KEY_INVALID")
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert provider_request.call_count == 1
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_handles_ssrf_response_without_json_method(provider_request):
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    provider_request.side_effect = [
+        SsrfResponse(404, {}, b"", "https://gateway.example.com/v1beta/models"),
+        SsrfResponse(
+            400,
+            {},
+            b'{"error":{"status":"INVALID_ARGUMENT"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+        SsrfResponse(
+            401,
+            {},
+            b'{"error":{"code":"invalid_api_key"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_refused_base_is_not_called(provider_request):
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "k",
+            "GOOGLE_GEMINI_BASE_URL": "https://metadata.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+    assert result.message.startswith(
+        "Gemini check could not run: GOOGLE_GEMINI_BASE_URL "
+    )
+    provider_request.assert_not_called()
 
 
 @pytest.mark.usefixtures("gateway_dns")
@@ -764,6 +1008,170 @@ def test_a_failure_names_the_variable_at_fault(
 
     assert result.ok is False
     assert result.aliases == at_fault
+
+
+ELEVENLABS_NO_USER_READ = {
+    "detail": {
+        "status": "missing_permissions",
+        "message": "The API key you used is missing the permission user_read",
+    }
+}
+OPENAI_NO_MODEL_READ = {
+    "error": {
+        "message": "Insufficient permissions. Missing scopes: api.model.read.",
+        "type": "invalid_request_error",
+    }
+}
+DEEPGRAM_NO_PROJECT_READ = {
+    "err_code": "FORBIDDEN",
+    "err_msg": "Insufficient permissions.",
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "status", "body"),
+    [
+        ("elevenlabs", "ELEVENLABS_API_KEY", 401, ELEVENLABS_NO_USER_READ),
+        ("openai", "OPENAI_API_KEY", 401, OPENAI_NO_MODEL_READ),
+        ("openai", "OPENAI_API_KEY", 403, OPENAI_NO_MODEL_READ),
+        ("deepgram", "DEEPGRAM_API_KEY", 403, DEEPGRAM_NO_PROJECT_READ),
+    ],
+)
+def test_a_scope_limited_key_is_not_reported_as_rejected(
+    provider_request, provider, alias, status, body
+):
+    provider_request.return_value = Mock(
+        status_code=status, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is True
+    assert "rejected" not in result.message
+    assert f"lacks permission for this check (HTTP {status})" in result.message
+
+
+OPENAI_WRONG_KEY = {"error": {"message": "Incorrect API key provided."}}
+OFFICIAL_HOSTS = {
+    "api.openai.com": "162.159.140.245",
+    "api.openai.com.example.com": "93.184.215.14",
+    "gateway.example.com": "93.184.215.14",
+}
+
+
+@pytest.fixture
+def official_dns():
+    def resolve(host, *_args, **_kwargs):
+        if host not in OFFICIAL_HOSTS:
+            raise socket.gaierror(socket.EAI_NONAME, "no such host")
+        address = OFFICIAL_HOSTS[host]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    with patch("agentcc.services.url_safety.socket.getaddrinfo", resolve):
+        yield
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize("alias", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
+@pytest.mark.parametrize(
+    "base", ["https://api.openai.com/v1", "https://api.openai.com/v1/"]
+)
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    ("body", "ok"), [(OPENAI_NO_MODEL_READ, True), (OPENAI_WRONG_KEY, False)]
+)
+def test_the_official_openai_base_set_explicitly_is_checked_as_when_unset(
+    alias, base, status, body, ok
+):
+    refusal = Mock(status_code=status, content=jsonlib.dumps(body).encode())
+    with (
+        patch(
+            "simulate.services.harness_credential_probes.requests.request",
+            return_value=refusal,
+        ) as direct,
+        patch(FETCH) as fetch,
+    ):
+        unset = probe("openai", {"OPENAI_API_KEY": "k"})
+        direct.reset_mock()
+        result = probe("openai", {"OPENAI_API_KEY": "k", alias: base})
+
+    # Sent to the provider's own address the way an unset base is, so a
+    # scope-only refusal keeps the body that says so.
+    fetch.assert_not_called()
+    assert direct.call_args.args[:2] == ("GET", "https://api.openai.com/v1/models")
+    assert (result.ok, result.rejected) == (unset.ok, unset.rejected)
+    assert result.ok is ok
+    # Only a 401 refuses the key: a restricted key also gets 403 on the list.
+    assert result.rejected is (not ok and status == 401)
+    if ok:
+        assert f"lacks permission for this check (HTTP {status})" in result.message
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize("alias", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://gateway.example.com/v1",
+        "https://api.openai.com.example.com/v1",
+        "https://api.openai.com/v2",
+    ],
+)
+def test_any_other_openai_base_is_still_sent_to_its_checked_address(alias, base):
+    with (
+        patch("simulate.services.harness_credential_probes.requests.request") as direct,
+        patch(FETCH, return_value=Mock(status_code=200)) as fetch,
+    ):
+        probe("openai", {"OPENAI_API_KEY": "k", alias: base})
+
+    direct.assert_not_called()
+    fetch.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "body"),
+    [
+        (
+            "elevenlabs",
+            "ELEVENLABS_API_KEY",
+            {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}},
+        ),
+        ("openai", "OPENAI_API_KEY", {"error": {"code": "invalid_api_key"}}),
+        (
+            "deepgram",
+            "DEEPGRAM_API_KEY",
+            {"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."},
+        ),
+    ],
+)
+def test_an_invalid_key_is_still_rejected(provider_request, provider, alias, body):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is False
+    assert result.message.endswith(f"rejected {alias} (HTTP 401)")
+
+
+def test_a_scope_limited_key_passes_the_credentials_check(provider_request):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(ELEVENLABS_NO_USER_READ).encode()
+    )
+    payload = {
+        "source": {"kind": "github"},
+        "agent": {"connector": "auto", "config": {}},
+        "credential_values": {"ELEVENLABS_API_KEY": "k"},
+    }
+
+    probe_results = _preflight_credential_probe(payload)
+    checks = {
+        check["id"]: check
+        for check in _preflight_checks("github", None, 3, [], [], probe_results)
+    }
+
+    assert checks["credentials_valid"]["status"] == "passed"
 
 
 NUMBER = "+14844815043"
@@ -1687,6 +2095,7 @@ def test_a_provider_that_cannot_be_called_is_not_a_rejection(provider_request, e
     [
         ("openai", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
         ("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+        ("gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     ],
 )
 def test_a_base_that_does_not_resolve_is_not_a_rejection(provider, key, base_key):

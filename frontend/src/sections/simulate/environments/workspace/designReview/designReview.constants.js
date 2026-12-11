@@ -126,27 +126,20 @@ export const REVIEW_COPY = {
   edit: "Edit",
   remove: "Remove",
   removeNamed: (name) => `Remove ${name}`,
+  editNamed: (name) => `Edit ${name}`,
+  ruleN: (n) => `rule ${n}`,
   save: "Save",
   cancel: "Cancel",
   ruleLabel: "Rule",
   ruleEmpty: "The rule needs some text",
   ruleTooLong: `A rule can be at most ${MAX_RULE_LENGTH} characters`,
   ruleLength: (count) => `${count} of ${MAX_RULE_LENGTH} characters`,
-  theRule: "The rule",
-  theUseCase: "The use case",
   keepOneUseCase: "A design needs at least one use case",
-  removedFromPlan: (label) => `${label} was removed from the plan.`,
   agentStillCalls:
     "Your agent still calls it, so the world won't answer and those calls fail. Keep it unless you're testing that.",
   undo: "Undo",
   undoNamed: (label) => `Undo removing ${label}`,
   removed: "Removed",
-  removedKind: {
-    table: "Record",
-    tool: "Tool",
-    rule: "Rule",
-    use_case: "Use case",
-  },
   removeTitle: (name) => `Remove ${name}?`,
   removeContent: ({ tools, rules }) =>
     [
@@ -198,22 +191,44 @@ export const BUILD_COPY = {
     [
       name ? `Building environment ${name}` : "Building environment",
       phase,
-      step,
+      step !== phase && step,
     ]
       .filter(Boolean)
       .join(" · "),
   stoppingLine: (name, phase, step) =>
-    [name ? `Stopping the build of ${name}` : "Stopping the build", phase, step]
+    [
+      name ? `Stopping the build of ${name}` : "Stopping the build",
+      phase,
+      step !== phase && step,
+    ]
       .filter(Boolean)
       .join(" · "),
   stoppingAfter: "Stopping takes a moment",
   count: (no, total) => ` · ${no} of ${total}`,
+  brief: (text) => `Requested environment: ${text}`,
+  briefMore: "Show more",
+  briefLess: "Show less",
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
+  // A manual Run it again also counts up the attempt, so this doesn't say "retrying".
+  retrying: (attempt) => `Runs start once it's ready · Attempt ${attempt}`,
+  retryAfter: (attempt, elapsed) =>
+    `Runs start once it's ready · Attempt ${attempt} · ${elapsed} on this attempt`,
 };
 
 export const elapsedWords = (ms) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
+
+// A small outlined action on a review row (Undo, Leave out).
+export const undoActionSx = {
+  height: 24,
+  px: 1,
+  minWidth: 0,
+  typography: "s3",
+  color: "text.primary",
+  borderColor: "divider",
+  flexShrink: 0,
 };

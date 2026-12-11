@@ -1160,7 +1160,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(
                     ValueError,
-                    "after 90 s of reading, the run's listings still do not show"
+                    "after 180 s of reading, the run's listings still do not show"
                     " job 'pytest shard 2', artifact collected-ids-main-2",
                 ),
             ):
@@ -1900,7 +1900,7 @@ class ListingSettleTest(unittest.TestCase):
             ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
         )
         self.assertEqual(pauses, list(checker.SETTLE_PAUSES))
-        self.assertEqual(sum(pauses), 90)
+        self.assertEqual(sum(pauses), 180)
         self.assertEqual(len(reads), 2 * (len(checker.SETTLE_PAUSES) + 1))
 
     def test_only_a_finished_job_of_this_attempt_counts(self):
@@ -2152,7 +2152,7 @@ class GhApiRetryTest(unittest.TestCase):
             "        verify_run()\n",
             source.split('if __name__ == "__main__":\n', 1)[1],
         )
-        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60)
         clock = FakeClock()
         run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
         with (
@@ -3435,6 +3435,290 @@ class ImpactRecorderTest(unittest.TestCase):
         two = arm(2, "futureagi/app/logic.py")
         self.assertEqual(two["skipped"], [D])
         self.assertEqual(two["why"][C], "importer")
+
+
+class HybridAndPerSuiteParityTest(unittest.TestCase):
+    def _line(self, nodeid: str) -> str:
+        digest = hashlib.sha256(nodeid.encode("utf-8")).hexdigest()[:24]
+        return f"{digest} {nodeid}"
+
+    def _write_shard(
+        self,
+        root: pathlib.Path,
+        suite: str,
+        group: int,
+        lines: list[str],
+        *,
+        shared_lines: list[str] | None = None,
+        plan_sha: str | None = None,
+    ) -> str:
+        shard_dir = root / f"collected-ids-{suite}-{group}"
+        shard_dir.mkdir(parents=True, exist_ok=True)
+        record = shard_dir / "collected-ids.txt"
+        record.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if shared_lines is not None:
+            (shard_dir / "collected-ids-shared.txt").write_text(
+                ("\n".join(shared_lines) + "\n") if shared_lines else "",
+                encoding="utf-8",
+            )
+        if plan_sha is not None:
+            (shard_dir / "shard-plan.sha256").write_text(
+                plan_sha + "\n", encoding="utf-8"
+            )
+        return str(record)
+
+    def test_per_suite_mode_b_main_plus_mode_a_metrics_passes_and_catches_overlaps(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            plan_sha = "a" * 64
+            s1, s2 = self._line("heavy.py::test_1"), self._line("heavy.py::test_2")
+            o1, o2 = self._line("a.py::test_1"), self._line("b.py::test_1")
+            m1 = self._line("tracer/tests/test_metric_x.py::test_m")
+
+            p_main_1 = self._write_shard(
+                root, "main", 1, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, o2], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_metrics_1 = self._write_shard(root, "metrics", 1, [m1])
+            p_metrics_2 = self._write_shard(root, "metrics", 2, [m1])
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 0, out.getvalue())
+
+            # Duplicate owned test across Mode B shards fails closed.
+            p_dup = self._write_shard(
+                root, "main", 2, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_dup])
+            self.assertEqual(rc, 1)
+            self.assertIn("duplicate owned test", out.getvalue())
+
+            # Mixed Mode A + Mode B within the same suite fails closed.
+            (root / "collected-ids-main-2/shard-plan.sha256").unlink()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_main_2])
+            self.assertEqual(rc, 1)
+            self.assertIn("mixed shard-plan", out.getvalue())
+
+            # Cross-suite overlap fails closed.
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, m1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("Suites collected overlapping tests", out.getvalue())
+
+    def test_verify_artifact_mode_b_returns_plan_identity_and_requires_inventory_on_every_shard(
+        self,
+    ):
+        plan_sha = "b" * 64
+        shared_bytes = b"shared-1\n"
+        shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+
+        def make_zip(*, include_inventory: bool, group: int):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr(
+                    "receipt.json", json.dumps({"group": group, "suite": "main"})
+                )
+                archive.writestr("terminal.jsonl", "[]\n")
+                archive.writestr("collected-ids.txt", "shared-1\nowned-1\n")
+                archive.writestr("shard-plan.sha256", plan_sha + "\n")
+                archive.writestr("collected-ids-shared.txt", shared_bytes)
+                if include_inventory:
+                    archive.writestr("eligible.json", json.dumps([["h1", "t1", None]]))
+                    archive.writestr("inventory-exit.txt", b"0\n")
+            raw = buf.getvalue()
+            return raw, {
+                "id": group,
+                "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            }
+
+        # Shard 2 in Mode B MUST carry eligible.json + inventory-exit.txt == 0.
+        raw_ok, art_ok = make_zip(include_inventory=True, group=2)
+        done_ok = subprocess.CompletedProcess([], 0, stdout=raw_ok, stderr=b"")
+        with patch.object(checker.subprocess, "run", return_value=done_ok):
+            receipt, _records, collection, inventory = checker.verify_artifact(
+                art_ok, "repo"
+            )
+        self.assertEqual(receipt["group"], 2)
+        self.assertEqual(collection, ("plan", plan_sha, shared_sha))
+        self.assertEqual(inventory, [["h1", "t1", None]])
+
+        raw_missing, art_missing = make_zip(include_inventory=False, group=2)
+        done_missing = subprocess.CompletedProcess(
+            [], 0, stdout=raw_missing, stderr=b""
+        )
+        with (
+            patch.object(checker.subprocess, "run", return_value=done_missing),
+            self.assertRaises((ValueError, KeyError)),
+        ):
+            checker.verify_artifact(art_missing, "repo")
+
+    def test_verify_run_mode_b_concatenates_per_shard_inventories_and_rejects_mixed_modes(
+        self,
+    ):
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": 1},
+                    {"suite": "main", "name": "pytest", "group": 2},
+                    {"suite": "metrics", "name": "metrics", "group": 1},
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ID": "200",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "d" * 40,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "SHARDS": matrix,
+        }
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "run": "200",
+            "attempt": 1,
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        jobs = [
+            {
+                "name": name,
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": "2026-12-09T10:00:00Z",
+                "completed_at": "2026-12-09T10:05:00Z",
+            }
+            for name in ("pytest shard 1", "pytest shard 2", "metrics shard 1")
+        ]
+        artifacts = [
+            {
+                "name": "collected-ids-main-1",
+                "id": 1,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-main-2",
+                "id": 2,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-metrics-1",
+                "id": 3,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+        ]
+        plan_col = ("plan", "a" * 64, "b" * 64)
+        ok_phases = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        by_id = {
+            1: (
+                {**common, "suite": "main", "group": 1},
+                [
+                    ["s1", "heavy.py::test_1", ok_phases],
+                    ["o1", "a.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [
+                    ["s1", "heavy.py::test_1", "pass"],
+                    ["s2", "heavy.py::test_2", "pass"],
+                    ["o1", "a.py::test_1", "pass"],
+                ],
+            ),
+            2: (
+                {**common, "suite": "main", "group": 2},
+                [
+                    ["s2", "heavy.py::test_2", ok_phases],
+                    ["o2", "b.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [["o2", "b.py::test_1", "pass"]],
+            ),
+            3: (
+                {**common, "suite": "metrics", "group": 1},
+                [["m1", "tracer/tests/test_metric_x.py::test_m", ok_phases]],
+                "c" * 64,
+                [["m1", "tracer/tests/test_metric_x.py::test_m", "pass"]],
+            ),
+        }
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(
+                checker,
+                "pages",
+                side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
+            ),
+            patch.object(
+                checker, "verify_artifact", side_effect=lambda a, _r: by_id[a["id"]]
+            ),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 12, 9)),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            # Mode B main (2 shards) + Mode A metrics (1 shard) qualifies cleanly.
+            checker.verify_run()
+
+            # Mixed Mode A + Mode B inside main fails closed.
+            mixed = {**by_id, 2: (by_id[2][0], by_id[2][1], "e" * 64, by_id[2][3])}
+            with (
+                patch.object(
+                    checker, "verify_artifact", side_effect=lambda a, _r: mixed[a["id"]]
+                ),
+                self.assertRaisesRegex(
+                    ValueError, "disagree on inputs or collection order"
+                ),
+            ):
+                checker.verify_run()
+
+            # Missing Mode B shard 2 inventory fails closed.
+            missing_inv = {**by_id, 2: (by_id[2][0], by_id[2][1], plan_col, None)}
+            with (
+                patch.object(
+                    checker,
+                    "verify_artifact",
+                    side_effect=lambda a, _r: missing_inv[a["id"]],
+                ),
+                self.assertRaisesRegex(ValueError, "expected 2 shard inventories"),
+            ):
+                checker.verify_run()
 
 
 if __name__ == "__main__":

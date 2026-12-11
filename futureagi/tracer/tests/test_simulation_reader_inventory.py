@@ -963,6 +963,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,
@@ -2074,6 +2081,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -3002,9 +3010,9 @@ _RUN_USAGE_CALLERS = frozenset(
 # way so that a new route to a builder fails here too.
 ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
-    # tracer.views.trace._project_queryset_for_request, a manager that leaves
-    # out simulation projects, and takes no run scope, so it never opens a
-    # hidden project.
+    # tracer.utils.request_authority.project_queryset_for_request, a manager
+    # that leaves out simulation projects, and takes no run scope, so it never
+    # opens a hidden project.
     "read_trace_detail": (
         None,
         frozenset(

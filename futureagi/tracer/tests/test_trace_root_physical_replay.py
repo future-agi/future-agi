@@ -813,7 +813,7 @@ def test_public_project_version_content_identity_check(engine, drift):
         SimpleNamespace(data=content if params.get("content_physical_keys") else [])
     )
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as versions,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as configs,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -826,7 +826,7 @@ def test_public_project_version_content_identity_check(engine, drift):
             return_value=harness._bounded_page(light, total=1),
         ),
     ):
-        versions.objects.get.return_value = SimpleNamespace(project_id=PROJECT)
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT)
         configs.objects.filter.return_value.select_related.return_value = []
         result = view._list_traces_clickhouse(
             request,

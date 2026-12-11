@@ -39,6 +39,7 @@ from tracer.utils.adapters.base import (
     set_io_value,
     strip_keys,
 )
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.otel import DETAILED_USAGE_KEYS, SpanAttributes
 
 # traceloop.span.kind → fi.span.kind
@@ -185,9 +186,9 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         # --- Extract values before stripping ---
 
         # Span kind
-        traceloop_kind = attributes.get("traceloop.span.kind", "").lower()
-        operation_name = attributes.get("gen_ai.operation.name", "").lower()
-        request_type = attributes.get("llm.request.type", "").lower()
+        traceloop_kind = text_attribute(attributes.get("traceloop.span.kind")).lower()
+        operation_name = text_attribute(attributes.get("gen_ai.operation.name")).lower()
+        request_type = text_attribute(attributes.get("llm.request.type")).lower()
 
         # Model (response model takes priority — it's the actual model used)
         model = first_not_none(
@@ -196,9 +197,11 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         )
 
         # Provider
-        system = first_not_none(
-            attributes.get("gen_ai.system"),
-            attributes.get("gen_ai.provider.name"),
+        system = text_attribute(
+            first_not_none(
+                attributes.get("gen_ai.system"),
+                attributes.get("gen_ai.provider.name"),
+            )
         )
         if system:
             system = system.lower()

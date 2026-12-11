@@ -333,6 +333,25 @@ def _mark_and_runs(*sources: Any) -> tuple[bool, set[tuple[str, str]]]:
     return marked, refs
 
 
+def recording_resource_marks(source: Any) -> dict | None:
+    """Keep only the flat and nested resource fields that contribute a mark or run."""
+
+    def selected(values: dict, prefix: str) -> dict:
+        return {
+            prefix + name: value
+            for name in (_MARK_ORIGIN, *_RUN_REFERENCE_FIELDS)
+            if (value := values.get(prefix + name))
+        }
+
+    obj = _decoded_object(source)
+    marks = selected(obj, _MARK_PREFIX)
+    nested = _nested(obj, _MARK_PARENT)
+    if isinstance(nested, dict) and (inner := selected(nested, "")):
+        parent, group = _MARK_PARENT
+        marks[parent] = {group: inner}
+    return marks or None
+
+
 def _marked_runs(*sources: Any) -> set[tuple[str, str]] | None:
     """Run references on an origin-marked span, including typed JSON paths.
 
@@ -1283,6 +1302,11 @@ def _named(name: str) -> str:
     )
 
 
+def recording_resource_path_sql() -> str:
+    """Whether a resource path selects this span's resource attributes to read."""
+    return f"arrayExists(ev_path -> {_named('ev_path')}, JSONAllPaths(resource_attrs))"
+
+
 # Tokens that select a JSON text value to decode: each link spelling, bare,
 # and the nested ``"simulator"`` and ``"simulation"`` object keys.
 _TEXT_TOKENS = tuple(
@@ -1530,10 +1554,7 @@ def evidence_aliases_sql() -> str:
     alias("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})")
     path_test = _named("ev_path")
     alias("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))")
-    alias(
-        "ev_c_r",
-        f"arrayExists(ev_path -> {path_test}, JSONAllPaths(resource_attrs))",
-    )
+    alias("ev_c_r", recording_resource_path_sql())
     alias(
         "ev_a_cand",
         "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",
@@ -1961,20 +1982,23 @@ def read_trace_evidence(
 
 
 def spans_name_a_link(
-    spans: Iterable[tuple[Any, Any]], links_of=None, *, provider_ids: bool = False
+    spans: Iterable[tuple[Any, ...]], links_of=None, *, provider_ids: bool = False
 ) -> bool:
     """Whether a span names a call or a simulation mark.
 
-    ``spans`` are ``(attributes, metadata)`` pairs; the mark is read in the
-    attributes and in the metadata, the origin mark with the runs it names
-    included (``_marked_runs``). ``links_of(attributes, metadata)`` reads a
+    ``spans`` are ``(attributes, metadata)`` pairs or ``(attributes, metadata,
+    resources)`` triples; the mark is read in the attributes and in the
+    metadata, the origin mark with the runs it names included
+    (``_marked_runs``), which reads the resource attributes too where a triple
+    gives them. ``links_of(attributes, metadata)`` reads a
     span's links (``span_call_links`` unless given). A provider call id
     alone counts only with ``provider_ids``: it names a call only where the
     organization has one, which callers ask separately. Asks nothing.
     """
     from tracer.services.simulation_visibility import is_marked_span_attributes
 
-    for attributes, meta in spans:
+    for attributes, meta, *rest in spans:
+        resources = rest[0] if rest else None
         links, provider_call_id = (
             links_of(attributes, meta)
             if links_of is not None
@@ -1985,7 +2009,7 @@ def spans_name_a_link(
             or (provider_ids and _stripped(provider_call_id))
             or is_marked_span_attributes(attributes)
             or is_marked_span_attributes(span_metadata_object(meta))
-            or _marked_runs(attributes, meta) is not None
+            or _marked_runs(attributes, meta, resources) is not None
         ):
             return True
     return False
@@ -1993,21 +2017,22 @@ def spans_name_a_link(
 
 def spans_may_link_a_call(
     organization,
-    spans: Iterable[tuple[Any, Any]],
+    spans: Iterable[tuple[Any, ...]],
     memo: dict | None = None,
     links_of=None,
 ) -> bool:
     """Whether the evidence read of a page's traces runs: whether a span of
     them, read or not, may link a call.
 
-    ``True`` where one of ``spans``, ``(attributes, metadata)`` pairs, names
-    a call or a simulation mark (``spans_name_a_link``), or else where the
-    organization has any simulation call, or is unknown
-    (``organization_has_calls``: one query, asked only then, and kept in
-    ``memo``; one that fails raises ``RecordingLookupUnavailable``). A
-    provider call id alone counts only in the latter case: every call lookup
-    is scoped to the organization, so in a known organization with no
-    simulation call a provider call id names none. Never a verdict.
+    ``True`` where one of ``spans``, ``(attributes, metadata)`` pairs or
+    ``(attributes, metadata, resources)`` triples, names a call or a
+    simulation mark (``spans_name_a_link``), or else where the organization
+    has any simulation run, or is unknown (``organization_has_calls``: one
+    query, asked only then, and kept in ``memo``; one that fails raises
+    ``RecordingLookupUnavailable``). A provider call id alone counts only in
+    the latter case: every call lookup is scoped to the organization, so in a
+    known organization with no simulation run a provider call id names none.
+    Never a verdict.
     """
     from simulate.utils import recording_visibility
 
@@ -2040,7 +2065,7 @@ class TracePageRecordingGate:
     of, and, where the organization is unknown, a trace with any evidence.
     ``evidence`` is not given where the read did not run (no row of the page
     names a call or a simulation mark, and the organization has no
-    simulation call): each row is then gated by its own links.
+    simulation run): each row is then gated by its own links.
     """
 
     def __init__(
@@ -2180,7 +2205,7 @@ def withhold_trace_headers(
     it, read once for the page with ``execute`` under ``deadline``
     (``read_trace_evidence``), and by a link or a mark its own metadata holds
     (``TracePageRecordingGate``). The trace is read only where the
-    organization has any simulation call, or is unknown, or a row's metadata
+    organization has any simulation run, or is unknown, or a row's metadata
     names a call or a simulation mark (``spans_may_link_a_call``); elsewhere
     each row is gated by its own links. Where it is read, a row whose trace
     has no row in the trace store is served in strict mode. A withheld row

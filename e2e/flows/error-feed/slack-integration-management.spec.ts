@@ -1,5 +1,6 @@
 import { request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { ApiClient } from '../../lib/api-client';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
@@ -35,7 +36,9 @@ test('ERR-E2E-003: failed Slack reconnect can recover and the connection can be 
   test.setTimeout(300_000);
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
-  const install = await actor.api.post<Install>(INSTALL_PATH, {});
+  // The callback must present the cookie the install sets, so both legs use req's jar.
+  const installer = new ApiClient(req, E2E.apiUrl).withAuth(actor.tokens, actor.organizationId, actor.workspaceId);
+  const install = await installer.post<Install>(INSTALL_PATH, {});
   const callback = await req.get(install.result.authorization_url);
   expect(callback.ok()).toBeTruthy();
   const list = await actor.api.get<ConnectionList>(CONNECTIONS_PATH);
