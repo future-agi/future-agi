@@ -27,7 +27,7 @@ from agent_playground.models.choices import (
     NodeExecutionStatus,
 )
 from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
-from tfc.temporal.agent_playground import activities
+from tfc.temporal.agent_playground import activities, client
 from tfc.temporal.agent_playground.activities import (
     _analyze_graph_sync,
     _finalize_module_execution_sync,
@@ -252,8 +252,10 @@ def test_refused_module_node_is_not_started_by_a_retry(chain):
 @pytest.mark.parametrize("how", UNUSABLE)
 def test_inner_run_refused_after_setup_keeps_the_fixed_message(chain, user, how):
     """A link that stopped being usable after the module node set up its
-    inner run stops that run before start. The module node run records the
-    fixed message and keeps it when the module node finishes."""
+    inner run stops that run when it starts. The module node run records the
+    fixed message and keeps it when the module node finishes. This covers a
+    refusal at start only; an inner run already past its start is not
+    stopped this way."""
     child = chain["child"]
     run, topology_data = _start(chain["middle"])
     assert _inject(run, topology_data)["status"] == "SUCCESS"
@@ -281,6 +283,42 @@ def test_inner_run_refused_after_setup_keeps_the_fixed_message(chain, user, how)
     assert module_run.status == NodeExecutionStatus.FAILED
     assert module_run.error_message == REFERENCE_NOT_FOUND_MESSAGE
     assert finished["error"] == REFERENCE_NOT_FOUND_MESSAGE
+
+
+@pytest.mark.parametrize("missing", ["unknown-id", "read-miss"])
+def test_run_whose_row_cannot_be_read_is_refused(chain, monkeypatch, missing):
+    """A run whose row is not found when its input step reads it, because the
+    id is unknown or the read misses a row that exists, gets the fixed
+    refusal. The run is not started, no row of it is written and nothing of
+    it is stored."""
+    run, topology_data = _start(chain["middle"])
+    run_id = str(run.id)
+    if missing == "unknown-id":
+        run_id = str(uuid.uuid4())
+    else:
+        monkeypatch.setattr(activities, "_load_run", lambda graph_execution_id: None)
+    cancelled = []
+    monkeypatch.setattr(client, "cancel_graph_execution", cancelled.append)
+
+    result = _inject_inputs_sync(
+        run_id, str(run.graph_version_id), run.input_payload, topology_data
+    )
+
+    assert result == {
+        "graph_execution_id": run_id,
+        "all_valid": False,
+        "injected_count": 0,
+        "status": "FAILED",
+        "error": REFERENCE_NOT_FOUND_MESSAGE,
+    }
+    assert cancelled == [run_id]
+    run.refresh_from_db()
+    assert run.status == GraphExecutionStatus.PENDING
+    assert run.started_at is None
+    assert run.error_message is None
+    assert not NodeExecution.all_objects.filter(graph_execution=run).exists()
+    stored = ExecutionData.all_objects.filter(node_execution__graph_execution=run)
+    assert not stored.exists()
 
 
 def test_refused_run_is_not_started_by_a_retry(chain):

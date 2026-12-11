@@ -157,13 +157,36 @@ def _refuse_run(graph_execution) -> dict:
     activity.logger.warning(
         f"Run refused before start: graph_execution={graph_execution.id}"
     )
+    return _run_refusal(str(graph_execution.id))
+
+
+def _run_refusal(graph_execution_id: str) -> dict:
+    """The result of an input step that refused its run before start."""
+    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+
     return {
-        "graph_execution_id": str(graph_execution.id),
+        "graph_execution_id": graph_execution_id,
         "all_valid": False,
         "injected_count": 0,
         "status": "FAILED",
         "error": REFERENCE_NOT_FOUND_MESSAGE,
     }
+
+
+def _load_run(graph_execution_id: str):
+    """Return a live run row read from the primary, with the rows its link
+    check uses, or None when it is missing or deleted."""
+    from agent_playground.models import GraphExecution
+
+    return (
+        GraphExecution.no_workspace_objects.using("default")
+        .select_related(
+            "graph_version__graph",
+            "parent_node_execution__graph_execution__graph_version__graph",
+        )
+        .filter(id=UUID(graph_execution_id))
+        .first()
+    )
 
 
 def _inject_inputs_sync(
@@ -177,7 +200,13 @@ def _inject_inputs_sync(
     Before any input is stored, the run's subgraph links are checked again
     (see ``_run_links_allowed``); a run they refuse fails with the fixed
     message. A run refused that way is never started later, by a retry or a
-    new attempt, even when its links can be used again by then.
+    new attempt, even when its links can be used again by then. A run whose
+    row cannot be read gets the same refusal, and nothing is written.
+
+    This covers runs refused when they start. When a linked version is
+    deleted while a run is already in flight, this check is not reached: the
+    inner run fails at its analysis step, or is cancelled by the delete, and
+    its module node run does not record the fixed message.
     """
     close_old_connections()
 
@@ -187,31 +216,24 @@ def _inject_inputs_sync(
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
         from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 
-        run = (
-            GraphExecution.no_workspace_objects.select_related(
-                "graph_version__graph",
-                "parent_node_execution__graph_execution__graph_version__graph",
-            )
-            .filter(id=UUID(graph_execution_id))
-            .first()
+        run = _load_run(graph_execution_id)
+        if run is None:
+            # The row is gone; it was read from the primary, so this is not a
+            # lagging copy. Nothing may start, and no row is updated.
+            from tfc.temporal.agent_playground.client import cancel_graph_execution
+
+            cancel_graph_execution(graph_execution_id)
+            return _run_refusal(graph_execution_id)
+        refused = (
+            run.status == GraphExecutionStatus.FAILED
+            and run.started_at is None
+            and run.error_message == REFERENCE_NOT_FOUND_MESSAGE
         )
-        if run is not None:
-            refused = (
-                run.status == GraphExecutionStatus.FAILED
-                and run.started_at is None
-                and run.error_message == REFERENCE_NOT_FOUND_MESSAGE
-            )
-            if refused:
-                return {
-                    "graph_execution_id": graph_execution_id,
-                    "all_valid": False,
-                    "injected_count": 0,
-                    "status": "FAILED",
-                    "error": REFERENCE_NOT_FOUND_MESSAGE,
-                }
-            same_version = run.graph_version_id == UUID(graph_version_id)
-            if not same_version or not _run_links_allowed(run):
-                return _refuse_run(run)
+        if refused:
+            return _run_refusal(graph_execution_id)
+        same_version = run.graph_version_id == UUID(graph_version_id)
+        if not same_version or not _run_links_allowed(run):
+            return _refuse_run(run)
 
         # Child workflows are started by Temporal, not by the client starter.
         # If cancellation preceded that start, stop here before executing nodes.
@@ -771,7 +793,8 @@ def _module_link_allowed(
     from agent_playground.utils.graph_validation import can_reference_graph_version
 
     parent = (
-        GraphExecution.no_workspace_objects.select_related("graph_version__graph")
+        GraphExecution.no_workspace_objects.using("default")
+        .select_related("graph_version__graph")
         .filter(id=UUID(parent_graph_execution_id))
         .first()
     )
@@ -847,7 +870,7 @@ def _setup_module_execution_sync(
         from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
         from tfc.temporal.agent_playground.client import _create_graph_execution
 
-        refused = NodeExecution.no_workspace_objects.filter(
+        refused = NodeExecution.no_workspace_objects.using("default").filter(
             graph_execution_id=UUID(parent_graph_execution_id),
             node_id=UUID(module_node_id),
             status=NodeExecutionStatus.FAILED,
