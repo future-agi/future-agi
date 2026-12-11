@@ -426,6 +426,50 @@ function InvoiceHistory() {
   );
 }
 
+const MANAGED_MODELS_DISABLED_RE =
+  /no\s+future\s+agi\s+models|no\s+credit\s+is\s+being\s+spent/i;
+const REFUSES_UNTIL_CREDIT_RE =
+  /refuses\s+requests|until\s+credit\s+is\s+added|credit\s+balance\s+is\s+empty/i;
+
+/**
+ * Suppress contradicting "$0 / gateway refuses requests" credit warnings when
+ * the gateway currently serves no Future AGI models ("no credit is being spent").
+ */
+export function filterContradictingCreditBanners(banners) {
+  if (!Array.isArray(banners) || banners.length === 0) return [];
+  const hasNoManagedModelsNotice = banners.some(
+    (b) =>
+      b?.code === "managed_models_disabled" ||
+      b?.id === "managed_models_disabled" ||
+      MANAGED_MODELS_DISABLED_RE.test(String(b?.message || "")),
+  );
+  if (!hasNoManagedModelsNotice) return banners;
+  return banners.filter(
+    (b) =>
+      b?.code !== "out_of_credit" &&
+      b?.code !== "managed_credits_exhausted" &&
+      !REFUSES_UNTIL_CREDIT_RE.test(String(b?.message || "")),
+  );
+}
+
+/**
+ * Determine whether an empty/zero-balance Future AGI credit warning should be
+ * shown. When `gateway_warning === "managed_models_disabled"` the info banner
+ * already explains that no credit is being spent, so showing an out-of-credit
+ * refusal warning alongside it would contradict it.
+ */
+export function shouldShowOutOfCreditBanner(
+  summary,
+  { purchasePaused = false } = {},
+) {
+  if (!summary || purchasePaused) return false;
+  if (summary.gateway_warning === "managed_models_disabled") return false;
+  const raw = summary.available_usd;
+  if (raw == null || raw === "") return false;
+  const available = Number(raw);
+  return Number.isFinite(available) && available <= 0;
+}
+
 // ── Main Page ──────────────────────────────────────────────────────────────
 
 export default function BillingPageV2() {
@@ -474,6 +518,10 @@ export default function BillingPageV2() {
       (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
   );
 
+  const visibleBanners = filterContradictingCreditBanners(notifications).filter(
+    (b) => !dismissedBanners.has(b.id),
+  );
+
   return (
     <Box>
       <PageHeader
@@ -483,11 +531,9 @@ export default function BillingPageV2() {
       />
 
       {/* Alert banners from notifications API */}
-      {notifications?.filter((b) => !dismissedBanners.has(b.id)).length > 0 && (
+      {visibleBanners.length > 0 && (
         <Stack spacing={1} mb={3}>
-          {notifications
-            .filter((b) => !dismissedBanners.has(b.id))
-            .map((banner) => (
+          {visibleBanners.map((banner) => (
               <Alert
                 key={banner.id}
                 severity={banner.type === "error" ? "error" : "warning"}

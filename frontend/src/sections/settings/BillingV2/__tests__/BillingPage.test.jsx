@@ -254,4 +254,79 @@ describe("BillingPageV2", () => {
       ),
     ).toBeNull();
   });
+
+  it("suppresses contradicting $0 out-of-credit refusal banner when no Future AGI models are served (OME-2010)", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview")) return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      if (url.includes("notifications")) {
+        return Promise.resolve({
+          data: {
+            result: {
+              banners: [
+                {
+                  id: "managed_models_disabled",
+                  type: "info",
+                  message:
+                    "The gateway serves no Future AGI models right now, so no credit is being spent.",
+                },
+                {
+                  id: "out_of_credit",
+                  type: "warning",
+                  message:
+                    "Your Future AGI credit balance is empty. The gateway refuses requests to Future AGI models until credit is added; select Add credits to top up.",
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const {
+      default: BillingPageV2,
+      shouldShowOutOfCreditBanner,
+      filterContradictingCreditBanners,
+    } = await import("../BillingPage");
+
+    expect(
+      shouldShowOutOfCreditBanner({
+        available_usd: 0,
+        gateway_warning: "managed_models_disabled",
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowOutOfCreditBanner({
+        available_usd: 0,
+        gateway_warning: null,
+      }),
+    ).toBe(true);
+    expect(
+      filterContradictingCreditBanners([
+        {
+          id: "b1",
+          message:
+            "The gateway serves no Future AGI models right now, so no credit is being spent.",
+        },
+        {
+          id: "b2",
+          message:
+            "Your Future AGI credit balance is empty. The gateway refuses requests until credit is added.",
+        },
+      ]),
+    ).toHaveLength(1);
+
+    renderWithQuery(<BillingPageV2 />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/no credit is being spent/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/gateway refuses requests/i)).toBeNull();
+  });
 });
