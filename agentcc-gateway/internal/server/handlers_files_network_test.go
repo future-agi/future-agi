@@ -48,7 +48,7 @@ func TestFileRoutesHonourNetworkRules(t *testing.T) {
 				meta := h.fileStore.Upload(extractOrgID(newRequest("192.0.2.10:1234", ""), h), "a.txt", "assistants", []byte("stored-bytes"))
 
 				refused := newRequest("192.0.2.11:1234", meta.ID)
-				caller, ok := h.asyncCaller(refused)
+				caller, ok := h.asyncCaller(httptest.NewRecorder(), refused)
 				if !ok {
 					t.Fatal("test key was not recognised")
 				}
@@ -119,7 +119,7 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 			}
 
 			refused := newUpload("192.0.2.11:1234")
-			caller, ok := h.asyncCaller(refused)
+			caller, ok := h.asyncCaller(httptest.NewRecorder(), refused)
 			if !ok {
 				t.Fatal("test key was not recognised")
 			}

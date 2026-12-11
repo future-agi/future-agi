@@ -76,8 +76,6 @@ func New(cfg map[string]interface{}) *ContentModerationGuardrail {
 
 	// Build category checkers.
 	allCategories := defaultCategories()
-	// Preserve legacy constructor ordering for org/static evaluation. Selected
-	// policies obtain their own deterministic copy in SelectedPolicyGuardrail.
 	for name, phrases := range allCategories {
 		if enabledSet != nil && !enabledSet[name] {
 			continue
@@ -94,9 +92,6 @@ func New(cfg map[string]interface{}) *ContentModerationGuardrail {
 	}
 
 	if g.configErr == nil {
-		// This error gates selected readiness before the resolver takes its copy.
-		// Accumulate in that copy's canonical order, not the legacy map order:
-		// finite weights near MaxFloat64 can overflow in only some orders.
 		selected := g.SelectedPolicyGuardrail().(*ContentModerationGuardrail)
 		var totalWeight float64
 		for _, cat := range selected.categories {
@@ -110,8 +105,6 @@ func New(cfg map[string]interface{}) *ContentModerationGuardrail {
 }
 
 // SelectedPolicyGuardrail returns a separately owned deterministic evaluator.
-// The original may be shared by static/org checks and must never be reordered.
-// Readiness and execution use this same copy, matching control-plane arithmetic.
 func (g *ContentModerationGuardrail) SelectedPolicyGuardrail() guardrails.Guardrail {
 	selected := *g
 	selected.categories = make([]categoryChecker, 0, len(g.categories))
@@ -125,8 +118,7 @@ func (g *ContentModerationGuardrail) SelectedPolicyGuardrail() guardrails.Guardr
 	return &selected
 }
 
-// ValidateConfig reports constructor-time configuration errors for selected policies,
-// without changing legacy Check behavior or retaining mutable caller config.
+// ValidateConfig reports constructor-time configuration errors for selected policies.
 func (g *ContentModerationGuardrail) ValidateConfig() error { return g.configErr }
 
 func validateConfig(cfg map[string]interface{}) error {
@@ -152,9 +144,6 @@ func validateConfig(cfg map[string]interface{}) error {
 		case int:
 			valid = n > 0
 		case float64:
-			// The exclusive upper bound avoids float64(MaxInt) rounding up to
-			// 2^63. Check before conversion; the legacy constructor still has its
-			// historical fallback, but selected callers must not use truncation.
 			valid = !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 &&
 				math.Trunc(n) == n && n < math.Ldexp(1, strconv.IntSize-1)
 		}
@@ -169,23 +158,18 @@ func validateConfig(cfg map[string]interface{}) error {
 		}
 		for name, value := range weights {
 			if _, known := catalog[name]; !known {
-				continue // Unknown weight keys are ignored by the constructor.
+				continue
 			}
 			weight, ok := value.(float64)
 			if !ok || math.IsNaN(weight) || math.IsInf(weight, 0) {
 				return fmt.Errorf("content-moderation known category weights must be finite numbers")
 			}
-			// Preserve actual constructor semantics: positive numbers override
-			// the weight; finite zero/negative numbers leave the default 1.
 		}
 	}
-	// An empty category list intentionally keeps all default categories enabled.
 	return nil
 }
 
-// ValidateSelectedThreshold checks reachability against the selected caller's
-// actual outer confidence threshold. Zero is used as-is, not replaced by a
-// default. It is deliberately not part of legacy org/static Check execution.
+// ValidateSelectedThreshold checks reachability against the selected caller's confidence threshold.
 func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64) error {
 	if g.configErr != nil {
 		return g.configErr
@@ -193,8 +177,6 @@ func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64
 	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold < 0 || threshold > 1 {
 		return fmt.Errorf("content-moderation confidence threshold must be between zero and one")
 	}
-	// Each catalog phrase is counted at most once. Use the same order, weights,
-	// per-category cap and dominance boost as Check, without inspecting text.
 	var weightedSum, totalWeight, maxScore float64
 	for _, cat := range g.categories {
 		score := math.Min(1, float64(len(cat.phrases))/float64(g.categoryThresh))
@@ -206,14 +188,13 @@ func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64
 	if maxScore >= 0.9 && aggregate < maxScore {
 		aggregate = maxScore
 	}
-	// shouldTrigger uses strict greater-than; equality is unreachable too.
 	if math.IsNaN(aggregate) || math.IsInf(aggregate, 0) || aggregate <= threshold {
 		return fmt.Errorf("content-moderation configuration cannot exceed the selected confidence threshold")
 	}
 	return nil
 }
 
-func (g *ContentModerationGuardrail) Name() string            { return "content-moderation" }
+func (g *ContentModerationGuardrail) Name() string           { return "content-moderation" }
 func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check evaluates messages for harmful content.
@@ -222,7 +203,7 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	text := g.extractAllText(input)
+	text := g.extractAllText(ctx, input)
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -305,11 +286,13 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 	}
 }
 
-func (g *ContentModerationGuardrail) extractAllText(input *guardrails.CheckInput) string {
+func (g *ContentModerationGuardrail) extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+		// Each message's text and its tool calls' arguments
+		// (guardrails.MessageText).
+		for i := range input.Request.Messages {
+			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
 		}

@@ -14,7 +14,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // ---------------------------------------------------------------------------
@@ -52,7 +51,7 @@ func blockingHandler(release <-chan struct{}) BatchHandler {
 }
 
 func TestSharedBatchOfAnotherOwnerIsNotFoundAndUntouched(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		release := make(chan struct{})
 		a := fastReplica(t, blockingHandler(release), store)
@@ -120,7 +119,7 @@ func TestLocalBatchOfAnotherOwnerIsNotFoundAndUntouched(t *testing.T) {
 // store is not a legacy record, and must never authorize access.
 func TestSharedBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
 	ctx := context.Background()
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		p := fastReplica(t, successHandler, store)
 		const id = "batch-ownerless"
 		if err := store.Create(ctx, Meta{ID: id, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now()}, namedRequests(1), time.Hour); err != nil {
@@ -148,7 +147,7 @@ func TestSharedBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
 
 func TestSubmitWithoutAnOwnerIsRefused(t *testing.T) {
 	ctx := context.Background()
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		p := fastReplica(t, successHandler, store)
 		if b, err := p.SubmitCtx(ctx, "", namedRequests(1), 1); !errors.Is(err, ErrOwnerRequired) || b != nil {
 			t.Fatalf("SubmitCtx with no owner = %+v, %v, want ErrOwnerRequired", b, err)
@@ -185,7 +184,7 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 		want string
 	}{
 		{"redis error", errors.New(detail), "operation failed"},
-		{"circuit open", redisstate.ErrCircuitOpen, "circuit open"},
+		{"circuit open", errors.New("redis circuit breaker open"), "circuit open"},
 	} {
 		t.Run(failure.name, func(t *testing.T) {
 			s := &RedisStore{prefix: prefix, exec: func(func(redis.UniversalClient) error) error { return failure.err }}
@@ -265,7 +264,7 @@ func (b *syncBuffer) String() string {
 }
 
 // failResultStore cannot store results, so the processor takes its failure paths.
-type failResultStore struct{ *memStore }
+type failResultStore struct{ *repMemStore }
 
 func (failResultStore) SetResult(context.Context, Lease, int, *Result, time.Duration) error {
 	return &StoreError{Op: "set result"}
@@ -282,7 +281,7 @@ func TestProcessorLogsCarryNoPromptOrResult(t *testing.T) {
 	handler := func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
 		return nil, nil, errors.New("provider said " + resultMarker)
 	}
-	p := fastReplica(t, handler, failResultStore{newMemStore()})
+	p := fastReplica(t, handler, failResultStore{newRepMemStore()})
 	reqs := []*models.ChatCompletionRequest{{Model: "m", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"` + promptMarker + `"`)}}}}
 	if _, err := p.SubmitCtx(context.Background(), "org-a", reqs, 1); err != nil {
 		t.Fatal(err)

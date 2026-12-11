@@ -40,7 +40,36 @@ func (ks *KeyStore) BindScheduledKey(ctx context.Context, id ScheduledIdentity) 
 	}
 	now := time.Now()
 	key.lastUsedAt.Store(&now)
-	return context.WithValue(ctx, scheduledKeyContextKey{}, &scheduledBinding{store: ks, key: key}), true
+	snap := &APIKey{
+		ID:               key.ID,
+		KeyHash:          key.KeyHash,
+		KeyPrefix:        key.KeyPrefix,
+		Name:             key.Name,
+		Owner:            key.Owner,
+		Status:           key.Status,
+		KeyType:          key.KeyType,
+		Source:           key.Source,
+		AllowedModels:    append([]string(nil), key.AllowedModels...),
+		AllowedProviders: append([]string(nil), key.AllowedProviders...),
+		AllowedIPs:       append([]string(nil), key.AllowedIPs...),
+		AllowedTools:     append([]string(nil), key.AllowedTools...),
+		DeniedTools:      append([]string(nil), key.DeniedTools...),
+		MCPAllowedTools:  append([]string(nil), key.MCPAllowedTools...),
+		MCPDeniedTools:   append([]string(nil), key.MCPDeniedTools...),
+		RateLimitRPM:     key.RateLimitRPM,
+		RateLimitTPM:     key.RateLimitTPM,
+		CreatedAt:        key.CreatedAt,
+		UpdatedAt:        key.UpdatedAt,
+		ExpiresAt:        key.ExpiresAt,
+	}
+	snap.creditBalance.Store(key.creditBalance.Load())
+	if len(key.Metadata) > 0 {
+		snap.Metadata = make(map[string]string, len(key.Metadata))
+		for mk, mv := range key.Metadata {
+			snap.Metadata[mk] = mv
+		}
+	}
+	return context.WithValue(ctx, scheduledKeyContextKey{}, &scheduledBinding{store: ks, key: snap}), true
 }
 
 // ScheduledKey returns the execution-time snapshot, or nil for ordinary requests.

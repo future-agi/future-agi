@@ -463,6 +463,15 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		}
 		return nil, errors.New("invalid scheduled response")
 	default:
+		if us := w.Header().Get("x-agentcc-upstream-status"); us == "401" || us == "403" {
+			return nil, scheduledRefusal(w)
+		}
+		if w.Code == http.StatusBadGateway {
+			var errBody models.ErrorResponse
+			if json.Unmarshal(w.Body.Bytes(), &errBody) == nil && (errBody.Error.Code == "provider_auth_failed" || errBody.Error.Code == "provider_401" || errBody.Error.Code == "provider_403") {
+				return nil, scheduled.ErrRefusedByPolicy
+			}
+		}
 		// Never copy a provider's free-form error into the job or scheduler log.
 		return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
 	}

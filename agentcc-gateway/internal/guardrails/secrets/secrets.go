@@ -87,11 +87,10 @@ func validateConfig(cfg map[string]interface{}) error {
 			return fmt.Errorf("secret-detection types contains an unsupported detector name")
 		}
 	}
-	// An empty list intentionally keeps the constructor's default detector set.
 	return nil
 }
 
-func (g *SecretsGuardrail) Name() string            { return "secret-detection" }
+func (g *SecretsGuardrail) Name() string           { return "secret-detection" }
 func (g *SecretsGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check scans messages for secrets.
@@ -100,7 +99,7 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	text := extractAllText(input)
+	text := extractAllText(ctx, input)
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -196,19 +195,21 @@ func defaultPatterns() map[string]string {
 		"stripe_key":     `\b[sp]k_(?:live|test)_[A-Za-z0-9]{20,}\b`,
 		// Modern keys use a URL-safe alphabet; a trailing word boundary would
 		// truncate a valid '-' suffix and leave part of the credential unmatched.
-		"openai_key":        `\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`,
-		"private_key":       `-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----`,
+		"openai_key":     `\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`,
+		"private_key":    `-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----`,
 		"connection_string": `(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`,
-		"jwt":               `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`,
-		"password_assign":   `(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`,
+		"jwt":            `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`,
+		"password_assign": `(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`,
 	}
 }
 
-func extractAllText(input *guardrails.CheckInput) string {
+func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+		// Each message's text and its tool calls' arguments
+		// (guardrails.MessageText).
+		for i := range input.Request.Messages {
+			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
 		}

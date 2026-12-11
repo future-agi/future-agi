@@ -114,7 +114,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 			return expression.New(name, c)
 		}
 		if webhook.IsWebhookConfig(c) {
-			return webhook.New(name, c)
+			return webhook.NewConfigFileRule(name, c)
 		}
 		return nil
 	}
@@ -228,6 +228,9 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 								t.Fatal(err)
 							}
 							blocked := path == "native" && key == "a" && mode == "enforce" && action == "block"
+							if path == "native" && source != "key" {
+								req.Prompt = json.RawMessage(`"contact [REDACTED:email]"`)
+							}
 							status, expectedPath, expectedBody := 200, "/v1/completions", routeR2JSON(t, &req)
 							if path != "native" {
 								chat := req.ToChatRequest()
@@ -319,7 +322,7 @@ func TestGuardrailRoutesR2EmbeddingTokenInputAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", input, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "pii-detection", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"text-embedding-3-small","input":` + input + `,"encoding_format":"float","dimensions":2,"user":"synthetic-user"}`
 						status, expected := 200, body
@@ -397,7 +400,7 @@ func TestGuardrailRoutesR2HTTPSpeechPostAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", path, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"tts-1","input":"clean synthesis","voice":"alloy","response_format":"mp3","speed":1.25}`
 						status, expected := 200, body
@@ -563,7 +566,7 @@ func TestGuardrailRoutesR2EmbeddingOutputAdmission(t *testing.T) {
 			for _, key := range []string{"a", "b"} {
 				t.Run(fmt.Sprintf("%s/open=%v/key=%s", mode, open, key), func(t *testing.T) {
 					org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-					org.FailOpen = open
+					org.FailOpen = boolPtr(open)
 					srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 					body := `{"model":"text-embedding-3-small","input":"clean text"}`
 					status, expected := 200, body
@@ -674,7 +677,7 @@ func TestGuardrailRoutesR2NativeCompletionTokensAndSuffix(t *testing.T) {
 		for _, key := range []string{"a", "b"} {
 			t.Run(tc.name+"/key="+key, func(t *testing.T) {
 				org := routeR2Org(routeR2Policy("enforce", "block", "pii-detection", nil))
-				org.FailOpen = true
+				org.FailOpen = boolPtr(true)
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 				body := `{"model":"gpt-3.5-turbo-instruct","prompt":` + tc.prompt + `,"suffix":` + tc.suffix + `}`
 				status, expected := 200, body

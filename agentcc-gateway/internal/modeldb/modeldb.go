@@ -35,8 +35,9 @@ type ModelInfo struct {
 	MaxOutputTokens int             `json:"max_output_tokens"`
 	Pricing         PricingInfo     `json:"pricing"`
 	Capabilities    CapabilityFlags `json:"capabilities"`
-	DeprecationDate string          `json:"deprecation_date,omitempty"`
-	Regions         []string        `json:"regions,omitempty"`
+	DeprecationDate   string          `json:"deprecation_date,omitempty"`
+	Regions           []string        `json:"regions,omitempty"`
+	FallbackProviders []string        `json:"fallback_providers,omitempty"`
 }
 
 // ModelDB is an immutable, thread-safe model metadata database.
@@ -72,6 +73,10 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		if len(m.Regions) > 0 {
 			cpy.Regions = make([]string, len(m.Regions))
 			copy(cpy.Regions, m.Regions)
+		}
+		if len(m.FallbackProviders) > 0 {
+			cpy.FallbackProviders = make([]string, len(m.FallbackProviders))
+			copy(cpy.FallbackProviders, m.FallbackProviders)
 		}
 		models[id] = &cpy
 	}
@@ -573,12 +578,15 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 		}
 		if p.InputPerQuery != nil {
 			m.Pricing.InputPerQuery = *p.InputPerQuery
+			m.Pricing.inputPerQuerySet = true
 		}
 		if p.PerPage != nil {
 			m.Pricing.PerPage = *p.PerPage
+			m.Pricing.perPageSet = true
 		}
 		if p.OutputPerImage != nil {
 			m.Pricing.OutputPerImage = *p.OutputPerImage
+			m.Pricing.outputPerImageSet = true
 		}
 		if p.OutputPerSecond != nil {
 			m.Pricing.OutputPerSecond = *p.OutputPerSecond
@@ -623,4 +631,20 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// WithExtra returns the bundled models plus extra, extra winning on a shared
+// ID. Neither input is modified.
+func WithExtra(bundled, extra map[string]*ModelInfo) map[string]*ModelInfo {
+	if len(extra) == 0 {
+		return bundled
+	}
+	out := make(map[string]*ModelInfo, len(bundled)+len(extra))
+	for id, m := range bundled {
+		out[id] = m
+	}
+	for id, m := range extra {
+		out[id] = m
+	}
+	return out
 }

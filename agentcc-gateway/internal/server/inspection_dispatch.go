@@ -102,6 +102,11 @@ func inspectionAuthorization(r *http.Request, mode string) string {
 		if len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
 			return "Bearer " + strings.TrimSpace(header[7:])
 		}
+		if header == "" {
+			if key := r.Header.Get("x-api-key"); key != "" {
+				return "Bearer " + key
+			}
+		}
 		return ""
 	case inspectionAuthStored:
 		if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
@@ -176,9 +181,20 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 
 		// These are the existing public/separately authenticated surfaces, not
 		// content-capability exemptions. No API-key principal exists on them.
-		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) {
+		_, _, isBatchKey := auth.BatchKeyPrincipal(r.Context())
+		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && !isBatchKey {
 			key, authorization := inspectionCredential(r, registration.Auth, keys)
 			if key == nil {
+				// MCP OAuth access tokens pass KeyAuth without an API key; let the
+				// MCP resource server verify the OAuth JWT itself.
+				if registration.Auth == inspectionAuthMCP {
+					if _, hasKey := middleware.KeyIdentity(r.Context()); !hasKey {
+						guard, guarded := newInspectionWriter(w, state)
+						handler(guarded, r)
+						guard.finish()
+						return
+					}
+				}
 				models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 				return
 			}

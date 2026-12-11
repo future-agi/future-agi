@@ -72,8 +72,9 @@ func (p reconciliationPolicy) ProcessRequest(context.Context, *models.RequestCon
 	}
 	return pipeline.ResultContinue()
 }
-func (p reconciliationPolicy) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+func (p reconciliationPolicy) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if p.phase == "post" {
+		rc.Response = nil
 		return pipeline.ResultError(&models.APIError{Status: 403})
 	}
 	return pipeline.ResultContinue()
@@ -144,8 +145,9 @@ func TestProbeStreamStartupRetryTransfersOneLease(t *testing.T) {
 		t.Fatal("fixture recovery probe refused")
 	}
 	prime.Abandon()
+	okText := "ok"
 	chunks := make(chan models.StreamChunk, 1)
-	chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{}}}
+	chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &okText}}}}
 	errs := make(chan error)
 	close(errs)
 	var failedCtx, liveCtx context.Context

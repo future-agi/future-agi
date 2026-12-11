@@ -47,6 +47,30 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|AuthorizationSet": {
+    "count": 1,
+    "reason": "Codex upstream provider request uses account pool OAuth credential"
+  },
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|Do": {
+    "count": 1,
+    "reason": "Codex upstream provider HTTP dispatch"
+  },
+  "internal/accountpool/oauth.go|*OAuthManager.exchangeCode|Do": {
+    "count": 1,
+    "reason": "Account pool OAuth code exchange HTTP dispatch"
+  },
+  "internal/accountpool/oauth.go|*OAuthManager.refreshToken|Do": {
+    "count": 1,
+    "reason": "Account pool OAuth token refresh HTTP dispatch"
+  },
+  "internal/accountpool/router.go|*Manager.fetchLiveProviderModels|AuthorizationSet": {
+    "count": 2,
+    "reason": "Account pool live model discovery uses provider API key"
+  },
+  "internal/accountpool/router.go|*Manager.fetchLiveProviderModels|Do": {
+    "count": 1,
+    "reason": "Account pool live model discovery HTTP dispatch"
+  },
   "internal/alerting/alerting.go|*WebhookChannel.Send|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -58,6 +82,10 @@
   "internal/auth/sync.go|SyncKeysFromControlPlane|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/batch/batchtest/redis.go|RedisNamespace|NewClient": {
+    "count": 1,
+    "reason": "Batch test helper creates isolated Redis client"
   },
   "internal/billing/inclusive/http.go|HTTPAdapters.send|AuthorizationSet": {
     "count": 1,
@@ -183,10 +211,6 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/capability/egress.go|*fixedHostTransport.RoundTrip|RoundTrip": {
-    "count": 1,
-    "reason": "The capability core's single guarded egress for every adapter's vendor request (instant-t123): https only, the vendor's fixed host, manual redirects, public-only dial. It forwards the request an adapter built; it sets no credential header."
-  },
   "internal/capability/echo.go|EchoAdapter.Call|AuthorizationSet": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -194,6 +218,10 @@
   "internal/capability/echo.go|EchoAdapter.Call|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/capability/egress.go|*fixedHostTransport.RoundTrip|RoundTrip": {
+    "count": 1,
+    "reason": "The capability core's single guarded egress for every adapter's vendor request (instant-t123): https only, the vendor's fixed host, manual redirects, public-only dial. It forwards the request an adapter built; it sets no credential header."
   },
   "internal/capability/firecrawl.go|FirecrawlAdapter.Call|AuthorizationSet": {
     "count": 1,
@@ -319,6 +347,10 @@
     "count": 1,
     "reason": "Existing static-pool constructor consumes its supplied ClientConfig, separate from per-user entry construction; exact constructor/count only."
   },
+  "internal/mcp/price_table.go|*ManagedToolPriceTable.RefreshFromURL|Do": {
+    "count": 1,
+    "reason": "Managed tool price table fetches public pricing JSON without MCP user credentials"
+  },
   "internal/mcp/probe.go|*prober.endSession|Do": {
     "count": 1,
     "reason": "Existing one-shot admin endpoint probe uses caller-supplied inline probe credentials, not a sealed pooled personal grant; exact probe function/count only. Its standalone policy is not re-evaluated by this packet."
@@ -342,6 +374,10 @@
   "internal/mcp/request_credential.go|credentialTransport.RoundTrip|RoundTrip": {
     "count": 2,
     "reason": "The sole governed credential-attaching transport and final delegated send boundary."
+  },
+  "internal/mcp/stdio_wait_linux.go|trackStdioGroup|Do": {
+    "count": 1,
+    "reason": "Linux stdio process reaper invokes sync.Once.Do under build tag"
   },
   "internal/mcp/transport.go|*HTTPTransport.applyAuth|AuthorizationSet": {
     "count": 1,
@@ -378,6 +414,14 @@
   "internal/mcp/vendors/grantclient/client.go|*Client.Fetch|Do": {
     "count": 1,
     "reason": "Existing grant-authority HTTP RPC, not a connector dispatch; exact grant-client function/count only."
+  },
+  "internal/modeldb/refresh.go|FetchLiteLLMFromURL|Do": {
+    "count": 1,
+    "reason": "Model database refresh fetches public LiteLLM pricing catalog"
+  },
+  "internal/modeldb/sync.go|*Syncer.fetch|Do": {
+    "count": 1,
+    "reason": "Model database syncer fetches pricing snapshot"
   },
   "internal/otel/otlp.go|*OTLPExporter.send|Do": {
     "count": 1,
@@ -483,6 +527,30 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/providers/common/native_relay.go|nativeRelayTransport.RoundTrip|RoundTrip": {
+    "count": 1,
+    "reason": "Provider native HTTP relay transport"
+  },
+  "internal/providers/deepgram/deepgram.go|*Provider.CreateSpeech|AuthorizationSet": {
+    "count": 1,
+    "reason": "Deepgram TTS provider sets provider API key Authorization header"
+  },
+  "internal/providers/deepgram/deepgram.go|*Provider.CreateSpeech|Do": {
+    "count": 1,
+    "reason": "Deepgram TTS provider HTTP dispatch"
+  },
+  "internal/providers/deepgram/deepgram.go|*Provider.CreateTranscription|AuthorizationSet": {
+    "count": 1,
+    "reason": "Deepgram STT provider sets provider API key Authorization header"
+  },
+  "internal/providers/deepgram/deepgram.go|*Provider.CreateTranscription|Do": {
+    "count": 1,
+    "reason": "Deepgram STT provider HTTP dispatch"
+  },
+  "internal/providers/gauth/gauth.go|*TokenProvider.metadataToken|Do": {
+    "count": 1,
+    "reason": "GCP metadata server token fetch"
+  },
   "internal/providers/gemini/embedding.go|*Provider.doBatchEmbed|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -511,10 +579,6 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/gemini/gemini.go|*Provider.setNativeGenAIHeaders|AuthorizationSet": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
   "internal/providers/gemini/image.go|*Provider.postImage|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -530,10 +594,6 @@
   "internal/providers/openai/decisions.go|*Provider.CreateDecision|Do": {
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
-  },
-  "internal/providers/systemone/systemone.go|*Provider.SystemOne|Do": {
-    "count": 1,
-    "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
   },
   "internal/providers/openai/headers.go|*Provider.do|Do": {
     "count": 1,
@@ -599,9 +659,17 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/providers/openai/responses_get.go|*Provider.GetResponse|AuthorizationSet": {
+    "count": 1,
+    "reason": "Existing OpenAI provider credential attachment on the Responses GET that retrieves a background answer from the same provider instance (provider-owned key, as CreateResponse), not an MCP connector credential; its send goes through Provider.do; exact function/count only."
+  },
   "internal/providers/speech/speech.go|<package>|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/providers/systemone/systemone.go|*Provider.SystemOne|Do": {
+    "count": 1,
+    "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
   },
   "internal/providers/video/byteplus/adapter.go|*Adapter.Fetch|Do": {
     "count": 1,
@@ -683,6 +751,14 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/budget.go|*BudgetStore.ReleaseHold|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for budget hold release"
+  },
+  "internal/redisstate/budget.go|*BudgetStore.ReserveHold|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for budget hold reserve"
+  },
   "internal/redisstate/budget.go|*BudgetStore.SeedSpend|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -727,6 +803,22 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/credits.go|*CreditStore.HasBalance|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for credit balance check"
+  },
+  "internal/redisstate/credits.go|*CreditStore.ReleaseKeyHold|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for key hold release"
+  },
+  "internal/redisstate/credits.go|*CreditStore.ReserveKeyHold|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for key hold reserve"
+  },
+  "internal/redisstate/credits.go|*CreditStore.ReserveMicros|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for credit reservation"
+  },
   "internal/redisstate/credits.go|*CreditStore.SeedBalance|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -734,6 +826,10 @@
   "internal/redisstate/credits.go|*CreditStore.SetBalance|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/credits.go|*CreditStore.SettleKeyHold|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for key hold settlement"
   },
   "internal/redisstate/envelope_nonce.go|*EnvelopeNonceStore.Consume|Do": {
     "count": 1,
@@ -799,6 +895,14 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.Acquire|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.Release|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
+  },
   "internal/redisstate/ratelimit_multi.go|*RateLimiter.AllowN|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -810,14 +914,6 @@
   "internal/redisstate/ratelimit_window.go|*RateLimiter.AllowWindow|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
-  },
-  "internal/redisstate/ratelimit_lease.go|*RateLimiter.Acquire|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
-  },
-  "internal/redisstate/ratelimit_lease.go|*RateLimiter.Release|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
   },
   "internal/redisstate/readiness.go|*Client.Ready|NewClient": {
     "count": 1,
@@ -838,22 +934,6 @@
   "internal/redisstate/revocation_historical.go|*KeyRevocationBroadcaster.CheckCredentialRevocation|Do": {
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID and hash are not secret): CheckCredentialRevocation runs SISMEMBER of the historical key ID, then of the credential hash, on the gateway's own Redis. Exact function/count only."
-  },
-  "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client; the stored charge holds metadata, model, provider and user id, no credential; read for credential custody at the line tip."
-  },
-  "internal/server/run_charges.go|*redisRunCharges.Take|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client; reads back the stored charge, no credential; read for credential custody at the line tip."
-  },
-  "internal/server/video_setup.go|*Server.configureVideo|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
-  },
-  "internal/sessionlease/client.go|NewSingle|NewClient": {
-    "count": 1,
-    "reason": "Redis client constructor, no caller credential: NewSingle builds a Redis client from the redis.Options its caller passes (the operator's Redis address and auth); it never carries a caller credential and has no non-test caller at 91521bfe. Exact function/count only."
   },
   "internal/redisstate/spendguard.go|*SpendGuardStore.run|Do": {
     "count": 1,
@@ -935,9 +1015,17 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/server/handlers_video.go|*Handlers.videoIdentity|AuthorizationIndex": {
+    "count": 1,
+    "reason": "The caller's own gateway key, read with KeyAuth's header precedence (middleware.RequestAPIKey) into the auth plugin's authorization metadata, so a video route authenticates the key KeyAuth authenticated; checked in the gateway, never sent upstream."
+  },
   "internal/server/hook_capability.go|capabilityCall|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/server/inspection_dispatch.go|*Router.configureInspection|AuthorizationIndex": {
+    "count": 1,
+    "reason": "Inspection redaction strips Authorization header key"
   },
   "internal/server/mcp_search_embedding.go|*mcpSearchEmbeddingRoute.embed|AuthorizationSet": {
     "count": 1,
@@ -947,9 +1035,29 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): searchAdmission runs the per-org fixed-window quota script (EVAL) on the gateway's own Redis at key agentcc:mcp-search:<sha256(org)>; it sends no key and no key ID. Exact function/count only."
   },
+  "internal/server/redis_eviction_warning.go|warnIfRedisEvicts|Do": {
+    "count": 1,
+    "reason": "Redis INFO memory check via circuit breaker Do"
+  },
+  "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; the stored charge holds metadata, model, provider and user id, no credential; read for credential custody at the line tip."
+  },
+  "internal/server/run_charges.go|*redisRunCharges.Take|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; reads back the stored charge, no credential; read for credential custody at the line tip."
+  },
   "internal/server/server.go|New|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/server/video_setup.go|*Server.configureVideo|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
+  },
+  "internal/sessionlease/client.go|NewSingle|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, no caller credential: NewSingle builds a Redis client from the redis.Options its caller passes (the operator's Redis address and auth); it never carries a caller credential and has no non-test caller at 91521bfe. Exact function/count only."
   },
   "internal/tenant/spend_sync.go|fetchSpendSummaryPage|AuthorizationSet": {
     "count": 1,
@@ -966,10 +1074,6 @@
   "internal/tenant/sync.go|SyncFromControlPlane|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
-  },
-  "internal/providers/openai/responses_get.go|*Provider.GetResponse|AuthorizationSet": {
-    "count": 1,
-    "reason": "Existing OpenAI provider credential attachment on the Responses GET that retrieves a background answer from the same provider instance (provider-owned key, as CreateResponse), not an MCP connector credential; its send goes through Provider.do; exact function/count only."
   },
   "internal/video/artifacts/s3.go|*S3.do|Do": {
     "count": 1,
@@ -1006,9 +1110,5 @@
   "internal/video/store_redis.go|*RedisStore.do|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
-  },
-  "internal/server/handlers_video.go|*Handlers.videoIdentity|AuthorizationIndex": {
-    "count": 1,
-    "reason": "The caller's own gateway key, read with KeyAuth's header precedence (middleware.RequestAPIKey) into the auth plugin's authorization metadata, so a video route authenticates the key KeyAuth authenticated; checked in the gateway, never sent upstream."
   }
 }

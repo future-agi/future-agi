@@ -16,8 +16,9 @@ type PricingInfo struct {
 	InputPerCharacter   float64 `json:"input_per_character,omitempty"`
 
 	// Presence matters: a declared zero is a price, not a missing rate.
-	cachedInputSet bool
-	writeRate      *float64
+	cachedInputSet                                    bool
+	inputPerQuerySet, perPageSet, outputPerImageSet   bool
+	writeRate                                         *float64
 	hourWriteRate  *float64
 	tiers          []promptTier
 

@@ -101,7 +101,7 @@ func newScheduledExecutionFixture(t *testing.T, configure func(*config.Config), 
 		configure(cfg)
 	}
 	keys := auth.NewKeyStore(cfg.Auth)
-	keys.LoadFromHashes([]auth.SyncedKey{{ID: "fixture-id", KeyHash: auth.HashKey(scheduledCreator), Metadata: map[string]string{"org_id": "alpha"}}})
+	keys.SyncFromHashes([]auth.SyncedKey{{ID: "fixture-id", KeyHash: auth.HashKey(scheduledCreator), Metadata: map[string]string{"org_id": "alpha"}}})
 	orgs := tenant.NewStore()
 	orgs.Set("alpha", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
 		"openai": {Enabled: true, APIKey: "fixture-org-provider", Models: []string{"gpt-4o"}},
@@ -220,9 +220,9 @@ func TestScheduledJobRejectsChangedAuthority(t *testing.T) {
 			case "provider":
 				keys.Update(k.ID, nil, nil, nil, []string{"other-provider"}, nil)
 			case "access group":
-				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+				setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "mini-only"})
 			case "org":
-				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"org_id": "beta"})
+				setScheduledTestMetadata(keys, k.ID, map[string]string{"org_id": "beta"})
 			case "org ACL":
 				org := *f.srv.TenantStore.Get("alpha")
 				org.IPACL = &tenant.IPACLConfig{Enabled: true, Deny: []string{scheduledAddress}}
@@ -246,4 +246,19 @@ func TestScheduledJobRejectsChangedAuthority(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setScheduledTestMetadata(keys *auth.KeyStore, id string, patch map[string]string) {
+	k := keys.Get(id)
+	if k == nil {
+		return
+	}
+	merged := make(map[string]string, len(k.Metadata)+len(patch))
+	for mk, mv := range k.Metadata {
+		merged[mk] = mv
+	}
+	for mk, mv := range patch {
+		merged[mk] = mv
+	}
+	k.Metadata = merged
 }

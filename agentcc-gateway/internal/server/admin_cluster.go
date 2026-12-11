@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 
@@ -9,26 +10,27 @@ import (
 
 // ClusterHandlers provides admin endpoints for cluster management.
 type ClusterHandlers struct {
-	manager     *cluster.Manager
-	checkBearer adminBearerCheck
+	manager    *cluster.Manager
+	adminToken string
 }
 
 // NewClusterHandlers creates cluster admin handlers.
-func NewClusterHandlers(manager *cluster.Manager, checkBearer adminBearerCheck) *ClusterHandlers {
+func NewClusterHandlers(manager *cluster.Manager, adminToken string) *ClusterHandlers {
 	return &ClusterHandlers{
-		manager:     manager,
-		checkBearer: checkBearer,
+		manager:    manager,
+		adminToken: adminToken,
 	}
 }
 
 func (h *ClusterHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
-	if !configured {
+	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	if !authorized {
+	token := r.Header.Get("Authorization")
+	expected := "Bearer " + h.adminToken
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized"}`))

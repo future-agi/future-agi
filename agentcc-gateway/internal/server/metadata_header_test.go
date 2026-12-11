@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
@@ -30,6 +33,14 @@ func TestParseMetadataHeader(t *testing.T) {
 		{
 			name:       "reserved keys are rejected, not recorded",
 			header:     `{"cost":"0","org_id":"evil","auth_key_id":"evil","client_ip":"1.2.3.4","tenant":"ok"}`,
+			wantMeta:   map[string]string{"tenant": "ok"},
+			wantCustom: []string{"tenant"},
+		},
+		{
+			// The budget plugin reads rbac_team as the key's team when the key
+			// has none, and nothing overwrites it where RBAC is off.
+			name:       "rbac keys are rejected, not recorded",
+			header:     `{"rbac_team":"engineering","RBAC_ROLE":"admin","tenant":"ok"}`,
 			wantMeta:   map[string]string{"tenant": "ok"},
 			wantCustom: []string{"tenant"},
 		},
@@ -201,7 +212,7 @@ func TestApplyCallerExtras(t *testing.T) {
 		{
 			name:       "scalars keep their types",
 			body:       `{"reasoning_effort":"high","parallel_tool_calls":true,"routing_weight":3,"threshold":0.75}`,
-			wantExtras: map[string]any{"reasoning_effort": "high", "parallel_tool_calls": true, "routing_weight": int64(3), "threshold": 0.75},
+			wantExtras: map[string]any{"reasoning_effort": "high", "routing_weight": int64(3), "threshold": 0.75},
 		},
 		{
 			name:        "nested objects and arrays are skipped, not stringified",
@@ -259,7 +270,10 @@ func TestModernOpenAIParamsLandInExtra(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	for _, k := range []string{"reasoning_effort", "parallel_tool_calls", "store", "web_search_options"} {
+	if req.ParallelToolCalls == nil || !*req.ParallelToolCalls {
+		t.Errorf("parallel_tool_calls was not unmarshaled into ParallelToolCalls field")
+	}
+	for _, k := range []string{"reasoning_effort", "store", "web_search_options"} {
 		if _, ok := req.Extra[k]; !ok {
 			t.Errorf("%q is no longer captured in Extra — give it a body-attribute path of its own", k)
 		}
@@ -274,6 +288,7 @@ func TestIsBlockedMetadataKeyCostFamily(t *testing.T) {
 		"cost", "cost_source", "cost_SOURCE",
 		"credits_used", "credits_remaining", "credit_balance",
 		"budget_remaining", "ratelimit_limit", "org_id", "authorization",
+		"rbac_team", "rbac_role",
 	}
 	for _, k := range blocked {
 		if !isBlockedMetadataKey(k) {
@@ -483,33 +498,82 @@ func TestIsCredentialShapedKey(t *testing.T) {
 // The dialect endpoints capture caller extras from their own raw body bytes,
 // since they never build a canonical request the OTel plugin could read them
 // from. That capture only reaches a span if it happens before the pipeline
-// runs — TH-7619 wired h.engine.Process onto these two handlers, so the calls
+// runs — a later change wired h.engine.Process onto these two handlers, so the calls
 // that were inert when they were written are now live.
 //
 // Asserted against the source for the same reason TestBillableHandlersRunThePipeline
 // is: the failure mode is an omission or a reordering, not a wrong value.
 func TestDialectHandlersCaptureCallerExtrasBeforeThePipeline(t *testing.T) {
-	for _, file := range []string{"handlers_anthropic.go", "handlers_genai.go"} {
-		src, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatalf("read %s: %v", file, err)
-		}
-		text := string(src)
+	// The Anthropic capture moved into a shared resolver. Check that helper
+	// and each entry point separately: concatenating files could hide a
+	// missing call (or a late call) in Messages or count_tokens.
+	for _, tc := range []struct {
+		file, function, capture string
+		dispatch                []string
+	}{
+		{"anthropic_route.go", "resolveAnthropicRoute", "applyCallerExtrasFromBody(", []string{"h.resolveRoute("}},
+		{"handlers_anthropic.go", "AnthropicMessages", "h.resolveAnthropicRoute(", []string{
+			"h.handleAnthropicStream(", "h.handleAnthropicNonStream(",
+			"h.handleAnthropicStreamViaCanonical(", "h.handleAnthropicNonStreamViaCanonical(", "h.engine.Process(",
+		}},
+		{"handlers_anthropic.go", "AnthropicCountTokens", "h.resolveAnthropicRoute(", []string{"h.engine.Process("}},
+		{"handlers_genai.go", "GenAIHandler", "applyCallerExtrasFromBody(", []string{
+			"h.handleGenAINativeOnly(", "h.handleGenAINonStream(", "h.handleGenAIStream(",
+			"h.handleGenAINonStreamViaCanonical(", "h.handleGenAIStreamViaCanonical(", "h.engine.Process(",
+		}},
+	} {
+		t.Run(tc.function, func(t *testing.T) {
+			src, err := os.ReadFile(tc.file)
+			if err != nil {
+				t.Fatalf("read %s: %v", tc.file, err)
+			}
+			text := string(src)
+			start := strings.Index(text, "func (h *Handlers) "+tc.function+"(")
+			if start < 0 {
+				t.Fatalf("%s has no %s handler", tc.file, tc.function)
+			}
+			text = text[start:]
+			if end := strings.Index(text, "\nfunc "); end >= 0 {
+				text = text[:end]
+			}
+			capture := strings.Index(text, tc.capture)
+			if capture < 0 {
+				t.Fatalf("%s never calls %s; caller body fields reach no span", tc.function, tc.capture)
+			}
+			foundDispatch := false
+			for _, call := range tc.dispatch {
+				if process := strings.Index(text, call); process >= 0 {
+					foundDispatch = true
+					if capture > process {
+						t.Errorf("%s captures caller extras after %s; the pipeline would read empty extras", tc.function, call)
+					}
+				}
+			}
+			if !foundDispatch {
+				t.Fatalf("%s has no routing or pipeline dispatch", tc.function)
+			}
+		})
+	}
+}
 
-		capture := strings.Index(text, "applyCallerExtrasFromBody(")
-		if capture < 0 {
-			t.Errorf("%s never calls applyCallerExtrasFromBody — caller body fields "+
-				"reach no span, and this path builds no canonical request to recover them from", file)
-			continue
+// ocr_pages is the page count the cost plugin
+// prices OCR by; a caller cannot plant it on any endpoint.
+func TestOCRPagesMetadataKeyReserved(t *testing.T) {
+	for _, k := range []string{models.OCRPagesMetadataKey, "OCR_PAGES"} {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the cost plugin owns it", k)
 		}
-		process := pipelineCallIndex(text)
-		if process < 0 {
-			t.Errorf("%s never calls the pipeline or its inspection wrapper", file)
-			continue
-		}
-		if capture > process {
-			t.Errorf("%s captures caller extras after the pipeline runs; the OTel "+
-				"plugin reads rc.CallerExtras inside it, so they would be exported empty", file)
+	}
+}
+
+// The rerank handler records the upstream's
+// billed search units under this key, so no caller may set it on any
+// endpoint (it would be logged as gateway evidence, and a content_mode none
+// flush strips caller keys).
+func TestRerankSearchUnitsMetadataKeyReserved(t *testing.T) {
+	for _, k := range []string{models.RerankSearchUnitsMetadataKey, "Search_Units"} {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the rerank handler owns it", k)
 		}
 	}
 }
@@ -546,4 +610,105 @@ func TestMalformedMetadataHeaderIsReportedToTheCaller(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The request-id middleware folds x-agentcc-request-id, the session headers
+// and the property headers into x-agentcc-metadata, replacing a caller's
+// header that is not a JSON object. The response still says why the caller's
+// dimensions are missing, and a caller cannot set the middleware's mark.
+func TestMalformedMetadataHeaderIsReportedWhenHeadersAreFolded(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createTestServer(t, mock.URL)
+
+	const flagged = "x-agentcc-metadata is not a JSON object"
+	for _, tc := range []struct {
+		name string
+		hdr  map[string]string
+		want string
+	}{
+		{"client request id", map[string]string{"x-agentcc-metadata": `{application: "billing"`, "x-agentcc-request-id": "client-1"}, flagged},
+		{"property", map[string]string{"x-agentcc-metadata": `["a"]`, "x-agentcc-property-env": "prod"}, flagged},
+		{"session name", map[string]string{"x-agentcc-metadata": `null`, "x-agentcc-session-name": "s"}, flagged},
+		{"valid, folded", map[string]string{"x-agentcc-metadata": `{"application":"billing"}`, "x-agentcc-request-id": "client-1"}, ""},
+		{"forged mark", map[string]string{"x-agentcc-metadata": `{"application":"billing"}`, "X-Agentcc-Metadata-Malformed": "5"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}`
+			req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+			for k, v := range tc.hdr {
+				req.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200. Body: %s", w.Code, w.Body.String())
+			}
+			if got := w.Header().Get("x-agentcc-metadata-error"); got != tc.want {
+				t.Errorf("x-agentcc-metadata-error = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Requests on config-file keys write no log row, so a malformed header is
+// also logged with the request's ID, and without the header's value.
+func TestMalformedMetadataHeaderIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer slog.SetDefault(prev)
+
+	const header = `{"tenant": "acme-secret-value"`
+	rc := &models.RequestContext{RequestID: "req-123", Metadata: map[string]string{}}
+	parseMetadataHeader(header, rc)
+
+	rec := metadataErrorRecord(t, buf.Bytes())
+	if rec == nil {
+		t.Fatalf("no warning that the header is not a JSON object; log: %q", buf.String())
+	}
+	if rec["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", rec["level"])
+	}
+	if rec["request_id"] != "req-123" {
+		t.Errorf("request_id = %v, want req-123", rec["request_id"])
+	}
+	if rec["header_bytes"] != float64(len(header)) {
+		t.Errorf("header_bytes = %v, want %d", rec["header_bytes"], len(header))
+	}
+	if strings.Contains(buf.String(), "acme-secret-value") {
+		t.Errorf("the log carries the header's value: %s", buf.String())
+	}
+
+	// A header the request-id middleware replaced with its folded headers is
+	// logged with the caller's header length, which the mark carries.
+	buf.Reset()
+	r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	r.Header.Set("x-agentcc-metadata", `{"client_request_id":"client-1"}`)
+	r.Header.Set(middleware.HeaderMetadataMalformed, "23")
+	readMetadataHeader(&models.RequestContext{RequestID: "req-125", Metadata: map[string]string{}}, r)
+	if rec := metadataErrorRecord(t, buf.Bytes()); rec == nil || rec["request_id"] != "req-125" || rec["header_bytes"] != float64(23) {
+		t.Errorf("folded header's record = %v, want request_id req-125 and header_bytes 23", rec)
+	}
+
+	buf.Reset()
+	parseMetadataHeader(`{"tenant":"ok"}`, &models.RequestContext{RequestID: "req-124", Metadata: map[string]string{}})
+	if rec := metadataErrorRecord(t, buf.Bytes()); rec != nil {
+		t.Errorf("a valid header was logged: %v", rec)
+	}
+}
+
+// metadataErrorRecord is the malformed-header warning among the JSON log
+// lines in out, or nil. Other lines are skipped: goroutines another test left
+// running may log while this one runs.
+func metadataErrorRecord(t *testing.T, out []byte) map[string]any {
+	t.Helper()
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var rec map[string]any
+		if json.Unmarshal(line, &rec) == nil && rec["msg"] == "x-agentcc-metadata is not a JSON object" {
+			return rec
+		}
+	}
+	return nil
 }

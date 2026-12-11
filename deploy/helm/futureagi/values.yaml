@@ -939,8 +939,8 @@ agentccGateway:
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        max_concurrent: 100
-        conn_pool_size: 100
+        # Leave max_concurrent and conn_pool_size unset: remote entries default
+        # to 1024 (local entries to 10). Explicit operator overrides still win.
         models:
           - gpt-4o
           - gpt-4o-mini
@@ -951,6 +951,11 @@ agentccGateway:
     control_plane:
       # Replicas re-read keys and org settings from the backend this often.
       sync_interval: 60s
+    guardrails:
+      enabled: true
+    # Per-org ip_acl covers model calls, models list, files, job reads, MCP, and
+    # A2A requests. A /-/batches item is judged by the address that submitted
+    # the batch (for a console batch, the backend's).
     logging:
       level: info
   # -- Pull keys and org settings from the backend on start [AGENTCC_CONTROL_PLANE_URL, AGENTCC_SYNC_ON_STARTUP], so every replica and a restarted pod serve the same keys.

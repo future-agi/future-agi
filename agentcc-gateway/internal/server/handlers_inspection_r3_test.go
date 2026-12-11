@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -58,7 +59,7 @@ func projectionR3Server(t *testing.T, stage, mode, reply string) (*Server, *atom
 		mode = "enforce"
 	}
 	org := routeR2Org(routeR2Policy(mode, "block", check, nil))
-	org.FailOpen = failOpen
+	org.FailOpen = boolPtr(failOpen)
 	store.Set("org-r2", &tenant.OrgConfig{Guardrails: org})
 	gr := guardrails.NewEngine(cfg.Guardrails, nil)
 	factory := func(name string, c map[string]interface{}) guardrails.Guardrail {
@@ -73,6 +74,13 @@ func projectionR3Server(t *testing.T, stage, mode, reply string) (*Server, *atom
 	}
 	keys := auth.NewKeyStore(cfg.Auth)
 	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(gr, nil, factory, nil, store)), keys, gr, nil, nil, testModelDBPtr(), store, nil)
+	var priorBinding string
+	if p, ok := registry.GetProvider("openai"); ok {
+		if bp, ok := p.(providers.ResponsesBindingProvider); ok {
+			priorBinding = bp.ResponsesBinding(context.Background())
+		}
+	}
+	srv.handlers.responsesStore.PutWithRefresh("prior", "org-r2", priorBinding, []byte(`{"id":"prior","object":"response","status":"completed"}`), nil)
 	srv.ready.Store(true)
 	return srv, calls
 }

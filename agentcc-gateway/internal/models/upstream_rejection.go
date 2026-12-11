@@ -38,9 +38,10 @@ func UpstreamRejection(upstreamStatus int) *APIError {
 		Status:            status,
 		Type:              errType,
 		Code:              fmt.Sprintf("provider_%d", status),
-		Message:           message,
-		UpstreamStatus:    upstreamStatus,
-		upstreamRejection: true,
+		Message:               message,
+		UpstreamStatus:        upstreamStatus,
+		UpstreamStatusVisible: upstreamStatus > 0,
+		upstreamRejection:     true,
 	}
 }
 
@@ -58,6 +59,7 @@ func (e *APIError) InspectedUpstreamRejection() *APIError {
 	}
 	safe := UpstreamRejection(e.Status)
 	safe.UpstreamStatus = e.UpstreamStatus
+	safe.UpstreamStatusVisible = e.UpstreamStatus > 0
 	return safe
 }
 

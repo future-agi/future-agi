@@ -76,6 +76,7 @@ func reconciliationRC(t *testing.T) *models.RequestContext {
 	rc.Model = "m"
 	rc.Request = &models.ChatCompletionRequest{Model: "m"}
 	rc.RequestHeaders = http.Header{}
+	fixFallbackRoute(rc)
 	return rc
 }
 func openReconciliationBreaker(t *testing.T, cb *routing.CircuitBreaker) {
@@ -219,9 +220,10 @@ func TestProbeRawStreamTerminalMatrix(t *testing.T) {
 					// One prior recovery success makes accidental neutral-as-success observable.
 					prior, _ := cb.Acquire()
 					prior.Complete(context.Background(), nil)
+					okText := "ok"
 					chunks := make(chan models.StreamChunk, 1)
 					errs := make(chan error, 1)
-					chunks <- models.StreamChunk{ID: "synthetic", Model: "m", Choices: []models.StreamChoice{{}}}
+					chunks <- models.StreamChunk{ID: "synthetic", Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &okText}}}}
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					var deadlineCancel context.CancelFunc
@@ -425,7 +427,8 @@ func TestDirectBreakerAdmissionCompatibility(t *testing.T) {
 					openReconciliationBreaker(t, cb)
 					p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 						chunks := make(chan models.StreamChunk, 1)
-						chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{}}}
+						okText := "ok"
+						chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &okText}}}}
 						close(chunks)
 						return chunks, nil
 					}

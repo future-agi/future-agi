@@ -2,10 +2,10 @@ package cost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,21 +20,24 @@ import (
 const (
 	// CostSourceUnpriced is written to Metadata["cost_source"] when the request
 	// used something billable (tokens, seconds of audio, characters of text) but
-	// the model database has no price for the model. The request is recorded
-	// without a cost. Budgets price requests from their own table, so this flag
-	// says nothing about whether a budget counted the request.
-	CostSourceUnpriced = "unpriced"
+	// no price is known for the model. The request is recorded without a cost.
+	// Budgets price requests from their own table, so this flag says nothing
+	// about whether a budget counted the request.
+	CostSourceUnpriced = string(models.CostSourceUnpriced)
 
 	// CostSourceOrgCustom marks a cost priced from the org's own custom
 	// pricing, which wins over every other source.
-	CostSourceOrgCustom = "org_custom"
+	CostSourceOrgCustom = string(models.CostSourceOrgCustom)
 
 	// CostSourceProviderReported marks a cost the vendor stated in its own
 	// response (see reported.go), recorded in place of the catalogue price.
-	CostSourceProviderReported = "provider_reported"
+	CostSourceProviderReported = string(models.CostSourceProviderReported)
 
-	// CostSourceCatalogue marks a cost priced from the model database.
-	CostSourceCatalogue = "catalogue"
+	// CostSourceCatalogue is the "cost_source" metadata of a request priced
+	// from the model database: "catalogue", as production has always
+	// returned it. The request's attempts and rc.Billing keep the precise
+	// source, modeldb (models.PublicCostSource maps one to the other).
+	CostSourceCatalogue = string(models.CostSourceCatalogue)
 
 	// maxUnpricedWarnings bounds the warn-once set so a caller cycling through
 	// model names cannot grow it without limit.
@@ -69,9 +72,6 @@ const (
 	tokenPriceHint     = "set model_database.overrides.<model>.pricing (input_per_token / output_per_token, USD per token)"
 	audioPriceHint     = "set model_database.overrides.<model>.pricing.input_per_second (USD per second of audio)"
 	characterPriceHint = "set model_database.overrides.<model>.pricing.input_per_character (USD per character of text)"
-	imagePriceHint     = "set model_database.overrides.<model>.pricing.output_per_image (USD per image)"
-	queryPriceHint     = "set model_database.overrides.<model>.pricing.input_per_query (USD per query)"
-	pagePriceHint      = "set model_database.overrides.<model>.pricing.per_page (USD per page)"
 	budgetPriceHint    = "; budgets price chat tokens separately, from cost_tracking.custom_pricing.<model> (input_per_mtok / output_per_mtok, USD per million tokens)"
 )
 
@@ -79,14 +79,34 @@ const (
 // modeldb.DecisionPricing), never from the chat override of the same name.
 const decisionPriceHint = "set model_database.overrides.\"decision:<model>\".pricing (input_per_token / output_per_token, USD per token)"
 
-// Plugin is a post-response pipeline plugin that calculates per-request cost.
+// A search has no model: it is priced per query from the bundled
+// "<search provider>/search" entry (modeldb.SearchPrice), which no
+// model_database override prices.
+const searchPriceHint = "add input_cost_per_query (USD per query) to the bundled price table's \"<search provider>/search\" entry"
+
+// Plugin is a post-response pipeline plugin that prices every attempt of a
+// request in integer micros and fills rc.Billing (FinalizeRequest).
 type Plugin struct {
 	modelDB          func() *modeldb.ModelDB // getter for hot-reloadable model database
 	enabled          bool
 	tenantStore      *tenant.Store
 	aliasCostFactors map[string]float64 // alias prefix → cost multiplier
-	priceTables      func(rc *models.RequestContext) string
-	reportedVendors  func(rc *models.RequestContext) string
+
+	// managedMarkupPercent (managed.markup_percent) is added to the upstream
+	// cost of managed attempts, as markupBps basis points.
+	managedMarkupPercent float64
+	markupBps            int
+
+	pricing  atomic.Pointer[Pricer]
+	feesHeld atomic.Pointer[Fees]
+
+	// priceTables names, for an org and a provider ID, the name the price
+	// table keys that provider's models under (SetPriceTables).
+	priceTables func(orgID, providerID string) string
+
+	// reportedVendors names, for a request, the vendor whose own statement of
+	// its cost may be recorded (SetReportedCostVendors).
+	reportedVendors func(rc *models.RequestContext) string
 
 	unpricedWarned      sync.Map     // price hint + model → struct{}: already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
@@ -95,32 +115,80 @@ type Plugin struct {
 	reportedZeroWarnedCount atomic.Int32 // size of reportedZeroWarned, for the cap
 }
 
-// New creates a new cost tracking plugin.
+// Fees are the landed-cost rates (decision 18).
+type Fees struct {
+	// ProcessingFeeBps is managed.processing_fee_bps: card processing as a
+	// share of billed revenue.
+	ProcessingFeeBps int
+	// UpstreamFeeBps is each provider's effective
+	// providers.<id>.upstream_fee_bps: what the upstream adds on top of
+	// model prices (550 for OpenRouter, 0 for a direct source).
+	UpstreamFeeBps map[string]int
+}
+
+// New creates a new cost tracking plugin. It prices from the model database
+// until SetPricer installs the gateway's injected price lookup.
 func New(enabled bool, modelDBGetter func() *modeldb.ModelDB, tenantStore *tenant.Store, aliasCostFactors map[string]float64) *Plugin {
-	return &Plugin{
+	p := &Plugin{
 		modelDB:          modelDBGetter,
 		enabled:          enabled,
 		tenantStore:      tenantStore,
 		aliasCostFactors: aliasCostFactors,
 	}
+	p.pricing.Store(NewPricer(modelDBGetter, nil))
+	p.feesHeld.Store(&Fees{})
+	return p
 }
 
-// SetPriceTables gives the plugin the name the price table keys the models of
-// the provider that served rc under, as that provider states it.
-func (p *Plugin) SetPriceTables(f func(rc *models.RequestContext) string) {
+// SetManagedMarkup sets the percentage added to managed requests' upstream
+// cost (managed.markup_percent): 5 bills 10,500 micros for 10,000.
+func (p *Plugin) SetManagedMarkup(percent float64) {
+	p.managedMarkupPercent = percent
+	p.markupBps = markupBpsOf(percent)
+}
+
+// SetFees sets the landed-cost rates. Call it before the gateway serves.
+func (p *Plugin) SetFees(f Fees) { p.feesHeld.Store(&f) }
+
+// SetPricer replaces the plugin's prices, for the gateway's injected lookup.
+func (p *Plugin) SetPricer(pr *Pricer) {
+	if pr != nil {
+		p.pricing.Store(pr)
+	}
+}
+
+// SetPriceTables gives the plugin the name the price table keys a provider's
+// models under, as the provider that served the request states it. A BYOK
+// attempt the model database cannot price under its provider's ID is priced
+// under that name (tableCard): a Gemini provider named "vertex_ai_global"
+// states "vertex_ai", where the table lists new Gemini models.
+func (p *Plugin) SetPriceTables(f func(orgID, providerID string) string) {
 	p.priceTables = f
 }
 
 // SetReportedCostVendors gives the plugin, for a request, the vendor whose own
 // statement of the request's cost it may record ("openrouter", "perplexity",
-// "xai"), or "" to price the request from the catalogue. Unset, every request
-// is priced from the catalogue.
+// "xai"), or "" to price the request from the catalogue. It applies to the
+// BYOK attempt that served a chat-like request (applyVendorCost); a managed
+// attempt keeps this line's managed accounting. Unset, such a BYOK attempt
+// is priced from the catalogue unless the request is marked billing_mode
+// "byok" (applyVendorCost).
 func (p *Plugin) SetReportedCostVendors(f func(rc *models.RequestContext) string) {
 	p.reportedVendors = f
 }
 
-func (p *Plugin) Name() string               { return "cost" }
-func (p *Plugin) Priority() int              { return 500 }
+// Priced reports whether model can be priced on endpoint (see Pricer.Priced).
+func (p *Plugin) Priced(endpoint, model string) bool { return p.pricer().Priced(endpoint, model) }
+
+func (p *Plugin) pricer() *Pricer { return p.pricing.Load() }
+func (p *Plugin) fees() *Fees     { return p.feesHeld.Load() }
+
+func (p *Plugin) Name() string  { return "cost" }
+func (p *Plugin) Priority() int { return 500 }
+
+// PostPriority runs cost first among the post plugins: credits (510) charges
+// the spend it computes, and budget (511) records what credits charged.
+func (p *Plugin) PostPriority() int          { return 1 }
 func (p *Plugin) ShouldSkipOnCacheHit() bool { return true } // No cost to calculate on cache hits.
 
 // ProcessRequest is a no-op for the cost plugin.
@@ -128,273 +196,91 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 	return pipeline.ResultContinue()
 }
 
-// ProcessResponse calculates request cost from usage data and stores it in metadata.
+// ProcessResponse prices the request (FinalizeRequest). It keeps the
+// metadata keys every consumer reads: cost (billed for a managed request,
+// the upstream cost for a BYOK one), cost_base and cost_markup_percent
+// (managed), and cost_source. A video job is priced by its own pinned
+// tariff: the video lifecycle settles the job and passes its cost as
+// video_cost_usd, which becomes the request's cost.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled {
 		return pipeline.ResultContinue()
 	}
-
-	// Video tariffs are pinned independently of the chat model database.
-	switch rc.EndpointType {
-	case "video":
-		value, err := strconv.ParseFloat(rc.Metadata[models.MetadataVideoCostUSD], 64)
+	if rc.EndpointType == "video" {
+		value, err := strconv.ParseFloat(rc.Metadata["video_cost_usd"], 64)
 		if err == nil && value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0) {
 			rc.Metadata["cost"] = fmt.Sprintf("%.6f", value)
 		}
 		return pipeline.ResultContinue()
 	}
-	if p.modelDB == nil {
-		return pipeline.ResultContinue()
-	}
-	db := p.modelDB()
-	if db == nil {
-		return pipeline.ResultContinue()
-	}
-
-	// Try resolved model first (actual model used), then requested model.
-	model := rc.ResolvedModel
-	if model == "" {
-		model = rc.Model
-	}
-
-	// Check for per-org custom pricing. The org's config is read once, so the
-	// served-key check below sees the same config as this one.
-	var orgPricing *tenant.CostTrackingConfig
-	if p.tenantStore != nil {
-		if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
-			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled {
-				orgPricing = orgCfg.CostTracking
-			}
-		}
-	}
-	if orgPricing != nil && len(orgPricing.CustomPricing) > 0 {
-		if orgCost, found, record := p.tryOrgPricing(db, rc, model, orgPricing); found {
-			if record {
-				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
-				rc.Metadata["cost_source"] = CostSourceOrgCustom
-			}
-			return pipeline.ResultContinue()
-		}
-	}
-
-	// After org pricing, which is keyed by the name the org configured.
-	served := model
-	table := p.tableName(rc)
-	model = db.PriceKey(model, rc.Provider, table)
-
-	opts := modeldb.CostOptions{
-		Cached: rc.Metadata["cache_status"] == "hit",
-	}
-
-	var cost float64
-	var ok bool
-	// source is where cost came from, when it was priced.
-	source := CostSourceCatalogue
-	// catalogue is the catalogue's price for a request whose vendor stated
-	// its own; catalogueOK says the catalogue priced it.
-	var catalogue float64
-	var catalogueOK bool
-	// billed is how much the request used, in the unit its endpoint is priced
-	// by: tokens, seconds of audio, or characters of text. A positive amount
-	// with no price is what goes unpriced.
-	var billed float64
-	var statedFree bool
-	priceHint := tokenPriceHint
-
-	switch rc.EndpointType {
-	case "embedding":
-		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
-			billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
-			cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
-			if !ok && billed > 0 {
-				statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
-			}
-		}
-	case "image":
-		priceHint = imagePriceHint
-		cost, ok, billed = imageCost(db, model, rc)
-	case "transcription", "translation", "transcription_relay":
-		priceHint = audioPriceHint
-		if seconds, err := strconv.ParseFloat(rc.Metadata["audio_seconds"], 64); err == nil {
-			billed = seconds
-			cost, ok = db.AudioCost(model, seconds)
-		}
-	case "speech", "speech_stream", "speech_relay":
-		priceHint = characterPriceHint
-		if characters, err := strconv.Atoi(rc.Metadata["input_characters"]); err == nil {
-			billed = float64(characters)
-			cost, ok = db.CharacterCost(model, characters)
-		}
-	case "rerank":
-		priceHint = queryPriceHint
-		if rc.RerankResponse != nil {
-			units := searchUnits(rc.RerankResponse)
-			billed = float64(units)
-			cost, ok = db.QueryCost(model, units)
-		}
-	case "search":
-		// A search has no model: the price table lists it under
-		// "<search provider>/search", per request.
-		priceHint = queryPriceHint
-		if rc.SearchResponse != nil && rc.SearchRequest != nil {
-			model = rc.SearchRequest.SearchProvider + "/search"
-			billed = 1
-			cost, ok = db.QueryCost(model, 1)
-		}
-	case "ocr":
-		priceHint = pagePriceHint
-		if pages := ocrPages(rc.OCRResponse); pages > 0 {
-			billed = float64(pages)
-			cost, ok = db.PageCost(model, pages)
-		}
-	case "genai_embed":
-		// The response carries no usage, so a model priced per token cannot
-		// be priced here; it is recorded as unpriced rather than as free.
-		priceHint = characterPriceHint
-		if characters, err := strconv.Atoi(rc.Metadata["input_characters"]); err == nil {
-			billed = float64(characters)
-			cost, ok = db.CharacterCost(model, characters)
-		}
-	case "decision":
-		// Decision prices live under their own "decision:" keys: a decision
-		// model can share a chat model's name at another price.
-		if rc.Response == nil || rc.Response.Usage == nil {
-			return pipeline.ResultContinue()
-		}
-		priceHint = decisionPriceHint
-		usage := rc.Response.Usage
-		// An unpriced decision model is marked unpriced like any other, never
-		// recorded as free.
-		billed = float64(usage.PromptTokens + usage.CompletionTokens)
-		// Exact prices for every name first, then normalized Jev names, so an
-		// override on any name the call goes by is never shadowed.
-		cost, ok = db.CalculateDecisionCostAny(decisionModelNames(rc), usage.PromptTokens, usage.CompletionTokens)
-	default: // "chat" or empty
-		var consultRequested bool
-		if rc.Response == nil || rc.Response.Usage == nil {
-			return pipeline.ResultContinue()
-		}
-		usage := rc.Response.Usage
-		billed = float64(usage.PromptTokens + usage.CompletionTokens)
-		if !servedFromCache(rc) {
-			opts = promptCacheOptions(usage)
-		}
-		cost, ok = db.CalculateProviderCost(served, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
-		if !ok && rc.ResolvedModel != "" && rc.Model != "" {
-			consultRequested = true
-			cost, ok = db.CalculateProviderCost(rc.Model, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
-		}
-		// A trusted vendor's own statement of the cost wins over the
-		// catalogue, operator overrides included; org custom pricing has
-		// already won over both.
-		if vendor := p.reportedVendor(rc); vendor != "" {
-			reported, unit, byok, reportedOK := readReportedCost(vendor, usage.Extra)
-			if reportedOK && reported > MaxReportedCostUSD {
-				// Implausible for one request, and past what the micro-dollar
-				// ledgers can hold: price it from the catalogue instead.
-				p.warnReportedCeiling(rc, model, vendor, reported)
-				reportedOK = false
-			}
-			if byok {
-				rc.Metadata[MetadataIsBYOK] = "true"
-			}
-			if reportedOK {
-				catalogue, catalogueOK = cost, ok
-				cost, ok = reported, true
-				source = CostSourceProviderReported
-				rc.Metadata[MetadataReportedUnit] = unit
-				if reported == 0 && billed > 0 && catalogueOK && catalogue > 0 {
-					// Recorded as stated, since free tiers exist, but an
-					// upstream that wrongly says 0 on every call would stop
-					// budgets moving, so the row is flagged and the operator told.
-					rc.Metadata[MetadataReportedZero] = "true"
-					p.warnReportedZero(rc, model, vendor)
-				}
-			}
-		}
-		if !ok && billed > 0 {
-			statedFree = db.StatedFree(served, rc.Provider, table) || (consultRequested && db.StatedFree(rc.Model, rc.Provider, table))
-		}
-	}
-
-	if ok {
-		// Apply alias-based cost factors from config.
-		factor := p.aliasCostFactor(rc)
-		cost *= factor
-		rc.Metadata["cost"] = fmt.Sprintf("%.6f", cost)
-		if source == CostSourceProviderReported && cost > 0 && rc.Metadata["cost"] == "0.000000" {
-			// Six places would round the vendor's non-zero cost to "0.000000",
-			// which every reader of "cost" takes for a vendor-stated $0.
-			rc.Metadata["cost"] = strconv.FormatFloat(cost, 'f', -1, 64)
-		}
-		rc.Metadata["cost_source"] = source
-		if catalogueOK {
-			rc.Metadata[MetadataCatalogue] = fmt.Sprintf("%.6f", catalogue*factor)
-		}
-	} else if statedFree {
-		// A stated zero corrects provenance only. Setting cost here would
-		// change budget and header behavior for previously unpriced requests.
-		rc.Metadata["cost_source"] = CostSourceCatalogue
-	} else if billed > 0 {
-		// The request used something billable but there is no price for this
-		// model. Leaving this silent made the request look free in the request
-		// log and analytics. Mark the request so they can surface it, and tell
-		// the operator once per model.
-		rc.Metadata["cost_source"] = CostSourceUnpriced
-		p.warnUnpriced(rc, model, priceHint)
-	}
-
+	p.FinalizeRequest(rc)
 	return pipeline.ResultContinue()
 }
 
-// aliasCostFactor is the configured multiplier for rc's model alias, or 1.
-func (p *Plugin) aliasCostFactor(rc *models.RequestContext) float64 {
-	if alias := rc.Metadata["model_alias"]; alias != "" && len(p.aliasCostFactors) > 0 {
-		for prefix, factor := range p.aliasCostFactors {
-			if strings.HasPrefix(alias, prefix) {
-				return factor
-			}
-		}
+// priceHintFor names the model-database price an operator sets for an
+// endpoint, by the unit the endpoint is billed in.
+func priceHintFor(endpoint string) string {
+	switch {
+	case isSpeechEndpoint(endpoint):
+		return characterPriceHint
+	case isAudioSecondsEndpoint(endpoint):
+		return audioPriceHint
+	case endpoint == "decision":
+		return decisionPriceHint
+	case endpoint == "search":
+		return searchPriceHint
+	default:
+		return tokenPriceHint
 	}
-	return 1
 }
 
-// embeddingStatedFree runs only after the alias could not be charged. Prices
-// on the configured target or wire model veto either free declaration; they
-// never supply a charge. Use the same org snapshot that was checked for the alias.
-func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPricing *tenant.CostTrackingConfig, alias, table string) bool {
-	wire := rc.EmbeddingServedModel
-	targetPriced := func(name string) bool {
-		if orgPricing != nil && orgPricing.CustomPricing[name] != nil {
-			return true
-		}
-		// Include the ordinary calculator's fallbacks, as on a direct call.
-		_, priced := db.CalculateCost(db.PriceKey(name, rc.Provider, table), 0, 0, modeldb.CostOptions{})
-		return priced || db.StatedNonzero(name, rc.Provider, table)
+// warnUnpriced logs, once per model and price to set, that traffic is being
+// recorded without a cost. priceHint names the model-database price to set for
+// the endpoint. A decision model can share a chat model's name, so each warns
+// with its own hint: the decision one is never swallowed by the chat one.
+func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string) {
+	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+		return
 	}
-	if req := rc.EmbeddingRequest; req != nil && req.Model != "" && req.Model != wire && targetPriced(req.Model) {
-		return false
+	if _, seen := p.unpricedWarned.LoadOrStore(priceHint+"\x00"+model, struct{}{}); seen {
+		return
 	}
-	if wire != "" && targetPriced(wire) {
-		return false
+	p.unpricedWarnedCount.Add(1)
+	slog.Warn("cost: no pricing for model; its requests are recorded without a cost",
+		"model", model,
+		"provider", rc.Provider,
+		"request_id", rc.RequestID,
+		"hint", priceHint+budgetPriceHint,
+	)
+}
+
+// priceTableName is the name the price table keys providerID's models under
+// for rc's org (SetPriceTables), or "" when none is set or stated.
+func (p *Plugin) priceTableName(rc *models.RequestContext, providerID string) string {
+	if p.priceTables == nil || providerID == "" {
+		return ""
 	}
-	if wire == "" || rc.Provider == "" {
-		return db.StatedFree(alias, rc.Provider, table)
+	return p.priceTables(rc.Metadata[tenant.MetadataKeyOrgID], providerID)
+}
+
+// tableCard is the model database's card for model under the name the price
+// table keys a's provider under (priceTableName), when that name is not the
+// provider's ID: the table lists new Gemini models only as
+// "vertex_ai/<model>" and "gemini/<model>", and a Gemini provider may be
+// named "vertex_ai_global". cardFor tries it only after the provider's own
+// lookup found no price, and only for a BYOK attempt: it reads the model
+// database alone, never the injected lookup, which is keyed by provider ID
+// and could return another provider's managed card for the table's name.
+func (p *Plugin) tableCard(rc *models.RequestContext, a *models.Attempt, model string) (models.PriceCard, bool) {
+	table := p.priceTableName(rc, a.Provider)
+	if table == "" || table == a.Provider || model == "" || strings.HasPrefix(model, table+"/") {
+		return models.PriceCard{}, false
 	}
-	if db.StatedNonzero(alias, rc.Provider, table) {
-		return false
+	prices, ok := p.pricer().modelDB().Prices(table, model)
+	if !ok {
+		return models.PriceCard{}, false
 	}
-	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing.HasRate() {
-		return false
-	}
-	wireTable := table
-	if rc.EmbeddingPriceTable != "" {
-		wireTable = rc.EmbeddingPriceTable
-		if db.StatedNonzero(wire, rc.Provider, wireTable) {
-			return false
-		}
-	}
-	return db.StatedFree(alias, rc.Provider, table) || db.StatedFree(wire, rc.Provider, wireTable)
+	return prices.Card, true
 }
 
 // reportedVendor is the vendor whose stated cost the plugin may record for
@@ -402,13 +288,133 @@ func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPric
 //
 // A cache hit never has one. Its response still carries the usage the vendor
 // reported for the request that filled the cache, but no vendor served this
-// one, so it is priced as cache hits were before vendor costs were read: from
-// the catalogue, on the cached usage (an exact hit skips this plugin).
+// one.
 func (p *Plugin) reportedVendor(rc *models.RequestContext) string {
 	if p.reportedVendors == nil || rc.Provider == "" || servedFromCache(rc) {
 		return ""
 	}
 	return p.reportedVendors(rc)
+}
+
+// servedFromCache reports whether rc's response came from a cache or another
+// short-circuiting plugin rather than from a provider.
+func servedFromCache(rc *models.RequestContext) bool {
+	return rc.Flags.CacheHit || rc.Flags.ShortCircuited || strings.HasPrefix(rc.Metadata["cache_status"], "hit")
+}
+
+// readsReportedCost reports whether a request on endpoint may be priced at a
+// vendor's stated cost: only chat-like routes are.
+func readsReportedCost(endpoint string) bool {
+	switch endpoint {
+	case "embedding", "image", "transcription", "translation", "transcription_relay",
+		"speech", "speech_stream", "speech_relay", "rerank", "search", "ocr",
+		"genai_embed", "decision", "video":
+		return false
+	}
+	return true
+}
+
+// applyVendorCost applies the trust rule for a vendor's stated cost to u, the
+// usage the BYOK attempt a that served rc is priced on (the attempt's own
+// copy), before PriceAttempt reads u.Cost.
+//
+// With SetReportedCostVendors unset no vendor is trusted, so u carries no
+// cost and the catalogue prices it, except on a request the managed/BYOK
+// split marked BYOK (billing_mode "byok"), which keeps that split's own
+// accounting: the upstream's stated charge, unless the answer came from a
+// cache. Otherwise, unless the
+// org's own price wins (cardFor), u carries the cost the trusted vendor
+// stated (OpenRouter's usage.cost, or cost_details.upstream_inference_cost
+// on its BYOK calls; Perplexity's cost.total_cost; xAI's
+// cost_in_usd_ticks), or no cost at all, so the catalogue prices it: for an
+// untrusted provider, a cache hit, a statement that cannot be read, or one
+// above MaxReportedCostUSD. A recorded statement also records its unit and
+// the catalogue's price for audit, and a stated 0 for tokens the catalogue
+// prices above 0 is flagged and the operator told.
+func (p *Plugin) applyVendorCost(rc *models.RequestContext, a *models.Attempt, u *models.Usage) {
+	for _, k := range []string{MetadataReportedUnit, MetadataIsBYOK, MetadataCatalogue, MetadataReportedZero} {
+		delete(rc.Metadata, k)
+	}
+	if u == nil || !readsReportedCost(rc.EndpointType) {
+		return
+	}
+	if p.reportedVendors == nil {
+		if rc.Metadata["billing_mode"] != models.BillingModeBYOK || servedFromCache(rc) {
+			u.Cost, u.CostDecimal = nil, "" // no vendor is trusted: the catalogue prices it
+		}
+		return
+	}
+	if _, ok := p.orgCard(rc, a, endpointID(rc, a)); ok {
+		return // the org's own price wins over any stated cost
+	}
+	vendor := p.reportedVendor(rc)
+	var usd float64
+	var unit string
+	var byok, ok bool
+	if vendor != "" {
+		usd, unit, byok, ok = readReportedCost(vendor, reportedExtra(u))
+		if ok && usd > MaxReportedCostUSD {
+			// Implausible for one request, and past what the micro-dollar
+			// ledgers can hold: price it from the catalogue instead.
+			p.warnReportedCeiling(rc, a.Model, vendor, usd)
+			ok = false
+		}
+	}
+	if byok {
+		rc.Metadata[MetadataIsBYOK] = "true"
+	}
+	if !ok {
+		u.Cost, u.CostDecimal = nil, ""
+		return
+	}
+	probe := *u
+	probe.Cost, probe.CostDecimal = nil, ""
+	card, _ := p.cardFor(rc, a, true, false, &probe)
+	catalogue, catalogueOK := tokenCost(tokensOf(a, &probe), card)
+
+	// The alias cost factor multiplies a stated cost as it does a catalogue
+	// one (the card cardFor returned is already scaled); the ceiling and the
+	// suspect-zero check read the vendor's own figure.
+	stated := usd * p.aliasFactor(rc)
+	u.Cost, u.CostDecimal = &stated, strconv.FormatFloat(stated, 'f', -1, 64)
+	rc.Metadata[MetadataReportedUnit] = unit
+	if catalogueOK {
+		rc.Metadata[MetadataCatalogue] = formatMicros(usdToMicros(catalogue))
+		if usd == 0 && catalogue > 0 && u.PromptTokens+u.CompletionTokens > 0 {
+			// Recorded as stated, since free tiers exist, but an upstream
+			// that wrongly says 0 on every call would stop budgets moving,
+			// so the row is flagged and the operator told.
+			rc.Metadata[MetadataReportedZero] = "true"
+			p.warnReportedZero(rc, a.Model, vendor)
+		}
+	}
+}
+
+// reportedExtra is u's usage object as the vendor sent it, for the readers in
+// reported.go: u.Extra plus the keys models.Usage names itself (cost,
+// is_byok, cost_details), which never reach Extra. cost is the wire value
+// (CostDecimal), so a cost object or a string stays what the vendor sent.
+func reportedExtra(u *models.Usage) map[string]json.RawMessage {
+	extra := make(map[string]json.RawMessage, len(u.Extra)+3)
+	for k, v := range u.Extra {
+		extra[k] = v
+	}
+	if u.CostDecimal != "" {
+		extra["cost"] = json.RawMessage(u.CostDecimal)
+	} else if u.Cost != nil {
+		if raw, err := json.Marshal(*u.Cost); err == nil {
+			extra["cost"] = raw
+		}
+	}
+	if u.IsByok != nil {
+		extra["is_byok"] = json.RawMessage(strconv.FormatBool(*u.IsByok))
+	}
+	if u.CostDetails != nil {
+		if raw, err := json.Marshal(u.CostDetails); err == nil {
+			extra["cost_details"] = raw
+		}
+	}
+	return extra
 }
 
 // warnReportedZero logs, once per provider, model and whether the request
@@ -454,222 +460,4 @@ func (p *Plugin) warnReportedCeiling(rc *models.RequestContext, model, vendor st
 		"ceiling_usd", MaxReportedCostUSD,
 		"request_id", rc.RequestID,
 	)
-}
-
-// tableName is the name the price table keys rc's provider's models under, or
-// "" when the provider states none.
-func (p *Plugin) tableName(rc *models.RequestContext) string {
-	if p.priceTables == nil || rc.Provider == "" {
-		return ""
-	}
-	return p.priceTables(rc)
-}
-
-// imageCost prices an image call: by tokens when the upstream reported them,
-// as the gpt-image models do, otherwise per image at the size and quality the
-// request asked for. billed is what was used, priced or not.
-func imageCost(db *modeldb.ModelDB, model string, rc *models.RequestContext) (cost float64, ok bool, billed float64) {
-	resp := rc.ImageResponse
-	if resp == nil {
-		return 0, false, 0
-	}
-	if u := resp.Usage; u != nil && u.TotalTokens > 0 {
-		textIn, imageIn := u.InputTokens, 0
-		if d := u.InputTokensDetails; d != nil {
-			textIn, imageIn = d.TextTokens, d.ImageTokens
-		}
-		cost, ok = db.ImageTokenCost(model, textIn, imageIn, u.OutputTokens)
-		return cost, ok, float64(u.TotalTokens)
-	}
-	n := len(resp.Data)
-	if n == 0 {
-		return 0, false, 0
-	}
-	var size, quality string
-	if req := rc.ImageRequest; req != nil {
-		size, quality = req.Size, req.Quality
-	}
-	cost, ok = db.ImageCost(model, size, quality, n)
-	return cost, ok, float64(n)
-}
-
-func promptCacheOptions(usage *models.Usage) modeldb.CostOptions {
-	opts := modeldb.CostOptions{ReadTokens: usage.CachedTokens(), WriteTokens: usage.CacheCreationInputTokens}
-	if usage.CacheCreation != nil {
-		opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
-	}
-	return opts
-}
-
-// searchUnits is how many search units a rerank call is billed for: the
-// count the upstream reports, or one call when it reports none.
-func searchUnits(resp *models.RerankResponse) int {
-	if resp.Meta != nil {
-		if units := resp.Meta.BilledUnits["search_units"]; units > 0 {
-			return units
-		}
-	}
-	return 1
-}
-
-// ocrPages is how many pages an OCR call read.
-func ocrPages(resp *models.OCRResponse) int {
-	if resp == nil {
-		return 0
-	}
-	if resp.UsageInfo != nil && resp.UsageInfo.PagesProcessed > 0 {
-		return resp.UsageInfo.PagesProcessed
-	}
-	return len(resp.Pages)
-}
-
-// warnUnpriced logs, once per model and price to set, that traffic is being
-// recorded without a cost. priceHint names the model-database price to set for
-// the endpoint. A decision model can share a chat model's name, so each warns
-// with its own hint: the decision one is never swallowed by the chat one.
-func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string) {
-	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
-		return
-	}
-	if _, seen := p.unpricedWarned.LoadOrStore(priceHint+"\x00"+model, struct{}{}); seen {
-		return
-	}
-	p.unpricedWarnedCount.Add(1)
-	slog.Warn("cost: no pricing for model; its requests are recorded without a cost",
-		"model", model,
-		"provider", rc.Provider,
-		"request_id", rc.RequestID,
-		"hint", priceHint+budgetPriceHint,
-	)
-}
-
-// tryOrgPricing checks per-org custom pricing for the model.
-// A free cache rate on otherwise billable usage is a recorded price, unlike
-// a request without usage or an org tariff with no billable rate at all.
-func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (cost float64, found, record bool) {
-	var pricing *tenant.CustomPricing
-	if rc.EndpointType == "decision" {
-		for _, m := range decisionOrgPriceNames(rc) {
-			if pricing = ct.CustomPricing[m]; pricing != nil {
-				break
-			}
-		}
-	} else {
-		pricing = ct.CustomPricing[model]
-		if pricing == nil && model == rc.ResolvedModel && rc.Model != "" {
-			pricing = ct.CustomPricing[rc.Model]
-		}
-	}
-	if pricing == nil {
-		return 0, false, false // No org pricing for this model, fall through to global.
-	}
-
-	var promptTokens, completionTokens int
-	switch rc.EndpointType {
-	case "embedding":
-		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
-			promptTokens = rc.EmbeddingResponse.Usage.PromptTokens
-		}
-	default:
-		if rc.Response == nil || rc.Response.Usage == nil {
-			return 0, true, false
-		}
-		promptTokens = rc.Response.Usage.PromptTokens
-		completionTokens = rc.Response.Usage.CompletionTokens
-	}
-
-	orgRate := pricing.InputPerMTok / 1_000_000
-	input := float64(promptTokens) * orgRate
-	output := float64(completionTokens) * pricing.OutputPerMTok / 1_000_000
-	record = input+output > 0
-	if rc.EndpointType != "embedding" && !servedFromCache(rc) {
-		opts := promptCacheOptions(rc.Response.Usage)
-		if opts.ReadTokens > 0 || opts.WriteTokens > 0 {
-			table := p.tableName(rc)
-			cat, ok := db.GetPricing(db.PriceKey(model, rc.Provider, table))
-			if (!ok || cat.InputPerToken == 0) && rc.Model != "" && rc.Model != model {
-				cat, ok = db.GetPricing(db.PriceKey(rc.Model, rc.Provider, table))
-			}
-			if !ok && rc.RequestedModel != "" && rc.RequestedModel != rc.Model && rc.RequestedModel != model {
-				cat, ok = db.GetPricing(db.PriceKey(rc.RequestedModel, rc.Provider, table))
-			}
-			if ok {
-				input = cat.OrgPromptCost(promptTokens, opts, orgRate)
-			}
-		}
-	}
-	return input + output, true, record
-}
-
-// decisionOrgPriceNames is the order an org's custom decision prices are
-// looked up in. It does not depend on the form of the vendor's answer: a
-// resolved name counts first only when it is a name of its own (a dated
-// release such as "typesafe/jev-1.13-20260917"), not when the answer left the
-// model out (ResolvedModel is then the upstream name) or echoed a name the
-// call was sent as. Then GET /v1/decisions/models's order for the entry
-// (newDecisionModel): the provider-qualified upstream name the listing shows
-// as the id, then the upstream name. Only then the caller's own name, which
-// for a call by the listed id or the configured name is one of those two;
-// then the remaining names of decisionModelNames.
-func decisionOrgPriceNames(rc *models.RequestContext) []string {
-	names := make([]string, 0, 6)
-	add := func(name string) {
-		if name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	upstream := ""
-	if rc.DecisionRequest != nil {
-		upstream = rc.DecisionRequest.UpstreamModel
-	}
-	if rc.ResolvedModel != upstream && rc.ResolvedModel != rc.Model {
-		add(rc.ResolvedModel)
-	}
-	if rc.Provider != "" && upstream != "" {
-		// The listing's id is always the provider plus the name sent
-		// upstream, even when that name starts with the provider's own
-		// prefix ("openrouter/openrouter/auto").
-		add(rc.Provider + "/" + upstream)
-	}
-	add(upstream)
-	add(rc.Model)
-	for _, name := range decisionModelNames(rc) {
-		add(name)
-	}
-	return names
-}
-
-// decisionModelNames lists the names a decision call's model goes by: the
-// model the vendor reports, the one it was sent, the one the caller named,
-// and the provider-qualified id GET /v1/decisions/models lists and prices
-// ("typesafe/jev-latest"), so a bare "jev-latest" is charged the price the
-// listing shows.
-func decisionModelNames(rc *models.RequestContext) []string {
-	names := make([]string, 0, 5)
-	add := func(name string) {
-		if name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	add(rc.ResolvedModel)
-	upstream := ""
-	if rc.DecisionRequest != nil {
-		upstream = rc.DecisionRequest.UpstreamModel
-		add(upstream)
-	}
-	add(rc.Model)
-	if rc.Provider != "" {
-		for _, m := range []string{upstream, rc.Model} {
-			if m != "" && !strings.HasPrefix(m, rc.Provider+"/") {
-				add(rc.Provider + "/" + m)
-			}
-		}
-	}
-	return names
-}
-
-// servedFromCache reports whether rc's response came from a cache or another
-// short-circuiting plugin rather than from a provider.
-func servedFromCache(rc *models.RequestContext) bool {
-	return rc.Flags.CacheHit || rc.Flags.ShortCircuited || strings.HasPrefix(rc.Metadata["cache_status"], "hit")
 }

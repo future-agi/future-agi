@@ -25,9 +25,8 @@ type scheduledSubmitRequest struct {
 // admitScheduledCaller checks the same credentials and IP rules as the async
 // result routes before returning the owner used by the scheduled store.
 func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
-	caller, ok := h.asyncCaller(r)
+	caller, ok := h.asyncCaller(w, r)
 	if !ok {
-		models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 		return asyncCallerInfo{}, false
 	}
 	if err := h.resultNetworkAdmission(r, &caller); err != nil {
@@ -42,15 +41,14 @@ func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) 
 	return caller, true
 }
 
+func errScheduledNotConfigured() *models.APIError {
+	return errEndpointNotConfigured("Scheduled completions are not available in this build: scheduled jobs are not org-scoped, billed or attributed")
+}
+
 // SubmitScheduled handles POST /v1/scheduled.
 func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusNotImplemented,
-			Type:    models.ErrTypeServer,
-			Code:    "not_enabled",
-			Message: "Scheduled completions are not enabled",
-		})
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -159,7 +157,7 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 // GetScheduledJob handles GET /v1/scheduled/{job_id}.
 func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -188,7 +186,7 @@ func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 // ListScheduledJobs handles GET /v1/scheduled.
 func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -223,7 +221,7 @@ func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 // CancelScheduledJob handles DELETE /v1/scheduled/{job_id}.
 func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
