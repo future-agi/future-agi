@@ -230,8 +230,7 @@ def test_httpx_async_keyed_connector_url_masks_credentials_and_userinfo(
     assert response.status_code == 200
     span = _only_span(http_span_exporter)
     expected_url = (
-        "https://***@mcp.partner.example/v1/mcp"
-        "?access_token=***&api_key=***&stream=1"
+        "https://***@mcp.partner.example/v1/mcp?access_token=***&api_key=***&stream=1"
     )
     assert span.name == "POST mcp.partner.example/v1/mcp"
     assert _span_url(span) == expected_url
@@ -480,8 +479,7 @@ def test_requests_hook_redacts_keyed_url_attributes(http_span_exporter):
     session = requests.Session()
     session.mount("https://", _StubAdapter())
     url = (
-        "https://alice:topsecret@api.partner.example/v1/items"
-        "?api_key=sk-req-555&page=2"
+        "https://alice:topsecret@api.partner.example/v1/items?api_key=sk-req-555&page=2"
     )
     response = session.get(url)
     assert response.status_code == 200
