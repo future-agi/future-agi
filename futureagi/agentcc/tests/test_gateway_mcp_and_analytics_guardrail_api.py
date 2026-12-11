@@ -6,6 +6,7 @@ import pytest
 
 from accounts.models.organization import Organization
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.gateway_client import GatewayClientError
 
 
@@ -93,6 +94,12 @@ class TestGatewayMCPTools:
 @pytest.mark.integration
 @pytest.mark.api
 class TestGatewayMCPUpdates:
+    @pytest.fixture(autouse=True)
+    def _bulk_served(self, user):
+        remember_last_bulk_sync([user.organization_id])
+        yield
+        clear_last_bulk_sync()
+
     @pytest.mark.parametrize("synced", [True, False])
     @patch("agentcc.services.gateway_client.GatewayClient._request")
     def test_save_and_reload_are_not_connections(

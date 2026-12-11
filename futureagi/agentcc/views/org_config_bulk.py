@@ -1,4 +1,5 @@
-from typing import NamedTuple
+from collections.abc import Iterable, Mapping
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import structlog
@@ -21,9 +22,11 @@ from agentcc.services.config_push import (
     BULK_RESULT_MAX_BYTES,
     OrgPayloadUnbuildable,
     _build_payload,
+    bulk_entry_size,
     error_log_fields,
+    last_bulk_served_sizes,
     log_org_config_unbuilt,
-    remember_last_bulk_unbuilt,
+    remember_last_bulk_sync,
     rendered_org_payload,
     unbuilt_reason,
 )
@@ -91,17 +94,42 @@ def _claim_warnings(unbuilt: list[_Unbuilt]) -> list[bool]:
     return claims
 
 
-def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
-    """Record and warn for the unbuilt orgs; return their ids."""
+def _bulk_budget_sort_key(
+    item: tuple[int, str, Any, int, Any],
+    prev_served: frozenset[str],
+    prev_sizes: Mapping[str, int],
+) -> tuple[int, int, int, str]:
+    """Order orgs for budget packing, reserving slots for existing served orgs.
+
+    Tier 0: orgs served in the last bulk that did not grow (smallest first).
+    Tier 1: orgs served in the last bulk that grew (smallest growth first).
+    Tier 2: orgs not served in the last bulk (smallest first).
+    """
+    size, org_id = item[0], item[1]
+    if org_id in prev_served:
+        prev_size = prev_sizes.get(org_id)
+        if prev_size is None or size <= prev_size:
+            return (0, size, size, org_id)
+        return (1, size - prev_size, size, org_id)
+    return (2, size, size, org_id)
+
+
+def _record_and_warn_unbuilt(
+    unbuilt: list[_Unbuilt],
+    *,
+    served_org_ids: Iterable[str] = (),
+    org_sizes: Mapping[str, int] | None = None,
+) -> list[str]:
+    """Record the bulk sync snapshot, warn for unbuilt orgs, return skipped ids."""
     skipped = sorted(row.org_id for row in unbuilt)
     try:
         claims = _claim_warnings(unbuilt) if unbuilt else []
     except Exception:  # noqa: BLE001 - a cache failure must not hide an unbuilt org
         claims = None
 
-    # Claim first so marker writes cannot evict this sync's last-unbuilt record.
+    # Claim first so marker writes cannot evict this sync's last-sync record.
     # Replace the record even if there were no omissions or the claims failed.
-    recorded = remember_last_bulk_unbuilt(skipped)
+    recorded = remember_last_bulk_sync(served_org_ids, skipped, org_sizes=org_sizes)
     if not recorded or claims is None:
         logger.warning(
             "org_config_bulk_warning_cache_failed", skipped_count=len(unbuilt)
@@ -151,8 +179,8 @@ class OrgConfigBulkView(APIView):
                 .order_by("organization_id")
             )
 
-            unbuilt = []
-            built = []
+            unbuilt: list[_Unbuilt] = []
+            built: list[tuple[int, str, Any, int, Any]] = []
             for cfg in configs:
                 org_id = str(cfg.organization_id)
                 try:
@@ -162,7 +190,7 @@ class OrgConfigBulkView(APIView):
                     # out of its range, text that is not valid UTF-8), or one
                     # over the per-org size limit, fails this org only, not
                     # the response for every org.
-                    size = len(rendered_org_payload(payload)) + len(org_id) + 4
+                    size = bulk_entry_size(org_id, len(rendered_org_payload(payload)))
                 except TRANSIENT_ERRORS:
                     # A database, network or timeout error is not a property
                     # of the config: the whole sync fails (503), which the
@@ -178,13 +206,22 @@ class OrgConfigBulkView(APIView):
 
             # The gateway decodes none of a response over its read limit, so
             # the orgs the budget has no room for are named unbuilt, which
-            # keeps their other settings on the gateway. It is filled
-            # smallest first (org id between equal sizes): an org is only
-            # ever named for orgs no larger than itself.
+            # keeps their other settings on the gateway. When the total exceeds
+            # the budget, orgs served in the last bulk keep priority (unchanged
+            # or smaller before growing, then newcomers smallest-first), so new
+            # or growing orgs cannot crowd an existing org out.
+            org_sizes = {item[1]: item[0] for item in built}
+            total_bytes = sum(item[0] for item in built)
+            if built and total_bytes > BULK_RESULT_MAX_BYTES:
+                prev_served, prev_sizes = last_bulk_served_sizes(log_errors=False)
+            else:
+                prev_served, prev_sizes = frozenset(), {}
+
             result = {}
             result_bytes = 0
             for size, org_id, row_id, version, payload in sorted(
-                built, key=lambda item: item[:2]
+                built,
+                key=lambda item: _bulk_budget_sort_key(item, prev_served, prev_sizes),
             ):
                 if result_bytes + size > BULK_RESULT_MAX_BYTES:
                     unbuilt.append(
@@ -200,7 +237,9 @@ class OrgConfigBulkView(APIView):
                 result_bytes += size
 
             # The gateway needs every unbuilt ID, even when its warning is quiet.
-            skipped = _record_and_warn_unbuilt(unbuilt)
+            skipped = _record_and_warn_unbuilt(
+                unbuilt, served_org_ids=result.keys(), org_sizes=org_sizes
+            )
             if skipped:
                 logger.error(
                     "org_config_bulk_partial",

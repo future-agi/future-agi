@@ -24,6 +24,7 @@ from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
+    clear_last_bulk_sync,
     org_left_out_of_last_bulk,
     remember_last_bulk_unbuilt,
 )
@@ -47,10 +48,11 @@ def _set_agentcc_admin_token():
 
 @pytest.fixture(autouse=True)
 def _no_bulk_record():
-    # Each bulk sync records the orgs it left out in the cache, which
-    # outlives one test.
+    # Each bulk sync records its snapshot in the cache, which outlives
+    # one test.
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 @pytest.fixture

@@ -17,7 +17,9 @@ from agentcc.services.config_push import (
     ROUTING_POLICY_NO_CONFIG_WARNING,
     OrgConfigRejected,
     _build_payload,
+    clear_last_bulk_sync,
     push_org_config,
+    remember_last_bulk_sync,
     rendered_org_payload,
     validate_org_config,
 )
@@ -562,12 +564,16 @@ class TestRejectedConfigDoesNotBecomeActive:
             organization, "legacy", {"default_strategy": "round-robin"}, version=3
         )
 
-        with patch(CLIENT) as client:
-            response = auth_client.post(
-                "/agentcc/routing-policies/",
-                {"name": "fastest", "config": {"strategy": "fastest"}},
-                format="json",
-            )
+        remember_last_bulk_sync([organization.id])
+        try:
+            with patch(CLIENT) as client:
+                response = auth_client.post(
+                    "/agentcc/routing-policies/",
+                    {"name": "fastest", "config": {"strategy": "fastest"}},
+                    format="json",
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
@@ -603,15 +609,19 @@ class TestRejectedConfigDoesNotBecomeActive:
             organization, "odd", {"adaptive": {"smoothing_factor": "NaN"}}
         )
 
-        with (
-            patch(CLIENT) as client,
-            patch.object(routing_policy_merge, "logger") as merge_logger,
-        ):
-            response = auth_client.post(
-                f"/agentcc/gateways/{gateway_id}/update-config/",
-                {"routing": {"fallback_enabled": True}},
-                format="json",
-            )
+        remember_last_bulk_sync([organization.id])
+        try:
+            with (
+                patch(CLIENT) as client,
+                patch.object(routing_policy_merge, "logger") as merge_logger,
+            ):
+                response = auth_client.post(
+                    f"/agentcc/gateways/{gateway_id}/update-config/",
+                    {"routing": {"fallback_enabled": True}},
+                    format="json",
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
@@ -773,18 +783,22 @@ class TestRejectedConfigDoesNotBecomeActive:
         self, auth_client, organization
     ):
         _make_config(organization, routing=UI_SAVED_ROUTING)
-        with patch(CLIENT) as client:
-            created = auth_client.post(
-                "/agentcc/routing-policies/",
-                {"name": "no-failover", "config": {"failover": {"enabled": False}}},
-                format="json",
-            )
-            assert created.status_code == status.HTTP_200_OK, created.json()
-            assert created.json()["result"]["gateway_synced"] is True
+        remember_last_bulk_sync([organization.id])
+        try:
+            with patch(CLIENT) as client:
+                created = auth_client.post(
+                    "/agentcc/routing-policies/",
+                    {"name": "no-failover", "config": {"failover": {"enabled": False}}},
+                    format="json",
+                )
+                assert created.status_code == status.HTTP_200_OK, created.json()
+                assert created.json()["result"]["gateway_synced"] is True
 
-            response = auth_client.delete(
-                f"/agentcc/routing-policies/{created.json()['result']['id']}/"
-            )
+                response = auth_client.delete(
+                    f"/agentcc/routing-policies/{created.json()['result']['id']}/"
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
