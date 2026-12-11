@@ -5913,9 +5913,11 @@ class UpdateEvalConfigView(APIView):
                         "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun"
                     )
 
-                # Get all call executions from this test execution
+                # Only finished calls are graded; failed or cancelled ones have
+                # nothing to evaluate.
                 call_executions = CallExecution.objects.filter(
-                    test_execution=test_execution
+                    test_execution=test_execution,
+                    status=CallExecution.CallStatus.COMPLETED,
                 )
 
                 if not call_executions.exists():

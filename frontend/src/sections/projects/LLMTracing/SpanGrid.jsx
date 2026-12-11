@@ -40,6 +40,7 @@ import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
+import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
 import {
   CONTENT_UNAVAILABLE_VALUE,
@@ -222,6 +223,8 @@ export const getSpanListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               if (typeof value === "object") {
                 return JSON.stringify(value);
               }

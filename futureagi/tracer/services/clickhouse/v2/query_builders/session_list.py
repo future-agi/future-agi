@@ -72,6 +72,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ("session_attribute_string_list", "attrs_string"),
         ("session_attribute_number_list", "attrs_number"),
         ("session_attribute_bool_list", "attrs_bool"),
+        ("session_resource_mark_list", "has_resource_mark"),
     )
 
     def _reads_message_content(self) -> bool:
@@ -303,6 +304,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
                 attrs_string AS session_attribute_string,
                 attrs_number AS session_attribute_number,
                 attrs_bool AS session_attribute_bool,
+                toUInt8(0) AS session_resource_mark,
                 ((attributes_extra != '{{}}' AND attributes_extra != '')
                     OR length(mapKeys(attrs_string)) > 0
                     OR length(mapKeys(attrs_number)) > 0
@@ -505,6 +507,12 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
 
         These carry no legacy token, so the single rewrite boundary leaves
         them untouched while it still translates the rest of the statement.
+
+        Each root also carries one flag: whether any stored row of the root
+        has a resource path that is a simulation mark or link key. The flag
+        is read from the resource paths only (never the resource values), so
+        the page can start its trace evidence read for a mark held there.
+
         With content refs, each attributed root also carries its input and
         output refs (``session_attribute_ref_list``, parallel to the
         attribute arrays), so a compacted root's sentinels are replaced by
@@ -530,30 +538,36 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         return fragments
 
     def _native_page_attribute_fragments(self) -> dict[str, str]:
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         return {
-            "latest": """
+            "latest": f"""
                 argMax(tuple(attributes_extra), _version).1 AS latest_attributes_extra,
                 argMax(attrs_string, _version) AS latest_attrs_string,
                 argMax(attrs_number, _version) AS latest_attrs_number,
                 argMax(attrs_bool, _version) AS latest_attrs_bool,
+                max({recording_resource_path_sql()}) AS root_resource_mark,
             """.strip(),
             "projection": """
                 latest_attributes_extra AS session_attribute_json,
                 latest_attrs_string AS session_attribute_string,
                 latest_attrs_number AS session_attribute_number,
                 latest_attrs_bool AS session_attribute_bool,
+                root_resource_mark AS session_resource_mark,
             """.strip(),
             "present": """
                 (latest_attributes_extra != '{}' AND latest_attributes_extra != '')
                 OR length(mapKeys(latest_attrs_string)) > 0
                 OR length(mapKeys(latest_attrs_number)) > 0
                 OR length(mapKeys(latest_attrs_bool)) > 0
+                OR root_resource_mark != 0
             """.strip(),
             "arrays": """
             groupArrayIf(session_attribute_json, has_span_attributes) AS session_attribute_json_list,
             groupArrayIf(session_attribute_string, has_span_attributes) AS session_attribute_string_list,
             groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list,
-            groupArrayIf(session_attribute_bool, has_span_attributes) AS session_attribute_bool_list
+            groupArrayIf(session_attribute_bool, has_span_attributes) AS session_attribute_bool_list,
+            groupArrayIf(session_resource_mark, has_span_attributes) AS session_resource_mark_list
             """.strip(),
         }
 

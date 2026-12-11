@@ -11142,6 +11142,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -12015,6 +12018,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -30570,6 +30576,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+      {
+        delete: {
+          operationId: "model-hub_skills_contexts_draft_checkpoints_delete",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            400: {
+              $ref: "#/definitions/SkillsError",
+            },
+            401: {
+              $ref: "#/definitions/SkillsError",
+            },
+            403: {
+              $ref: "#/definitions/SkillsError",
+            },
+            404: {
+              $ref: "#/definitions/SkillsError",
+            },
+            409: {
+              $ref: "#/definitions/SkillsConflictError",
+            },
+            410: {
+              $ref: "#/definitions/SkillsError",
+            },
+            413: {
+              $ref: "#/definitions/SkillsError",
+            },
+            422: {
+              $ref: "#/definitions/SkillsChecksError",
+            },
+            428: {
+              $ref: "#/definitions/SkillsError",
+            },
+            503: {
+              $ref: "#/definitions/SkillsError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
       {
         post: {
@@ -33580,6 +33631,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/SkillsCheckpointCreatedResponse",
           },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": {
+      delete: {
+        operationId: "model-hub_skills_draft_checkpoints_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
           400: {
             $ref: "#/definitions/SkillsError",
           },
@@ -67712,6 +67807,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -67731,6 +67827,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -67990,7 +68087,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentFixContinue: {
-      required: ["budget_credits"],
       type: "object",
       properties: {
         budget_credits: {
@@ -67998,6 +68094,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 50000,
           minimum: 1,
+          "x-nullable": true,
+        },
+        extra_minutes: {
+          title: "Extra minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
         },
         notify_me: {
           title: "Notify me",
@@ -68055,6 +68159,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -68097,6 +68202,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         stopped_at_budget: {
           $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
@@ -68576,8 +68686,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_constraints: {
           $ref: "#/definitions/AgentEpochConstraints",
         },
+        quotas: {
+          $ref: "#/definitions/AgentFixOrgQuotas",
+        },
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
+        },
+        excluded_without_sub_goal_count: {
+          title: "Excluded without sub goal count",
+          description:
+            "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -68714,6 +68834,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -68970,6 +69091,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -108657,6 +108779,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 20,
           minimum: 1,
         },
+        lock_id: {
+          title: "Lock id",
+          type: "string",
+          "x-nullable": true,
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          maxLength: 160,
+          "x-nullable": true,
+        },
         parallelism: {
           title: "Parallelism",
           type: "integer",
@@ -127679,6 +127812,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "step",
         "failure_code",
         "retryable",
+        "continuable",
         "limited_validation",
         "pull_request_url",
       ],
@@ -127718,6 +127852,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         retryable: {
           title: "Retryable",
+          type: "boolean",
+        },
+        continuable: {
+          title: "Continuable",
           type: "boolean",
         },
         limited_validation: {
@@ -128151,6 +128289,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Rerun with candidate",
           type: "integer",
           minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixOrgQuotas: {
+      description:
+        "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+      required: [
+        "running",
+        "max_running",
+        "queued",
+        "max_queued",
+        "monthly_runs_used",
+        "monthly_runs_limit",
+        "monthly_spend_credits",
+        "monthly_spend_limit_credits",
+        "remaining_spend_credits",
+      ],
+      type: "object",
+      properties: {
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        max_running: {
+          title: "Max running",
+          type: "integer",
+        },
+        queued: {
+          title: "Queued",
+          type: "integer",
+          minimum: 0,
+        },
+        max_queued: {
+          title: "Max queued",
+          type: "integer",
+        },
+        monthly_runs_used: {
+          title: "Monthly runs used",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_runs_limit: {
+          title: "Monthly runs limit",
+          type: "integer",
+        },
+        monthly_spend_credits: {
+          title: "Monthly spend credits",
+          type: "number",
+          minimum: 0,
+        },
+        monthly_spend_limit_credits: {
+          title: "Monthly spend limit credits",
+          type: "integer",
+        },
+        remaining_spend_credits: {
+          title: "Remaining spend credits",
+          type: "number",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,

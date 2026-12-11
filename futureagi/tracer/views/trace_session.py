@@ -675,7 +675,9 @@ def _withheld_page_sessions(
     only where the organization has any simulation call, or is unknown, or
     a root attribute row of the page names a call or a simulation mark
     (``spans_may_link_a_call``, asked here on the request thread into the
-    request's memo); elsewhere no session is withheld. The read's statements
+    request's memo) or holds a simulation mark among its resource paths (the
+    ``has_resource_mark`` flag of the hydration row); elsewhere no session is
+    withheld. The read's statements
     are built from the request inputs the view handed its builder and the
     page's ``(project_id, session_id)`` candidates
     (``session_trace_evidence_query``), and run in a worker after the
@@ -694,8 +696,14 @@ def _withheld_page_sessions(
         for row in attribute_rows
     ]
     attributes = [row_attributes for _, row_attributes in roots]
-    if not spans_may_link_a_call(
-        organization, [(row_attributes, None) for row_attributes in attributes], memo
+    # A root whose resource paths hold a simulation mark starts the read too
+    # (the flag is read from the hydration rows and is never served).
+    if not any(row.get("has_resource_mark") for row in attribute_rows) and (
+        not spans_may_link_a_call(
+            organization,
+            [(row_attributes, None) for row_attributes in attributes],
+            memo,
+        )
     ):
         return set()
     scope = session_trace_evidence_query(

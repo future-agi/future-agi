@@ -1281,8 +1281,20 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = serializers.IntegerField(
+        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
+    )
+    extra_minutes = serializers.IntegerField(
+        min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
+    )
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs.get("budget_credits") is None and attrs.get("extra_minutes") is None:
+            raise serializers.ValidationError(
+                "Specify budget_credits, extra_minutes, or both."
+            )
+        return attrs
 
 
 class AgentFixRecheckRequestSerializer(serializers.Serializer):
@@ -1370,6 +1382,7 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
     stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
         required=False, allow_null=True, default=None
     )
+    checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
@@ -1463,6 +1476,18 @@ class AgentFixMustPassSummarySerializer(serializers.Serializer):
     rerun_with_candidate = serializers.IntegerField(min_value=0)
 
 
+class AgentFixOrgQuotasSerializer(serializers.Serializer):
+    running = serializers.IntegerField(min_value=0)
+    max_running = serializers.IntegerField()
+    queued = serializers.IntegerField(min_value=0)
+    max_queued = serializers.IntegerField()
+    monthly_runs_used = serializers.IntegerField(min_value=0)
+    monthly_runs_limit = serializers.IntegerField()
+    monthly_spend_credits = serializers.FloatField(min_value=0)
+    monthly_spend_limit_credits = serializers.IntegerField()
+    remaining_spend_credits = serializers.FloatField(allow_null=True)
+
+
 class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     source_run = AgentFixLaunchSourceRunSerializer()
     environment = AgentFixLaunchEnvironmentSerializer()
@@ -1507,7 +1532,19 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         help_text="Effective Epoch constraints configured on the agent; null when no"
         " agent version is linked.",
     )
+    quotas = AgentFixOrgQuotasSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+    )
     must_pass_summary = serializers.SerializerMethodField()
+    excluded_without_sub_goal_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Scenarios in the source run that failed without any failing"
+        " sub-goal and so cannot be targeted by an Epoch.",
+    )
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixMustPassSummarySerializer(allow_null=True)

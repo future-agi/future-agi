@@ -1032,7 +1032,8 @@ _LATEST_TARGET_SQL = """
         tupleElement(latest_state, 12) AS legacy_present,
         tupleElement(latest_state, 13) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 13))))
-            AS legacy_value_fingerprint{trajectory_select}
+            AS legacy_value_fingerprint{trajectory_select},
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1055,7 +1056,8 @@ _LATEST_TARGET_SQL = """
                     JSONExtractRaw(attributes_extra, %(attribute_key)s){trajectory_tuple}
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1075,7 +1077,8 @@ _LATEST_TYPED_TARGET_SQL = """
         tupleElement(latest_state, 4) AS number_present,
         tupleElement(latest_state, 5) AS number_value,
         tupleElement(latest_state, 6) AS boolean_present,
-        tupleElement(latest_state, 7) AS boolean_value
+        tupleElement(latest_state, 7) AS boolean_value,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1094,7 +1097,8 @@ _LATEST_TYPED_TARGET_SQL = """
                     attrs_bool[%(attribute_key)s]
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1112,7 +1116,8 @@ _LATEST_JSON_TARGET_SQL = """
         tupleElement(latest_state, 2) AS legacy_present,
         tupleElement(latest_state, 3) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 3))))
-            AS legacy_value_fingerprint
+            AS legacy_value_fingerprint,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1127,7 +1132,8 @@ _LATEST_JSON_TARGET_SQL = """
                     JSONExtractRaw(attributes_extra, %(attribute_key)s)
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1615,8 +1621,9 @@ class AttributeReadSelector:
         of this operation's wall; none of its statements counts toward
         ``query_count``. The read runs only where the organization has any
         simulation call or is unknown, or such a value names a call or a
-        simulation mark (``spans_may_link_a_call``); elsewhere every value is
-        served. A value left out reads as empty: its row is consumed, and no
+        simulation mark (``spans_may_link_a_call``), or a row's span has a
+        resource path that is a simulation mark or link key; elsewhere every
+        value is served. A value left out reads as empty: its row is consumed, and no
         other lane of it is read in its place. Where no verdict is reached
         (a read or lookup that fails), every such value is left out and the
         operation is reported incomplete (``_with_recording_verdicts``).
@@ -1637,7 +1644,9 @@ class AttributeReadSelector:
             return
         keys = [_row_trace_key(row) for row, _ in held]
         withheld = self._withheld_trace_keys(
-            [{attribute_key: row.get(lanes[0])} for row, lanes in held], keys
+            [{attribute_key: row.get(lanes[0])} for row, lanes in held],
+            keys,
+            resource_marked=any(row.get("has_resource_mark") for row, _ in held),
         )
         for (row, lanes), key in zip(held, keys, strict=True):
             if withheld is not None and key not in withheld:
@@ -1654,18 +1663,23 @@ class AttributeReadSelector:
         self,
         values: list[dict[str, Any]],
         keys: list[tuple[str, str] | None],
+        *,
+        resource_marked: bool = False,
     ) -> set[tuple[str, str] | None] | None:
         """Which of ``keys`` (each row's trace) the recording gate withholds,
         given ``values`` (each row's value under its key); ``None`` where no
         verdict is reached. Where the read runs, a row with no trace key
-        cannot be checked and is withheld; where it does not, none is."""
+        cannot be checked and is withheld; where it does not, none is.
+        ``resource_marked`` says a row's span has a resource path that is a
+        simulation mark or link key: the read then runs whatever the
+        organization holds, and its evidence decides."""
 
         from tracer.services import simulation_recordings as recordings
 
         trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
         withheld: set[tuple[str, str] | None] = {None} if None in keys else set()
         try:
-            if not recordings.spans_may_link_a_call(
+            if not resource_marked and not recordings.spans_may_link_a_call(
                 self._organization,
                 [(value, None) for value in values],
                 self._recording_memo,
@@ -2283,9 +2297,12 @@ class AttributeReadSelector:
         }
         if attribute_key is not None:
             params["attribute_key"] = attribute_key
+        from tracer.services import simulation_recordings as recordings
+
         replay_sql = self._single_project_scope_sql(
             sql.format(
                 candidate_predicate=candidate_predicate,
+                resource_mark=recordings.recording_resource_path_sql(),
                 **_trajectory_key_projection(sql),
             ),
             project_ids,
@@ -2309,6 +2326,9 @@ class AttributeReadSelector:
         ):
             # After the latest-state replay, before any count or cursor.
             self._withhold_recording_values(rows, attribute_key)
+        for row in rows:
+            # The flag only starts the evidence read; no row serves it.
+            row.pop("has_resource_mark", None)
         return rows
 
     def _verify_latest_typed_values(

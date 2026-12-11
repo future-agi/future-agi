@@ -7,6 +7,7 @@ import { isCellValueEmpty } from "src/components/table/utils";
 import { RENDERER_CONFIG } from "src/sections/projects/LLMTracing/Renderers/common";
 import { NameCell } from "src/sections/projects/LLMTracing/Renderers";
 import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
+import { getLlmCellText } from "src/sections/projects/LLMTracing/formatters";
 import IPOPTooltipComponent from "src/sections/projects/LLMTracing/Renderers/IPOPTooltipComponent";
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
 import {
@@ -292,6 +293,13 @@ export const getMetricsListColumnDefs = (col) => {
     field: col.id,
     hide: !col?.is_visible,
     context: { sourceColumn: col },
+    ...(col.id === "input" || col.id === "output"
+      ? {
+          valueGetter: (params) =>
+            getLlmCellText(col.id, params.data?.[col.id]) ??
+            params.data?.[col.id],
+        }
+      : {}),
     cellStyle: (params) => {
       const value = params.value;
       if (isCellValueEmpty(value)) {

@@ -32,12 +32,14 @@ import pathlib
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 BAKE = ("docker", "buildx", "bake", "-f", "e2e/stack/docker-bake.hcl")
 # These choose where the image goes and which caches the build reads; they
 # never change the image itself.
 NOT_THE_IMAGE = {"tags", "cache-from", "cache-to", "output"}
 LOAD_SECONDS = 300
+LOAD_CONCURRENCY = 2
 
 
 class Refused(Exception):
@@ -55,10 +57,17 @@ def plan(args: list[str]) -> dict[str, dict]:
     return json.loads(printed.stdout)["target"]
 
 
+def artifact_label(target: str, definition: dict) -> str:
+    if target == "backend":
+        variant = (definition.get("args") or {}).get("IMAGE_VARIANT") or "standard"
+        return f"backend-{variant}"
+    return target
+
+
 def artifact_name(target: str, definition: dict) -> str:
     image = {key: value for key, value in definition.items() if key not in NOT_THE_IMAGE}
     digest = hashlib.sha256(json.dumps(image, sort_keys=True).encode()).hexdigest()
-    return f"e2e-image-{target}-{digest[:16]}"
+    return f"e2e-image-{artifact_label(target, definition)}-{digest[:16]}"
 
 
 def checkout_sha() -> str:
@@ -103,13 +112,28 @@ def save(outdir: pathlib.Path, args: list[str]) -> None:
         output.write(f"name={name}\npath={directory}\n")
 
 
-def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -> str:
+def read_manifest(target: str, definition: dict, directory: pathlib.Path, sha: str) -> tuple[str, dict]:
     name = artifact_name(target, definition)
     require((directory / "manifest.json").is_file(), f"no artifact {name}")
     manifest = json.loads((directory / "manifest.json").read_text())
     require(manifest.get("run_id") == os.environ["GITHUB_RUN_ID"], f"{name} is from run {manifest.get('run_id')}")
     require(manifest.get("sha") == sha, f"{name} was built from {manifest.get('sha')}, not {sha}")
     require(manifest.get("target") == target and manifest.get("artifact") == name, f"{name} names another image")
+    return name, manifest
+
+
+def load_one(
+    target: str,
+    definition: dict,
+    directory: pathlib.Path,
+    sha: str,
+    manifest: dict | None = None,
+) -> str:
+    name, resolved = (
+        (artifact_name(target, definition), manifest)
+        if manifest is not None
+        else read_manifest(target, definition, directory, sha)
+    )
     with (directory / "image.tar.zst").open("rb") as archive:
         unpack = subprocess.Popen(["zstd", "-d", "-q", "-c"], stdin=archive, stdout=subprocess.PIPE)
         try:
@@ -123,8 +147,8 @@ def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -
         finally:
             unpack.stdout.close()
         require(unpack.wait() == 0 and loaded.returncode == 0, f"docker load of {name} failed: {loaded.stderr.strip()}")
-    loaded_id = image_id(manifest["ref"])
-    require(loaded_id == manifest["id"], f"{name} loaded as {loaded_id}, not the saved {manifest['id']}")
+    loaded_id = image_id(resolved["ref"])
+    require(loaded_id == resolved["id"], f"{name} loaded as {loaded_id}, not the saved {resolved['id']}")
     for tag in definition["tags"]:
         subprocess.run(["docker", "tag", loaded_id, tag], check=True)
         require(image_id(tag) == loaded_id, f"{tag} does not point at {loaded_id}")
@@ -134,10 +158,26 @@ def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -
 def load(args: list[str], workdir: pathlib.Path) -> None:
     sha = checkout_sha()
     targets = plan(args)
+    prepared: list[tuple[str, dict, pathlib.Path, str, dict]] = []
     for target, definition in targets.items():
         name = artifact_name(target, definition)
-        print(f"Loaded {load_one(target, definition, workdir / name, sha)} ({name})")
-        shutil.rmtree(workdir / name)
+        directory = workdir / name
+        _, manifest = read_manifest(target, definition, directory, sha)
+        prepared.append((target, definition, directory, name, manifest))
+
+    def worker(item: tuple[str, dict, pathlib.Path, str, dict]) -> tuple[str, str]:
+        target, definition, directory, name, manifest = item
+        loaded = load_one(target, definition, directory, sha, manifest)
+        shutil.rmtree(directory)
+        return name, loaded
+
+    if prepared:
+        workers = min(LOAD_CONCURRENCY, len(prepared))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(worker, item) for item in prepared]
+            for future in futures:
+                name, loaded = future.result()
+                print(f"Loaded {loaded} ({name})")
     print(f"Using the {len(targets)} images the E2E images job built from {sha} in this run.")
 
 
