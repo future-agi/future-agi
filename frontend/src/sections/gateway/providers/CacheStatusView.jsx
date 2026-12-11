@@ -240,6 +240,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab={editorTab}
+        gatewayCacheEnabled={gatewayCacheEnabled}
       />
     </Stack>
   );

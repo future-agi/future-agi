@@ -56,6 +56,16 @@ describe("Gateway response cache setup notice and real doc links", () => {
       "INSTALLATION.md#gateway-response-cache",
     );
 
+    // Gated off when gateway runtime cache is enabled even if org cache.enabled is false
+    rerender(
+      <CacheConfigTab
+        cache={{ enabled: false }}
+        gatewayCacheEnabled
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("cache-config-runtime-notice")).toBeNull();
+
     // Gated off when cache is enabled and gateway runtime supports cache
     rerender(
       <CacheConfigTab
