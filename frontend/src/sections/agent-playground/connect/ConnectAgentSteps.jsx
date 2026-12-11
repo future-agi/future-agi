@@ -14,6 +14,7 @@ import { useAgentScanLogs } from "src/api/simulate-environments/sandboxLogs";
 import { LogsDrawer } from "src/sections/simulate/components/logs";
 import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
+import { Field as FormField } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
 import { TextLink } from "./connectBits";
 import { frameworkLabel } from "./frameworkLabels";
 import { MONO } from "./connectStyles";
@@ -86,6 +87,7 @@ export function FoundAgents({
       retrying={Boolean(scanLogQuery.isFetching)}
       title={scanLog?.title || "Code scan"}
       subtitle={logSubtitle}
+      backLabel="Back to connect agent"
       emptyText="No sandbox log recorded for this scan yet."
       onDownload={scanLog ? scanLogQuery.download : undefined}
       onLoadMore={scanLogQuery.hasMore ? scanLogQuery.loadMore : undefined}
@@ -317,10 +319,16 @@ export function AgentDetails({
   name,
   onName,
   envNames,
+  requiredEnvNames = [],
+  missingEnvNames = [],
+  rejectedEnvNames = [],
   values,
   onValue,
   extra,
   onExtra,
+  secretFiles = [],
+  onSecretFiles,
+  credentialFileMissing = false,
 }) {
   const onValues = (next) => {
     Object.entries(next).forEach(([envName, value]) => {
@@ -331,8 +339,8 @@ export function AgentDetails({
       .forEach((envName) => onValue(envName, ""));
   };
   return (
-    <Stack spacing={1.5}>
-      <Field
+    <Stack spacing={1.75}>
+      <FormField
         label="Name"
         required
         value={name}
@@ -341,10 +349,16 @@ export function AgentDetails({
       />
       <CodeEnvValues
         names={envNames}
+        requiredNames={requiredEnvNames}
+        missingNames={missingEnvNames}
+        rejectedNames={rejectedEnvNames}
         values={values}
         onValues={onValues}
         extra={extra}
         onExtra={onExtra}
+        secretFiles={secretFiles}
+        onSecretFiles={onSecretFiles}
+        credentialFileMissing={credentialFileMissing}
       />
     </Stack>
   );
@@ -353,8 +367,14 @@ AgentDetails.propTypes = {
   name: PropTypes.string.isRequired,
   onName: PropTypes.func.isRequired,
   envNames: PropTypes.arrayOf(PropTypes.string).isRequired,
+  requiredEnvNames: PropTypes.arrayOf(PropTypes.string),
+  missingEnvNames: PropTypes.arrayOf(PropTypes.string),
+  rejectedEnvNames: PropTypes.arrayOf(PropTypes.string),
   values: PropTypes.object.isRequired,
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,
   onExtra: PropTypes.func.isRequired,
+  secretFiles: PropTypes.array,
+  onSecretFiles: PropTypes.func,
+  credentialFileMissing: PropTypes.bool,
 };

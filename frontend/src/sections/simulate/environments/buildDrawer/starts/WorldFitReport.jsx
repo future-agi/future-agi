@@ -265,14 +265,73 @@ export default function WorldFitReport({
   fit,
   counting = false,
   disabled = false,
+  lockedBenchmark = false,
   onPair,
   onOtherWorld,
 }) {
   const [showUnmeasured, setShowUnmeasured] = useState(false);
   const { verdict } = fitVerdict(fit);
-  const matched = fit.rows.filter((row) => row.agent);
-  const missing = fit.rows.filter((row) => !row.agent);
+  const rows = fit.rows || [];
+  const hasRows = rows.length > 0;
+  const matched = rows.filter((row) => row.agent);
+  const missing = rows.filter((row) => !row.agent);
+  const platformActions = fit.platform_actions || [];
   const cases = (n) => `${n} ${n === 1 ? "case" : "cases"}`;
+  const tasks = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+  if (lockedBenchmark) {
+    return (
+      <Stack spacing={1.5}>
+        <Stack direction="row" spacing={1} alignItems="flex-start">
+          {counting ? (
+            <Typography sx={{ ...T13, color: "text.secondary" }}>
+              Counting tasks for this benchmark…
+            </Typography>
+          ) : (
+            <>
+              <Iconify
+                icon={VERDICT.ready.icon}
+                width={16}
+                sx={{ color: VERDICT.ready.tone, flexShrink: 0, mt: "2px" }}
+              />
+              <Typography sx={T13}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {VERDICT.ready.label}
+                </Box>
+                {`: all ${tasks(fit.total)} can be measured with ${agentName}.`}
+              </Typography>
+            </>
+          )}
+        </Stack>
+        {hasRows && (
+          <Box sx={{ pt: 0.5 }}>
+            <Typography sx={{ ...T12, color: "text.secondary", mb: 1 }}>
+              Benchmark tools provided by the locked world — matched
+              automatically by name.
+            </Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {rows.map((row) => (
+                <Box
+                  key={row.world}
+                  component="span"
+                  sx={{
+                    typography: "code_sm",
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: "4px",
+                    bgcolor: "action.selected",
+                    color: "text.secondary",
+                  }}
+                >
+                  {row.world}
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        )}
+      </Stack>
+    );
+  }
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -307,35 +366,39 @@ export default function WorldFitReport({
           {`${fit.split_coverage.train.runnable}/${fit.split_coverage.train.total} Train · ${fit.split_coverage.test.runnable}/${fit.split_coverage.test.total} Test scenarios runnable. Direct runs include both splits.`}
         </Typography>
       )}
-      <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
-        A case can only be graded if your agent has the tool it needs. Pair each
-        world tool with yours.
-      </Typography>
+      {hasRows && (
+        <>
+          <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
+            A case can only be graded if your agent has the tool it needs. Pair
+            each world tool with yours.
+          </Typography>
 
-      <Stack spacing={1.5}>
-        <ToolGroup
-          label="Mapped tools"
-          rows={matched}
-          mapped
-          agentName={agentName}
-          agentTools={fit.agent_tools}
-          disabled={disabled}
-          onPair={onPair}
-        />
-        <ToolGroup
-          label="Unmapped tools"
-          rows={missing}
-          mapped={false}
-          agentName={agentName}
-          agentTools={fit.agent_tools}
-          disabled={disabled}
-          onPair={onPair}
-        />
-      </Stack>
+          <Stack spacing={1.5}>
+            <ToolGroup
+              label="Mapped tools"
+              rows={matched}
+              mapped
+              agentName={agentName}
+              agentTools={fit.agent_tools}
+              disabled={disabled}
+              onPair={onPair}
+            />
+            <ToolGroup
+              label="Unmapped tools"
+              rows={missing}
+              mapped={false}
+              agentName={agentName}
+              agentTools={fit.agent_tools}
+              disabled={disabled}
+              onPair={onPair}
+            />
+          </Stack>
+        </>
+      )}
 
-      {fit.platform_actions.length > 0 && (
+      {platformActions.length > 0 && (
         <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {`Runs for real on ${agentName}'s platform: ${fit.platform_actions
+          {`Runs for real on ${agentName}'s platform: ${platformActions
             .map((tool) =>
               tool.description
                 ? `${tool.name} (${firstLower(tool.description).replace(/\.$/, "")})`
@@ -344,9 +407,11 @@ export default function WorldFitReport({
             .join(" · ")}. The world can't redirect platform actions.`}
         </Typography>
       )}
-      <Typography sx={{ ...T12, color: "text.secondary" }}>
-        Live: only the starting state is checked.
-      </Typography>
+      {hasRows && (
+        <Typography sx={{ ...T12, color: "text.secondary" }}>
+          Live: only the starting state is checked.
+        </Typography>
+      )}
 
       {!counting && fit.unmeasured.length > 0 && (
         <Box
@@ -384,28 +449,30 @@ export default function WorldFitReport({
         </Box>
       )}
 
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="flex-start"
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-          bgcolor: "action.hover",
-          px: 1.5,
-          py: 1,
-        }}
-      >
-        <Iconify
-          icon="solar:info-circle-linear"
-          width={16}
-          sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
-        />
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {`${agentName} is tested live and calls its own tools; this world only grades it. Test a simulated copy for simulated tools.`}
-        </Typography>
-      </Stack>
+      {hasRows && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="flex-start"
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            bgcolor: "action.hover",
+            px: 1.5,
+            py: 1,
+          }}
+        >
+          <Iconify
+            icon="solar:info-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
+          />
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {`${agentName} is tested live and calls its own tools; this world only grades it. Test a simulated copy for simulated tools.`}
+          </Typography>
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -415,6 +482,7 @@ WorldFitReport.propTypes = {
   // The fit's counts are of another pairing than its rows show.
   counting: PropTypes.bool,
   disabled: PropTypes.bool,
+  lockedBenchmark: PropTypes.bool,
   // (worldTool, agentTool or null): the person pairs a world tool with one of the agent's.
   onPair: PropTypes.func.isRequired,
   onOtherWorld: PropTypes.func,

@@ -1250,6 +1250,54 @@ describe("BuildEnvironmentDialog", () => {
     ).toBeDisabled();
   });
 
+  it("disables Build environment with a reading explanation when the agent is still being read", async () => {
+    versionsPage.results = [
+      {
+        id: "v1",
+        version_number: 1,
+        version_name_display: "v1",
+        is_active: false,
+        preflight_status: "pending",
+        check_step: "reading",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+    savedVersions["v1"] = {
+      id: "v1",
+      label: "v1",
+      check: "pending",
+      checkStep: "reading",
+    };
+    preflight.current = {
+      data: {
+        ok: false,
+        version_id: "v1",
+        checks: [
+          {
+            name: "version",
+            status: "in_progress",
+            message:
+              "v1 is still checking. Wait for the check to pass before building.",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog({ ...AGENT, activeVersionId: null });
+
+    expect(buildButton()).toBeDisabled();
+    expect(screen.getByTestId("build-env-preflight")).toHaveTextContent(
+      "v1 is still being read. This updates on its own.",
+    );
+    await expectSubmitTooltip(
+      "This agent is still being read. Wait for reading to finish first.",
+    );
+  });
+
   describe("the version a build uses", () => {
     const NO_PROMPT =
       "Version v1 has no prompt (target_system_prompt), which a LiveKit agent needs to be built. Pick a version that has one, or make the version that has one production, then build again.";
