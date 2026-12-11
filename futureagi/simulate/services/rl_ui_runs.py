@@ -834,6 +834,12 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
     run_key = None
     if run_ref is not None:
         entry = _find_entry(entries, run_ref)
+        if entry["state"] == "cancelled":
+            raise _refuse(
+                "run_cancelled",
+                "Cannot start held-out evaluation for a cancelled run.",
+                409,
+            )
         if entry["trains"] != trains:
             raise _refuse(
                 "compare_mixed",

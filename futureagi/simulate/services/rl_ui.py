@@ -30,6 +30,7 @@ from simulate.services import (
     rl_runs,
     rl_sessions,
     rl_ui_runs,
+    sandbox_logs,
 )
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
@@ -1143,11 +1144,11 @@ def attempt_detail(
     meta = _scenario_metadata(target, [key])
     title, _ = meta.get(key, (key, None))
     credits_map = rl_credits.hosted_execution_credits([execution])
-    has_log = (
-        execution.call_execution_id is not None
-        and CallLogEntry.objects.filter(
+    has_log = execution.call_execution_id is not None and (
+        CallLogEntry.objects.filter(
             call_execution_id=execution.call_execution_id
         ).exists()
+        or bool(_hosted_sandbox_log_lines(execution))
     )
     run_meta = (run.payload or {}).get("metadata") or {}
     return {
@@ -1205,6 +1206,50 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
     return lines
 
 
+def _hosted_sandbox_log_lines(
+    execution: HostedHarnessExecution,
+) -> list[dict[str, Any]]:
+    """Read trial-scoped Path B sandbox/harness log lines when CallLogEntry is absent."""
+    call_exec = getattr(execution, "call_execution", None)
+    if call_exec is None:
+        return []
+    trial_logs = sandbox_logs.build_trial_sandbox_logs(call_exec)
+    if not trial_logs.get("available"):
+        return []
+    return [
+        {
+            "at": entry.get("ts") or None,
+            "level": (entry.get("level") or "info").lower(),
+            "text": entry.get("message") or "",
+        }
+        for step in trial_logs.get("steps") or []
+        for entry in step.get("entries") or []
+    ]
+
+
+def _hosted_attempt_log_lines(
+    execution: HostedHarnessExecution,
+) -> list[dict[str, Any]]:
+    """Return log lines for a hosted execution from CallLogEntry or sandbox fallback."""
+    if execution.call_execution_id is None:
+        return []
+    entries = list(
+        CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
+        .order_by("logged_at", "created_at")
+        .only("logged_at", "severity_text", "body")
+    )
+    if entries:
+        return [
+            {
+                "at": entry.logged_at.isoformat() if entry.logged_at else None,
+                "level": (entry.severity_text or "info").lower(),
+                "text": entry.body or "",
+            }
+            for entry in entries
+        ]
+    return _hosted_sandbox_log_lines(execution)
+
+
 def attempt_log(
     request,
     attempt_ref: str,
@@ -1239,26 +1284,10 @@ def attempt_log(
     if hosted_pair is None:
         raise _attempt_not_found()
     _, execution = hosted_pair
-    if execution.call_execution_id is None:
+    lines = _hosted_attempt_log_lines(execution)
+    if not lines:
         raise _log_not_kept()
-    entries = list(
-        CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
-        .order_by("logged_at", "created_at")
-        .only("logged_at", "severity_text", "body")
-    )
-    if not entries:
-        raise _log_not_kept()
-    return {
-        "lines": [
-            {
-                "at": entry.logged_at.isoformat() if entry.logged_at else None,
-                "level": (entry.severity_text or "info").lower(),
-                "text": entry.body or "",
-            }
-            for entry in entries
-        ],
-        "truncated": False,
-    }
+    return {"lines": lines, "truncated": False}
 
 
 def run_logs(
@@ -1327,6 +1356,7 @@ def run_logs(
             lock_obj=run.locked_version,
         )
     ]
+    allowed_call_ids = set(call_ids)
     if call_ids:
         log_counts = {
             item["call_execution_id"]: (item["total"], item["errors"])
@@ -1341,9 +1371,20 @@ def run_logs(
             )
         }
         for run, execution in executions:
-            counts = log_counts.get(execution.call_execution_id)
-            if not counts or counts[0] == 0:
+            if execution.call_execution_id not in allowed_call_ids:
                 continue
+            counts = log_counts.get(execution.call_execution_id)
+            if counts and counts[0] > 0:
+                error_count = counts[1]
+            else:
+                fallback_lines = _hosted_sandbox_log_lines(execution)
+                if not fallback_lines:
+                    continue
+                error_count = sum(
+                    1
+                    for line in fallback_lines
+                    if line["level"] in ("error", "critical", "fatal")
+                )
             key = execution.source_scenario.scenario_key
             result_label, _, _, _, _ = _hosted_result(run, execution)
             receipt = getattr(execution, "receipt", None)
@@ -1357,7 +1398,7 @@ def run_logs(
                     "attempt_ref": f"e_{execution.call_execution_id}",
                     "scenario": key,
                     "result": result_label,
-                    "errors": counts[1],
+                    "errors": error_count,
                     "finished_at": finished,
                     "_sort": finished or "",
                 }

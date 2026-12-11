@@ -764,6 +764,84 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert run_logs.json()["results"][0]["errors"] == 1
 
 
+def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(lock, user, workspace):
+    from simulate.models import HostedHarnessAttempt, HostedHarnessEvent
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    sc = train_keys[0]
+    run, execs = _create_hosted_run(lock, scenario_keys=[sc])
+    ex = execs[0]
+    _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
+
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(job=run)
+        .order_by("-attempt_number")
+        .first()
+    )
+    if attempt is None:
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=run,
+            attempt_number=1,
+            provider_ref="sbx-pathb-fallback",
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=1,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Agent turn started",
+            "level": "info",
+            "trial_key": ex.execution_key,
+        },
+        digest="sha256:" + "1" * 64,
+        emitted_at=timezone.now(),
+    )
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=2,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Tool call failed",
+            "level": "error",
+            "trial_key": ex.execution_key,
+        },
+        digest="sha256:" + "2" * 64,
+        emitted_at=timezone.now(),
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    assert detail.status_code == 200
+    assert detail.json()["has_log"] is True
+
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+    assert log_res.status_code == 200
+    lines = log_res.json()["lines"]
+    assert any(
+        ln["level"] == "info" and "Agent turn started" in ln["text"] for ln in lines
+    )
+    assert any(
+        ln["level"] == "error" and "Tool call failed" in ln["text"] for ln in lines
+    )
+
+    run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
+    assert run_logs.status_code == 200
+    assert run_logs.json()["count"] == 1
+    assert run_logs.json()["results"][0]["attempt_ref"] == f"e_{ex.call_execution_id}"
+    assert run_logs.json()["results"][0]["errors"] == 1
+
+
 def test_labelled_run_filters_and_checkpoint_narrowing(lock, user, workspace):
     from simulate.services.harness_versioning.locked_versions import (
         locked_version_splits,
