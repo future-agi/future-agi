@@ -362,6 +362,12 @@ fi
 # already the minimal opt-out one.
 if (( NO_TELEMETRY == 1 )); then
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true
+  if _env_exported FUTURE_AGI_TELEMETRY_DISABLED; then
+    shell_telemetry_disabled=$(printf '%s' "${FUTURE_AGI_TELEMETRY_DISABLED}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+    if [[ ! "$shell_telemetry_disabled" =~ ^(1|true|yes|on)$ ]]; then
+      die "FUTURE_AGI_TELEMETRY_DISABLED is exported in your shell and overrides .env for Docker Compose containers, so deployment telemetry would stay on. Run \`unset FUTURE_AGI_TELEMETRY_DISABLED\` (and remove it wherever your shell sets it), then re-run --no-telemetry."
+    fi
+  fi
   ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
 fi
 # .env files made from an older .env.example turned this on.
