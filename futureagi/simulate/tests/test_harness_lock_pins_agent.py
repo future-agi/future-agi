@@ -276,7 +276,7 @@ def test_migration_0170_leaves_existing_locks_null_and_working(
     client = env_with_two_agents["client"]
 
     migration_mod = importlib.import_module(
-        "simulate.migrations.0171_harness_locked_version_agent_version"
+        "simulate.migrations.0172_harness_locked_version_agent_version"
     )
     assert not hasattr(migration_mod, "backfill_locked_agent_version")
     assert len(migration_mod.Migration.operations) == 1

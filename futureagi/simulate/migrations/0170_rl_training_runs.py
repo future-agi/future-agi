@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0168_rl_certify_data"),
+        ("simulate", "0169_alter_agentfixrun_state"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0170_rl_attempt_record"),
+        ("simulate", "0171_rl_attempt_record"),
     ]
 
     operations = [
