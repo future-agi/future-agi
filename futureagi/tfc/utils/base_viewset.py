@@ -309,15 +309,24 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
     a request that resolved no workspace reads nothing, unless the user is an
     organization Admin or Owner, who reads every workspace of the organization.
     A viewset whose rows are organization-level settings that every member
-    reads sets ``allow_org_wide_without_workspace = True``.
+    reads sets ``allow_org_wide_without_workspace = True``; even then, a
+    missing request, a request with no organization, an unauthenticated
+    caller, or a request marked with ``NO_WORKSPACE_ACCESS`` reads nothing.
     """
 
     #: Keep organization-wide reads for a request with no workspace. Only for
     #: organization-level resources, never for workspace content.
     allow_org_wide_without_workspace = False
 
-    def _no_workspace_read_allowed(self, request):
+    def _no_workspace_read_allowed(self, request: Any) -> bool:
+        if request is None or withholds_workspace_rows(request):
+            return False
         if self.allow_org_wide_without_workspace:
+            if not getattr(request, "organization", None):
+                return False
+            user = getattr(request, "user", None)
+            if user is None or not getattr(user, "is_authenticated", False):
+                return False
             return True
         return _reads_every_workspace(request)
 
