@@ -338,6 +338,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
 
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {
