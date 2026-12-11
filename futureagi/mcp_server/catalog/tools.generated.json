@@ -10535,6 +10535,7 @@
             "enum": [
               "reading",
               "awaiting_approval",
+              "needs_input",
               "building",
               "running",
               "completed",
@@ -17915,6 +17916,11 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "start_over": {
+            "title": "Start over",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17936,7 +17942,9 @@
             "id"
           ],
           "query": [],
-          "body": []
+          "body": [
+            "start_over"
+          ]
         }
       },
       "response": {

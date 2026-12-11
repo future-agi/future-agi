@@ -2041,13 +2041,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        validated = getattr(request, "validated_data", None) or {}
         job, resume_from = retry_failed_build(
             job,
             user=request.user,
             base_url=_public_base_url(request),
             request=request,
-            start_over=bool(validated.get("start_over", False)),
+            start_over=request.validated_data["start_over"],
         )
         return Response(
             {
@@ -2077,20 +2076,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        validated = getattr(request, "validated_data", None) or {}
         job, resume_from, applied = resume_build_with_inputs(
             job,
-            inputs={
-                "secret_values": validated.get("secret_values") or {},
-                "env_values": validated.get("env_values") or {},
-                "secret_files": validated.get("secret_files") or {},
-                "agent_config": validated.get("agent_config") or {},
-                "answers": validated.get("answers") or {},
-            },
+            inputs=request.validated_data,
             user=request.user,
             base_url=_public_base_url(request),
             request=request,
-            start_over=bool(validated.get("start_over", False)),
+            start_over=request.validated_data["start_over"],
         )
         return Response(
             {

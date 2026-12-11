@@ -1173,6 +1173,7 @@ export const BUILD_STOPPED_COPY = {
     uploadFailed: "Couldn't upload the credential file. Check the file and try again.",
     validationFailed:
       "Please fix the highlighted fields before resuming the build.",
+    requestFailed: "Couldn't resume the build. Try again.",
     resumedToast: (stage, versionNumber) => {
       const stagePart =
         stage && stage !== "start"

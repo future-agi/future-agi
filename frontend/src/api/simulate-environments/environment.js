@@ -16,6 +16,7 @@ import {
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   ENV_STATUS,
   PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
@@ -65,12 +66,15 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  const stage = data?.status?.stage;
   if (
-    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
-    !data?.job?.metadata?.design
+    !data?.status?.cancel_requested_at &&
+    (stage === AWAITING_USER_INPUT_STAGE ||
+      stage === ENV_STATUS.NEEDS_INPUT ||
+      (stage === AWAITING_APPROVAL_STAGE && !data?.job?.metadata?.design))
   )
     return PARKED_REFETCH_MS;
-  return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
+  return terminalStages.has(stage) ? false : REFETCH_MS;
 };
 
 // Shared react-query config for the single harness-job poll. The build page's
@@ -578,7 +582,11 @@ export function useEnvironment(envId) {
     const merged = detailReady
       ? overlayDefined(base, detail.env)
       : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
-    const env = base.status ? { ...merged, status: base.status } : merged;
+    const env = {
+      ...merged,
+      ...(base.status ? { status: base.status } : {}),
+      ...(base.buildStatus ? { buildStatus: base.buildStatus } : {}),
+    };
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is
     // not lost to useEnvState's write-once seed: use the real detail state when

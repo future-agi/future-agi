@@ -45,7 +45,9 @@ from simulate.serializers.harness_image_world import (
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
+    HarnessBuildSecretFileRefSerializer,
     HarnessCapabilityScopeSerializer,
+    HarnessCredentialProbeResultSerializer,
     HarnessRunHeldBackSerializer,
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
@@ -335,7 +337,7 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
     reading = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
-    needs_input = serializers.IntegerField(required=False, default=0)
+    needs_input = serializers.IntegerField()
     building = serializers.IntegerField()
     running = serializers.IntegerField()
     completed = serializers.IntegerField()
@@ -1275,12 +1277,12 @@ class HarnessEnvironmentBuildResumeRequestSerializer(serializers.Serializer):
         default=dict,
     )
     secret_files = serializers.DictField(
-        child=serializers.JSONField(),
+        child=HarnessBuildSecretFileRefSerializer(),
         required=False,
         default=dict,
     )
     agent_config = serializers.DictField(
-        child=serializers.JSONField(),
+        child=JsonValueField(),
         required=False,
         default=dict,
     )
@@ -1302,8 +1304,8 @@ class HarnessEnvironmentBuildResumeResponseSerializer(serializers.Serializer):
     )
     new_agent_version_id = serializers.UUIDField(allow_null=True, required=False)
     new_agent_version_number = serializers.IntegerField(allow_null=True, required=False)
-    probes = serializers.ListField(
-        child=serializers.JSONField(),
+    probes = HarnessCredentialProbeResultSerializer(
+        many=True,
         required=False,
         default=list,
     )

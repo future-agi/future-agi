@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BuildStoppedStrip from "../BuildStoppedStrip";
 import {
@@ -102,7 +102,50 @@ describe("buildSteps multi-stage resume and code-issue helpers", () => {
       },
     };
     expect(stopCase(status, step)).toBe("agentCode");
-    expect(stopSentence(status, step)).toBe("Your agent crashed during startup");
+    expect(stopSentence(status, step)).toBe(
+      "Your agent code is missing a Python dependency.",
+    );
+    expect(
+      stopSentence(
+        {
+          stage: "failed",
+          failure_summary: {
+            owner: "agent_code",
+            title: "Your agent crashed during startup",
+          },
+        },
+        step,
+      ),
+    ).toBe("Your agent crashed during startup");
+  });
+
+  it("distinguishes awaiting_user_input from design approval parked state", () => {
+    const step = stepOfStage("validating_environment");
+    expect(
+      stopCase(
+        { state: "parked", stage: "awaiting_user_input" },
+        step,
+      ),
+    ).toBe("needsInput");
+    expect(
+      stopCase(
+        { state: "parked", stage: "awaiting_approval" },
+        step,
+      ),
+    ).not.toBe("needsInput");
+    expect(
+      stoppedStep({ state: "parked", stage: "awaiting_approval" }),
+    ).toBeNull();
+    expect(
+      stopCase(
+        {
+          stage: "failed",
+          input_request: { summary: "stale request" },
+          failure: { domain: "infrastructure" },
+        },
+        step,
+      ),
+    ).toBe("ours");
   });
 });
 
@@ -202,6 +245,125 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     expect(
       screen.getAllByText("OpenAI rejected OPENAI_API_KEY (HTTP 401).").length,
     ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("displays unmatched server field errors in the banner instead of asking to fix highlighted fields", async () => {
+    const status = {
+      state: "parked",
+      stage: "awaiting_user_input",
+      retry_from: "validation",
+      input_request: {
+        reason_code: "target_runtime_configuration_missing",
+        failed_stage: "validating_environment",
+        resume_stage: "validation",
+        summary: "Provide OPENAI_API_KEY to resume.",
+        fields: [
+          {
+            key: "OPENAI_API_KEY",
+            kind: "secret",
+            label: "OpenAI API key",
+            required: true,
+            sensitive: true,
+          },
+        ],
+      },
+    };
+
+    mockResumeMutate.mockImplementationOnce((_payload, opts) => {
+      opts.onError({
+        statusCode: 422,
+        details: {
+          field_errors: {
+            SIP_OUTBOUND_TRUNK: "LiveKit trunk rejected the caller number.",
+            AGENT_ENTRYPOINT: ["Entrypoint could not be loaded."],
+          },
+        },
+      });
+    });
+
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-unmatched"
+        status={status}
+        step={stepOfStage("validating_environment")}
+        readsAgent
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("missing-input-field-OPENAI_API_KEY"), {
+      target: { value: "sk-valid-looking" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "SIP_OUTBOUND_TRUNK: LiveKit trunk rejected the caller number.",
+    );
+    expect(alert.textContent).toContain(
+      "AGENT_ENTRYPOINT: Entrypoint could not be loaded.",
+    );
+    expect(alert.textContent).not.toContain("highlighted fields");
+  });
+
+  it("shows both matched field helper text and unmatched field errors from flat error.details", async () => {
+    const status = {
+      state: "parked",
+      stage: "awaiting_user_input",
+      retry_from: "validation",
+      input_request: {
+        reason_code: "target_runtime_configuration_missing",
+        failed_stage: "validating_environment",
+        resume_stage: "validation",
+        summary: "Provide OPENAI_API_KEY to resume.",
+        fields: [
+          {
+            key: "OPENAI_API_KEY",
+            kind: "secret",
+            label: "OpenAI API key",
+            required: true,
+            sensitive: true,
+          },
+        ],
+      },
+    };
+
+    mockResumeMutate.mockImplementationOnce((_payload, opts) => {
+      opts.onError({
+        statusCode: 422,
+        message: "Validation failed.",
+        details: {
+          field_errors: {
+            OPENAI_API_KEY: "API key format is invalid.",
+            HIDDEN_CONFIG: "Not allowed in plaintext.",
+          },
+        },
+      });
+    });
+
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-mixed"
+        status={status}
+        step={stepOfStage("validating_environment")}
+        readsAgent
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("missing-input-field-OPENAI_API_KEY"), {
+      target: { value: "bad" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Validation failed.");
+    expect(alert.textContent).toContain(
+      "HIDDEN_CONFIG: Not allowed in plaintext.",
+    );
+    expect(screen.getByText("API key format is invalid.")).toBeTruthy();
   });
 
   it("shows clear agent-code error callout, excerpt, action hint, and mid-pipeline resume button", () => {

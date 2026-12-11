@@ -4,6 +4,7 @@ import {
   designProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
+import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
 import { BUILD_STOPPED_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
@@ -205,11 +206,7 @@ export function atLeastResumePoint(step, status) {
 
 export function stoppedStep(status, { events, outputs, designApproved } = {}) {
   let step = null;
-  if (
-    status?.stage === "awaiting_user_input" ||
-    status?.state === "parked" ||
-    status?.input_request
-  ) {
+  if (status?.stage === AWAITING_USER_INPUT_STAGE) {
     const failedStage =
       status?.input_request?.failed_stage ||
       status?.checkpoint?.failed_stage ||
@@ -445,11 +442,7 @@ export function tabWaits(
 }
 
 export function stopCase(status, step) {
-  if (
-    status?.stage === "awaiting_user_input" ||
-    status?.state === "parked" ||
-    status?.input_request
-  ) {
+  if (status?.stage === AWAITING_USER_INPUT_STAGE) {
     return "needsInput";
   }
   if (status?.stage === "canceled") return "canceled";

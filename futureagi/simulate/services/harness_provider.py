@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from accounts.models import Workspace
     from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
+    from simulate.services.harness_credential_probes import ProbeResult
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -1115,10 +1116,8 @@ def serialize_job(
     events_after: int | None = None,
     turn_totals: dict[uuid.UUID, float] | None = None,
 ) -> dict[str, Any]:
-    from simulate.services.harness_build_checkpoint import (
-        build_input_request_of,
-        diagnose_build_failure,
-    )
+    from simulate.services.harness_build_checkpoint import build_input_request_of
+    from simulate.services.harness_build_diagnosis import diagnose_build_failure
     from simulate.services.harness_cancel import cancel_status
     from simulate.services.harness_designs import design_phase
     from simulate.services.harness_usage import harness_consumption
@@ -1328,7 +1327,9 @@ def serialize_job(
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
             "failure": _public_failure(job.failure),
-            "failure_summary": diagnose_build_failure(job.failure),
+            "failure_summary": diagnose_build_failure(
+                job.failure, attempt_id=attempt.id if attempt else None
+            ),
             "input_request": build_input_request_of(job),
             "checkpoint": _public_build_checkpoint(job),
             "retry_from": _retry_from(job),
@@ -1783,13 +1784,6 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
     Values arrive only through the write-only ``credential_values`` preflight field; a
     LiveKit URL entered as public config counts toward that family. Nothing is stored.
     """
-    from simulate.services.harness_credential_probes import (
-        probe_all,
-        probe_livekit_phone_routing,
-        probe_provider_target,
-    )
-    from simulate.services.phone_telephony import platform_phone_telephony
-
     if secret_payload["source"]["kind"] == "remote":
         return []
     submitted_secrets = secret_payload.get("credential_values") or {}
@@ -1797,41 +1791,146 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
         str(alias).upper(): str(secret_value)
         for alias, secret_value in submitted_secrets.items()
     }
-    config = secret_payload["agent"].get("config") or {}
-    livekit_url = config.get("livekit_url") or config.get("LIVEKIT_URL")
-    if livekit_url and not secret_values.get("LIVEKIT_URL", "").strip():
-        secret_values["LIVEKIT_URL"] = str(livekit_url)
-    results = list(probe_all(secret_values))
-    agent = secret_payload["agent"]
+    return [
+        result.as_dict()
+        for result in credential_probe_results(secret_payload["agent"], secret_values)
+    ]
+
+
+_TARGET_PROBE_CONFIG_FIELDS: dict[str, str] = {
+    "vapi_target": "assistant_id",
+    "retell_target": "agent_id",
+    "retell_chat_target": "agent_id",
+    "livekit_target": "agent_name",
+    "livekit_routing": "phone_number",
+}
+
+
+def probe_result_config_field(provider: str) -> str | None:
+    """The agent config field verified by a target/routing probe provider, if any."""
+    return _TARGET_PROBE_CONFIG_FIELDS.get(provider)
+
+
+def _target_probe_spec(
+    agent: Mapping[str, Any],
+    *,
+    require_mode: bool = True,
+) -> tuple[str, str, str, frozenset[str]] | None:
+    """Canonical connector-to-target probe mapping shared by preflight and build resume.
+
+    Returns ``(connector, target_kind, target_field, relevant_aliases)`` or ``None``.
+    """
     connector = str(agent.get("connector") or "").strip().lower()
     mode = str(agent.get("mode") or "").strip().lower()
-    if connector in {"vapi", "retell", "retell_chat"} and mode in {
-        "connect_only",
-        "provider_import",
-    }:
+    if connector in {"vapi", "retell", "retell_chat"}:
+        allowed_modes = {"connect_only", "provider_import"}
+        if mode not in allowed_modes and (require_mode or bool(mode)):
+            return None
         target_field = "assistant_id" if connector == "vapi" else "agent_id"
-        target = probe_provider_target(
+        alias = "VAPI_API_KEY" if connector == "vapi" else "RETELL_API_KEY"
+        return connector, "provider_target", target_field, frozenset({alias})
+    if connector == "livekit":
+        if mode != "connect_only" and (require_mode or bool(mode)):
+            return None
+        return (
             connector,
-            (agent.get("config") or {}).get(target_field),
-            secret_values,
+            "provider_target",
+            "agent_name",
+            frozenset({"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}),
         )
-        if target is not None:
-            results.append(target)
-    if connector == "livekit" and mode == "connect_only":
-        target = probe_provider_target(
-            connector, config.get("agent_name"), secret_values
+    if connector == "phone":
+        if mode != "connect_only" and (require_mode or bool(mode)):
+            return None
+        return (
+            connector,
+            "phone_routing",
+            "phone_number",
+            frozenset(
+                {
+                    "LIVEKIT_URL",
+                    "LIVEKIT_API_KEY",
+                    "LIVEKIT_API_SECRET",
+                    "LIVEKIT_AGENT_NAME",
+                }
+            ),
         )
-        if target is not None:
-            results.append(target)
-    if connector == "phone" and mode == "connect_only":
-        routing = probe_livekit_phone_routing(
-            str(config.get("phone_number") or ""),
-            secret_values,
-            platform_phone_telephony().get("SIP_OUTBOUND_FROM_NUMBER", ""),
+    return None
+
+
+def credential_probe_results(
+    agent: Mapping[str, Any],
+    secret_values: Mapping[str, str],
+    *,
+    require_mode: bool = True,
+    touched_aliases: set[str] | None = None,
+    touched_config_keys: set[str] | None = None,
+) -> list[ProbeResult]:
+    """Every live check of an agent's credentials and target: each key against its
+    provider, the provider agent it names, and for a phone agent the trunk's routing
+    of a call from the platform's own number.
+
+    When ``touched_aliases`` or ``touched_config_keys`` is provided (build resume),
+    runs only the provider and target/routing probes affected by the touched inputs.
+    """
+    from simulate.services.harness_credential_probes import (
+        PROVIDER_PROBES,
+        probe_all,
+        probe_livekit_phone_routing,
+        probe_provider_target,
+        probed_names,
+    )
+    from simulate.services.phone_telephony import platform_phone_telephony
+
+    normalized_secrets = {
+        str(alias).upper(): str(secret_value)
+        for alias, secret_value in secret_values.items()
+    }
+    config = agent.get("config") or {}
+    livekit_url = config.get("livekit_url") or config.get("LIVEKIT_URL")
+    if livekit_url and not normalized_secrets.get("LIVEKIT_URL", "").strip():
+        normalized_secrets["LIVEKIT_URL"] = str(livekit_url)
+
+    scoped = touched_aliases is not None or touched_config_keys is not None
+    upper_touched = {str(alias).upper() for alias in (touched_aliases or set())}
+    touched_cfg = set(touched_config_keys or set())
+    if "livekit_url" in touched_cfg or "LIVEKIT_URL" in touched_cfg:
+        upper_touched.add("LIVEKIT_URL")
+
+    results: list[ProbeResult] = []
+    if not scoped:
+        results.extend(probe_all(normalized_secrets))
+    elif upper_touched:
+        for res in probe_all(normalized_secrets):
+            provider_aliases = set(res.aliases)
+            if res.provider in PROVIDER_PROBES:
+                provider_aliases |= set(probed_names(res.provider))
+            if provider_aliases & upper_touched:
+                results.append(res)
+
+    spec = _target_probe_spec(agent, require_mode=require_mode)
+    if spec is not None:
+        connector, target_kind, target_field, relevant_aliases = spec
+        should_probe_target = (
+            not scoped
+            or target_field in touched_cfg
+            or bool(upper_touched & relevant_aliases)
         )
-        if routing is not None:
-            results.append(routing)
-    return [result.as_dict() for result in results]
+        if should_probe_target:
+            if target_kind == "provider_target":
+                target = probe_provider_target(
+                    connector,
+                    config.get(target_field),
+                    normalized_secrets,
+                )
+            else:
+                target = probe_livekit_phone_routing(
+                    str(config.get("phone_number") or ""),
+                    normalized_secrets,
+                    platform_phone_telephony().get("SIP_OUTBOUND_FROM_NUMBER", ""),
+                )
+            if target is not None:
+                results.append(target)
+    return results
 
 
 _SOURCE_FIX_HINTS = {

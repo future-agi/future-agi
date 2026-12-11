@@ -17,10 +17,10 @@ from simulate.services.harness_build_checkpoint import (
     AWAITING_USER_INPUT_STAGE,
     BUILD_CHECKPOINT_KEY,
     BUILD_USER_INPUTS_KEY,
+    MAX_BUILD_INPUT_ROUNDS,
     build_input_request_of,
     build_parked,
     completed_stages_for_resume,
-    diagnose_build_failure,
     infer_resume_stage,
     input_request_from_refusal,
     inspect_checkpoint_artifacts,
@@ -28,8 +28,20 @@ from simulate.services.harness_build_checkpoint import (
     restorable_build_checkpoint,
     sanitize_input_request,
 )
-from simulate.services.harness_build_inputs import validate_and_apply_build_inputs
-from simulate.services.harness_build_retry import resume_point, retryable
+from simulate.services.harness_build_diagnosis import diagnose_build_failure
+from simulate.services.harness_build_inputs import (
+    _SENSITIVE_FIELD_ERROR,
+    _is_sensitive_key,
+    probe_build_inputs,
+    validate_and_apply_build_inputs,
+    validate_build_inputs,
+)
+from simulate.services.harness_build_retry import (
+    resume_build_with_inputs,
+    resume_point,
+    retry_failed_build,
+    retryable,
+)
 from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.harness_credentials import AGENT_VERSION_KEY_PREFIX
 from simulate.services.hosted_harness import HostedHarnessError
@@ -76,7 +88,11 @@ def _stub_job(
         cancel_requested_at=None,
         deleted=False,
         failure=None,
-        payload=payload or {"agent": {"connector": "http", "config": {}, "secret_refs": {}}, "metadata": {}},
+        payload=payload
+        or {
+            "agent": {"connector": "http", "config": {}, "secret_refs": {}},
+            "metadata": {},
+        },
     )
 
 
@@ -88,22 +104,26 @@ class TestCheckpointInspectionAndRestore:
 
         contract_only = _make_tar_gz({"./contract.json": '{"agent_name":"a"}'})
         assert infer_resume_stage(contract_only) == "world"
-        assert infer_resume_stage(contract_only, requested_stage="validation") == "world"
+        assert (
+            infer_resume_stage(contract_only, requested_stage="validation") == "world"
+        )
 
         with_world = _make_tar_gz(
             {
                 "./contract.json": '{"agent_name":"a"}',
-                "./world.sqlite": b"SQLite format 3\x00",
+                "./manifest.json": '{"version": 1}',
             }
         )
         assert infer_resume_stage(with_world) == "scenarios"
         assert infer_resume_stage(with_world, requested_stage="world") == "world"
-        assert infer_resume_stage(with_world, requested_stage="validation") == "scenarios"
+        assert (
+            infer_resume_stage(with_world, requested_stage="validation") == "scenarios"
+        )
 
         with_scenarios = _make_tar_gz(
             {
                 "./contract.json": '{"agent_name":"a"}',
-                "./world.sqlite": b"SQLite format 3\x00",
+                "./manifest.json": '{"version": 1}',
                 "./scenarios.json": '[{"scenario_key":"s1"}]',
                 "./scenarios/s1/scenario.json": '{"scenario_key":"s1"}',
             }
@@ -114,8 +134,13 @@ class TestCheckpointInspectionAndRestore:
             "has_scenarios": True,
         }
         assert infer_resume_stage(with_scenarios) == "validation"
-        assert infer_resume_stage(with_scenarios, requested_stage="checks") == "checks"
-        assert infer_resume_stage(with_scenarios, requested_stage="scenarios") == "scenarios"
+        assert (
+            infer_resume_stage(with_scenarios, requested_stage="checks") == "validation"
+        )
+        assert (
+            infer_resume_stage(with_scenarios, requested_stage="scenarios")
+            == "scenarios"
+        )
         assert completed_stages_for_resume("validation") == [
             "understand",
             "world",
@@ -140,7 +165,9 @@ class TestCheckpointInspectionAndRestore:
         for_scenarios = _tar_members(restorable_build_checkpoint(archive, "scenarios"))
         assert for_scenarios == {"contract.json", "world.sqlite", "scenarios.json"}
 
-        for_validation = _tar_members(restorable_build_checkpoint(archive, "validation"))
+        for_validation = _tar_members(
+            restorable_build_checkpoint(archive, "validation")
+        )
         assert "contract.json" in for_validation
         assert ".futureagi-build-finished.json" in for_validation
         assert "cost.json" not in for_validation
@@ -171,9 +198,11 @@ class TestCheckpointInspectionAndRestore:
         }
         sandbox = SimpleNamespace(
             fs=SimpleNamespace(
-                download_file=lambda path, _t: json.dumps(payload).encode("utf-8")
-                if path == "/work/authoring/.futureagi-input-needed.json"
-                else (_ for _ in ()).throw(FileNotFoundError())
+                download_file=lambda path, _t: (
+                    json.dumps(payload).encode("utf-8")
+                    if path == "/work/authoring/.futureagi-input-needed.json"
+                    else (_ for _ in ()).throw(FileNotFoundError())
+                )
             )
         )
         parsed = read_input_needed(sandbox)
@@ -199,7 +228,7 @@ class TestAgentCodeFailureDiagnosis:
                 "message": "Runtime validation failed",
                 "details": {
                     "process_logs": (
-                        'Traceback (most recent call last):\n'
+                        "Traceback (most recent call last):\n"
                         '  File "/work/source/agent/app.py", line 14, in <module>\n'
                         "ModuleNotFoundError: No module named 'stripe'\n"
                     )
@@ -212,7 +241,10 @@ class TestAgentCodeFailureDiagnosis:
         assert "missing a Python dependency" in summary["message"]
         assert "agent/app.py" in summary["evidence_excerpt"]
         assert "/work/source/" not in summary["evidence_excerpt"]
-        assert "ModuleNotFoundError: No module named 'stripe'" in summary["evidence_excerpt"]
+        assert (
+            "ModuleNotFoundError: No module named 'stripe'"
+            in summary["evidence_excerpt"]
+        )
         assert "push a fix" in summary["action_hint"].lower()
 
     def test_diagnoses_syntax_error_without_closed_cause_and_redacts_secrets(self):
@@ -229,7 +261,7 @@ class TestAgentCodeFailureDiagnosis:
         assert summary["owner"] == "agent_code"
         assert "syntax error" in summary["message"].lower()
         assert "sk-secret1234567890abcd" not in (summary["evidence_excerpt"] or "")
-        assert "[redacted]" in (summary["evidence_excerpt"] or "")
+        assert "[REDACTED]" in (summary["evidence_excerpt"] or "")
 
     def test_diagnoses_infrastructure_separately_from_agent_code(self):
         summary = diagnose_build_failure(
@@ -265,7 +297,10 @@ class TestBuildResumePointAndRetryable:
             },
         )
         assert build_parked(base) is True
-        assert build_input_request_of(base)["reason_code"] == "target_runtime_configuration_missing"
+        assert (
+            build_input_request_of(base)["reason_code"]
+            == "target_runtime_configuration_missing"
+        )
         assert retryable(base) is True
         assert resume_point(base) == "validation"
 
@@ -441,9 +476,7 @@ class TestBuildInputValidationAndVersioning:
         )
 
         mock_qs = MagicMock()
-        mock_qs.select_for_update.return_value.select_related.return_value.get.return_value = (
-            locked_job
-        )
+        mock_qs.select_for_update.return_value.select_related.return_value.get.return_value = locked_job
 
         with (
             patch(
@@ -459,16 +492,14 @@ class TestBuildInputValidationAndVersioning:
             ),
             patch.object(HostedHarnessJob, "no_workspace_objects", mock_qs),
             patch(
-                "simulate.services.harness_agent_versions._side_row",
+                "simulate.services.harness_agent_versions.version_runtime",
                 side_effect=[SimpleNamespace(agent_payload={}), new_runtime],
             ),
             patch(
                 "simulate.services.harness_agent_versions.create_agent_version",
                 return_value=new_version,
             ) as mock_create,
-            patch(
-                "simulate.services.harness_design_review.move_build_to"
-            ) as mock_move,
+            patch("simulate.services.harness_design_review.move_build_to") as mock_move,
         ):
             applied = validate_and_apply_build_inputs(
                 locked_job,
@@ -489,8 +520,12 @@ class TestBuildInputValidationAndVersioning:
 
         # Verify names-only refs in job.payload and ZERO secret values stored anywhere.
         refs = locked_job.payload["agent"]["secret_refs"]
-        assert refs["OPENAI_API_KEY"]["key"] == f"{AGENT_VERSION_KEY_PREFIX}OPENAI_API_KEY"
-        assert refs["TENANT_REGION"]["key"] == f"{AGENT_VERSION_KEY_PREFIX}TENANT_REGION"
+        assert (
+            refs["OPENAI_API_KEY"]["key"] == f"{AGENT_VERSION_KEY_PREFIX}OPENAI_API_KEY"
+        )
+        assert (
+            refs["TENANT_REGION"]["key"] == f"{AGENT_VERSION_KEY_PREFIX}TENANT_REGION"
+        )
         serialized = json.dumps(locked_job.payload)
         assert "sk-super-secret-value-123" not in serialized
         assert locked_job.payload["metadata"][BUILD_USER_INPUTS_KEY]["answers"] == {
@@ -571,7 +606,7 @@ class TestDevFailureDiagnosticsAndRefusals:
                     "code": "authoring_runtime_validation_failed",
                     "cause": "unknown",
                     "message": (
-                        'GeneratedRuntimeError: generated_runtime_secret_material_detected: '
+                        "GeneratedRuntimeError: generated_runtime_secret_material_detected: "
                         '{"files": ["fake_data.py"], "total": 1}'
                     ),
                 },
@@ -677,7 +712,9 @@ class TestDevFailureDiagnosticsAndRefusals:
                 "code": "guest_crashed",
                 "domain": "infrastructure",
                 "message": "guest entrypoint exited 1",
-                "details": {"guest_log_tail": "world saved, reviewing\nthe harness did not finish the build in time"},
+                "details": {
+                    "guest_log_tail": "world saved, reviewing\nthe harness did not finish the build in time"
+                },
             }
         )
         assert timeout["owner"] == "infrastructure"
@@ -685,7 +722,9 @@ class TestDevFailureDiagnosticsAndRefusals:
         assert "resume" in timeout["action_hint"].lower()
 
     def test_provider_credentials_invalid_refusal_builds_livekit_input_request(self):
-        from simulate.services.harness_build_checkpoint import input_request_from_refusal
+        from simulate.services.harness_build_checkpoint import (
+            input_request_from_refusal,
+        )
 
         req = input_request_from_refusal(
             "provider_credentials_invalid",
@@ -700,3 +739,1021 @@ class TestDevFailureDiagnosticsAndRefusals:
         ]
 
 
+class TestSensitiveKeysAndPlaintextGuards:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "max_tokens",
+            "min_tokens",
+            "token_type",
+            "token_limit",
+            "auth_method",
+            "auth_mode",
+            "key_name",
+            "key_prefix",
+            "pass_threshold",
+            "partition_key",
+            "private_mode",
+            "cert_path",
+            "api_url",
+            "webhook_url",
+            "livekit_url",
+            "clarification",
+        ],
+    )
+    def test_non_secret_names_are_not_misclassified_as_sensitive(self, name):
+        assert _is_sensitive_key(name) is False
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "OPENAI_API_KEY",
+            "api_key",
+            "apikey",
+            "LIVEKIT_API_SECRET",
+            "client_secret",
+            "password",
+            "db_password",
+            "db_pass",
+            "redis_pwd",
+            "passphrase",
+            "access_token",
+            "github_token",
+            "CUA_ENDPOINT_TOKEN",
+            "private_key",
+            "signing_key",
+            "aws_access_key_id",
+            "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            "sentry_dsn",
+            "connection_string",
+            "conn_str",
+            "session_cookie",
+            "authorization",
+            "auth_header",
+            "stripe_sk",
+        ],
+    )
+    def test_real_secret_names_are_classified_as_sensitive(self, name):
+        assert _is_sensitive_key(name) is True
+
+    def test_non_sensitive_requested_answers_are_accepted_not_dropped(self):
+        non_secret_keys = [
+            "max_tokens",
+            "auth_method",
+            "token_type",
+            "key_name",
+            "pass_threshold",
+            "partition_key",
+        ]
+        job = _stub_job(
+            payload={
+                "agent": {"connector": "http", "config": {}, "secret_refs": {}},
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "clarification_needed",
+                            "summary": "Need config values",
+                            "fields": [
+                                {
+                                    "key": key,
+                                    "kind": "text",
+                                    "label": key,
+                                    "required": True,
+                                    "sensitive": False,
+                                }
+                                for key in non_secret_keys
+                            ],
+                        },
+                    }
+                },
+            }
+        )
+        with patch(
+            "simulate.services.harness_build_inputs._existing_credential_values",
+            return_value={},
+        ):
+            validated = validate_build_inputs(
+                job,
+                inputs={
+                    "answers": {
+                        "max_tokens": "512",
+                        "auth_method": "oauth2",
+                        "token_type": "jwt",
+                        "key_name": "default",
+                        "pass_threshold": "0.85",
+                        "partition_key": "tenant_id",
+                    }
+                },
+            )
+        assert validated.answers == {
+            "max_tokens": "512",
+            "auth_method": "oauth2",
+            "token_type": "jwt",
+            "key_name": "default",
+            "pass_threshold": "0.85",
+            "partition_key": "tenant_id",
+        }
+
+    def test_plaintext_buckets_reject_sensitive_and_unrequested_keys_with_422(self):
+        job = _stub_job(
+            payload={
+                "agent": {"connector": "http", "config": {}, "secret_refs": {}},
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "clarification_needed",
+                            "summary": "Need settings",
+                            "fields": [
+                                {
+                                    "key": "OPENAI_API_KEY",
+                                    "kind": "secret",
+                                    "label": "OpenAI key",
+                                    "required": False,
+                                    "sensitive": True,
+                                },
+                                {
+                                    "key": "client_secret",
+                                    "kind": "agent_config",
+                                    "label": "Client secret",
+                                    "required": False,
+                                    "sensitive": False,
+                                },
+                                {
+                                    "key": "max_tokens",
+                                    "kind": "agent_config",
+                                    "label": "Max tokens",
+                                    "required": False,
+                                    "sensitive": False,
+                                },
+                            ],
+                        },
+                    }
+                },
+            }
+        )
+        with patch(
+            "simulate.services.harness_build_inputs._existing_credential_values",
+            return_value={},
+        ):
+            with pytest.raises(HostedHarnessError) as exc_info:
+                validate_build_inputs(
+                    job,
+                    inputs={
+                        "answers": {
+                            "OPENAI_API_KEY": "sk-oops",
+                            "STRIPE_API_KEY": "sk-unrequested-secret",
+                        },
+                        "agent_config": {
+                            "client_secret": "shh",
+                            "unrequested_key": "nope",
+                            "max_tokens": 512,
+                        },
+                    },
+                )
+        field_errors = exc_info.value.details["field_errors"]
+        assert exc_info.value.status_code == 422
+        assert field_errors["OPENAI_API_KEY"] == _SENSITIVE_FIELD_ERROR
+        assert field_errors["STRIPE_API_KEY"] == _SENSITIVE_FIELD_ERROR
+        assert field_errors["client_secret"] == _SENSITIVE_FIELD_ERROR
+        assert "not requested" in field_errors["unrequested_key"]
+        assert "max_tokens" not in field_errors
+
+
+class TestPhoneRoutingResumeProbeAndCanonicalPreflight:
+    def test_phone_resume_probe_passes_caller_number_and_rejects_disallowed_trunk(self):
+        caller = "+14155550199"
+        phone_number = "+14155550100"
+        job = _stub_job(
+            payload={
+                "agent": {
+                    "connector": "phone",
+                    "mode": "connect_only",
+                    "config": {
+                        "phone_number": "+14155550000",
+                        "target_system_prompt": "Help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "metadata": {
+                    BUILD_CHECKPOINT_KEY: {
+                        "object_key": "cp.tar.gz",
+                        "resume_stage": "validation",
+                        "input_request": {
+                            "reason_code": "phone_number_invalid",
+                            "summary": "Provide a valid phone number",
+                            "fields": [
+                                {
+                                    "key": "phone_number",
+                                    "kind": "agent_config",
+                                    "label": "Phone number",
+                                    "required": True,
+                                    "sensitive": False,
+                                }
+                            ],
+                        },
+                    }
+                },
+            }
+        )
+        livekit_secrets = {
+            "LIVEKIT_URL": "wss://demo.livekit.cloud",
+            "LIVEKIT_API_KEY": "APIdemo",
+            "LIVEKIT_API_SECRET": "s" * 32,
+            "LIVEKIT_AGENT_NAME": "support-bot",
+        }
+        rejected_routing = ProbeResult(
+            provider="livekit_routing",
+            label="LiveKit phone routing",
+            aliases=(
+                "LIVEKIT_URL",
+                "LIVEKIT_API_KEY",
+                "LIVEKIT_API_SECRET",
+                "LIVEKIT_AGENT_NAME",
+            ),
+            ok=False,
+            message=(
+                f"inbound trunk main only accepts calls from its allowed numbers; "
+                f"add {caller}, the number we call from"
+            ),
+        )
+        with (
+            patch(
+                "simulate.services.harness_build_inputs._existing_credential_values",
+                return_value=livekit_secrets,
+            ),
+            patch(
+                "simulate.services.phone_telephony.platform_phone_telephony",
+                return_value={"SIP_OUTBOUND_FROM_NUMBER": caller},
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_livekit_phone_routing",
+                return_value=rejected_routing,
+            ) as mock_routing,
+        ):
+            validated = validate_build_inputs(
+                job, inputs={"agent_config": {"phone_number": phone_number}}
+            )
+            with pytest.raises(HostedHarnessError) as exc_info:
+                probe_build_inputs(validated, validate_live=True)
+
+        mock_routing.assert_called_once()
+        called_number, called_values, called_caller = mock_routing.call_args.args
+        assert called_number == phone_number
+        assert called_caller == caller
+        assert called_values["LIVEKIT_AGENT_NAME"] == "support-bot"
+        assert exc_info.value.status_code == 422
+        assert "phone_number" in exc_info.value.details["field_errors"]
+        assert caller in exc_info.value.details["field_errors"]["phone_number"]
+
+    @pytest.mark.django_db
+    def test_pass_from_probes_sets_preflighted_at_and_canonical_report_shape(
+        self, organization, workspace
+    ):
+        from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+        from simulate.services.harness_agent_versions import Status, pass_from_probes
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Probe Preflight Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=False,
+            organization=organization,
+            workspace=workspace,
+        )
+        parent = definition.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        parent_rt = HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=parent,
+            agent_definition=definition,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "1" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/agent", "ref": "main"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            preflight_status=Status.PASSED,
+            preflight_report={"source_scan": {"scanned_files": 4}},
+        )
+        child = definition.create_version(
+            description="v2", commit_message="v2", status="draft"
+        )
+        child_rt = HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=child,
+            agent_definition=definition,
+            organization=organization,
+            workspace=workspace,
+            parent=parent_rt,
+            hash="sha256:" + "2" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/agent", "ref": "main"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREDENTIALS,
+            preflight_status=Status.PENDING,
+            preflight_report={"reading": {"status": "ready"}},
+            preflighted_at=None,
+        )
+
+        updated = pass_from_probes(
+            child,
+            [
+                {
+                    "provider": "openai",
+                    "label": "OpenAI",
+                    "aliases": ["OPENAI_API_KEY"],
+                    "ok": True,
+                    "message": "OpenAI accepted OPENAI_API_KEY (must not be stored).",
+                }
+            ],
+        )
+
+        assert updated is not None
+        child_rt.refresh_from_db()
+        assert child_rt.preflight_status == Status.PASSED
+        assert child_rt.preflighted_at is not None
+        report = child_rt.preflight_report
+        assert report["reading"] == {"status": "ready"}
+        assert report["source_scan"] == {"scanned_files": 4}
+        assert report["missing"] == []
+        assert report["invalid"] == []
+        assert report["unverified"] == []
+        assert report["rejected"] == []
+        assert report["error"] is None
+        assert report["checks"] == [
+            {
+                "id": "credentials_valid",
+                "label": "Credentials validated",
+                "status": "passed",
+                "missing": [],
+            }
+        ]
+        assert "probes" not in report
+        assert "must not be stored" not in json.dumps(report)
+
+
+def _create_parked_db_job(
+    user,
+    workspace,
+    *,
+    connector="http",
+    mode=None,
+    agent_config=None,
+    agent_version=None,
+    checkpoint_key="harness-build-checkpoints/org/job/cp.tar.gz",
+    resume_stage="validation",
+    rounds=1,
+    fields=None,
+    state=HostedHarnessJob.State.PARKED,
+    current_stage=AWAITING_USER_INPUT_STAGE,
+    attempt_number=1,
+):
+    from simulate.services.hosted_harness import create_hosted_job
+
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "source": {
+            "kind": "github",
+            "repository": "acme/support-agent",
+            "ref": "main",
+            "visibility": "public",
+        },
+        "agent": {
+            "connector": connector,
+            **({"mode": mode} if mode else {}),
+            "config": dict(agent_config or {}),
+            "secret_refs": {},
+        },
+        "scenario_count": 3,
+        "runtime": {
+            "isolation": "dedicated_vm",
+            "cpu_units": 2,
+            "memory_mb": 4096,
+            "parallelism": 1,
+            "concurrency_weight": 1,
+            "max_duration_seconds": 3600,
+            "network_policy": "live",
+        },
+        "security": {
+            "untrusted_source": True,
+            "read_only_source": True,
+            "allow_privileged": False,
+            "allow_host_runtime_control": False,
+            "allowed_egress_domains": [],
+        },
+        "retry": {
+            "max_infrastructure_attempts": 2,
+            "initial_backoff_seconds": 1,
+            "max_backoff_seconds": 15,
+            "retryable_domains": ["infrastructure"],
+        },
+        "artifacts": {"level": "traces", "retention_days": 30},
+        "metadata": {
+            BUILD_CHECKPOINT_KEY: {
+                "object_key": checkpoint_key,
+                "digest": "sha256:" + "a" * 64,
+                "size": 128,
+                "saved_at": "2026-12-11T09:00:00+00:00",
+                "attempt_number": attempt_number,
+                "resume_stage": resume_stage,
+                "failed_stage": "validating_environment",
+                "completed_stages": ["understand", "world", "scenarios"],
+                "rounds": rounds,
+                "reason": "needs_input",
+                "input_request": {
+                    "schema_version": "futureagi.build-input-request.v1",
+                    "reason_code": "target_runtime_configuration_missing",
+                    "failed_stage": "validating_environment",
+                    "resume_stage": resume_stage,
+                    "summary": "Missing required input",
+                    "fields": fields
+                    if fields is not None
+                    else [
+                        {
+                            "key": "OPENAI_API_KEY",
+                            "kind": "secret",
+                            "label": "OpenAI API key",
+                            "description": "",
+                            "required": True,
+                            "sensitive": True,
+                            "process": "agent",
+                            "source_location": None,
+                            "options": [],
+                            "validation": {},
+                        }
+                    ],
+                    "allow_start_over": True,
+                    "allow_cancel": True,
+                },
+            }
+        },
+    }
+    job, _ = create_hosted_job(
+        user.organization,
+        payload,
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=state,
+    )
+    job.current_stage = current_stage
+    job.current_attempt_number = attempt_number
+    if agent_version is not None:
+        job.agent_version = agent_version
+        job.payload["metadata"]["build_agent_version_id"] = str(agent_version.id)
+    job.save(
+        update_fields=[
+            "current_stage",
+            "current_attempt_number",
+            "agent_version",
+            "payload",
+        ]
+    )
+    return job
+
+
+@pytest.mark.django_db
+class TestAtomicResumeTransactionsConflictsAndReverts:
+    def test_version_not_ready_409_rolls_back_new_agent_version_and_repin(
+        self, user, workspace
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            AgentVersion,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name="LiveKit Voice Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="Help callers.", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "a" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            source={"provider": "livekit", "agent_name": "front-desk"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=Status.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "front-desk",
+                    "target_system_prompt": "Help callers.",
+                },
+            },
+        )
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            connector="livekit",
+            mode="connect_only",
+            agent_config={
+                "agent_name": "front-desk",
+                "target_system_prompt": "Help callers.",
+            },
+            agent_version=v1,
+            fields=[
+                {
+                    "key": "CUSTOM_UNPROBED_TOKEN",
+                    "kind": "secret",
+                    "label": "Custom token",
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                }
+            ],
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[],
+            ),
+            patch("simulate.services.harness_agent_versions.queue_check") as mock_queue,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"CUSTOM_UNPROBED_TOKEN": "tok-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "version_not_ready"
+        mock_start.assert_not_called()
+        # Single atomic tx rolled back the newly created v2 and re-pin!
+        assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+        job.refresh_from_db()
+        assert job.agent_version_id == v1.id
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert BUILD_USER_INPUTS_KEY not in (job.payload.get("metadata") or {})
+        assert build_input_request_of(job) is not None
+        assert mock_queue.called
+
+    def test_409_when_stop_workflow_still_running_or_attempt_cleanup_unverified(
+        self, user, workspace
+    ):
+        from simulate.models import HostedHarnessAttempt
+
+        job = _create_parked_db_job(user, workspace)
+
+        # Case 1: Temporal gateway workflow is still running (TC-08 race).
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=True,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+        ):
+            with pytest.raises(HostedHarnessError) as resume_err:
+                resume_build_with_inputs(
+                    job,
+                    inputs={"secret_values": {"OPENAI_API_KEY": "sk-123"}},
+                    user=user,
+                    base_url="https://platform.example",
+                    validate_live=False,
+                )
+            with pytest.raises(HostedHarnessError) as retry_err:
+                retry_failed_build(job, user=user, base_url="https://platform.example")
+        assert (resume_err.value.code, resume_err.value.status_code) == (
+            "build_still_stopping",
+            409,
+        )
+        assert (retry_err.value.code, retry_err.value.status_code) == (
+            "build_still_stopping",
+            409,
+        )
+        mock_start.assert_not_called()
+
+        # Case 2: Temporal describe unreachable -> 503 scheduler_unavailable.
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                side_effect=RuntimeError("temporal unavailable"),
+            ),
+            pytest.raises(HostedHarnessError) as unavail_err,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=False,
+            )
+        assert (unavail_err.value.code, unavail_err.value.status_code) == (
+            "scheduler_unavailable",
+            503,
+        )
+
+        # Case 3: Attempt cleanup not verified -> 409 build_still_stopping inside tx.
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        HostedHarnessAttempt.objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash="a" * 64,
+            fence_hash="b" * 64,
+            expires_at=timezone.now() + timedelta(hours=1),
+            cleanup_verified_at=None,
+        )
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            pytest.raises(HostedHarnessError) as cleanup_err,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=False,
+            )
+        assert (cleanup_err.value.code, cleanup_err.value.status_code) == (
+            "build_still_stopping",
+            409,
+        )
+
+    def test_409_when_already_running_run_job_or_rounds_exceeded(self, user, workspace):
+        running = _create_parked_db_job(
+            user,
+            workspace,
+            state=HostedHarnessJob.State.RUNNING,
+            current_stage="validating_environment",
+        )
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            pytest.raises(HostedHarnessError) as err_running,
+        ):
+            resume_build_with_inputs(
+                running,
+                inputs={},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=False,
+            )
+        assert (err_running.value.code, err_running.value.status_code) == (
+            "build_resume_not_paused",
+            409,
+        )
+
+        over_rounds = _create_parked_db_job(
+            user, workspace, rounds=MAX_BUILD_INPUT_ROUNDS + 1
+        )
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            pytest.raises(HostedHarnessError) as err_rounds,
+        ):
+            resume_build_with_inputs(
+                over_rounds,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=False,
+            )
+        assert (err_rounds.value.code, err_rounds.value.status_code) == (
+            "build_input_rounds_exceeded",
+            409,
+        )
+
+    def test_503_revert_preserves_old_checkpoint_on_start_over_and_cleans_up_on_success(
+        self, user, workspace
+    ):
+        cp_key = "harness-build-checkpoints/org/job/keep-me.tar.gz"
+        job = _create_parked_db_job(
+            user, workspace, checkpoint_key=cp_key, resume_stage="scenarios"
+        )
+
+        # 503 on start_over MUST NOT delete the old checkpoint object before launch succeeds!
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+                side_effect=RuntimeError("temporal down"),
+            ),
+            patch("simulate.services.harness_releases._remove") as mock_remove,
+            pytest.raises(HostedHarnessError) as err,
+        ):
+            resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-valid"}},
+                user=user,
+                base_url="https://platform.example",
+                start_over=True,
+                validate_live=False,
+            )
+
+        assert (err.value.code, err.value.status_code) == ("scheduler_unavailable", 503)
+        mock_remove.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert job.payload["metadata"][BUILD_CHECKPOINT_KEY]["object_key"] == cp_key
+        assert build_input_request_of(job) is not None
+
+        # Once workflow launch succeeds with start_over=True, the old checkpoint IS cleaned up!
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+            patch("simulate.services.harness_releases._remove") as mock_remove,
+        ):
+            resumed, point, applied = resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-valid"}},
+                user=user,
+                base_url="https://platform.example",
+                start_over=True,
+                validate_live=False,
+            )
+
+        mock_start.assert_called_once()
+        mock_remove.assert_called_once_with(cp_key)
+        assert point == "start"
+        assert resumed.state == HostedHarnessJob.State.QUEUED
+        assert applied.configured_env_names == ("OPENAI_API_KEY",)
+        job.refresh_from_db()
+        assert BUILD_CHECKPOINT_KEY not in (job.payload.get("metadata") or {})
+
+    def test_fully_probed_versioned_resume_passes_preflight_canonically(
+        self, user, workspace
+    ):
+        from simulate.models import (
+            AgentDefinition,
+            HarnessAgentVersionRuntime,
+        )
+        from simulate.services.harness_agent_versions import Status
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Chat Resume Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=False,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        v1 = definition.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=v1,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "b" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/support-agent", "ref": "main"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            preflight_status=Status.PASSED,
+            agent_payload={"connector": "http", "config": {}},
+        )
+        job = _create_parked_db_job(user, workspace, agent_version=v1)
+        ok_probe = ProbeResult(
+            provider="openai",
+            label="OpenAI",
+            aliases=("OPENAI_API_KEY",),
+            ok=True,
+            message="OpenAI accepted OPENAI_API_KEY.",
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_probe],
+            ),
+            patch("simulate.services.harness_agent_versions.queue_check") as mock_queue,
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+        ):
+            resumed, point, applied = resume_build_with_inputs(
+                job,
+                inputs={"secret_values": {"OPENAI_API_KEY": "sk-good-123"}},
+                user=user,
+                base_url="https://platform.example",
+                validate_live=True,
+            )
+
+        assert point == "validation"
+        assert resumed.state == HostedHarnessJob.State.QUEUED
+        assert applied.new_agent_version_id is not None
+        assert applied.new_agent_version_number == 2
+        mock_queue.assert_not_called()
+        mock_start.assert_called_once()
+        new_rt = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=applied.new_agent_version_id
+        )
+        assert new_rt.preflight_status == Status.PASSED
+        assert new_rt.preflighted_at is not None
+        assert "probes" not in (new_rt.preflight_report or {})
+
+
+@pytest.mark.django_db
+class TestBuildResumeEndpointPermissionsAndSerialization:
+    def test_viewer_gets_403_and_other_workspace_gets_404_on_build_resume(
+        self, user, workspace
+    ):
+        from accounts.models import Workspace
+        from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
+
+        job = _create_parked_db_job(user, workspace)
+        url = f"/simulate/api/harness-environments/{job.id}/build/resume/"
+
+        viewer = _viewer_client(user.organization, workspace)
+        viewer_resp = viewer.post(
+            url,
+            {"secret_values": {"OPENAI_API_KEY": "sk-test"}},
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert viewer_resp.status_code == 403, viewer_resp.content
+
+        other_ws = Workspace.objects.create(
+            name="Other Workspace",
+            organization=user.organization,
+            created_by=user,
+        )
+        other_member = _member_client(user.organization, other_ws)
+        cross_resp = other_member.post(
+            url,
+            {"secret_values": {"OPENAI_API_KEY": "sk-test"}},
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(other_ws.id),
+        )
+        assert cross_resp.status_code == 404, cross_resp.content
+
+    def test_build_resume_endpoint_accepts_typed_inputs_and_returns_202(
+        self, user, workspace
+    ):
+        from accounts.tests.test_rbac_regressions import _member_client
+        from simulate.serializers.harness_environment import (
+            HarnessEnvironmentBuildResumeResponseSerializer,
+        )
+
+        job = _create_parked_db_job(
+            user,
+            workspace,
+            fields=[
+                {
+                    "key": "OPENAI_API_KEY",
+                    "kind": "secret",
+                    "label": "OpenAI key",
+                    "description": "",
+                    "required": True,
+                    "sensitive": True,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                },
+                {
+                    "key": "max_tokens",
+                    "kind": "agent_config",
+                    "label": "Max tokens",
+                    "description": "",
+                    "required": False,
+                    "sensitive": False,
+                    "process": None,
+                    "source_location": None,
+                    "options": [],
+                    "validation": {},
+                },
+            ],
+        )
+        member = _member_client(user.organization, workspace)
+        ok_probe = ProbeResult(
+            provider="openai",
+            label="OpenAI",
+            aliases=("OPENAI_API_KEY",),
+            ok=True,
+            message="OpenAI accepted OPENAI_API_KEY.",
+        )
+
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe_all",
+                return_value=[ok_probe],
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as mock_start,
+        ):
+            response = member.post(
+                f"/simulate/api/harness-environments/{job.id}/build/resume/",
+                {
+                    "secret_values": {"OPENAI_API_KEY": "sk-valid-key"},
+                    "agent_config": {"max_tokens": 512},
+                    "answers": {"clarification": "Use US region"},
+                },
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert response.status_code == 202, response.content
+        body = response.json()
+        assert body["environment_id"] == str(job.id)
+        assert body["state"] == HostedHarnessJob.State.QUEUED
+        assert body["resume_from"] == "validation"
+        assert len(body["probes"]) == 1
+        assert body["probes"][0]["ok"] is True
+        serializer = HarnessEnvironmentBuildResumeResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+        mock_start.assert_called_once()
+
+    def test_serialize_job_omits_process_logs_and_build_user_inputs_and_matches_typed_status_serializer(
+        self, user, workspace
+    ):
+        from simulate.serializers.harness_job import HarnessJobStatusSerializer
+        from simulate.services.harness_provider import serialize_job
+
+        job = _create_parked_db_job(user, workspace)
+        job.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "agent_exited_before_ready",
+            "message": "Agent exited",
+            "details": {
+                "process_logs": "Traceback... ModuleNotFoundError: No module named 'stripe'",
+                "guest_log_tail": "internal sandbox stderr",
+                "public_note": "kept",
+            },
+        }
+        job.payload["metadata"][BUILD_USER_INPUTS_KEY] = {
+            "answers": {"clarification": "internal answer"},
+            "configured_env_names": ["OPENAI_API_KEY"],
+        }
+        job.save(update_fields=["failure", "payload"])
+
+        serialized = serialize_job(job)
+
+        failure_details = serialized["status"]["failure"]["details"]
+        assert "process_logs" not in failure_details
+        assert "guest_log_tail" not in failure_details
+        assert failure_details["public_note"] == "kept"
+        assert BUILD_USER_INPUTS_KEY not in serialized["job"]["metadata"]
+        assert "object_key" not in (serialized["status"]["checkpoint"] or {})
+        assert "object_key" not in (
+            serialized["job"]["metadata"].get(BUILD_CHECKPOINT_KEY) or {}
+        )
+        assert serialized["status"]["failure_summary"]["owner"] == "agent_code"
+        assert serialized["status"]["input_request"]["reason_code"] == (
+            "target_runtime_configuration_missing"
+        )
+        status_serializer = HarnessJobStatusSerializer(data=serialized["status"])
+        assert status_serializer.is_valid(), status_serializer.errors

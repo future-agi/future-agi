@@ -68559,8 +68559,6 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax = 100;
 
-export const simulateApiHarnessEnvironmentsListResponseStatusCountsNeedsInputDefault = 0;
-
 export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
@@ -68755,11 +68753,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   status_counts: zod.object({
     reading: zod.number(),
     awaiting_approval: zod.number(),
-    needs_input: zod
-      .number()
-      .default(
-        simulateApiHarnessEnvironmentsListResponseStatusCountsNeedsInputDefault,
-      ),
+    needs_input: zod.number(),
     building: zod.number(),
     running: zod.number(),
     completed: zod.number(),
@@ -75717,6 +75711,14 @@ export const SimulateApiHarnessEnvironmentsBuildResumeParams = zod.object({
 export const simulateApiHarnessEnvironmentsBuildResumeBodySecretValuesDefault =
   {};
 export const simulateApiHarnessEnvironmentsBuildResumeBodyEnvValuesDefault = {};
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesManagerMax = 255;
+
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesKeyMax = 255;
+
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesVersionMax = 255;
+
+export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesPurposeMax = 255;
+
 export const simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesDefault =
   {};
 export const simulateApiHarnessEnvironmentsBuildResumeBodyAgentConfigDefault =
@@ -75733,10 +75735,45 @@ export const SimulateApiHarnessEnvironmentsBuildResumeBody = zod.object({
     .record(zod.string(), zod.string())
     .default(simulateApiHarnessEnvironmentsBuildResumeBodyEnvValuesDefault),
   secret_files: zod
-    .record(zod.string(), zod.object({}).passthrough())
+    .record(
+      zod.string(),
+      zod.object({
+        manager: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesManagerMax,
+          )
+          .optional(),
+        key: zod
+          .string()
+          .min(1)
+          .max(simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesKeyMax)
+          .optional(),
+        version: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesVersionMax,
+          )
+          .optional(),
+        purpose: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesPurposeMax,
+          )
+          .optional(),
+        credential_file_id: zod.string().uuid().optional(),
+        id: zod.string().uuid().optional(),
+      }),
+    )
     .default(simulateApiHarnessEnvironmentsBuildResumeBodySecretFilesDefault),
   agent_config: zod
-    .record(zod.string(), zod.object({}).passthrough())
+    .record(
+      zod.string(),
+      zod.object({}).passthrough().describe("Any valid JSON value."),
+    )
     .default(simulateApiHarnessEnvironmentsBuildResumeBodyAgentConfigDefault),
   answers: zod
     .record(zod.string(), zod.string())
@@ -95823,6 +95860,27 @@ selects its managed sandbox runtime.
  * @summary Provider-neutral control plane for hosted ALK harness jobs.
  */
 
+export const simulateApiHarnessJobsListResponseStatusInputRequestAllowStartOverDefault =
+  true;
+export const simulateApiHarnessJobsListResponseStatusInputRequestAllowCancelDefault =
+  true;
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemSensitiveDefault =
+  false;
+
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemOptionsDefault =
+  [];
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMinLengthMin = 0;
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMinLengthMax = 65536;
+
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMaxLengthMin = 0;
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMaxLengthMax = 65536;
+
+export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemRequiredDefault =
+  true;
+export const simulateApiHarnessJobsListResponseStatusCheckpointRoundsMin = 0;
+
 export const simulateApiHarnessJobsListResponseConversationEventWatermarkMin = 0;
 
 export const simulateApiHarnessJobsListResponseConsumptionTextSimTokensMin = 0;
@@ -95909,9 +95967,136 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
-    failure_summary: zod.object({}).passthrough().optional(),
-    input_request: zod.object({}).passthrough().optional(),
-    checkpoint: zod.object({}).passthrough().optional(),
+    failure_summary: zod
+      .object({
+        owner: zod.enum([
+          "agent_code",
+          "agent_config",
+          "infrastructure",
+          "environment",
+        ]),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        action_hint: zod.string().min(1),
+        evidence_excerpt: zod.string(),
+        cause: zod.string(),
+        code: zod.string().min(1),
+      })
+      .optional(),
+    input_request: zod
+      .object({
+        schema_version: zod.string().min(1),
+        reason_code: zod.string().min(1),
+        failed_stage: zod.string().min(1),
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        summary: zod.string().min(1),
+        allow_start_over: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsListResponseStatusInputRequestAllowStartOverDefault,
+          ),
+        allow_cancel: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsListResponseStatusInputRequestAllowCancelDefault,
+          ),
+        fields: zod.array(
+          zod.object({
+            key: zod.string().min(1),
+            kind: zod.enum([
+              "secret",
+              "env_var",
+              "file",
+              "agent_config",
+              "choice",
+              "text",
+            ]),
+            description: zod
+              .string()
+              .default(
+                simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemDescriptionDefault,
+              ),
+            sensitive: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemSensitiveDefault,
+              ),
+            process: zod.string().min(1).optional(),
+            source_location: zod.string().min(1).optional(),
+            options: zod
+              .array(
+                zod.object({
+                  value: zod.string().min(1),
+                  description: zod
+                    .string()
+                    .default(
+                      simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault,
+                    ),
+                  label: zod.string().min(1),
+                }),
+              )
+              .default(
+                simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemOptionsDefault,
+              ),
+            validation: zod
+              .object({
+                min_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMinLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMinLengthMax,
+                  )
+                  .optional(),
+                max_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMaxLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemValidationMaxLengthMax,
+                  )
+                  .optional(),
+                accept: zod.array(zod.string().min(1)).optional(),
+              })
+              .optional(),
+            label: zod.string().min(1),
+            required: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemRequiredDefault,
+              ),
+          }),
+        ),
+      })
+      .optional(),
+    checkpoint: zod
+      .object({
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        failed_stage: zod.string(),
+        completed_stages: zod.array(
+          zod.enum(["understand", "world", "scenarios", "validation"]),
+        ),
+        saved_at: zod.string().min(1),
+        rounds: zod
+          .number()
+          .min(simulateApiHarnessJobsListResponseStatusCheckpointRoundsMin),
+        reason: zod.string(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -97254,6 +97439,27 @@ export const SimulateApiHarnessJobsReadQueryParams = zod.object({
     ),
 });
 
+export const simulateApiHarnessJobsReadResponseStatusInputRequestAllowStartOverDefault =
+  true;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestAllowCancelDefault =
+  true;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemSensitiveDefault =
+  false;
+
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemOptionsDefault =
+  [];
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMinLengthMin = 0;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMinLengthMax = 65536;
+
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMaxLengthMin = 0;
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMaxLengthMax = 65536;
+
+export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemRequiredDefault =
+  true;
+export const simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin = 0;
+
 export const simulateApiHarnessJobsReadResponseConversationEventWatermarkMin = 0;
 
 export const simulateApiHarnessJobsReadResponseConsumptionTextSimTokensMin = 0;
@@ -97340,9 +97546,136 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
-    failure_summary: zod.object({}).passthrough().optional(),
-    input_request: zod.object({}).passthrough().optional(),
-    checkpoint: zod.object({}).passthrough().optional(),
+    failure_summary: zod
+      .object({
+        owner: zod.enum([
+          "agent_code",
+          "agent_config",
+          "infrastructure",
+          "environment",
+        ]),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        action_hint: zod.string().min(1),
+        evidence_excerpt: zod.string(),
+        cause: zod.string(),
+        code: zod.string().min(1),
+      })
+      .optional(),
+    input_request: zod
+      .object({
+        schema_version: zod.string().min(1),
+        reason_code: zod.string().min(1),
+        failed_stage: zod.string().min(1),
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        summary: zod.string().min(1),
+        allow_start_over: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsReadResponseStatusInputRequestAllowStartOverDefault,
+          ),
+        allow_cancel: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsReadResponseStatusInputRequestAllowCancelDefault,
+          ),
+        fields: zod.array(
+          zod.object({
+            key: zod.string().min(1),
+            kind: zod.enum([
+              "secret",
+              "env_var",
+              "file",
+              "agent_config",
+              "choice",
+              "text",
+            ]),
+            description: zod
+              .string()
+              .default(
+                simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemDescriptionDefault,
+              ),
+            sensitive: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemSensitiveDefault,
+              ),
+            process: zod.string().min(1).optional(),
+            source_location: zod.string().min(1).optional(),
+            options: zod
+              .array(
+                zod.object({
+                  value: zod.string().min(1),
+                  description: zod
+                    .string()
+                    .default(
+                      simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault,
+                    ),
+                  label: zod.string().min(1),
+                }),
+              )
+              .default(
+                simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemOptionsDefault,
+              ),
+            validation: zod
+              .object({
+                min_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMinLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMinLengthMax,
+                  )
+                  .optional(),
+                max_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMaxLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValidationMaxLengthMax,
+                  )
+                  .optional(),
+                accept: zod.array(zod.string().min(1)).optional(),
+              })
+              .optional(),
+            label: zod.string().min(1),
+            required: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemRequiredDefault,
+              ),
+          }),
+        ),
+      })
+      .optional(),
+    checkpoint: zod
+      .object({
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        failed_stage: zod.string(),
+        completed_stages: zod.array(
+          zod.enum(["understand", "world", "scenarios", "validation"]),
+        ),
+        saved_at: zod.string().min(1),
+        rounds: zod
+          .number()
+          .min(simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin),
+        reason: zod.string(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -97677,6 +98010,27 @@ export const SimulateApiHarnessJobsCancelBody = zod.object({
     .default(simulateApiHarnessJobsCancelBodyReasonDefault),
 });
 
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestAllowStartOverDefault =
+  true;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestAllowCancelDefault =
+  true;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemSensitiveDefault =
+  false;
+
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault = ``;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemOptionsDefault =
+  [];
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMinLengthMin = 0;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMinLengthMax = 65536;
+
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMaxLengthMin = 0;
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMaxLengthMax = 65536;
+
+export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemRequiredDefault =
+  true;
+export const simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin = 0;
+
 export const simulateApiHarnessJobsCancelResponseConversationEventWatermarkMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseConsumptionTextSimTokensMin = 0;
@@ -97763,9 +98117,136 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
-    failure_summary: zod.object({}).passthrough().optional(),
-    input_request: zod.object({}).passthrough().optional(),
-    checkpoint: zod.object({}).passthrough().optional(),
+    failure_summary: zod
+      .object({
+        owner: zod.enum([
+          "agent_code",
+          "agent_config",
+          "infrastructure",
+          "environment",
+        ]),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        action_hint: zod.string().min(1),
+        evidence_excerpt: zod.string(),
+        cause: zod.string(),
+        code: zod.string().min(1),
+      })
+      .optional(),
+    input_request: zod
+      .object({
+        schema_version: zod.string().min(1),
+        reason_code: zod.string().min(1),
+        failed_stage: zod.string().min(1),
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        summary: zod.string().min(1),
+        allow_start_over: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsCancelResponseStatusInputRequestAllowStartOverDefault,
+          ),
+        allow_cancel: zod
+          .boolean()
+          .default(
+            simulateApiHarnessJobsCancelResponseStatusInputRequestAllowCancelDefault,
+          ),
+        fields: zod.array(
+          zod.object({
+            key: zod.string().min(1),
+            kind: zod.enum([
+              "secret",
+              "env_var",
+              "file",
+              "agent_config",
+              "choice",
+              "text",
+            ]),
+            description: zod
+              .string()
+              .default(
+                simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemDescriptionDefault,
+              ),
+            sensitive: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemSensitiveDefault,
+              ),
+            process: zod.string().min(1).optional(),
+            source_location: zod.string().min(1).optional(),
+            options: zod
+              .array(
+                zod.object({
+                  value: zod.string().min(1),
+                  description: zod
+                    .string()
+                    .default(
+                      simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemOptionsItemDescriptionDefault,
+                    ),
+                  label: zod.string().min(1),
+                }),
+              )
+              .default(
+                simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemOptionsDefault,
+              ),
+            validation: zod
+              .object({
+                min_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMinLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMinLengthMax,
+                  )
+                  .optional(),
+                max_length: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMaxLengthMin,
+                  )
+                  .max(
+                    simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemValidationMaxLengthMax,
+                  )
+                  .optional(),
+                accept: zod.array(zod.string().min(1)).optional(),
+              })
+              .optional(),
+            label: zod.string().min(1),
+            required: zod
+              .boolean()
+              .default(
+                simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemRequiredDefault,
+              ),
+          }),
+        ),
+      })
+      .optional(),
+    checkpoint: zod
+      .object({
+        resume_stage: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        failed_stage: zod.string(),
+        completed_stages: zod.array(
+          zod.enum(["understand", "world", "scenarios", "validation"]),
+        ),
+        saved_at: zod.string().min(1),
+        rounds: zod
+          .number()
+          .min(simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin),
+        reason: zod.string(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()

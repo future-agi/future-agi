@@ -774,6 +774,16 @@ def _side_row(
     return rows.first()
 
 
+def version_runtime(
+    version_id: Any, *, lock: bool = False, blob: bool = False, job: Any = None
+) -> HarnessAgentVersionRuntime | None:
+    """Public lookup for an agent version's harness runtime row."""
+    return cast(
+        HarnessAgentVersionRuntime | None,
+        _side_row(version_id, lock=lock, blob=blob, job=job),
+    )
+
+
 # --- credential sets ----------------------------------------------------------------
 
 
@@ -5172,10 +5182,19 @@ def _production_version(definition_id: Any) -> AgentVersion | None:
     )
 
 
-def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
-    """A connected agent's first version made by a build passes on the build's own
-    credential check, and is the agent's production version."""
-    runtime = _side_row(version.id, lock=True)
+def _write_preflight_pass(
+    runtime: HarnessAgentVersionRuntime,
+    *,
+    report: Mapping[str, Any] | None,
+    required_variable_names: Iterable[str] | None = None,
+    only_if_pending: bool = False,
+) -> bool:
+    """Canonical write path for marking a runtime row's preflight PASSED.
+
+    Preserves reading-owned ``_KEPT_REPORT_KEYS`` and always sets
+    ``preflight_status``, ``preflighted_at``, ``preflight_report``, and ``updated_at``
+    together.
+    """
     now = timezone.now()
     kept = {
         name: value
@@ -5183,7 +5202,9 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         if name in _KEPT_REPORT_KEYS
     }
     merged_report = (
-        {**kept, **(check.report or {})} if (kept or check.report is not None) else None
+        {**kept, **(dict(report) if report is not None else {})}
+        if (kept or report is not None)
+        else None
     )
     finished: dict[str, Any] = {
         "preflight_status": Status.PASSED,
@@ -5191,20 +5212,74 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         "preflight_report": merged_report,
         "updated_at": now,
     }
-    if check.required_variable_names is not None:
+    if required_variable_names is not None:
         required, own_payload = merge_required_names(
             runtime.required_variable_names,
             dict(runtime.agent_payload or {}),
-            check.required_variable_names,
+            required_variable_names,
             pending=True,
         )
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-        **finished
+    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
+    if only_if_pending:
+        rows = rows.filter(preflight_status=Status.PENDING)
+    updated = rows.update(**finished)
+    if updated:
+        runtime.preflight_status = Status.PASSED
+        runtime.preflighted_at = now
+        runtime.preflight_report = merged_report
+        runtime.updated_at = now
+    return bool(updated)
+
+
+def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
+    """A connected agent's first version made by a build passes on the build's own
+    credential check, and is the agent's production version."""
+    runtime = _side_row(version.id, lock=True)
+    if runtime is None:
+        return
+    _write_preflight_pass(
+        runtime,
+        report=check.report,
+        required_variable_names=check.required_variable_names,
     )
     make_production(version, only_if_none=True)
+
+
+def pass_from_probes(
+    version: AgentVersion,
+    probes: Iterable[Mapping[str, Any]],
+) -> HarnessAgentVersionRuntime | None:
+    """Mark a pending version PASSED after live resume probes verified every touched input.
+
+    Persists the canonical ``_report`` shape (names, statuses, and closed-set reason
+    codes only — never raw probe messages), preserves any parent ``source_scan``, and
+    records ``preflighted_at``.
+    """
+    runtime = _side_row(version.id, lock=True)
+    if runtime is None:
+        return None
+    if runtime.preflight_status != Status.PENDING:
+        return cast(HarnessAgentVersionRuntime, runtime)
+    probe_items = list(probes)
+    report = _report(
+        checks=[
+            {
+                "id": "credentials_valid",
+                "label": "Credentials validated",
+                "status": "passed",
+                "missing": [],
+            }
+        ],
+        missing=[],
+        probe=probe_items,
+        error=None,
+        scan=_parent_scan(runtime),
+    )
+    _write_preflight_pass(runtime, report=report, only_if_pending=True)
+    return cast(HarnessAgentVersionRuntime, runtime)
 
 
 def _bind_source_agent(

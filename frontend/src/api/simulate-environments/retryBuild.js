@@ -40,7 +40,7 @@ export function useRetryBuild(envId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (options) => retryBuild(envId, options || {}),
-    onSuccess: () => invalidateBuildQueries(queryClient, envId),
+    onSettled: () => invalidateBuildQueries(queryClient, envId),
   });
 }
 
@@ -48,7 +48,8 @@ export function useResumeBuild(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
+    gcTime: 0,
     mutationFn: (payload) => resumeBuild(envId, payload),
-    onSuccess: () => invalidateBuildQueries(queryClient, envId),
+    onSettled: () => invalidateBuildQueries(queryClient, envId),
   });
 }

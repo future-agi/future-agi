@@ -26,16 +26,20 @@ import ViewerLock from "../components/ViewerLock";
 import { refusalText } from "./evals/refusalText";
 import { BUILD_STOPPED_COPY as C, WORKSPACE_COPY } from "./workspace.constants";
 
+function formatFieldError(value) {
+  if (Array.isArray(value)) {
+    return value.filter(Boolean).map(String).join(" ");
+  }
+  if (typeof value === "string") return value;
+  return value != null ? String(value) : "";
+}
+
 function extractValidationErrors(error) {
-  const details =
-    error?.details ||
-    error?.response?.data?.details ||
-    error?.result?.details ||
-    error?.response?.data ||
-    error ||
-    null;
+  const details = error?.details ?? null;
   const fieldErrors =
-    details && typeof details.field_errors === "object" && details.field_errors
+    details?.field_errors &&
+    typeof details.field_errors === "object" &&
+    !Array.isArray(details.field_errors)
       ? details.field_errors
       : {};
   const probes = Array.isArray(details?.probes) ? details.probes : [];
@@ -140,6 +144,7 @@ export default function BuildMissingInputForm({
   const [revealed, setRevealed] = useState({});
   const [uploadedFiles, setUploadedFiles] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
+  const [unmatchedFieldErrors, setUnmatchedFieldErrors] = useState([]);
   const [bannerError, setBannerError] = useState("");
   const [uploadingKey, setUploadingKey] = useState(null);
 
@@ -161,6 +166,7 @@ export default function BuildMissingInputForm({
       });
     }
     if (bannerError) setBannerError("");
+    if (unmatchedFieldErrors.length > 0) setUnmatchedFieldErrors([]);
   };
 
   const handleFileSelect = (field, file) => {
@@ -227,11 +233,13 @@ export default function BuildMissingInputForm({
 
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors);
+      setUnmatchedFieldErrors([]);
       setBannerError(C.missingInput.validationFailed);
       return;
     }
 
     setFieldErrors({});
+    setUnmatchedFieldErrors([]);
     setBannerError("");
 
     resume.mutate(
@@ -255,13 +263,28 @@ export default function BuildMissingInputForm({
         onError: (error) => {
           const { fieldErrors: serverFieldErrors, probes } =
             extractValidationErrors(error);
-          if (Object.keys(serverFieldErrors).length > 0) {
-            setFieldErrors(serverFieldErrors);
-          }
+          const renderedKeys = new Set(fields.map((item) => item.key));
+          const matchedFieldErrors = {};
+          const unmatched = [];
+          Object.entries(serverFieldErrors).forEach(([key, rawValue]) => {
+            const text = formatFieldError(rawValue).trim();
+            if (!text) return;
+            if (renderedKeys.has(key)) {
+              matchedFieldErrors[key] = text;
+            } else {
+              unmatched.push({ key, message: text });
+            }
+          });
+          setFieldErrors(matchedFieldErrors);
+          setUnmatchedFieldErrors(unmatched);
           const failedProbe = probes.find((item) => item && item.ok === false);
+          const serverSummary = failedProbe?.message || refusalText(error, "");
+          const fallbackBanner =
+            Object.keys(matchedFieldErrors).length > 0
+              ? C.missingInput.validationFailed
+              : C.missingInput.requestFailed;
           setBannerError(
-            failedProbe?.message ||
-              refusalText(error, C.missingInput.validationFailed),
+            serverSummary || (unmatched.length > 0 ? "" : fallbackBanner),
           );
         },
       },
@@ -296,9 +319,27 @@ export default function BuildMissingInputForm({
       }}
     >
       <Stack spacing={1.5}>
-        {bannerError && (
+        {(bannerError || unmatchedFieldErrors.length > 0) && (
           <Alert severity="error" role="alert">
-            {bannerError}
+            {unmatchedFieldErrors.length === 0 ? (
+              bannerError
+            ) : (
+              <Stack spacing={0.5}>
+                {bannerError && (
+                  <Typography sx={{ typography: "s2", color: "inherit" }}>
+                    {bannerError}
+                  </Typography>
+                )}
+                {unmatchedFieldErrors.map(({ key, message }) => (
+                  <Typography
+                    key={key}
+                    sx={{ typography: "s3", color: "inherit" }}
+                  >
+                    {`${key}: ${message}`}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
           </Alert>
         )}
 

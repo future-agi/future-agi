@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+import copy
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -14,6 +15,7 @@ from simulate.models import HostedHarnessJob
 from simulate.services.harness_build_checkpoint import (
     BUILD_CHECKPOINT_KEY,
     BUILD_RESUME_KEY,
+    MAX_BUILD_INPUT_ROUNDS,
     ResumePoint,
     build_checkpoint_of,
     build_parked,
@@ -33,7 +35,10 @@ from simulate.services.hosted_harness import HostedHarnessError
 
 if TYPE_CHECKING:
     from accounts.models.user import User
-    from simulate.services.harness_build_inputs import AppliedBuildInputs
+    from simulate.services.harness_build_inputs import (
+        AppliedBuildInputs,
+        ProbedBuildInputs,
+    )
 
 logger = structlog.get_logger(__name__)
 
@@ -152,12 +157,6 @@ def resume_point(job: HostedHarnessJob) -> ResumePoint:
     return "start"
 
 
-def _fresh_deadline(job: HostedHarnessJob) -> Any:
-    runtime = (job.payload or {}).get("runtime") or {}
-    duration = int(runtime.get("max_duration_seconds") or 3600)
-    return timezone.now() + timedelta(seconds=max(duration, 600))
-
-
 def _prepare_resume_metadata(
     locked: HostedHarnessJob,
     *,
@@ -191,6 +190,102 @@ def _prepare_resume_metadata(
     return payload, orphan_key
 
 
+def _require_retryable_job(
+    job: HostedHarnessJob,
+    *,
+    for_resume: bool = False,
+    start_over: bool = False,
+) -> None:
+    if job.environment_id is not None:
+        if for_resume:
+            raise HostedHarnessError(
+                "build_resume_not_a_build",
+                "Only an environment build can be resumed with inputs.",
+                status_code=409,
+            )
+        raise HostedHarnessError(
+            "build_retry_not_a_build",
+            "Only an environment's build can be tried again; start a new run instead",
+            status_code=409,
+        )
+    if not _stopped(job):
+        if for_resume:
+            raise HostedHarnessError(
+                "build_resume_not_paused",
+                f"Only a paused or stopped build can be resumed; this one is {job.state}.",
+                status_code=409,
+            )
+        raise HostedHarnessError(
+            "build_retry_not_failed",
+            f"Only a stopped build can be tried again; this one is {job.state}",
+            status_code=409,
+        )
+    if parked_build_attempt_stopping(job):
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "The previous build attempt is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+    if _read_for_good(job):
+        raise HostedHarnessError(
+            "build_retry_not_retryable",
+            "Reading the agent failed in a way trying again won't fix; "
+            "change the agent and build again",
+            status_code=409,
+        )
+    if _sources_unaccepted(job):
+        raise HostedHarnessError(
+            "build_retry_sources_unaccepted",
+            "This build's sources were never accepted; build again and "
+            "review them with the design",
+            status_code=409,
+        )
+    if _design_unapproved(job):
+        raise HostedHarnessError(
+            "build_retry_design_not_approved",
+            "This build's design was never approved; build again and "
+            "approve its design",
+            status_code=409,
+        )
+    checkpoint = build_checkpoint_of(job) or {}
+    if not start_over and int(checkpoint.get("rounds") or 0) > MAX_BUILD_INPUT_ROUNDS:
+        raise HostedHarnessError(
+            "build_input_rounds_exceeded",
+            f"The build paused for missing inputs more than {MAX_BUILD_INPUT_ROUNDS} times.",
+            status_code=409,
+        )
+
+
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse to retry/resume while the prior gateway workflow is still exiting.
+
+    Starting the same workflow ID with USE_EXISTING while an earlier stop/park
+    workflow is still returning would attach to the exiting workflow instead of
+    launching the new build attempt.
+    """
+    if _reading_failed(job):
+        return
+    if not job.current_attempt_number and build_checkpoint_of(job) is None:
+        return
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:  # noqa: BLE001 - Temporal client errors vary by transport
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "The build could not start again; try again in a moment",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "The previous build attempt is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+
+
 def _read_again(
     job: HostedHarnessJob, previous_failure: dict[str, Any], *, user: User
 ) -> tuple[HostedHarnessJob, ResumePoint]:
@@ -198,7 +293,7 @@ def _read_again(
 
     try:
         schedule_design_reading(str(job.id))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - scheduler/broker failures surface as 503
         fail_design_reading(
             str(job.id),
             code=str(previous_failure.get("code") or "scheduler_unavailable"),
@@ -228,89 +323,62 @@ def _read_again(
     return job, "start"
 
 
-def retry_failed_build(
+def _queue_and_start(
     job: HostedHarnessJob,
     *,
     user: User,
     base_url: str,
     request: Any = None,
     start_over: bool = False,
-) -> tuple[HostedHarnessJob, ResumePoint]:
-    """Queue a stopped or parked build again and start its workflow. A build whose agent could
-    not be read reads it again, and waits for its design to be approved. Refused
-    with 409 for a run, a build that is not stopped, a reading that failed for good, or
-    a version read as a browser agent, and with 503 when the workflow could not start,
-    in which case the build is reverted to its previous state."""
-    from simulate.services.harness_agent_versions import _side_row, browser_gate
+    probed: ProbedBuildInputs | None = None,
+) -> tuple[HostedHarnessJob, ResumePoint, AppliedBuildInputs | None]:
+    """Lock the job, optionally persist validated inputs, verify readiness, queue, and launch.
+
+    Input persistence, readiness checks (``refuse_unready_pin``), and queueing run inside
+    ONE ``transaction.atomic()`` block so a 409 rolls back any newly created
+    ``AgentVersion`` and re-pin. Any ``start_over`` checkpoint object is deleted only
+    after the workflow launch succeeds, so a 503 revert never leaves a dangling reference.
+    """
+    from simulate.services.connected_agent_config import refuse_unready_pin
+    from simulate.services.harness_agent_versions import browser_gate, version_runtime
+    from simulate.services.harness_build_inputs import persist_build_inputs
     from simulate.services.harness_releases import _remove
-    from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-    require_harness_authoring(str(job.organization_id))
-    # A version read as a browser agent would fail its sandbox the same way again.
-    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
-    fail_stale_reading(job)
+    for_resume = probed is not None
+    applied: AppliedBuildInputs | None = None
+    orphan_key: str | None = None
+
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("agent_version__agent_definition")
+            .get(id=job.id)
         )
-        if locked.environment_id is not None:
-            raise HostedHarnessError(
-                "build_retry_not_a_build",
-                "Only an environment's build can be tried again; start a new run instead",
-                status_code=409,
-            )
-        if not _stopped(locked):
-            raise HostedHarnessError(
-                "build_retry_not_failed",
-                f"Only a stopped build can be tried again; this one is {locked.state}",
-                status_code=409,
-            )
-        if parked_build_attempt_stopping(locked):
-            raise HostedHarnessError(
-                "build_still_stopping",
-                "The previous build attempt is still stopping. Try again in a moment.",
-                status_code=409,
-            )
+        _require_retryable_job(locked, for_resume=for_resume, start_over=start_over)
+        browser_gate(
+            version_runtime(locked.agent_version_id)
+            if locked.agent_version_id
+            else None
+        )
+        if probed is not None:
+            applied = persist_build_inputs(locked, probed, user=user)
+
+        # A LiveKit or phone version whose check never passed is built again
+        # by no retry or resume, as no new build of it is. Checked inside the
+        # same transaction so 409 rolls back any newly created AgentVersion.
+        refuse_unready_pin(locked)
+
         previous = {
             "state": locked.state,
             "current_stage": locked.current_stage,
             "cancel_requested_at": locked.cancel_requested_at,
             "cancel_reason": locked.cancel_reason,
-            "deadline_at": locked.deadline_at,
         }
-        previous_payload = dict(locked.payload or {})
+        previous_payload = copy.deepcopy(locked.payload or {})
         previous_failure, previous_end = locked.failure, locked.terminal_at
-        if _read_for_good(locked):
-            raise HostedHarnessError(
-                "build_retry_not_retryable",
-                "Reading the agent failed in a way trying again won't fix; "
-                "change the agent and build again",
-                status_code=409,
-            )
-        if _sources_unaccepted(locked):
-            raise HostedHarnessError(
-                "build_retry_sources_unaccepted",
-                "This build's sources were never accepted; build again and "
-                "review them with the design",
-                status_code=409,
-            )
-        if _design_unapproved(locked):
-            raise HostedHarnessError(
-                "build_retry_design_not_approved",
-                "This build's design was never approved; build again and "
-                "approve its design",
-                status_code=409,
-            )
-        from simulate.services.connected_agent_config import refuse_unready_pin
-
-        # A LiveKit or phone version whose check never passed is built again
-        # by no retry, as no new build of it is.
-        refuse_unready_pin(locked)
         reread = _reading_failed(locked)
-        point: ResumePoint = (
-            "start" if (reread or start_over) else resume_point(locked)
-        )
+        point: ResumePoint = "start" if (reread or start_over) else resume_point(locked)
         if reread:
             reopen_reading(locked)
             _read_sources_again(request, locked)
@@ -328,7 +396,6 @@ def retry_failed_build(
             locked.terminal_at = None
             locked.cancel_requested_at = None
             locked.cancel_reason = None
-            locked.deadline_at = _fresh_deadline(locked)
             locked.save(
                 update_fields=[
                     "state",
@@ -337,193 +404,17 @@ def retry_failed_build(
                     "terminal_at",
                     "cancel_requested_at",
                     "cancel_reason",
-                    "deadline_at",
                     "payload",
                     "updated_at",
                 ]
             )
-            if orphan_key:
-                transaction.on_commit(lambda key=orphan_key: _remove(key))
-    if reread:
-        return _read_again(locked, previous_failure or {}, user=user)
-    retry = locked.payload["retry"]
-    try:
-        start_hosted_harness_gateway_workflow(
-            str(locked.id),
-            base_url,
-            retry["max_infrastructure_attempts"],
-            retry["initial_backoff_seconds"],
-            retry["max_backoff_seconds"],
-        )
-    except Exception as exc:
-        with transaction.atomic():
-            reverted = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=locked.id
-            )
-            if reverted.state == HostedHarnessJob.State.QUEUED:
-                for field, value in previous.items():
-                    setattr(reverted, field, value)
-                reverted.payload = previous_payload
-                reverted.failure = previous_failure
-                reverted.terminal_at = previous_end
-                reverted.save(
-                    update_fields=[
-                        *previous,
-                        "payload",
-                        "failure",
-                        "terminal_at",
-                        "updated_at",
-                    ]
-                )
-        logger.warning(
-            "hosted_build_retry_not_started",
-            environment_id=str(locked.id),
-            exc_info=True,
-        )
-        raise HostedHarnessError(
-            "scheduler_unavailable",
-            "The build could not start again; try again in a moment",
-            status_code=503,
-        ) from exc
-    logger.info(
-        "hosted_build_retried",
-        environment_id=str(locked.id),
-        user_id=str(user.pk or ""),
-        resume_from=point,
-        start_over=start_over,
-    )
-    return locked, point
-
-
-def _require_resumable(job: HostedHarnessJob) -> None:
-    if not _stopped(job):
-        raise HostedHarnessError(
-            "build_resume_not_paused",
-            f"Only a paused or stopped build can be resumed; this one is {job.state}.",
-            status_code=409,
-        )
-    if parked_build_attempt_stopping(job):
-        raise HostedHarnessError(
-            "build_still_stopping",
-            "The previous build attempt is still stopping. Try again in a moment.",
-            status_code=409,
-        )
-
-
-def resume_build_with_inputs(
-    job: HostedHarnessJob,
-    *,
-    inputs: dict[str, Any],
-    user: User,
-    base_url: str,
-    request: Any = None,
-    start_over: bool = False,
-    validate_live: bool = True,
-) -> tuple[HostedHarnessJob, ResumePoint, AppliedBuildInputs]:
-    """Validate user inputs (including live credential probes), persist them (creating
-    a new ``AgentVersion`` when agent credentials/config changed), and resume the build
-    from the exact stopped stage."""
-    from simulate.services.harness_agent_versions import _side_row, browser_gate
-    from simulate.services.harness_build_inputs import validate_and_apply_build_inputs
-    from simulate.services.harness_releases import _remove
-    from simulate.services.harness_usage import require_harness_authoring
-    from simulate.temporal.client import start_hosted_harness_gateway_workflow
-
-    require_harness_authoring(str(job.organization_id))
-    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
-    fail_stale_reading(job)
-
-    if job.environment_id is not None:
-        raise HostedHarnessError(
-            "build_resume_not_a_build",
-            "Only an environment build can be resumed with inputs.",
-            status_code=409,
-        )
-    _require_resumable(job)
-    if _read_for_good(job):
-        raise HostedHarnessError(
-            "build_retry_not_retryable",
-            "Reading the agent failed in a way resuming won't fix; change the agent and build again.",
-            status_code=409,
-        )
-    if _sources_unaccepted(job):
-        raise HostedHarnessError(
-            "build_retry_sources_unaccepted",
-            "This build's sources were never accepted; build again and review them with the design.",
-            status_code=409,
-        )
-    if _design_unapproved(job):
-        raise HostedHarnessError(
-            "build_retry_design_not_approved",
-            "This build's design was never approved; build again and approve its design.",
-            status_code=409,
-        )
-
-    applied = validate_and_apply_build_inputs(
-        job,
-        inputs=inputs,
-        user=user,
-        validate_live=validate_live,
-        guard=_require_resumable,
-    )
-
-    with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
-        )
-        _require_resumable(locked)
-        from simulate.services.connected_agent_config import refuse_unready_pin
-
-        refuse_unready_pin(locked)
-        reread = _reading_failed(locked)
-        previous = {
-            "state": locked.state,
-            "current_stage": locked.current_stage,
-            "cancel_requested_at": locked.cancel_requested_at,
-            "cancel_reason": locked.cancel_reason,
-            "deadline_at": locked.deadline_at,
-        }
-        previous_payload = dict(locked.payload or {})
-        previous_failure, previous_end = locked.failure, locked.terminal_at
-
-        point: ResumePoint = "start" if (reread or start_over) else resume_point(locked)
-        if reread:
-            reopen_reading(locked)
-            _read_sources_again(request, locked)
-        else:
-            _checked_agent(locked)
-            updated_payload, orphan_key = _prepare_resume_metadata(
-                locked, point=point, start_over=start_over
-            )
-            locked.payload = updated_payload
-            locked.state = HostedHarnessJob.State.QUEUED
-            locked.current_stage = "queued"
-            locked.failure = None
-            locked.terminal_at = None
-            locked.cancel_requested_at = None
-            locked.cancel_reason = None
-            locked.deadline_at = _fresh_deadline(locked)
-            locked.save(
-                update_fields=[
-                    "state",
-                    "current_stage",
-                    "failure",
-                    "terminal_at",
-                    "cancel_requested_at",
-                    "cancel_reason",
-                    "deadline_at",
-                    "payload",
-                    "updated_at",
-                ]
-            )
-            if orphan_key:
-                transaction.on_commit(lambda key=orphan_key: _remove(key))
 
     if reread:
         reread_job, reread_point = _read_again(
             locked, previous_failure or {}, user=user
         )
         return reread_job, reread_point, applied
+
     retry = locked.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
@@ -533,14 +424,14 @@ def resume_build_with_inputs(
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - Temporal client errors revert & surface 503
         with transaction.atomic():
             reverted = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=locked.id
             )
             if reverted.state == HostedHarnessJob.State.QUEUED:
-                for field, value in previous.items():
-                    setattr(reverted, field, value)
+                for field_name, value in previous.items():
+                    setattr(reverted, field_name, value)
                 reverted.payload = previous_payload
                 reverted.failure = previous_failure
                 reverted.terminal_at = previous_end
@@ -554,25 +445,120 @@ def resume_build_with_inputs(
                     ]
                 )
         logger.warning(
-            "hosted_build_resume_not_started",
+            "hosted_build_resume_not_started"
+            if for_resume
+            else "hosted_build_retry_not_started",
             environment_id=str(locked.id),
             exc_info=True,
         )
         raise HostedHarnessError(
             "scheduler_unavailable",
-            "The build could not resume right now; your validated inputs were saved. Try again in a moment.",
+            (
+                "The build could not resume right now; your validated inputs were saved. "
+                "Try again in a moment."
+                if for_resume
+                else "The build could not start again; try again in a moment"
+            ),
             status_code=503,
         ) from exc
 
-    logger.info(
-        "hosted_build_resumed",
-        environment_id=str(locked.id),
-        user_id=str(user.pk or ""),
-        resume_from=point,
-        start_over=start_over,
-        new_agent_version_id=applied.new_agent_version_id,
-        configured_env_names=list(applied.configured_env_names),
-        configured_file_names=list(applied.configured_file_names),
-        updated_config_keys=list(applied.updated_config_keys),
+    if orphan_key:
+        _remove(orphan_key)
+
+    if for_resume and applied is not None:
+        logger.info(
+            "hosted_build_resumed",
+            environment_id=str(locked.id),
+            user_id=str(user.pk or ""),
+            resume_from=point,
+            start_over=start_over,
+            new_agent_version_id=applied.new_agent_version_id,
+            configured_env_names=list(applied.configured_env_names),
+            configured_file_names=list(applied.configured_file_names),
+            updated_config_keys=list(applied.updated_config_keys),
+        )
+    else:
+        logger.info(
+            "hosted_build_retried",
+            environment_id=str(locked.id),
+            user_id=str(user.pk or ""),
+            resume_from=point,
+            start_over=start_over,
+        )
+    return locked, point, applied
+
+
+def retry_failed_build(
+    job: HostedHarnessJob,
+    *,
+    user: User,
+    base_url: str,
+    request: Any = None,
+    start_over: bool = False,
+) -> tuple[HostedHarnessJob, ResumePoint]:
+    """Queue a stopped or parked build again and start its workflow. A build whose agent could
+    not be read reads it again, and waits for its design to be approved. Refused
+    with 409 for a run, a build that is not stopped, a reading that failed for good, or
+    a version read as a browser agent, and with 503 when the workflow could not start,
+    in which case the build is reverted to its previous state."""
+    from simulate.services.harness_agent_versions import browser_gate, version_runtime
+    from simulate.services.harness_usage import require_harness_authoring
+
+    require_harness_authoring(str(job.organization_id))
+    # A version read as a browser agent would fail its sandbox the same way again.
+    browser_gate(
+        version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
+    fail_stale_reading(job)
+    _refuse_while_workflow_exits(job)
+    locked, point, _ = _queue_and_start(
+        job,
+        user=user,
+        base_url=base_url,
+        request=request,
+        start_over=start_over,
+    )
+    return locked, point
+
+
+def resume_build_with_inputs(
+    job: HostedHarnessJob,
+    *,
+    inputs: Mapping[str, Any],
+    user: User,
+    base_url: str,
+    request: Any = None,
+    start_over: bool = False,
+    validate_live: bool = True,
+) -> tuple[HostedHarnessJob, ResumePoint, AppliedBuildInputs]:
+    """Validate user inputs (including live credential probes outside any DB tx),
+    then persist (creating a new ``AgentVersion`` when agent credentials/config changed)
+    and resume the build from the exact stopped stage in one atomic transaction."""
+    from simulate.services.harness_agent_versions import browser_gate, version_runtime
+    from simulate.services.harness_build_inputs import (
+        probe_build_inputs,
+        validate_build_inputs,
+    )
+    from simulate.services.harness_usage import require_harness_authoring
+
+    require_harness_authoring(str(job.organization_id))
+    browser_gate(
+        version_runtime(job.agent_version_id) if job.agent_version_id else None
+    )
+    fail_stale_reading(job)
+    _require_retryable_job(job, for_resume=True, start_over=start_over)
+    _refuse_while_workflow_exits(job)
+
+    validated = validate_build_inputs(job, inputs=inputs)
+    probed = probe_build_inputs(validated, validate_live=validate_live)
+    locked, point, applied = _queue_and_start(
+        job,
+        user=user,
+        base_url=base_url,
+        request=request,
+        start_over=start_over,
+        probed=probed,
+    )
+    if applied is None:  # pragma: no cover - probed is always non-None here
+        raise RuntimeError("persist_build_inputs did not return AppliedBuildInputs")
     return locked, point, applied

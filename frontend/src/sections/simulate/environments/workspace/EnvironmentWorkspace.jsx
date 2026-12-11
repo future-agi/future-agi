@@ -759,7 +759,7 @@ export default function EnvironmentWorkspace() {
   // route shows while its code loads), never a blank page or a flash of
   // "not found". A build's layout also waits for its job, which says whether it
   // is a design.
-  if (!env || (backed && (building || buildFailed) && jobQuery.isPending)) {
+  if (!env || (backed && (building || buildPausedOrFailed) && jobQuery.isPending)) {
     return <LoadingScreen />;
   }
 

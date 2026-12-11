@@ -1,8 +1,8 @@
 """Checkpoint, park, and restore partial hosted environment builds across sandboxes.
 
-When a multi-step build stops mid-pipeline — either because required customer input is
+When a multi-step build stops mid-pipeline, either because required customer input is
 missing (exit 79 / ``.futureagi-input-needed.json``) or because of a failure or cancel
-after earlier steps finished — this module snapshots ``/work/authoring`` to object
+after earlier steps finished, this module snapshots ``/work/authoring`` to object
 storage, verifies which steps completed from the archive's actual files, and restores a
 clean checkpoint into the next sandbox so the build resumes from the stopped stage
 rather than restarting from step 1.
@@ -15,17 +15,27 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import re
+import secrets
+import shlex
 import tarfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 import structlog
 from django.db import transaction
 from django.utils import timezone
+from minio.error import S3Error
 
-from simulate.models import HostedHarnessAttempt, HostedHarnessConversation, HostedHarnessJob
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.models import (
+    HostedHarnessAttempt,
+    HostedHarnessConversation,
+    HostedHarnessEvent,
+    HostedHarnessJob,
+)
+from simulate.services.harness_build_diagnosis import (
+    diagnose_build_failure as diagnose_build_failure,
+)
+from simulate.services.hosted_harness import DELETE_CANCEL_REASON, HostedHarnessError
 
 logger = structlog.get_logger(__name__)
 
@@ -34,6 +44,7 @@ ResumePoint = Literal["start", "world", "scenarios", "validation", "checks"]
 BUILD_CHECKPOINT_KEY = "build_checkpoint"
 BUILD_RESUME_KEY = "build_resume"
 BUILD_USER_INPUTS_KEY = "build_user_inputs"
+CHECKPOINT_KEY_ROOT = "harness-build-checkpoints"
 
 AWAITING_USER_INPUT_STAGE = "awaiting_user_input"
 INPUT_NEEDED_SCHEMA_VERSION = "futureagi.build-input-request.v1"
@@ -47,6 +58,20 @@ MAX_INPUT_NEEDED_BYTES = 128 * 1024
 _MAX_CHECKPOINT_MEMBERS = 50_000
 _MAX_CHECKPOINT_READ_BYTES = 8 * 1024 * 1024
 _SAFE_VALIDATION_LENGTH_KEYS = ("min_length", "max_length")
+_PACK_TIMEOUT_SECONDS = 45
+_DOWNLOAD_TIMEOUT_SECONDS = 45
+_CANCEL_PACK_TIMEOUT_SECONDS = 30
+_CANCEL_DOWNLOAD_TIMEOUT_SECONDS = 30
+_TAR_FILE_CHANGED_EXIT = 1
+_NOTHING_TO_PACK_EXIT = 3
+_WORLD_MANIFEST = "manifest.json"
+_CHECKPOINT_EXCLUDES = (
+    "./failure.json",
+    "./.futureagi-input-needed.json",
+    "./outbound-spool",
+    "./telemetry",
+    "*.pyc",
+)
 
 _STAGE_ORDER: dict[ResumePoint, int] = {
     "start": 0,
@@ -54,6 +79,14 @@ _STAGE_ORDER: dict[ResumePoint, int] = {
     "scenarios": 2,
     "validation": 3,
     "checks": 4,
+}
+
+_STOPPED_STAGE_OF: dict[ResumePoint, str] = {
+    "start": "understanding_agent",
+    "world": "generating_environment",
+    "scenarios": "generating_scenarios",
+    "validation": "validating_environment",
+    "checks": "validating_environment",
 }
 
 _VALID_FIELD_KINDS = frozenset(
@@ -78,19 +111,28 @@ _ALWAYS_STRIP_PREFIXES = (
     "generic-harness/certified-bundle",
 )
 
-_TAR_PACK_COMMAND = (
-    "if [ -d /work/authoring ] && [ -n \"$(ls -A /work/authoring 2>/dev/null)\" ]; then "
-    "umask 077 && tar "
-    "--exclude=./cost.json "
-    "--exclude=./failure.json "
-    "--exclude=./.futureagi-input-needed.json "
-    "--exclude=./outbound-spool "
-    "--exclude=./telemetry "
-    "--exclude=./__pycache__ "
-    "--exclude='*.pyc' "
-    "-czf /tmp/build-checkpoint.tar.gz -C /work/authoring . ; "
-    "else exit 2; fi"
-)
+
+def authoring_pack_command(
+    destination: str, *, excludes: Iterable[str] = (), allow_changed: bool = False
+) -> str:
+    """The tar command that packs ``/work/authoring`` into ``destination`` in a sandbox."""
+    extra = "".join(f"--exclude={shlex.quote(one)} " for one in excludes)
+    changed = "--warning=no-file-changed " if allow_changed else ""
+    return (
+        "umask 077 && tar --exclude=./cost.json --exclude=__pycache__ "
+        f"{extra}{changed}-czf {shlex.quote(destination)} -C /work/authoring ."
+    )
+
+
+def _checkpoint_pack_command(destination: str) -> str:
+    return (
+        'if [ -d /work/authoring ] && [ -n "$(ls -A /work/authoring 2>/dev/null)" ]; '
+        "then "
+        + authoring_pack_command(
+            destination, excludes=_CHECKPOINT_EXCLUDES, allow_changed=True
+        )
+        + f"; else exit {_NOTHING_TO_PACK_EXIT}; fi"
+    )
 
 
 def build_checkpoint_of(job: HostedHarnessJob) -> dict[str, Any] | None:
@@ -110,6 +152,16 @@ def build_parked(job: HostedHarnessJob) -> bool:
     return bool(checkpoint and isinstance(checkpoint.get("input_request"), dict))
 
 
+def parked_for_attempt(job: HostedHarnessJob, attempt_number: int) -> bool:
+    """Whether ``attempt_number`` already parked ``job`` for input, so parking it again
+    neither packs nor counts another round."""
+    checkpoint = build_checkpoint_of(job) or {}
+    return (
+        checkpoint.get("reason") == "needs_input"
+        and checkpoint.get("attempt_number") == attempt_number
+    )
+
+
 def build_input_request_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     """Return the active missing-input request for a parked build, or None."""
     if not build_parked(job):
@@ -126,14 +178,28 @@ def parked_build_attempt_stopping(job: HostedHarnessJob) -> bool:
     queued build attempt.
     """
     checkpoint = build_checkpoint_of(job) or {}
-    attempt_number = checkpoint.get("attempt_number", job.current_attempt_number)
-    if not attempt_number:
+    attempt_numbers = {
+        int(number)
+        for number in (checkpoint.get("attempt_number"), job.current_attempt_number)
+        if number
+    }
+    if not attempt_numbers:
         return False
-    return HostedHarnessAttempt._base_manager.filter(
-        job_id=job.id,
-        attempt_number=attempt_number,
-        cleanup_verified_at__isnull=True,
-    ).exists()
+    return bool(
+        HostedHarnessAttempt._base_manager.filter(
+            job_id=job.id,
+            attempt_number__in=attempt_numbers,
+            cleanup_verified_at__isnull=True,
+        ).exists()
+    )
+
+
+def own_checkpoint_key(job: HostedHarnessJob) -> str:
+    """The stored checkpoint's object key when the platform wrote it for this job, else ""."""
+    from simulate.services.harness_versioning.archives import own_key
+
+    checkpoint = build_checkpoint_of(job) or {}
+    return str(own_key(job, checkpoint.get("object_key"), (CHECKPOINT_KEY_ROOT,)))
 
 
 def normalize_resume_point(stage: str | None) -> ResumePoint:
@@ -171,23 +237,36 @@ def _normalize_member_path(name: str) -> str:
     return cleaned.lstrip("/")
 
 
+def _json_member(tar: tarfile.TarFile, member: tarfile.TarInfo) -> Any:
+    if not 0 < member.size <= _MAX_CHECKPOINT_READ_BYTES:
+        return None
+    extracted = tar.extractfile(member)
+    if extracted is None:
+        return None
+    try:
+        return json.loads(extracted.read())
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
 def _scenarios_complete(
-    index_bytes: bytes | None, scenario_files: set[str], expected: int | None
+    index: Any, scenario_files: set[str], expected: int | None
 ) -> bool:
     """Whether every scenario the index lists has its files, and the planned count is met.
 
     A stop in the middle of scenario authoring leaves an index and a few scenario folders,
     which must not be taken as a finished step.
     """
-    if not index_bytes or not scenario_files:
+    if not isinstance(index, list) or not scenario_files:
         return False
-    try:
-        index = json.loads(index_bytes)
-    except (ValueError, UnicodeDecodeError):
-        return False
-    if not isinstance(index, list):
-        return False
-    names = {str(one.get("name")) for one in index if isinstance(one, dict)}
+    names: set[str] = set()
+    for one in index:
+        if not isinstance(one, dict):
+            return False
+        name = str(one.get("name") or one.get("scenario_key") or "").strip()
+        if not name:
+            return False
+        names.add(name)
     if not names or not names <= scenario_files:
         return False
     return expected is None or expected <= 0 or len(names) >= expected
@@ -196,10 +275,13 @@ def _scenarios_complete(
 def inspect_checkpoint_artifacts(
     archive_bytes: bytes, *, expected_scenarios: int | None = None
 ) -> dict[str, bool]:
-    """Inspect a gzipped tar archive of ``/work/authoring`` to see which milestones exist."""
+    """Inspect a gzipped tar archive of ``/work/authoring`` to see which milestones exist.
+
+    A milestone counts only when its file parses: a stop mid-write leaves a partial one.
+    """
     has_contract = False
     has_world = False
-    scenarios_index_bytes: bytes | None = None
+    scenarios_index: Any = None
     scenario_files: set[str] = set()
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
@@ -209,25 +291,16 @@ def inspect_checkpoint_artifacts(
                 if not member.isfile():
                     continue
                 path = _normalize_member_path(member.name)
-                if path == "contract.json" and member.size > 0:
-                    has_contract = True
-                elif (
-                    path in ("world.sqlite", "simulator_prompt.md", "actors.json", "sub_goals.json")
-                    or path.startswith("world/")
-                ) and member.size > 0:
-                    has_world = True
-                elif (
-                    path == "scenarios.json"
-                    and 0 < member.size <= _MAX_CHECKPOINT_READ_BYTES
-                ):
-                    extracted = tar.extractfile(member)
-                    scenarios_index_bytes = extracted.read() if extracted else None
-                elif (
-                    path.startswith("scenarios/")
-                    and path.endswith("/scenario.json")
-                    and member.size > 0
-                ):
-                    scenario_files.add(path.split("/")[1])
+                if path == "contract.json":
+                    contract = _json_member(tar, member)
+                    has_contract = isinstance(contract, dict) and bool(contract)
+                elif path == _WORLD_MANIFEST:
+                    has_world = isinstance(_json_member(tar, member), dict)
+                elif path == "scenarios.json":
+                    scenarios_index = _json_member(tar, member)
+                elif path.startswith("scenarios/") and path.endswith("/scenario.json"):
+                    if isinstance(_json_member(tar, member), dict):
+                        scenario_files.add(path.split("/")[1])
     except (tarfile.TarError, OSError, EOFError):
         return {
             "has_contract": False,
@@ -238,7 +311,7 @@ def inspect_checkpoint_artifacts(
         "has_contract": has_contract,
         "has_world": has_world,
         "has_scenarios": _scenarios_complete(
-            scenarios_index_bytes, scenario_files, expected_scenarios
+            scenarios_index, scenario_files, expected_scenarios
         ),
     }
 
@@ -251,14 +324,19 @@ def infer_resume_stage(
 ) -> ResumePoint:
     """Determine the safest resume stage verified by the actual checkpoint archive.
 
-    Never claims a later stage than the artifacts on disk actually support. If
-    ``requested_stage`` is explicitly earlier (for example, the build paused during
-    ``world`` or ``scenarios``), honors the requested stage.
+    Never claims a later stage than the artifacts on disk actually support, and never
+    ``checks``: without a frozen authoring archive the release checks run again after
+    validation. If ``requested_stage`` is explicitly earlier (for example, the build
+    paused during ``world`` or ``scenarios``), honors the requested stage.
     """
     artifacts = inspect_checkpoint_artifacts(
         archive_bytes, expected_scenarios=expected_scenarios
     )
-    if artifacts["has_contract"] and artifacts["has_world"] and artifacts["has_scenarios"]:
+    if (
+        artifacts["has_contract"]
+        and artifacts["has_world"]
+        and artifacts["has_scenarios"]
+    ):
         verified_max: ResumePoint = "validation"
     elif artifacts["has_contract"] and artifacts["has_world"]:
         verified_max = "scenarios"
@@ -270,9 +348,6 @@ def infer_resume_stage(
     if not requested_stage:
         return verified_max
     wanted = normalize_resume_point(requested_stage)
-    # "checks" is valid whenever the full authoring set (contract + world + scenarios) is present.
-    if wanted == "checks" and verified_max == "validation":
-        return "checks"
     if _STAGE_ORDER[wanted] <= _STAGE_ORDER[verified_max]:
         return wanted
     return verified_max
@@ -313,43 +388,58 @@ def restorable_build_checkpoint(
     return raw.getvalue()
 
 
-def pack_sandbox_checkpoint(sandbox: Any, attempt: HostedHarnessAttempt) -> bytes | None:
-    """Tar and download ``/work/authoring`` from a live sandbox, validated against limits."""
+def pack_sandbox_checkpoint(
+    sandbox: Any,
+    attempt: HostedHarnessAttempt,
+    *,
+    pack_timeout: int = _PACK_TIMEOUT_SECONDS,
+    download_timeout: int = _DOWNLOAD_TIMEOUT_SECONDS,
+) -> bytes | None:
+    """Tar and download ``/work/authoring`` from a live sandbox, validated against limits.
+
+    Bounded well inside the cancel and poll activities' timeouts. A file the build is still
+    writing does not void the archive: the milestones are parsed before they count.
+    """
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
         validate_workspace_archive,
     )
 
+    destination = (
+        f"/tmp/build-checkpoint-a{attempt.attempt_number}-{secrets.token_hex(4)}.tar.gz"
+    )
     try:
-        packed = sandbox.process.exec(_TAR_PACK_COMMAND, timeout=180)
-    except Exception:
+        packed = sandbox.process.exec(
+            _checkpoint_pack_command(destination), timeout=pack_timeout
+        )
+    except Exception:  # noqa: BLE001 - best-effort snapshot must not block teardown
         logger.warning(
             "build_checkpoint_pack_failed",
             attempt_id=str(attempt.id),
             exc_info=True,
         )
         return None
-    if getattr(packed, "exit_code", 1) != 0:
+    if getattr(packed, "exit_code", None) not in (0, _TAR_FILE_CHANGED_EXIT):
         return None
     try:
-        body = sandbox.fs.download_file("/tmp/build-checkpoint.tar.gz", 300)
-    except Exception:
+        body = sandbox.fs.download_file(destination, download_timeout)
+    except Exception:  # noqa: BLE001 - best-effort snapshot must not block teardown
         logger.warning(
             "build_checkpoint_download_failed",
             attempt_id=str(attempt.id),
             exc_info=True,
         )
         return None
-    if not body or len(body) > WORKSPACE_MAX_BYTES:
+    if not isinstance(body, bytes) or not body or len(body) > WORKSPACE_MAX_BYTES:
         logger.warning(
             "build_checkpoint_size_rejected",
             attempt_id=str(attempt.id),
-            size=len(body) if body else 0,
+            size=len(body) if isinstance(body, bytes) else 0,
         )
         return None
     try:
         validate_workspace_archive(body)
-    except Exception:
+    except (HostedHarnessError, tarfile.TarError, OSError, EOFError):
         logger.warning(
             "build_checkpoint_archive_invalid",
             attempt_id=str(attempt.id),
@@ -381,8 +471,38 @@ def _safe_validation(value: Any) -> dict[str, Any]:
     return safe
 
 
-def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Validate and normalize a raw ``BuildInputRequest`` payload from a sandbox or refusal."""
+def _sanitize_options(raw_options: Any) -> list[dict[str, str]]:
+    options: list[dict[str, str]] = []
+    if not isinstance(raw_options, list):
+        return options
+    for opt in raw_options[:20]:
+        if isinstance(opt, Mapping):
+            label = str(opt.get("label") or opt.get("value") or "").strip()[:200]
+            value = str(opt.get("value") or label).strip()[:200]
+            if label:
+                options.append(
+                    {
+                        "label": label,
+                        "value": value,
+                        "description": str(opt.get("description") or "").strip()[:300],
+                    }
+                )
+        elif isinstance(opt, str) and opt.strip():
+            options.append(
+                {
+                    "label": opt.strip()[:200],
+                    "value": opt.strip()[:200],
+                    "description": "",
+                }
+            )
+    return options
+
+
+def sanitize_input_request(raw: Any) -> dict[str, Any] | None:
+    """Validate and normalize a raw ``BuildInputRequest`` payload from a sandbox or refusal.
+
+    A secret or file field is always sensitive, whatever the payload says.
+    """
     if not isinstance(raw, Mapping):
         return None
     reason_code = str(raw.get("reason_code") or "").strip()[:120]
@@ -401,23 +521,6 @@ def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
             kind = str(item.get("kind") or "text").strip().lower()
             if not key or kind not in _VALID_FIELD_KINDS:
                 continue
-            options: list[dict[str, str]] = []
-            if isinstance(item.get("options"), list):
-                for opt in item["options"][:20]:
-                    if isinstance(opt, Mapping):
-                        label = str(opt.get("label") or opt.get("value") or "").strip()[:200]
-                        value = str(opt.get("value") or label).strip()[:200]
-                        if label:
-                            options.append(
-                                {
-                                    "label": label,
-                                    "value": value,
-                                    "description": str(opt.get("description") or "").strip()[:300],
-                                }
-                            )
-                    elif isinstance(opt, str) and opt.strip():
-                        options.append({"label": opt.strip()[:200], "value": opt.strip()[:200], "description": ""})
-            validation = item.get("validation")
             fields.append(
                 {
                     "key": key,
@@ -425,15 +528,18 @@ def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
                     "label": str(item.get("label") or key).strip()[:200],
                     "description": str(item.get("description") or "").strip()[:500],
                     "required": bool(item.get("required", True)),
-                    "sensitive": bool(item.get("sensitive", kind in ("secret", "file"))),
-                    "process": str(item["process"]).strip()[:120] if item.get("process") else None,
+                    "sensitive": kind in ("secret", "file")
+                    or bool(item.get("sensitive")),
+                    "process": str(item["process"]).strip()[:120]
+                    if item.get("process")
+                    else None,
                     "source_location": (
                         str(item["source_location"]).strip()[:200]
                         if item.get("source_location")
                         else None
                     ),
-                    "options": options,
-                    "validation": _safe_validation(validation),
+                    "options": _sanitize_options(item.get("options")),
+                    "validation": _safe_validation(item.get("validation")),
                 }
             )
     return {
@@ -449,11 +555,21 @@ def sanitize_input_request(raw: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def read_input_needed(sandbox: Any) -> dict[str, Any] | None:
-    """Read and validate ``.futureagi-input-needed.json`` from a sandbox if present."""
+    """Read and validate ``.futureagi-input-needed.json`` from a sandbox if present.
+
+    Only a missing file is read as no request; any other read failure propagates, so a
+    poll retries it instead of ending a paused build as a plain failure.
+    """
+    from simulate.services.hosted_sandbox.base import (
+        SandboxFileNotFoundError,
+        SandboxNotFoundError,
+    )
+
     for path in (INPUT_NEEDED_PATH, INPUT_NEEDED_ALT_PATH):
         try:
             raw_bytes = sandbox.fs.download_file(path, 30)
-        except Exception:
+        except (SandboxFileNotFoundError, SandboxNotFoundError, FileNotFoundError):
+            logger.info("build_input_needed_absent", path=path)
             continue
         if not raw_bytes or len(raw_bytes) > MAX_INPUT_NEEDED_BYTES:
             continue
@@ -472,12 +588,112 @@ def _build_settled_before_parking(job: HostedHarnessJob) -> bool:
     return bool(
         job.cancel_requested_at
         or job.deleted
+        or job.cancel_reason == DELETE_CANCEL_REASON
         or job.state
         in (
             HostedHarnessJob.State.COMPLETED,
             HostedHarnessJob.State.CANCELED,
         )
     )
+
+
+def _remove_on_commit(object_key: str | None) -> None:
+    from simulate.services.harness_releases import _remove
+
+    if not object_key:
+        return
+
+    def remove() -> None:
+        _remove(object_key)
+
+    transaction.on_commit(remove)
+
+
+def _store_checkpoint(job: HostedHarnessJob, body: bytes) -> tuple[str, str] | None:
+    """Upload ``body`` under its digest-addressed key: ``(object_key, digest)``, or None
+    when storage refused it."""
+    from simulate.services.harness_versioning.archives import put_archive
+
+    digest = hashlib.sha256(body).hexdigest()
+    object_key = f"{CHECKPOINT_KEY_ROOT}/{job.organization_id}/{job.id}/{digest}.tar.gz"
+    try:
+        put_archive(object_key, body)
+    except Exception:  # noqa: BLE001 - storage failure degrades to start-from-scratch
+        logger.warning(
+            "build_checkpoint_upload_failed",
+            job_id=str(job.id),
+            exc_info=True,
+        )
+        return None
+    return object_key, digest
+
+
+def _with_checkpoint(
+    locked: HostedHarnessJob, descriptor: dict[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """``locked``'s payload holding ``descriptor``, and the replaced checkpoint's key."""
+    payload = dict(locked.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    previous = metadata.get(BUILD_CHECKPOINT_KEY)
+    previous_key = previous.get("object_key") if isinstance(previous, dict) else None
+    metadata[BUILD_CHECKPOINT_KEY] = descriptor
+    metadata.pop(BUILD_RESUME_KEY, None)
+    payload["metadata"] = metadata
+    replaced = (
+        str(previous_key)
+        if previous_key and previous_key != descriptor.get("object_key")
+        else None
+    )
+    return payload, replaced
+
+
+def _fail_locked_for_rounds(
+    locked: HostedHarnessJob, sanitized: Mapping[str, Any]
+) -> HostedHarnessJob:
+    now = timezone.now()
+    old_key = own_checkpoint_key(locked)
+    locked.state = HostedHarnessJob.State.FAILED
+    locked.current_stage = "failed"
+    locked.terminal_at = now
+    locked.failure = {
+        "domain": "environment",
+        "stage": sanitized["failed_stage"],
+        "code": "build_input_rounds_exceeded",
+        "message": (
+            f"The build paused for missing inputs more than {MAX_BUILD_INPUT_ROUNDS} times."
+        ),
+        "retryable": False,
+    }
+    payload = dict(locked.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    metadata.pop(BUILD_CHECKPOINT_KEY, None)
+    metadata.pop(BUILD_RESUME_KEY, None)
+    payload["metadata"] = metadata
+    locked.payload = payload
+    locked.save(
+        update_fields=[
+            "state",
+            "current_stage",
+            "terminal_at",
+            "failure",
+            "payload",
+            "updated_at",
+        ]
+    )
+    _remove_on_commit(old_key)
+    return locked
+
+
+def _fail_for_rounds(
+    job: HostedHarnessJob, sanitized: Mapping[str, Any]
+) -> HostedHarnessJob:
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        if _build_settled_before_parking(locked):
+            return locked
+        return _fail_locked_for_rounds(locked, sanitized)
 
 
 def park_build_for_input(
@@ -489,10 +705,10 @@ def park_build_for_input(
 ) -> HostedHarnessJob:
     """Persist the build checkpoint and park ``job`` in ``PARKED`` awaiting user input.
 
-    Enforces ``MAX_BUILD_INPUT_ROUNDS``, handles concurrent cancel/delete races cleanly,
-    and clears any stale conversation blocking_input from the terminated sandbox.
+    Idempotent per attempt, enforces ``MAX_BUILD_INPUT_ROUNDS``, handles concurrent
+    cancel/delete races, and parks without a checkpoint (resuming from the start) when
+    storage refuses it rather than packing the sandbox again on every poll.
     """
-    from simulate.services.harness_releases import _remove, _upload
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
         validate_workspace_archive,
@@ -506,41 +722,22 @@ def park_build_for_input(
             status_code=500,
         )
 
-    existing_checkpoint = build_checkpoint_of(job) or {}
-    prior_rounds = int(existing_checkpoint.get("rounds") or 0)
-    if prior_rounds >= MAX_BUILD_INPUT_ROUNDS:
-        now = timezone.now()
-        with transaction.atomic():
-            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=job.id
-            )
-            locked.state = HostedHarnessJob.State.FAILED
-            locked.current_stage = "failed"
-            locked.terminal_at = now
-            locked.failure = {
-                "domain": "environment",
-                "stage": sanitized["failed_stage"],
-                "code": "build_input_rounds_exceeded",
-                "message": (
-                    f"The build paused for missing inputs more than {MAX_BUILD_INPUT_ROUNDS} times."
-                ),
-                "retryable": False,
-            }
-            locked.save(
-                update_fields=[
-                    "state",
-                    "current_stage",
-                    "terminal_at",
-                    "failure",
-                    "updated_at",
-                ]
-            )
-        return locked
+    current = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+    if _build_settled_before_parking(current) or parked_for_attempt(
+        current, attempt_number
+    ):
+        return current
 
-    object_key: str | None = None
-    digest = ""
+    prior_rounds = int((build_checkpoint_of(current) or {}).get("rounds") or 0)
+    if prior_rounds >= MAX_BUILD_INPUT_ROUNDS:
+        return _fail_for_rounds(current, sanitized)
+
+    metadata = (current.payload or {}).get("metadata") or {}
+    resume_stage: ResumePoint = (
+        "checks" if metadata.get("authoring_object_key") else "start"
+    )
+    stored: tuple[str, str] | None = None
     size = 0
-    resume_stage: ResumePoint = normalize_resume_point(sanitized.get("resume_stage"))
     if checkpoint_bytes:
         if len(checkpoint_bytes) > WORKSPACE_MAX_BYTES:
             raise HostedHarnessError(
@@ -549,58 +746,51 @@ def park_build_for_input(
                 status_code=422,
             )
         validate_workspace_archive(checkpoint_bytes)
-        resume_stage = infer_resume_stage(
-            checkpoint_bytes,
-            requested_stage=sanitized.get("resume_stage"),
-            expected_scenarios=job.scenario_count,
-        )
-        with transaction.atomic():
-            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=job.id
+        stored = _store_checkpoint(current, checkpoint_bytes)
+        if stored is not None:
+            size = len(checkpoint_bytes)
+            resume_stage = infer_resume_stage(
+                checkpoint_bytes,
+                requested_stage=sanitized.get("resume_stage"),
+                expected_scenarios=current.scenario_count,
             )
-            if _build_settled_before_parking(locked):
-                return locked
-        digest = hashlib.sha256(checkpoint_bytes).hexdigest()
-        size = len(checkpoint_bytes)
-        object_key = f"harness-build-checkpoints/{job.organization_id}/{job.id}/{digest}.tar.gz"
-        _upload(object_key, checkpoint_bytes)
-    else:
-        # No partial authoring directory yet; only step 1 ("start") or frozen "checks" is valid.
-        metadata = (job.payload or {}).get("metadata") or {}
-        resume_stage = "checks" if metadata.get("authoring_object_key") else "start"
 
+    object_key, digest = stored or (None, "")
     sanitized["resume_stage"] = resume_stage
-    completed = completed_stages_for_resume(resume_stage)
-    old_object_key: str | None = None
+    new_round = prior_rounds + 1
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if _build_settled_before_parking(locked):
-            if object_key and (build_checkpoint_of(locked) or {}).get("object_key") != object_key:
-                _remove(object_key)
+        if _build_settled_before_parking(locked) or parked_for_attempt(
+            locked, attempt_number
+        ):
+            if object_key and own_checkpoint_key(locked) != object_key:
+                _remove_on_commit(object_key)
             return locked
-        prev_cp = build_checkpoint_of(locked) or {}
-        prev_key = prev_cp.get("object_key")
-        if prev_key and prev_key != object_key:
-            old_object_key = str(prev_key)
+        locked_rounds = int((build_checkpoint_of(locked) or {}).get("rounds") or 0)
+        if locked_rounds >= MAX_BUILD_INPUT_ROUNDS:
+            if object_key and own_checkpoint_key(locked) != object_key:
+                _remove_on_commit(object_key)
+            return _fail_locked_for_rounds(locked, sanitized)
+        new_round = locked_rounds + 1
         now = timezone.now()
-        payload = dict(locked.payload or {})
-        metadata = dict(payload.get("metadata") or {})
-        metadata[BUILD_CHECKPOINT_KEY] = {
-            "object_key": object_key,
-            "digest": f"sha256:{digest}" if digest else None,
-            "size": size,
-            "saved_at": now.isoformat(),
-            "attempt_number": int(attempt_number),
-            "resume_stage": resume_stage,
-            "failed_stage": sanitized["failed_stage"],
-            "completed_stages": completed,
-            "rounds": prior_rounds + 1,
-            "reason": "needs_input",
-            "input_request": sanitized,
-        }
-        payload["metadata"] = metadata
+        payload, replaced = _with_checkpoint(
+            locked,
+            {
+                "object_key": object_key,
+                "digest": f"sha256:{digest}" if digest else None,
+                "size": size,
+                "saved_at": now.isoformat(),
+                "attempt_number": int(attempt_number),
+                "resume_stage": resume_stage,
+                "failed_stage": sanitized["failed_stage"],
+                "completed_stages": completed_stages_for_resume(resume_stage),
+                "rounds": new_round,
+                "reason": "needs_input",
+                "input_request": sanitized,
+            },
+        )
         locked.payload = payload
         locked.state = HostedHarnessJob.State.PARKED
         locked.current_stage = AWAITING_USER_INPUT_STAGE
@@ -621,8 +811,7 @@ def park_build_for_input(
         HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
             blocking_input=None, updated_at=now
         )
-        if old_object_key:
-            transaction.on_commit(lambda key=old_object_key: _remove(key))
+        _remove_on_commit(replaced)
     logger.info(
         "build_parked_for_input",
         job_id=str(locked.id),
@@ -630,7 +819,8 @@ def park_build_for_input(
         failed_stage=sanitized["failed_stage"],
         resume_stage=resume_stage,
         field_keys=[f["key"] for f in sanitized["fields"]],
-        round=prior_rounds + 1,
+        round=new_round,
+        checkpoint_saved=object_key is not None,
     )
     return locked
 
@@ -639,7 +829,7 @@ def save_partial_failure_checkpoint(
     job: HostedHarnessJob,
     checkpoint_bytes: bytes | None,
     *,
-    failed_stage: str,
+    failed_stage: str | None,
     attempt_number: int,
     reason: str = "failed",
 ) -> dict[str, Any] | None:
@@ -647,9 +837,10 @@ def save_partial_failure_checkpoint(
 
     Only persists a checkpoint when at least Step 1 (``contract.json``) completed, so
     retrying resumes from the exact stopped stage (``world``, ``scenarios``, or
-    ``validation``) instead of restarting from Step 1.
+    ``validation``) instead of restarting from Step 1. Without a ``failed_stage`` (a
+    Stop, whose job already reads ``cleaning_up``), the stage the checkpoint stopped in
+    is recorded.
     """
-    from simulate.services.harness_releases import _remove, _upload
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
         validate_workspace_archive,
@@ -661,11 +852,15 @@ def save_partial_failure_checkpoint(
         return None
     metadata = (job.payload or {}).get("metadata") or {}
     if metadata.get("authoring_object_key"):
-        # Full authoring is already frozen; checks resume already works without a partial copy.
         return None
     try:
         validate_workspace_archive(checkpoint_bytes)
-    except Exception:
+    except (HostedHarnessError, tarfile.TarError, OSError, EOFError):
+        logger.warning(
+            "build_partial_checkpoint_invalid",
+            job_id=str(job.id),
+            exc_info=True,
+        )
         return None
     resume_stage = infer_resume_stage(
         checkpoint_bytes, expected_scenarios=job.scenario_count
@@ -673,77 +868,216 @@ def save_partial_failure_checkpoint(
     if resume_stage == "start":
         return None
 
-    digest = hashlib.sha256(checkpoint_bytes).hexdigest()
-    object_key = f"harness-build-checkpoints/{job.organization_id}/{job.id}/{digest}.tar.gz"
-    try:
-        _upload(object_key, checkpoint_bytes)
-    except Exception:
-        logger.warning(
-            "build_partial_checkpoint_upload_failed",
-            job_id=str(job.id),
-            exc_info=True,
-        )
+    stored = _store_checkpoint(job, checkpoint_bytes)
+    if stored is None:
         return None
+    object_key, digest = stored
 
-    old_object_key: str | None = None
-    descriptor: dict[str, Any]
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job.id)
-        if locked.deleted or locked.state == HostedHarnessJob.State.COMPLETED:
-            _remove(object_key)
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        if (
+            locked.deleted
+            or locked.state == HostedHarnessJob.State.COMPLETED
+            or locked.cancel_reason == DELETE_CANCEL_REASON
+        ):
+            if own_checkpoint_key(locked) != object_key:
+                _remove_on_commit(object_key)
             return None
-        prev_cp = build_checkpoint_of(locked) or {}
-        prev_key = prev_cp.get("object_key")
-        if prev_key and prev_key != object_key:
-            old_object_key = str(prev_key)
-        now = timezone.now()
+        prior_rounds = int((build_checkpoint_of(locked) or {}).get("rounds") or 0)
         descriptor = {
             "object_key": object_key,
             "digest": f"sha256:{digest}",
             "size": len(checkpoint_bytes),
-            "saved_at": now.isoformat(),
+            "saved_at": timezone.now().isoformat(),
             "attempt_number": int(attempt_number),
             "resume_stage": resume_stage,
-            "failed_stage": str(failed_stage or "")[:64],
+            "failed_stage": str(failed_stage or _STOPPED_STAGE_OF[resume_stage])[:64],
             "completed_stages": completed_stages_for_resume(resume_stage),
-            "rounds": int(prev_cp.get("rounds") or 0),
+            "rounds": prior_rounds,
             "reason": reason,
             "input_request": None,
         }
-        payload = dict(locked.payload or {})
-        payload["metadata"] = {
-            **(payload.get("metadata") or {}),
-            BUILD_CHECKPOINT_KEY: descriptor,
-        }
+        payload, replaced = _with_checkpoint(locked, descriptor)
         locked.payload = payload
         locked.save(update_fields=["payload", "updated_at"])
-        if old_object_key:
-            transaction.on_commit(lambda key=old_object_key: _remove(key))
+        _remove_on_commit(replaced)
     return descriptor
 
 
 def load_build_checkpoint(
     job: HostedHarnessJob, *, resume_stage: ResumePoint
 ) -> bytes | None:
-    """Download and clean the stored partial build checkpoint for restoration."""
-    from simulate.services.harness_releases import _download
+    """Download and clean the stored partial build checkpoint for restoration.
 
-    checkpoint = build_checkpoint_of(job)
-    if not checkpoint or not checkpoint.get("object_key"):
-        return None
+    None when there is none to restore: a key the platform did not write for this job,
+    an object that is gone, or bytes that no longer match the stored digest.
+    """
+    from simulate.services.harness_versioning.archives import get_archive
+
     if resume_stage == "start":
         return None
+    checkpoint = build_checkpoint_of(job) or {}
+    object_key = own_checkpoint_key(job)
+    if not object_key:
+        if checkpoint.get("object_key"):
+            logger.warning(
+                "build_checkpoint_key_not_owned",
+                job_id=str(job.id),
+            )
+        return None
     try:
-        raw = _download(str(checkpoint["object_key"]))
-    except Exception:
+        raw = get_archive(object_key)
+    except S3Error as exc:
+        if exc.code not in {"NoSuchKey", "NoSuchBucket", "404"}:
+            raise
         logger.warning(
             "build_checkpoint_download_missing",
             job_id=str(job.id),
-            object_key=checkpoint.get("object_key"),
+            object_key=object_key,
+        )
+        return None
+    expected = str(checkpoint.get("digest") or "")
+    if expected != f"sha256:{hashlib.sha256(raw).hexdigest()}":
+        logger.warning(
+            "build_checkpoint_digest_mismatch",
+            job_id=str(job.id),
+            object_key=object_key,
+        )
+        return None
+    try:
+        return restorable_build_checkpoint(raw, resume_stage)
+    except (tarfile.TarError, OSError, EOFError):
+        logger.warning(
+            "build_checkpoint_archive_corrupt",
+            job_id=str(job.id),
+            object_key=object_key,
             exc_info=True,
         )
         return None
-    return restorable_build_checkpoint(raw, resume_stage)
+
+
+def fall_back_to_start(job: HostedHarnessJob, *, requested_stage: str) -> None:
+    """Record that a resume found no checkpoint to restore, so the build, its status
+    and its next retry all start over from the start."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata[BUILD_RESUME_KEY] = {
+            "resume_stage": "start",
+            "resumed_at": timezone.now().isoformat(),
+            "fell_back_from": requested_stage,
+        }
+        checkpoint = metadata.get(BUILD_CHECKPOINT_KEY)
+        if isinstance(checkpoint, dict):
+            metadata[BUILD_CHECKPOINT_KEY] = {
+                **checkpoint,
+                "object_key": None,
+                "digest": None,
+                "size": 0,
+                "resume_stage": "start",
+                "completed_stages": [],
+            }
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+    job.payload = locked.payload
+    logger.warning(
+        "build_checkpoint_resume_fell_back",
+        job_id=str(job.id),
+        requested_stage=requested_stage,
+    )
+
+
+def record_checkpoint_fallback_event(
+    attempt: HostedHarnessAttempt, *, requested_stage: str
+) -> None:
+    """Persist a platform event on ``attempt`` when a missing/invalid checkpoint forced
+    a fallback to ``start``, so the timeline reflects the real executed stage."""
+    event_payload = {
+        "requested_stage": requested_stage,
+        "resume_stage": "start",
+        "message": (
+            f"Saved checkpoint for {requested_stage} was unavailable; restarting from start."
+        ),
+    }
+    digest = (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(event_payload, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+    )
+    HostedHarnessEvent.no_workspace_objects.get_or_create(
+        event_id=f"cp-fallback-{attempt.id}",
+        defaults={
+            "attempt": attempt,
+            "sequence": 0,
+            "stage": "queued",
+            "event_type": "checkpoint_fallback",
+            "payload": event_payload,
+            "digest": digest,
+            "emitted_at": timezone.now(),
+            "accepted": True,
+        },
+    )
+
+
+def should_delete_build_checkpoint_on_terminal(job: HostedHarnessJob) -> bool:
+    """Whether ``job`` has reached a terminal state where its stored partial build
+    checkpoint can no longer be resumed and should be deleted."""
+    if job.environment_id is not None or build_checkpoint_of(job) is None:
+        return False
+    if (
+        job.deleted
+        or job.cancel_reason == DELETE_CANCEL_REASON
+        or job.state == HostedHarnessJob.State.COMPLETED
+    ):
+        return True
+    if job.state == HostedHarnessJob.State.FAILED:
+        if (job.failure or {}).get("retryable") is False:
+            return True
+        from simulate.services.harness_build_retry import retryable
+
+        return not retryable(job)
+    if job.state == HostedHarnessJob.State.CANCELED:
+        from simulate.services.harness_build_retry import retryable
+
+        return not retryable(job)
+    return False
+
+
+def clear_build_checkpoint_on_commit(job: HostedHarnessJob) -> list[str]:
+    """Clear build checkpoint metadata on a locked ``job`` and schedule deletion of its
+    stored archive after the enclosing transaction commits.
+
+    Returns ``["payload"]`` when ``job.payload`` changed, for the caller's ``update_fields``.
+    """
+    if job.environment_id is not None:
+        return []
+    object_key = own_checkpoint_key(job)
+    if object_key:
+        _remove_on_commit(object_key)
+    payload = dict(job.payload or {})
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        return []
+    updated_metadata = dict(metadata)
+    removed = False
+    for key in (BUILD_CHECKPOINT_KEY, BUILD_RESUME_KEY, BUILD_USER_INPUTS_KEY):
+        if key in updated_metadata:
+            updated_metadata.pop(key, None)
+            removed = True
+    if not removed:
+        return []
+    payload["metadata"] = updated_metadata
+    job.payload = payload
+    return ["payload"]
 
 
 def delete_build_checkpoint(
@@ -753,9 +1087,9 @@ def delete_build_checkpoint(
     from simulate.services.harness_releases import _remove
 
     checkpoint = build_checkpoint_of(job)
-    object_key = checkpoint.get("object_key") if checkpoint else None
+    object_key = own_checkpoint_key(job)
     if object_key:
-        _remove(str(object_key))
+        _remove(object_key)
     if clear_metadata and checkpoint is not None:
         with transaction.atomic():
             locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -790,7 +1124,8 @@ def input_request_from_refusal(
                 "reason_code": code,
                 "failed_stage": failed_stage,
                 "resume_stage": resume_stage,
-                "summary": message or "Provide the LiveKit dispatch agent name to continue.",
+                "summary": message
+                or "Provide the LiveKit dispatch agent name to continue.",
                 "fields": [
                     {
                         "key": "agent_name",
@@ -897,384 +1232,9 @@ def input_request_from_refusal(
                 "reason_code": code,
                 "failed_stage": failed_stage,
                 "resume_stage": resume_stage,
-                "summary": message or "The provider rejected your credentials. Enter valid credentials to resume.",
+                "summary": message
+                or "The provider rejected your credentials. Enter valid credentials to resume.",
                 "fields": fields,
             }
         )
     return None
-
-
-_INTERNAL_PATH_RE = re.compile(
-    r"(?:/opt/alk-venv|/work/alk-src|/work/alk-chat-src|/home/svc-control|/usr/local/bin/e2b-)[^\s'\"`)\]]*"
-)
-_SOURCE_PREFIX_RE = re.compile(r"/work/source/")
-_SECRET_VALUE_LIKE_RE = re.compile(
-    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\s]{0,8192}"
-    r"(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?"
-    r"|sk-[A-Za-z0-9_\-]{12,}"
-    r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}"
-    r"|AIza[0-9A-Za-z_\-]{20,}"
-    r"|gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"
-    r"|xox[abposr]-[A-Za-z0-9\-]{10,}"
-    r"|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"
-    r"|Bearer\s+[A-Za-z0-9._\-]{16,}"
-)
-_URL_CREDENTIALS_RE = re.compile(
-    r"\b([A-Za-z][A-Za-z0-9+.\-]{0,20}://[^\s/:@'\"]{1,256}):[^\s/@'\"]{1,256}@"
-)
-_SECRET_ASSIGNMENT_RE = re.compile(
-    r"\b([A-Za-z0-9_]*(?i:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*)"
-    r"[\"']?[^\s\"'=,;&][^\s\"',;&]*"
-)
-
-_SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r"generated_runtime_secret_material_detected:.*"),
-        "A hardcoded secret or key-like string was detected in your agent repository.",
-    ),
-)
-
-_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    *_SECRET_MATERIAL_PATTERNS,
-    (
-        re.compile(
-            r"(?:runtime_node_package_manager_missing|runtime_node_lock_required).*"
-        ),
-        "Your Node.js agent repository is missing a valid package.json or lockfile.",
-    ),
-    (
-        re.compile(r"(?:generated_runtime_entrypoint_ambiguous|component_ambiguous):.*"),
-        "Could not uniquely determine your agent's entrypoint in the repository.",
-    ),
-    (
-        re.compile(r"(?:runtime_dockerfile_unsupported|managed_name_unsupported):.*"),
-        "Your repository's Docker or Compose configuration uses an unsupported setup.",
-    ),
-    (
-        re.compile(r"psql:.*ERROR:\s+.*"),
-        "Your repository's database schema or seed SQL failed to execute in PostgreSQL.",
-    ),
-    (
-        re.compile(r"(?:anthropic|openai|google\.genai)\.\w*Error:.*"),
-        "Your agent code made a model API call that the provider rejected.",
-    ),
-    (
-        re.compile(r"\b(SyntaxError|IndentationError|TabError)\b.*"),
-        "Your agent code has a syntax error and could not be loaded.",
-    ),
-    (
-        re.compile(r"\b(ModuleNotFoundError|ImportError)\b.*"),
-        "Your agent code is missing a Python dependency or has a broken import.",
-    ),
-    (
-        re.compile(r"(?:Cannot find module|ERR_MODULE_NOT_FOUND).*"),
-        "Your agent code is missing a Node.js module or dependency.",
-    ),
-    (
-        re.compile(r"\b(NameError|TypeError|AttributeError|ValueError|ZeroDivisionError|ReferenceError)\b.*"),
-        "Your agent raised an unhandled error while starting or handling requests.",
-    ),
-    (
-        re.compile(r"(?:TimeoutExpired:.*timed out|submitted command (?:exited|produced no stdout)|Failed to spawn:|depends_on/spawn_failed|exited before started_check passed).*"),
-        "Your agent command crashed, timed out, or exited before becoming ready during validation.",
-    ),
-    (
-        re.compile(r"(?:build/build_failed|ERROR:\s*Could not find a version|No matching distribution found|npm ERR!|ERR_PNPM_|uv sync.*failed).*", re.IGNORECASE),
-        "Installing your agent's dependencies failed.",
-    ),
-    (
-        re.compile(r"(?:depends_on_timeout|readiness probe did not pass|started_check did not pass).*"),
-        "Your agent started, but its server or readiness probe did not pass in time (check bound port and health endpoint).",
-    ),
-    (
-        re.compile(r"(?:Address already in use|EADDRINUSE|failed to bind|could not start server).*", re.IGNORECASE),
-        "Your agent server failed to bind and start cleanly.",
-    ),
-)
-
-_HARNESS_INTERNAL_ERROR_RE = re.compile(
-    r"(?:StoreError:\s*no_world_role|Source data invariant review|Completed tool evidence collection failed|Tool contract certification rejected|platform ingress request was rejected)",
-    re.IGNORECASE,
-)
-
-_CAUSE_DIAGNOSES: dict[str, tuple[str, str, str, str]] = {
-    "agent_exited_before_ready": (
-        "agent_code",
-        "Your agent crashed during startup",
-        "Your agent process exited before passing its health/readiness check.",
-        "Check your agent's startup code, dependencies, and entrypoint, push a fix (or upload an updated archive), then rebuild.",
-    ),
-    "agent_not_ready_in_time": (
-        "agent_code",
-        "Your agent did not become ready in time",
-        "Your agent started, but its server or readiness endpoint did not respond before the startup timeout.",
-        "Check that your agent listens on the expected port/host and finishes initialization promptly, then update your code and try again.",
-    ),
-    "chat_ingress_unsupported": (
-        "agent_code",
-        "Unsupported agent interface",
-        "Your agent does not expose a supported HTTP/chat server interface (for example, it only runs as an interactive CLI/REPL).",
-        "Expose an HTTP or supported framework endpoint in your agent code, update your repository or archive, and rebuild.",
-    ),
-    "voice_transport_unsupported": (
-        "agent_code",
-        "Unsupported voice transport in your agent",
-        "Your agent's voice transport could not be wired into the hosted test harness.",
-        "Update your agent to use a supported voice transport configuration, then rebuild.",
-    ),
-    "chat_target_refused": (
-        "agent_code",
-        "Your agent refused incoming requests",
-        "The test harness could not connect to your agent's endpoint (connection refused).",
-        "Verify your agent binds to the configured host/port and stays running, then push a fix and try again.",
-    ),
-    "chat_target_timeout": (
-        "agent_code",
-        "Your agent timed out responding to test messages",
-        "Your agent started, but did not respond to validation messages before timing out.",
-        "Check your agent's request handler for hangs or unhandled errors, update your code, and try again.",
-    ),
-    "dependency_not_ready_in_time": (
-        "agent_code",
-        "A service your agent depends on failed to start",
-        "A dependency service declared by your repository (for example, in Docker Compose) did not become ready in time.",
-        "Check your service definitions, migrations, and startup scripts in your repository, fix the issue, and rebuild.",
-    ),
-}
-
-_CODE_OWNER_CODES = frozenset(
-    {
-        "source_subfolder_not_found",
-        "unsupported_chat_ingress",
-        "generated_runtime_plan_invalid",
-        "agent_exited_before_ready",
-        "agent_not_ready_in_time",
-        "chat_ingress_unsupported",
-        "voice_transport_unsupported",
-        "dependency_install_failed",
-        "source_build_failed",
-        "build_failed",
-        "seed_failed",
-        "depends_on_timeout",
-        "bundle_secret_material_detected",
-        "generated_runtime_secret_material_detected",
-        "runtime_node_package_manager_missing",
-        "runtime_node_lock_required",
-        "runtime_dockerfile_unsupported",
-        "managed_name_unsupported",
-        "component_ambiguous",
-        "runtime_environment_reserved_name",
-        "agent_type_unsupported",
-    }
-)
-
-_CONFIG_OWNER_CODES = frozenset(
-    {
-        "credential_unavailable",
-        "provider_credentials_invalid",
-        "livekit_agent_name_missing",
-        "phone_number_invalid",
-        "agent_prompt_missing",
-        "agent_prompt_too_long",
-        "provider_import_public_capability_invalid",
-        "provider_import_public_capability_ambiguous",
-        "build_input_rounds_exceeded",
-    }
-)
-
-
-def _sanitize_excerpt(text: str) -> str:
-    cleaned = _INTERNAL_PATH_RE.sub("[harness]", text)
-    cleaned = _SOURCE_PREFIX_RE.sub("", cleaned)
-    cleaned = _SECRET_VALUE_LIKE_RE.sub("[redacted]", cleaned)
-    cleaned = _URL_CREDENTIALS_RE.sub(r"\1:[redacted]@", cleaned)
-    cleaned = _SECRET_ASSIGNMENT_RE.sub(r"\1[redacted]", cleaned)
-    return cleaned.strip()
-
-
-def _extract_code_evidence(
-    raw_texts: list[str],
-    patterns: tuple[tuple[re.Pattern[str], str], ...] = _AGENT_CODE_ERROR_PATTERNS,
-) -> tuple[str | None, str | None]:
-    """Return ``(friendly_message, sanitized_excerpt)`` for recognizable user-code errors."""
-    for text in raw_texts:
-        if not text:
-            continue
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        for pattern, friendly in patterns:
-            for idx, line in enumerate(lines):
-                if not pattern.search(line):
-                    continue
-                snippet_lines: list[str] = []
-                if idx > 0 and (
-                    "File " in lines[idx - 1]
-                    or "/work/source/" in lines[idx - 1]
-                    or lines[idx - 1].startswith("at ")
-                ):
-                    snippet_lines.append(lines[idx - 1])
-                snippet_lines.append(line)
-                excerpt = _sanitize_excerpt("\n".join(snippet_lines))[:400]
-                return friendly, excerpt
-    return None, None
-
-
-def diagnose_build_failure(
-    failure: Mapping[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Classify a non-input build failure into an actionable, secret-safe user summary.
-
-    Clearly distinguishes issues in the user's own agent code (``owner="agent_code"``)
-    from configuration issues, environment authoring issues, and transient platform
-    failures so the UI shows a concrete explanation instead of a generic error.
-    """
-    if not isinstance(failure, Mapping) or not failure:
-        return None
-
-    code = str(failure.get("code") or "").strip()
-    cause = str(failure.get("cause") or "").strip()
-    domain = str(failure.get("domain") or "").strip().lower()
-    raw_message = str(failure.get("message") or "").strip()
-    details = failure.get("details") if isinstance(failure.get("details"), Mapping) else {}
-    harness_failure = (
-        details.get("harness_failure")
-        if isinstance(details.get("harness_failure"), Mapping)
-        else {}
-    )
-    raw_sources = [
-        str(details.get("process_logs") or ""),
-        str(harness_failure.get("message") or ""),
-        str(harness_failure.get("detail") or ""),
-        raw_message,
-        str(details.get("guest_log_tail") or ""),
-    ]
-
-    # Do not blame user agent code when the primary failure is a known harness/platform error.
-    primary_failure_text = "\n".join(
-        p for p in (str(harness_failure.get("message") or ""), raw_message) if p
-    )
-    harness_internal = bool(_HARNESS_INTERNAL_ERROR_RE.search(primary_failure_text))
-
-    friendly_code_msg, excerpt = (
-        (None, None) if harness_internal else _extract_code_evidence(raw_sources)
-    )
-    secret_msg, secret_excerpt = (
-        (None, None)
-        if harness_internal
-        else _extract_code_evidence(raw_sources, _SECRET_MATERIAL_PATTERNS)
-    )
-    if secret_msg is not None:
-        return {
-            "owner": "agent_code",
-            "title": "Hardcoded secret in your agent code",
-            "message": secret_msg,
-            "action_hint": (
-                "Remove the hardcoded key or key-like string from the listed file, "
-                "load it from an environment variable instead, then rebuild."
-            ),
-            "evidence_excerpt": secret_excerpt,
-            "cause": cause or None,
-            "code": "generated_runtime_secret_material_detected",
-        }
-
-    if code == "agent_type_unsupported":
-        return {
-            "owner": "agent_code",
-            "title": "Unsupported agent type",
-            "message": _sanitize_excerpt(
-                raw_message or "This agent type is not supported yet."
-            )[:500],
-            "action_hint": "Use a supported chat, tool-calling, or voice agent repository/archive.",
-            "evidence_excerpt": None,
-            "cause": cause or None,
-            "code": code,
-        }
-
-    if cause in _CAUSE_DIAGNOSES:
-        owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
-        message = friendly_code_msg or default_msg
-        return {
-            "owner": owner,
-            "title": title,
-            "message": _sanitize_excerpt(message)[:500],
-            "action_hint": action_hint,
-            "evidence_excerpt": excerpt,
-            "cause": cause,
-            "code": code or cause,
-        }
-
-    if friendly_code_msg is not None or code in _CODE_OWNER_CODES:
-        return {
-            "owner": "agent_code",
-            "title": "Issue in your agent code",
-            "message": _sanitize_excerpt(
-                friendly_code_msg
-                or raw_message
-                or "Your agent failed to build or start cleanly."
-            )[:500],
-            "action_hint": (
-                "Fix this issue in your agent's code (push a fix to your repository or "
-                "upload an updated archive), then rebuild or resume."
-            ),
-            "evidence_excerpt": excerpt,
-            "cause": cause or None,
-            "code": code or "agent_code_error",
-        }
-
-    if code in _CONFIG_OWNER_CODES:
-        return {
-            "owner": "agent_config",
-            "title": "Agent configuration issue",
-            "message": _sanitize_excerpt(
-                raw_message or "The agent configuration needs to be updated before the build can continue."
-            )[:500],
-            "action_hint": "Update the agent settings or credentials and try again.",
-            "evidence_excerpt": None,
-            "cause": cause or None,
-            "code": code,
-        }
-
-    combined_raw = "\n".join(raw_sources)
-    if (
-        "the harness did not finish the build in time" in combined_raw.lower()
-        or "capabilities_expired" in combined_raw.lower()
-    ):
-        return {
-            "owner": "infrastructure",
-            "title": "Build timed out before finishing",
-            "message": "The build ran out of time in the sandbox before completing all steps.",
-            "action_hint": "Resume from the last saved step — earlier completed steps are kept.",
-            "evidence_excerpt": None,
-            "cause": cause or None,
-            "code": code or "build_timed_out",
-        }
-
-    if domain == "infrastructure":
-        return {
-            "owner": "infrastructure",
-            "title": "Temporary build infrastructure issue",
-            "message": _sanitize_excerpt(
-                raw_message or "The build sandbox encountered a temporary infrastructure error."
-            )[:500],
-            "action_hint": "Try again to resume from the last completed step.",
-            "evidence_excerpt": None,
-            "cause": cause or None,
-            "code": code or "infrastructure_error",
-        }
-
-    return {
-        "owner": "environment",
-        "title": "Environment build could not complete",
-        "message": _sanitize_excerpt(
-            raw_message or "The build stopped before finishing validation."
-        )[:500],
-        "action_hint": (
-            "Review the error details below. If this comes from your agent code or setup, "
-            "update your agent and rebuild; otherwise try resuming from the last completed step."
-        ),
-        "evidence_excerpt": excerpt,
-        "cause": cause or None,
-        "code": code or "build_failed",
-    }
-
