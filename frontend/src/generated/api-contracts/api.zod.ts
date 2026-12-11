@@ -54565,6 +54565,559 @@ export const ModelHubUploadFileCreateResponse = zod.object({
   ),
 });
 
+export const OmegaHubInternalCheckerClaimCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubInternalCheckerJobsBundleListParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const OmegaHubInternalCheckerJobsContextCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const OmegaHubInternalCheckerJobsContextCreateBody = zod.object({
+  name: zod.string().optional(),
+  version: zod.string().optional(),
+  remixOf: zod.string().optional(),
+});
+
+export const OmegaHubInternalCheckerJobsHeartbeatCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const OmegaHubInternalCheckerJobsHeartbeatCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubInternalCheckerJobsPreviousBundleListParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const OmegaHubInternalCheckerJobsResultCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const OmegaHubInternalCheckerJobsResultCreateBody = zod.object({
+  report: zod.instanceof(File),
+  bundle: zod.instanceof(File).optional(),
+  log: zod.instanceof(File).optional(),
+  cast: zod.instanceof(File).optional(),
+});
+
+export const OmegaHubV1EntriesReadParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+/**
+ * Browser session only (SPEC §6.1): a Hub token or an org API key pair gets 403.
+ */
+export const OmegaHubV1EntriesLikeCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1EntriesLikeCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+/**
+ * Browser session only (SPEC §6.1): a Hub token or an org API key pair gets 403.
+ */
+export const OmegaHubV1EntriesLikeDeleteParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1EntriesRemixesListParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1EntriesUnlistCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1EntriesUnlistCreateBody = zod.object({
+  note: zod.string().optional(),
+});
+
+export const OmegaHubV1EntriesVersionsListParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsReadParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsBundleListParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsCastListParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsFilesReadParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+  path: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsYankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1EntriesVersionsYankCreateBody = zod.object({
+  reason: zod.string(),
+});
+
+/**
+ * POST sends the confirmation link to the signed-in account's address (HUB-25).
+ */
+export const OmegaHubV1MeEmailVerificationCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+/**
+ * POST {token}: the link's token, opened while signed in as the account it was sent to.
+ */
+export const OmegaHubV1MeEmailVerificationConfirmCreateBody = zod.object({
+  token: zod.string(),
+});
+
+export const omegaHubV1MeTokensCreateBodyDaysMax = 365;
+
+export const OmegaHubV1MeTokensCreateBody = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  days: zod.number().min(1).max(omegaHubV1MeTokensCreateBodyDaysMax).optional(),
+});
+
+export const OmegaHubV1MeTokensDeleteParams = zod.object({
+  token_id: zod.string(),
+});
+
+/**
+ * GET is the public index; POST creates a publisher for the signed-in user.
+ */
+export const OmegaHubV1PublishersCreateBody = zod.object({
+  handle: zod.string(),
+  kind: zod.enum(["user", "organization"]),
+  organizationId: zod.string().optional(),
+  displayName: zod.string(),
+});
+
+export const OmegaHubV1PublishersReadParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1PublishersPartialUpdateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1PublishersPartialUpdateBody = zod.object({
+  displayName: zod.string().optional(),
+  bio: zod.string().optional(),
+  website: zod.string().optional(),
+  githubLogin: zod.string().optional(),
+});
+
+export const OmegaHubV1PublishersAvatarListParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1PublishersAvatarCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1PublishersAvatarCreateBody = zod.object({
+  avatar: zod.instanceof(File),
+});
+
+export const OmegaHubV1PublishersVerificationRequestCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const omegaHubV1PublishersVerificationRequestCreateBodyEvidenceMax = 1000;
+
+export const OmegaHubV1PublishersVerificationRequestCreateBody = zod.object({
+  evidence: zod
+    .string()
+    .max(omegaHubV1PublishersVerificationRequestCreateBodyEvidenceMax),
+});
+
+export const omegaHubV1ReportsCreateBodyDetailsMin = 20;
+export const omegaHubV1ReportsCreateBodyDetailsMax = 2000;
+
+export const OmegaHubV1ReportsCreateBody = zod.object({
+  entry: zod.string(),
+  version: zod.string().optional(),
+  reason: zod.enum([
+    "security",
+    "licence",
+    "impersonation",
+    "broken",
+    "spam",
+    "other",
+  ]),
+  details: zod
+    .string()
+    .min(omegaHubV1ReportsCreateBodyDetailsMin)
+    .max(omegaHubV1ReportsCreateBodyDetailsMax),
+});
+
+export const OmegaHubV1ReviewAppealsCreateBody = zod.object({
+  targetType: zod.enum(["submission", "entry", "version", "publisher"]),
+  targetId: zod.string(),
+  outcome: zod.enum(["upheld", "granted"]),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewBlocklistCreateBody = zod.object({
+  digest: zod.string().optional(),
+  bundleSha256: zod.string().optional(),
+  category: zod.string(),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewBlocklistLiftCreateParams = zod.object({
+  block_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewBlocklistLiftCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewEntriesLikersListParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesMoveCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesMoveCreateBody = zod.object({
+  toPublisher: zod.string().optional(),
+  toName: zod.string().optional(),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRemoveCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRemoveCreateBody = zod.object({
+  category: zod.enum([
+    "security issue",
+    "licence issue",
+    "breaks Hub rules",
+    "publisher's request",
+  ]),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRerankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRerankCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRestoreCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+});
+
+export const OmegaHubV1ReviewEntriesUnrankCreateBody = zod.object({
+  reason: zod.enum([
+    "rules change not yet met",
+    "quality",
+    "misleading listing",
+    "under investigation",
+    "other",
+  ]),
+  note: zod.string(),
+});
+
+export const omegaHubV1ReviewPicksCreateBodyWhyMin = 20;
+export const omegaHubV1ReviewPicksCreateBodyWhyMax = 140;
+
+export const OmegaHubV1ReviewPicksCreateBody = zod.object({
+  entry: zod.string(),
+  week: zod.string().date().optional(),
+  why: zod
+    .string()
+    .min(omegaHubV1ReviewPicksCreateBodyWhyMin)
+    .max(omegaHubV1ReviewPicksCreateBodyWhyMax),
+});
+
+export const OmegaHubV1ReviewPicksDeleteParams = zod.object({
+  pick_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersRenameCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersRenameCreateBody = zod.object({
+  toHandle: zod.string(),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersSuspendCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersSuspendCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersUnsuspendCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersUnverifyCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersVerifyCreateParams = zod.object({
+  handle: zod.string(),
+});
+
+export const OmegaHubV1ReviewPublishersVerifyCreateBody = zod.object({
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewReportsResolveCreateParams = zod.object({
+  report_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewReportsResolveCreateBody = zod.object({
+  action: zod.enum([
+    "dismiss",
+    "ask_publisher",
+    "unrank_entry",
+    "yank_version",
+    "remove_entry",
+    "suspend_publisher",
+    "restore",
+  ]),
+  category: zod.string().optional(),
+  reason: zod.string().optional(),
+  version: zod.string().optional(),
+  note: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsReadParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsDecisionCreateParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyReasonMin = 20;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyReasonMax = 2000;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureSummaryMin = 20;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureSummaryMax = 200;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureNetworkMin = 4;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureNetworkMax = 1200;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureFilesMin = 4;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureFilesMax = 1200;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureShellMin = 4;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureShellMax = 300;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureBackgroundMin = 4;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureBackgroundMax = 300;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureCredentialsMin = 4;
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureCredentialsMax = 1200;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItemNoteMax = 500;
+
+export const omegaHubV1ReviewSubmissionsDecisionCreateBodyNotesMax = 30;
+
+export const OmegaHubV1ReviewSubmissionsDecisionCreateBody = zod.object({
+  decision: zod.enum(["approve", "reject", "request_changes"]),
+  rulesVersion: zod.number(),
+  reason: zod
+    .string()
+    .min(omegaHubV1ReviewSubmissionsDecisionCreateBodyReasonMin)
+    .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyReasonMax)
+    .optional(),
+  checklist: zod.record(zod.string(), zod.literal(true)).optional(),
+  acknowledgedFlags: zod.array(zod.string()).optional(),
+  disclosure: zod
+    .object({
+      summary: zod
+        .string()
+        .min(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureSummaryMin)
+        .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureSummaryMax),
+      network: zod
+        .string()
+        .min(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureNetworkMin)
+        .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureNetworkMax),
+      files: zod
+        .string()
+        .min(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureFilesMin)
+        .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureFilesMax),
+      shell: zod
+        .string()
+        .min(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureShellMin)
+        .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureShellMax),
+      background: zod
+        .string()
+        .min(
+          omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureBackgroundMin,
+        )
+        .max(
+          omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureBackgroundMax,
+        ),
+      credentials: zod
+        .string()
+        .min(
+          omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureCredentialsMin,
+        )
+        .max(
+          omegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosureCredentialsMax,
+        ),
+    })
+    .optional(),
+  notes: zod
+    .array(
+      zod.object({
+        file: zod.string(),
+        line: zod.number().optional(),
+        note: zod
+          .string()
+          .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItemNoteMax),
+      }),
+    )
+    .max(omegaHubV1ReviewSubmissionsDecisionCreateBodyNotesMax)
+    .optional(),
+});
+
+export const OmegaHubV1ReviewSubmissionsDiffListParams = zod.object({
+  submission_id: zod.string(),
+});
+
+/**
+ * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ */
+export const OmegaHubV1ReviewSubmissionsFilesReadParams = zod.object({
+  submission_id: zod.string(),
+  path: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsRecheckCreateParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsRecheckCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewSubmissionsStartCreateParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsStartCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewSubmissionsTakeOverCreateParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1ReviewSubmissionsTakeOverCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewVersionsYankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1ReviewVersionsYankCreateBody = zod.object({
+  reason: zod.string(),
+});
+
+export const OmegaHubV1SubmissionsCreateBody = zod.object({
+  bundle: zod.instanceof(File),
+  publisher: zod.string().optional(),
+  channel: zod.string().optional(),
+  name: zod.string().optional(),
+  version: zod.string().optional(),
+  notes: zod.string().optional(),
+  githubCommit: zod.string().optional(),
+});
+
+export const OmegaHubV1SubmissionsReadParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1SubmissionsBundleListParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1SubmissionsWithdrawCreateParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
+  .object({})
+  .passthrough()
+  .describe("No body: send nothing, or {}.");
+
 export const Saml2AuthAcsCreateBody = zod.object({
   SAMLResponse: zod
     .string()

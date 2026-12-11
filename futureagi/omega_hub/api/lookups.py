@@ -41,7 +41,7 @@ def submission(submission_id) -> Submission:
             .filter(pk=submission_id)
             .first()
         )
-    except Exception:  # a malformed UUID
+    except (ValueError, TypeError):  # a malformed UUID
         found = None
     if found is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)

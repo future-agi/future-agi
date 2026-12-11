@@ -47,7 +47,9 @@ from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
 
 # Django ASGI app for standard HTTP requests
-_django_app = HubBodyLimit(SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application())))
+_django_app = HubBodyLimit(
+    SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+)
 # Granian constructs the middleware stack while importing this module, but
 # Django leaves ROOT_URLCONF lazy until the first HTTP request. Materialize the
 # complete route graph now so a newly spawned worker cannot charge broad view

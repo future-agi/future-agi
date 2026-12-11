@@ -66561,6 +66561,365 @@ export type ModelHubTtsVoicesList200 = {
   results: TTSVoiceApi[];
 };
 
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubInternalCheckerClaimCreateBody = { [key: string]: unknown };
+
+export type OmegaHubInternalCheckerJobsContextCreateBody = {
+  name?: string;
+  version?: string;
+  remixOf?: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubInternalCheckerJobsHeartbeatCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubInternalCheckerJobsResultCreateBody = {
+  report: Blob;
+  bundle?: Blob;
+  log?: Blob;
+  cast?: Blob;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1EntriesLikeCreateBody = { [key: string]: unknown };
+
+export type OmegaHubV1EntriesUnlistCreateBody = {
+  note?: string;
+};
+
+export type OmegaHubV1EntriesVersionsYankCreateBody = {
+  reason: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1MeEmailVerificationCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1MeEmailVerificationConfirmCreateBody = {
+  token: string;
+};
+
+export type OmegaHubV1MeTokensCreateBody = {
+  publisher: string;
+  name: string;
+  /**
+   * @minimum 1
+   * @maximum 365
+   */
+  days?: number;
+};
+
+export type OmegaHubV1PublishersCreateBodyKind =
+  (typeof OmegaHubV1PublishersCreateBodyKind)[keyof typeof OmegaHubV1PublishersCreateBodyKind];
+
+export const OmegaHubV1PublishersCreateBodyKind = {
+  user: "user",
+  organization: "organization",
+} as const;
+
+export type OmegaHubV1PublishersCreateBody = {
+  handle: string;
+  kind: OmegaHubV1PublishersCreateBodyKind;
+  organizationId?: string;
+  displayName: string;
+};
+
+export type OmegaHubV1PublishersPartialUpdateBody = {
+  displayName?: string;
+  bio?: string;
+  website?: string;
+  githubLogin?: string;
+};
+
+export type OmegaHubV1PublishersAvatarCreateBody = {
+  avatar: Blob;
+};
+
+export type OmegaHubV1PublishersVerificationRequestCreateBody = {
+  /** @maxLength 1000 */
+  evidence: string;
+};
+
+export type OmegaHubV1ReportsCreateBodyReason =
+  (typeof OmegaHubV1ReportsCreateBodyReason)[keyof typeof OmegaHubV1ReportsCreateBodyReason];
+
+export const OmegaHubV1ReportsCreateBodyReason = {
+  security: "security",
+  licence: "licence",
+  impersonation: "impersonation",
+  broken: "broken",
+  spam: "spam",
+  other: "other",
+} as const;
+
+export type OmegaHubV1ReportsCreateBody = {
+  entry: string;
+  version?: string;
+  reason: OmegaHubV1ReportsCreateBodyReason;
+  /**
+   * @minLength 20
+   * @maxLength 2000
+   */
+  details: string;
+};
+
+export type OmegaHubV1ReviewAppealsCreateBodyTargetType =
+  (typeof OmegaHubV1ReviewAppealsCreateBodyTargetType)[keyof typeof OmegaHubV1ReviewAppealsCreateBodyTargetType];
+
+export const OmegaHubV1ReviewAppealsCreateBodyTargetType = {
+  submission: "submission",
+  entry: "entry",
+  version: "version",
+  publisher: "publisher",
+} as const;
+
+export type OmegaHubV1ReviewAppealsCreateBodyOutcome =
+  (typeof OmegaHubV1ReviewAppealsCreateBodyOutcome)[keyof typeof OmegaHubV1ReviewAppealsCreateBodyOutcome];
+
+export const OmegaHubV1ReviewAppealsCreateBodyOutcome = {
+  upheld: "upheld",
+  granted: "granted",
+} as const;
+
+export type OmegaHubV1ReviewAppealsCreateBody = {
+  targetType: OmegaHubV1ReviewAppealsCreateBodyTargetType;
+  targetId: string;
+  outcome: OmegaHubV1ReviewAppealsCreateBodyOutcome;
+  note: string;
+};
+
+export type OmegaHubV1ReviewBlocklistCreateBody = {
+  digest?: string;
+  bundleSha256?: string;
+  category: string;
+  note: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewBlocklistLiftCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewEntriesMoveCreateBody = {
+  toPublisher?: string;
+  toName?: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRemoveCreateBodyCategory =
+  (typeof OmegaHubV1ReviewEntriesRemoveCreateBodyCategory)[keyof typeof OmegaHubV1ReviewEntriesRemoveCreateBodyCategory];
+
+export const OmegaHubV1ReviewEntriesRemoveCreateBodyCategory = {
+  security_issue: "security issue",
+  licence_issue: "licence issue",
+  breaks_Hub_rules: "breaks Hub rules",
+  "publisher's_request": "publisher's request",
+} as const;
+
+export type OmegaHubV1ReviewEntriesRemoveCreateBody = {
+  category: OmegaHubV1ReviewEntriesRemoveCreateBodyCategory;
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRerankCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
+  (typeof OmegaHubV1ReviewEntriesUnrankCreateBodyReason)[keyof typeof OmegaHubV1ReviewEntriesUnrankCreateBodyReason];
+
+export const OmegaHubV1ReviewEntriesUnrankCreateBodyReason = {
+  rules_change_not_yet_met: "rules change not yet met",
+  quality: "quality",
+  misleading_listing: "misleading listing",
+  under_investigation: "under investigation",
+  other: "other",
+} as const;
+
+export type OmegaHubV1ReviewEntriesUnrankCreateBody = {
+  reason: OmegaHubV1ReviewEntriesUnrankCreateBodyReason;
+  note: string;
+};
+
+export type OmegaHubV1ReviewPicksCreateBody = {
+  entry: string;
+  week?: string;
+  /**
+   * @minLength 20
+   * @maxLength 140
+   */
+  why: string;
+};
+
+export type OmegaHubV1ReviewPublishersRenameCreateBody = {
+  toHandle: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersSuspendCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersVerifyCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewReportsResolveCreateBodyAction =
+  (typeof OmegaHubV1ReviewReportsResolveCreateBodyAction)[keyof typeof OmegaHubV1ReviewReportsResolveCreateBodyAction];
+
+export const OmegaHubV1ReviewReportsResolveCreateBodyAction = {
+  dismiss: "dismiss",
+  ask_publisher: "ask_publisher",
+  unrank_entry: "unrank_entry",
+  yank_version: "yank_version",
+  remove_entry: "remove_entry",
+  suspend_publisher: "suspend_publisher",
+  restore: "restore",
+} as const;
+
+export type OmegaHubV1ReviewReportsResolveCreateBody = {
+  action: OmegaHubV1ReviewReportsResolveCreateBodyAction;
+  category?: string;
+  reason?: string;
+  version?: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision =
+  (typeof OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision)[keyof typeof OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision];
+
+export const OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision = {
+  approve: "approve",
+  reject: "reject",
+  request_changes: "request_changes",
+} as const;
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyChecklist = {
+  [key: string]: true;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosure = {
+  /**
+   * @minLength 20
+   * @maxLength 200
+   */
+  summary: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  network: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  files: string;
+  /**
+   * @minLength 4
+   * @maxLength 300
+   */
+  shell: string;
+  /**
+   * @minLength 4
+   * @maxLength 300
+   */
+  background: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  credentials: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItem = {
+  file: string;
+  line?: number;
+  /** @maxLength 500 */
+  note: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBody = {
+  decision: OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision;
+  rulesVersion: number;
+  /**
+   * @minLength 20
+   * @maxLength 2000
+   */
+  reason?: string;
+  checklist?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyChecklist;
+  acknowledgedFlags?: string[];
+  disclosure?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosure;
+  /** @maxItems 30 */
+  notes?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItem[];
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsRecheckCreateBody = {
+  [key: string]: unknown;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsStartCreateBody = {
+  [key: string]: unknown;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewVersionsYankCreateBody = {
+  reason: string;
+};
+
+export type OmegaHubV1SubmissionsCreateBody = {
+  bundle: Blob;
+  publisher?: string;
+  channel?: string;
+  name?: string;
+  version?: string;
+  notes?: string;
+  githubCommit?: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1SubmissionsWithdrawCreateBody = {
+  [key: string]: unknown;
+};
+
 export type Saml2AuthAcsCreateBodyOne = {
   /** Base64-encoded SAML response from the identity provider. */
   SAMLResponse: string;

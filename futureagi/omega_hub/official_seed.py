@@ -122,4 +122,4 @@ def report(omega_dir: Path) -> dict[str, dict]:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: python3 official_seed.py <exported omega dir>")
-    print(json.dumps(report(Path(sys.argv[1]).resolve()), indent=2))
+    sys.stdout.write(json.dumps(report(Path(sys.argv[1]).resolve()), indent=2) + "\n")

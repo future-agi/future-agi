@@ -102,7 +102,7 @@ def for_version(version) -> list[str] | None:
     key = f"{CACHE_PREFIX}{version.pk}"
     try:
         cached = cache.get(key)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "omega_hub_demo_excerpt_cache_failed", error=exc.__class__.__name__
         )
@@ -111,7 +111,7 @@ def for_version(version) -> list[str] | None:
         return cached.get("lines")
     try:
         data = storage.read_bytes(version.cast_key)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "omega_hub_demo_excerpt_unreadable",
             version=str(version.pk),
@@ -121,7 +121,7 @@ def for_version(version) -> list[str] | None:
         return None
     try:
         lines = excerpt(data)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "omega_hub_demo_excerpt_failed",
             version=str(version.pk),
@@ -135,7 +135,7 @@ def for_version(version) -> list[str] | None:
 def _remember(key: str, lines: list[str] | None, seconds: int) -> None:
     try:
         cache.set(key, {"lines": lines}, seconds)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "omega_hub_demo_excerpt_cache_failed", error=exc.__class__.__name__
         )

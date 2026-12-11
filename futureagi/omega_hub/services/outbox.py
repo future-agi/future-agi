@@ -53,7 +53,7 @@ def dispatch(row_id: str) -> bool:
     Returns whether the wake-up was sent. A row that was not woken stays pending and the drain
     schedule delivers it.
     """
-    global _dispatch_paused_until
+    global _dispatch_paused_until  # noqa: PLW0603
     if time.monotonic() < _dispatch_paused_until:
         return False
     try:
@@ -63,7 +63,7 @@ def dispatch(row_id: str) -> bool:
             args=(row_id,), dispatch_timeout_seconds=DISPATCH_TIMEOUT_SECONDS
         )
         return True
-    except Exception as exc:  # noqa: BLE001 - the drain schedule is the durable fallback
+    except Exception as exc:  # noqa: BLE001  # noqa: BLE001 - the drain schedule is the durable fallback
         _dispatch_paused_until = time.monotonic() + DISPATCH_PAUSE_SECONDS
         logger.warning(
             "omega_hub_outbox_dispatch_failed",
@@ -144,7 +144,7 @@ def deliver_one(
             row.recipients,
             fail_silently=False,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         error = str(exc)[:500] or exc.__class__.__name__
         if row.attempts >= MAX_ATTEMPTS:
             row.status = EmailOutboxStatus.DEAD

@@ -361,7 +361,7 @@ _store_config: tuple | None = None
 
 
 def get_store() -> HubStore:
-    global _store, _store_config
+    global _store, _store_config  # noqa: PLW0603
     config = (conf.storage_kind(), conf.storage_dir(), conf.bucket())
     if _store is None or _store_config != config:
         check_storage_config()

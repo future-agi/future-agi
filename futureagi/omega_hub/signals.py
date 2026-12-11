@@ -34,7 +34,7 @@ def _is_maintainer_perm(pk_set) -> bool:
         return False
     try:
         return maintainer_permission().pk in pk_set
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
