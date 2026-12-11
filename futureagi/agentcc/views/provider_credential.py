@@ -11,7 +11,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
@@ -40,6 +39,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
     without_secret_keys,
 )
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -834,14 +835,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

@@ -129,6 +129,10 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     get_gateway_client,
 )
+from agentcc.services.guardrail_sync import (
+    lock_active_org_config,
+    org_config_versions,
+)
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_org_config_secrets,
@@ -2340,40 +2344,21 @@ class AgentccGatewayViewSet(ViewSet):
 
     def _update_org_config(self, org, updater_fn, user=None, desc=""):
         with transaction.atomic():
-            active_config = (
-                AgentccOrgConfig.no_workspace_objects.select_for_update()
-                .filter(
-                    organization=org,
-                    is_active=True,
-                    deleted=False,
-                )
-                .first()
-            )
+            versions = org_config_versions(org)
+            active_config = lock_active_org_config(org)
+            max_version = versions.aggregate(Max("version"))["version__max"] or 0
+            next_version = max_version + 1
             if not active_config:
                 new_config = AgentccOrgConfig(
                     organization=org,
-                    version=1,
+                    version=next_version,
                     is_active=True,
                     cost_tracking=default_cost_tracking_config(),
                     created_by=user,
-                    change_description=desc or "Config update v1",
+                    change_description=desc or f"Config update v{next_version}",
                 )
             else:
-                # The active version is not always the highest: after a rollback
-                # an older version is active. The lock on the active row
-                # serializes savers, so the max is stable here.
-                next_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    + 1
-                )
-
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org,
-                    is_active=True,
-                    deleted=False,
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 new_config = AgentccOrgConfig(
                     organization=org,
