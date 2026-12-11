@@ -1649,9 +1649,9 @@ class TestLaunchMiss:
         self, user, workspace, storage, gateway, settings, monkeypatch
     ):
         settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
-        calls = self._export_stubs(settings, monkeypatch)
         environment = _environment(user, workspace, "asm-hit-doomed", storage)
         run = _run(environment)
+        calls = self._export_stubs(settings, monkeypatch)
         gateway.client.max_egress_domains = len(self._own_domains(run)) + 1
 
         attempt = _launch(gateway, run)
@@ -1665,9 +1665,9 @@ class TestLaunchMiss:
         self, user, workspace, storage, gateway, settings, monkeypatch
     ):
         settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
-        calls = self._export_stubs(settings, monkeypatch)
         environment = _environment(user, workspace, "asm-hit-drop", storage)
         run = _run(environment)
+        calls = self._export_stubs(settings, monkeypatch)
         # The run's domains plus the two package hosts fill the cap; the collector
         # host would be one more.
         gateway.client.max_egress_domains = len(self._own_domains(run)) + 2
