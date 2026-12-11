@@ -13,6 +13,7 @@ import { ShowComponent } from "src/components/show";
 import CustomTooltip from "src/components/tooltip";
 import { useNavigate } from "react-router";
 import { isJson } from "../getSpanData";
+import { normalizeNativeGenAIMessage } from "../nativeGenAIMessages";
 import { normalizeMessageRole } from "src/utils/message-role";
 
 function CustomTabPanel(props) {
@@ -236,11 +237,13 @@ const LLMSpan = ({
                       {Array.isArray(tabData[key]) ? (
                         <Stack spacing={2}>
                           {" "}
-                          {tabData[key]?.map(({ role, content }) => {
+                          {tabData[key]?.map((message, messageIndex) => {
+                            const { role, content } =
+                              normalizeNativeGenAIMessage(message) ?? {};
                             const label = normalizeMessageRole(role);
                             return (
                               <CustomDataPointCard
-                                key={label}
+                                key={messageIndex}
                                 value={{ cellValue: content }}
                                 label={label.charAt(0).toUpperCase() + label.slice(1)}
                                 allowCopy
