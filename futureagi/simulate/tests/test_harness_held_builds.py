@@ -237,6 +237,5 @@ def test_the_held_build_sweep_runs_every_five_minutes_as_a_registered_activity()
         "default",
     )
     assert sweep_task._metadata["max_retries"] == 0
-    assert _ACTIVITY_WRAPPERS["sweep_held_builds"] in (
-        registry.get_activities_for_queue("default")
-    )
+    default_activities = registry.get_activities_for_queue("default")
+    assert _ACTIVITY_WRAPPERS[sweep_task._activity_name] in default_activities
