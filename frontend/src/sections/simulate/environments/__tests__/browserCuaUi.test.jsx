@@ -1060,4 +1060,218 @@ describe("Browser & Computer-Use Platform UI", () => {
     fireEvent.keyDown(scrubber, { key: "Home" });
     expect(screen.getByText("Step 1 / 120")).toBeTruthy();
   });
+
+  it("BrowserSitesCard Live Web mode shows eval-only, provider, and egress chips, keeps RL-blocked banner, and hides RL certification gate", () => {
+    wrap(
+      <BrowserSitesCard
+        surface={{
+          kind: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          read_only_writes: true,
+          live_sites: true,
+          rl_blocked_reason: "live_site",
+          remote_browser: { provider: "browserbase", session_id: "bb-1" },
+          egress_policy: "allowlist_only",
+          allowed_sites: ["docs.acme.com"],
+          simulated_sites: [],
+          cua_certification: {
+            schema_version: "alk.cua-certification.v1",
+            certified: true,
+            passed_count: 4,
+            total_checks: 4,
+            checks: [
+              { name: "reset_idempotency", status: "passed", passed: true },
+            ],
+          },
+          readiness_checks: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("live-web-eval-only-chip")).toHaveTextContent(
+      "Live Web (Eval-Only)",
+    );
+    expect(screen.getByTestId("live-web-provider-chip")).toHaveTextContent(
+      "Provider: Browserbase",
+    );
+    expect(screen.getByTestId("live-web-egress-policy-chip")).toHaveTextContent(
+      "Egress: allowlist_only",
+    );
+    expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+      "Evals only. RL serving is blocked because this environment uses a live site.",
+    );
+    expect(screen.queryByTestId("cua-rl-certification-gate")).toBeNull();
+  });
+
+  it("BrowserSitesCard URL-to-Gym mode renders Replay/Hybrid/Clone provenance chips and 5/5 Clone integrity certification check", () => {
+    const { rerender } = wrap(
+      <BrowserSitesCard
+        surface={{
+          kind: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          allowed_sites: ["docs.acme.com"],
+          simulated_sites: [
+            { name: "Acme Docs", host: "docs.acme.com", pages: 18, reset_seconds: 0.4, reset_verified: true },
+          ],
+          url_gym: {
+            track: "replay",
+            target_host: "docs.acme.com",
+            capture_date: "2026-12-09T14:30:00Z",
+            origins: ["docs.acme.com", "cdn.acme.com", "api.acme.com"],
+            miss_rate: 0.015,
+            structural_score: 0.96,
+          },
+          cua_certification: {
+            schema_version: "alk.cua-certification.v1",
+            certified: true,
+            passed_count: 5,
+            total_checks: 5,
+            checks: [
+              { name: "reset_idempotency", status: "passed", passed: true },
+              { name: "zero_action_baseline", status: "passed", passed: true },
+              { name: "reference_rollout", status: "passed", passed: true },
+              { name: "cheat_spoof_probe", status: "passed", passed: true },
+              { name: "clone_integrity", status: "passed", passed: true },
+            ],
+          },
+          readiness_checks: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("url-gym-track-chip")).toHaveTextContent(
+      "Replay (pixel-identical)",
+    );
+    expect(screen.getByTestId("url-gym-captured-chip")).toHaveTextContent(
+      "Captured 2026-12-09",
+    );
+    expect(screen.getByTestId("url-gym-origins-chip")).toHaveTextContent(
+      "3 origins",
+    );
+    expect(screen.getByTestId("url-gym-miss-rate-chip")).toHaveTextContent(
+      "Miss rate: 1.5%",
+    );
+    expect(screen.getByTestId("url-gym-structural-score-chip")).toHaveTextContent(
+      "Fidelity: 96%",
+    );
+    expect(screen.getByTestId("cua-rl-certification-gate")).toHaveTextContent(
+      "RL certification gate (5/5)",
+    );
+    expect(screen.getByTestId("cua-cert-check-clone_integrity")).toHaveTextContent(
+      "Clone integrity · passed",
+    );
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <BrowserSitesCard
+          surface={{
+            kind: "browser",
+            works_by: "page",
+            viewport: { width: 1280, height: 800 },
+            allowed_sites: ["docs.acme.com"],
+            simulated_sites: [],
+            url_gym: {
+              track: "hybrid",
+              capture_epoch_ms: Date.UTC(2026, 11, 8, 9, 0, 0),
+              origins: 1,
+            },
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("url-gym-track-chip")).toHaveTextContent(
+      "Hybrid (replay + live writes)",
+    );
+    expect(screen.getByTestId("url-gym-captured-chip")).toHaveTextContent(
+      "Captured 2026-12-08",
+    );
+    expect(screen.getByTestId("url-gym-origins-chip")).toHaveTextContent(
+      "1 origin",
+    );
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <BrowserSitesCard
+          surface={{
+            kind: "browser",
+            works_by: "page",
+            viewport: { width: 1280, height: 800 },
+            allowed_sites: ["docs.acme.com"],
+            simulated_sites: [],
+            url_gym: {
+              track: "clone",
+              structural_score: 0.92,
+            },
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("url-gym-track-chip")).toHaveTextContent(
+      "Full-stack clone",
+    );
+    expect(screen.getByTestId("url-gym-structural-score-chip")).toHaveTextContent(
+      "Fidelity: 92%",
+    );
+  });
+
+  it("VisualReplayPane renders guard taxonomy chips, bot challenge banner, and provider replay button", () => {
+    const onOpenProviderReplay = vi.fn();
+    wrap(
+      <VisualReplayPane
+        onOpenProviderReplay={onOpenProviderReplay}
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          steps: [
+            { step: 1, action: "navigate", t_s: 0.0 },
+            { step: 4, action: "click", t_s: 4.0 },
+          ],
+          remote_browser: {
+            provider: "browserbase",
+            replay_ref: "sess-123",
+            viewer_url: "https://browserbase.example/sessions/sess-123",
+          },
+          cua_guards: {
+            passed_guards: false,
+            fake_completion: false,
+            prompt_injection_touched: false,
+            egress_blocked_count: 1,
+            cdp_blocked_count: 0,
+            stuck_loop_detected: false,
+            write_blocked_count: 2,
+            ssrf_blocked_count: 1,
+            subresource_dropped_count: 5,
+            telemetry_blocked_count: 3,
+            measurement_status: "bot_challenge",
+            bot_challenge_step: 4,
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("visual-replay-bot-challenge-banner"),
+    ).toHaveTextContent("Unmeasured — bot challenge at step 4");
+    expect(screen.getByTestId("guard-chip-write-blocked")).toHaveTextContent(
+      "Write blocked: 2",
+    );
+    expect(screen.getByTestId("guard-chip-ssrf-blocked")).toHaveTextContent(
+      "SSRF blocked: 1",
+    );
+    expect(
+      screen.getByTestId("guard-chip-subresource-dropped"),
+    ).toHaveTextContent("Subresource dropped: 5");
+    expect(
+      screen.getByTestId("guard-chip-telemetry-blocked"),
+    ).toHaveTextContent("Telemetry blocked: 3");
+
+    const providerBtn = screen.getByTestId("provider-replay-button");
+    expect(providerBtn).toHaveTextContent("Provider replay");
+    fireEvent.click(providerBtn);
+    expect(onOpenProviderReplay).toHaveBeenCalledTimes(1);
+    expect(onOpenProviderReplay).toHaveBeenCalledWith("sess-123");
+  });
 });
