@@ -963,6 +963,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,

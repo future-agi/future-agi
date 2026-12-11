@@ -3406,8 +3406,9 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
 ):
     """A build of a code agent's environment installs the agent's own code to check what it
     builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
-    when the sandbox drops the connection. Remote builds and simulation-only runs do not
-    gain these build-time hosts."""
+    when the sandbox drops the connection. A simulation-only code run installs the agent's
+    packages when it starts, so it reaches the package indexes but not GitHub. Remote runs
+    reach neither."""
     payload = _payload()
     payload["source"] = source
     payload["metadata"] = {
@@ -3436,11 +3437,13 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
     reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
         client.params.allowed_domains
     )
-    assert reached == (
-        {"pypi.org", "files.pythonhosted.org", "github.com"}
-        if reaches and not simulation_only
-        else set()
-    )
+    if not reaches:
+        expected = set()
+    elif simulation_only:
+        expected = {"pypi.org", "files.pythonhosted.org"}
+    else:
+        expected = {"pypi.org", "files.pythonhosted.org", "github.com"}
+    assert reached == expected
 
 
 @pytest.mark.django_db

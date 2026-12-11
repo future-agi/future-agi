@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0166_harnessimageworldinspection_artifact_sources"),
+        ("simulate", "0169_alter_agentfixrun_state"),
     ]
 
     operations = [

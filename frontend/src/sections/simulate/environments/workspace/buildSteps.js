@@ -1,5 +1,7 @@
 import {
+  DESIGN_STEPS,
   canceledProgress,
+  designProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
 import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
@@ -82,6 +84,79 @@ const BUILD_STEPS = [
   { no: 12, phase: "checks", stage: "cleaning_up", label: "Cleaning up" },
 ];
 
+// A design build (Build from scratch) reports no job stages: its steps are the design's own,
+// reached as the builder's tools succeed.
+const SEAL_PHASE = {
+  id: "seal",
+  label: "Sealing your environment",
+  short: "the seal",
+};
+const DESIGN_PHASES = [...BUILD_PHASES.slice(0, 2), SEAL_PHASE];
+const DESIGN_PHASE_OF = {
+  approved: "world",
+  world: "world",
+  suite: "scenarios",
+  sealed: "seal",
+};
+const DESIGN_BUILD_STEPS = DESIGN_STEPS.map((one, index) => ({
+  no: index + 1,
+  phase: DESIGN_PHASE_OF[one.key],
+  label: one.activeLabel,
+  design: true,
+}));
+
+// A copy edits the world it starts from, so its first edit also marks the design approved.
+const EDITS = ["change_tool", "change_data", "change_policy_rule"];
+// Scenario work runs only on a saved world. A continued design starts here, so these
+// mark the world built even when it was saved in the earlier job.
+const ON_A_WORLD = [
+  "scenario_status",
+  "submit_scenario",
+  "save_scenarios",
+  "prove_scenarios",
+  "edit_scenario",
+  "check_design",
+];
+const ran = (event, tools) =>
+  event?.kind === "tool_result" &&
+  tools.some(
+    (one) =>
+      event.payload?.tool === one ||
+      String(event.payload?.tool || "").endsWith(`__${one}`),
+  );
+const used = (event, tools) => ran(event, tools) && !event.payload?.is_error;
+
+// A later step implies the ones before it, even when its own tool failed or went unlogged.
+// A continued design was approved in the job it continues.
+const designReached = (conversation, resumed) => {
+  const reached = designProgress(conversation);
+  if (resumed || conversation?.events?.some((event) => used(event, EDITS)))
+    reached.add("approved");
+  if (conversation?.events?.some((event) => ran(event, ON_A_WORLD)))
+    reached.add("world");
+  const last = DESIGN_STEPS.findLastIndex((one) => reached.has(one.key));
+  return DESIGN_STEPS.slice(0, last + 1).map((one) => one.key);
+};
+
+export function designBuildStep(conversation, { resumed = false } = {}) {
+  const at = designReached(conversation, resumed).length;
+  return DESIGN_BUILD_STEPS[Math.min(at, DESIGN_BUILD_STEPS.length - 1)];
+}
+
+// Its clock starts at the first build tool to succeed, once the person approved the design,
+// not when the design chat opened.
+export function designStartTime(conversation) {
+  const approving = [...DESIGN_STEPS[0].tools, ...EDITS];
+  const first = (conversation?.events || []).find((event) =>
+    used(event, approving),
+  );
+  return first?.emitted_at || null;
+}
+
+const stepsOf = (step) => (step?.design ? DESIGN_BUILD_STEPS : BUILD_STEPS);
+
+export const stepTotal = (step) => stepsOf(step).length;
+
 const BEFORE_FIRST_STEP = new Set([
   "queued",
   "admitted",
@@ -114,8 +189,9 @@ export function stepOfStage(stage, { readsAgent = true } = {}) {
 }
 
 export const phaseOfStep = (step) =>
-  [AGENT_PHASE, ...BUILD_PHASES].find((phase) => phase.id === step?.phase) ||
-  null;
+  [AGENT_PHASE, ...BUILD_PHASES, SEAL_PHASE].find(
+    (phase) => phase.id === step?.phase,
+  ) || null;
 
 const stepNo = (no) => BUILD_STEPS.find((step) => step.no === no);
 
@@ -192,10 +268,12 @@ export function phaseRows(
     counts = {},
   } = {},
 ) {
-  const phases = buildPhases(readsAgent || step.phase === "agent");
+  const phases = step.design
+    ? DESIGN_PHASES
+    : buildPhases(readsAgent || step.phase === "agent");
   const at = phases.findIndex((phase) => phase.id === step.phase);
   return phases.map((phase, index) => {
-    const steps = BUILD_STEPS.filter((one) => one.phase === phase.id);
+    const steps = stepsOf(step).filter((one) => one.phase === phase.id);
     const base = { id: phase.id, label: phase.label, range: rangeOf(steps) };
     if (index < at) {
       const made = madeNote(phase.id, counts);
@@ -267,6 +345,13 @@ const TAB_WRITTEN_BY = {
   versions: "checks",
 };
 
+// A design writes its contract with the world and saves its version when it seals.
+const DESIGN_TAB_WRITTEN_BY = {
+  ...TAB_WRITTEN_BY,
+  contract: "world",
+  versions: "seal",
+};
+
 const OPENS_WHEN_LANDED = new Set(["versions"]);
 
 const WORLD_SEALED_STEP = 6;
@@ -276,7 +361,11 @@ export const landedOf = (env, step, { versions = false } = {}) => ({
   world:
     isConnectOnly(env) ||
     worldTableCount(env) > 0 ||
-    (step?.no || 0) > WORLD_SEALED_STEP,
+    (step?.design
+      ? DESIGN_BUILD_STEPS.filter((one) => one.phase === "world").every(
+          (one) => one.no < step.no,
+        )
+      : (step?.no || 0) > WORLD_SEALED_STEP),
   versions: Boolean(versions),
 });
 
@@ -286,8 +375,9 @@ export function tabWaits(
 ) {
   if (!step) return {};
   const waits = {};
-  Object.entries(TAB_WRITTEN_BY).forEach(([tab, phaseId]) => {
-    const steps = BUILD_STEPS.filter((one) => one.phase === phaseId);
+  const writtenBy = step.design ? DESIGN_TAB_WRITTEN_BY : TAB_WRITTEN_BY;
+  Object.entries(writtenBy).forEach(([tab, phaseId]) => {
+    const steps = stepsOf(step).filter((one) => one.phase === phaseId);
     const written = steps.every((one) => one.no < step.no);
     if (OPENS_WHEN_LANDED.has(tab) && landed[tab] !== false) return;
     if (written && landed[tab] !== false) return;

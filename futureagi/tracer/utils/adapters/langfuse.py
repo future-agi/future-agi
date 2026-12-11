@@ -35,6 +35,7 @@ from tracer.utils.adapters.base import (
     strip_keys,
 )
 from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.otel import SpanAttributes
 
 # Langfuse observation type → fi.span.kind
@@ -91,7 +92,7 @@ class LangfuseAdapter(BaseTraceAdapter):
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         retained_skill_metadata = normalize_langfuse_skills(attributes)
         # --- Extract values from langfuse.* attributes before stripping ---
-        obs_type = attributes.get("langfuse.observation.type", "").lower()
+        obs_type = text_attribute(attributes.get("langfuse.observation.type")).lower()
         model = attributes.get("langfuse.observation.model.name")
         params_raw = attributes.get("langfuse.observation.model.parameters")
         usage_raw = attributes.get("langfuse.observation.usage_details")
