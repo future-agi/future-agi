@@ -110,7 +110,7 @@ from model_hub.utils.utils import get_diff
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
 from tfc.utils.general_methods import GeneralMethods
@@ -155,7 +155,8 @@ _DEFAULT_EXPERIMENT_COMPARISON_WEIGHTS = {
 def _request_workspace_filter(request, field_name="dataset__workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})

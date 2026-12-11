@@ -99,6 +99,7 @@ export function PreflightReport({
         <Box sx={{ pt: 0.5 }}>
           <LogExcerpt
             log={preflightLog}
+            defaultOpen
             onViewAll={() => openLogs(firstErrorOf(preflightLog)?.line?.id)}
           />
         </Box>

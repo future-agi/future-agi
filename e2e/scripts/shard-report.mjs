@@ -441,8 +441,8 @@ export const API_BACKOFF_CAP_SECONDS = 30;
 export const API_ATTEMPT_TIMEOUT_SECONDS = 60;
 // `receipts` makes many reads (both listings in each settle round, then up to
 // 17 downloads), so their budgets must not add up: no retry pause may end
-// later than this many seconds after it starts (90 s of settle pauses, a 300 s
-// outage, 150 s of margin). After that a transient failure fails at once.
+// later than this many seconds after it starts (180 s of settle pauses, a 300 s
+// outage, 60 s of margin). After that a transient failure fails at once.
 // retryDeadline holds that instant (performance.now(), in ms); only `receipts`
 // sets it, so a lone read (and a unit test) has no process cutoff.
 export const API_RETRY_CUTOFF_SECONDS = 540;
@@ -779,9 +779,9 @@ export function receiptArtifact(artifacts, name) {
 // merge group run 45343675711 read its jobs without a shard that had finished
 // about four seconds earlier). The report knows every shard
 // and receipt it needs, so it reads both listings again, in full, until they
-// show all of them, pausing this many seconds between reads (90 in all). Then
+// show all of them, pausing this many seconds between reads (180 in all). Then
 // it fails closed, naming what is still missing.
-export const SETTLE_PAUSES = [5, 10, 15, 30, 30];
+export const SETTLE_PAUSES = [5, 10, 15, 30, 30, 45, 45];
 
 /** This run attempt (GITHUB_RUN_ATTEMPT), or 0 outside Actions. */
 export function runAttempt(env) {

@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import uuid
 from collections import Counter
 from datetime import timedelta
@@ -19,7 +20,12 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.models import AgentDefinition, Scenarios, SimulateEvalConfig
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    Scenarios,
+    SimulateEvalConfig,
+)
 from simulate.models.agent_optimiser import AgentOptimiser
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.hosted_harness import (
@@ -4780,10 +4786,181 @@ class TestRunTestEvalSummaryComparisonView:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
+# ============================================================================
+# Eval summary payload contract
+# ============================================================================
+
+EVAL_SUMMARY_PAYLOADS = Path(__file__).with_name("eval_summary_payloads.json")
+SUMMARY_EXECUTION_ID = uuid.UUID(int=31)
+
+
+@pytest.fixture
+def eval_summary_payload_run(db, organization, run_test, agent_definition, scenario):
+    """One run with a binding of each family, two of them named null and blank.
+
+    Every id that reaches a response is fixed, so the payloads are stable.
+    """
+    version = agent_definition.create_version(
+        description="Payload version",
+        commit_message="Payload version",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    execution = TestExecution.objects.create(
+        id=SUMMARY_EXECUTION_ID,
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        agent_definition=agent_definition,
+    )
+    templates = {
+        "gate": EvalTemplate.objects.create(
+            id=uuid.UUID(int=11),
+            name="Payload gate",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+        ),
+        "score": EvalTemplate.objects.create(
+            id=uuid.UUID(int=12),
+            name="Payload score",
+            organization=organization,
+            config={"output": "score"},
+            output_type_normalized="percentage",
+        ),
+        "choice": EvalTemplate.objects.create(
+            id=uuid.UUID(int=13),
+            name="Payload choice",
+            organization=organization,
+            config={"output": "choices"},
+        ),
+    }
+    bindings = [
+        (21, None, "gate"),
+        (22, "", "gate"),
+        (23, "Score", "score"),
+        (24, "Mood", "choice"),
+    ]
+    ids = {}
+    for number, name, template in bindings:
+        config = SimulateEvalConfig.objects.create(
+            id=uuid.UUID(int=number),
+            name=name,
+            eval_template=templates[template],
+            run_test=run_test,
+        )
+        ids[number] = str(config.id)
+
+    def cell(output, output_type, status="completed"):
+        return {"status": status, "output": output, "output_type": output_type}
+
+    for outputs in (
+        {
+            ids[21]: cell("Passed", "Pass/Fail"),
+            ids[22]: cell("Passed", "Pass/Fail"),
+            ids[23]: cell(0.8, "score"),
+            ids[24]: cell("warm", "choices"),
+        },
+        {
+            ids[21]: cell("Failed", "Pass/Fail"),
+            ids[22]: cell("Not applicable", "Pass/Fail"),
+            ids[23]: cell(0.2, "score", status="skipped"),
+            ids[24]: cell("cold", "choices", status="skipped"),
+        },
+    ):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            agent_version=version,
+            status="completed",
+            eval_outputs=outputs,
+        )
+    return execution, version
+
+
+def _canonical_summary(templates):
+    """Templates and their bindings in id order; the views list them by age."""
+    return sorted(
+        (
+            {**template, "result": sorted(template["result"], key=lambda b: b["id"])}
+            for template in templates
+        ),
+        key=lambda template: template["id"],
+    )
+
+
+def _assert_serializer_keeps_every_key(serializer_class, body):
+    serializer = serializer_class(data=body)
+    assert serializer.is_valid(), serializer.errors
+    results = body["result"]
+    validated = serializer.validated_data["result"]
+    if isinstance(results, dict):
+        pairs = [(results[key], validated[key]) for key in results]
+    else:
+        pairs = [(results, validated)]
+    for sent, kept in pairs:
+        for template, kept_template in zip(sent, kept, strict=True):
+            assert set(kept_template) == set(template)
+            for binding, kept_binding in zip(
+                template["result"], kept_template["result"], strict=True
+            ):
+                assert set(kept_binding) == set(binding)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("endpoint", ["run_test", "comparison", "agent_version"])
+def test_eval_summary_payload_matches_its_serializer(
+    auth_client, run_test, agent_definition, eval_summary_payload_run, endpoint
+):
+    from simulate.serializers.response.run_test_evals import (
+        EvalSummaryComparisonResponseSerializer,
+        EvalSummaryResponseSerializer,
+    )
+
+    execution, version = eval_summary_payload_run
+    if endpoint == "run_test":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary/",
+            {"execution_id": str(execution.id)},
+        )
+    elif endpoint == "comparison":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary-comparison/",
+            {"execution_ids": json.dumps([str(execution.id)])},
+        )
+    else:
+        response = auth_client.get(
+            f"/simulate/agent-definitions/{agent_definition.id}"
+            f"/versions/{version.id}/eval-summary/"
+        )
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+
+    serializer_class = (
+        EvalSummaryComparisonResponseSerializer
+        if endpoint == "comparison"
+        else EvalSummaryResponseSerializer
+    )
+    _assert_serializer_keeps_every_key(serializer_class, body)
+
+    if endpoint == "comparison":
+        body["result"] = {
+            key: _canonical_summary(value) for key, value in body["result"].items()
+        }
+    else:
+        body["result"] = _canonical_summary(body["result"])
+    if output_dir := os.environ.get("EVAL_SUMMARY_PAYLOAD_DIR"):
+        (Path(output_dir) / f"{endpoint}.json").write_text(
+            json.dumps(body), encoding="utf-8"
+        )
+    payloads = json.loads(EVAL_SUMMARY_PAYLOADS.read_text(encoding="utf-8"))
+    assert body == payloads[endpoint]
+
+
 @pytest.mark.django_db
 def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_fail(
     test_execution, scenario
 ):
+    from simulate.services.run_results_v3_scoring import live_eval_specs
     from simulate.utils.test_execution import calculate_aggregate_metrics
 
     for index, value in enumerate(
@@ -4799,7 +4976,8 @@ def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_
             },
         )
     metrics = calculate_aggregate_metrics(
-        CallExecution.objects.filter(test_execution=test_execution)
+        CallExecution.objects.filter(test_execution=test_execution),
+        live_evals=live_eval_specs(test_execution.run_test_id),
     )
     assert metrics["avg_noticed"] == 50.0
 
