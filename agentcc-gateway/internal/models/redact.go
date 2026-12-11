@@ -195,27 +195,63 @@ func RedactCredentials(message string) string {
 	if strings.Contains(message, "invalid ") {
 		message = parseErrorValue.ReplaceAllString(message, "${1}${3}(value not shown)${2}")
 	}
-	if !strings.Contains(message, "://") {
+	if strings.Contains(message, `:\/\/`) {
+		message = redactJSONEscapedSlashes(message)
+	}
+	if !strings.Contains(message, "://") && !strings.Contains(message, "//") {
 		return message
 	}
 
 	var out strings.Builder
 	var misread map[string]bool
 	rest := message
+	inOuterQuery := false
 	for {
-		i := strings.Index(rest, "://")
+		i, isSchemeRel := nextURLIndex(rest)
 		if i < 0 {
-			out.WriteString(rest)
+			if inOuterQuery {
+				out.WriteString(redactOuterQueryWord(rest))
+			} else {
+				out.WriteString(rest)
+			}
 			return removeMisreadUserinfo(out.String(), misread)
 		}
-		// Walk back to the start of the scheme, and forward to the end of the URL.
-		start := i
-		for start > 0 && isSchemeByte(rest[start-1]) {
-			start--
+		var start, end int
+		var text string
+		var pieces []string
+		if isSchemeRel {
+			start = i
+			end = urlEnd(rest, start, i+len("//"))
+			prefix := rest[:start]
+			if inOuterQuery {
+				prefix, inOuterQuery = redactOuterQueryPrefix(prefix)
+			}
+			out.WriteString(prefix)
+			text, pieces = redactSchemeRelative(rest[start:end])
+		} else {
+			// Walk back to the start of the scheme, and forward to the end of the URL.
+			start = i
+			for start > 0 && isSchemeByte(rest[start-1]) {
+				start--
+			}
+			end = urlEnd(rest, start, i+len("://"))
+			prefix := rest[:start]
+			if inOuterQuery {
+				prefix, inOuterQuery = redactOuterQueryPrefix(prefix)
+			}
+			out.WriteString(prefix)
+			rawURL := rest[start:end]
+			text, pieces = redactURL(rawURL)
+			if inOuterQuery && !strings.Contains(rawURL, "?") {
+				text = redactOuterQueryInNestedURL(text)
+			}
+			// If this URL carried a query and stopped at a non-whitespace hard
+			// terminator ('"', '<', or '\"'), keep outer query context active for the
+			// remainder of the same non-whitespace word.
+			if strings.Contains(rawURL, "?") && end < len(rest) && (rest[end] == '"' || rest[end] == '<' || rest[end] == '\\') {
+				inOuterQuery = true
+			}
 		}
-		end := urlEnd(rest, start, i+len("://"))
-		out.WriteString(rest[:start])
-		text, pieces := redactURL(rest[start:end])
 		out.WriteString(text)
 		for _, piece := range pieces {
 			if misread == nil {
@@ -225,6 +261,207 @@ func RedactCredentials(message string) string {
 		}
 		rest = rest[end:]
 	}
+}
+
+// nextURLIndex returns the index of the next scheme-ful ("://") or
+// scheme-relative ("//") URL marker in s, and whether it is scheme-relative.
+func nextURLIndex(s string) (int, bool) {
+	schemeIdx := strings.Index(s, "://")
+	search := 0
+	for {
+		rel := strings.Index(s[search:], "//")
+		if rel < 0 {
+			return schemeIdx, false
+		}
+		pos := search + rel
+		if schemeIdx >= 0 && schemeIdx < pos {
+			return schemeIdx, false
+		}
+		// Skip "://" (already handled as scheme-ful).
+		if pos > 0 && s[pos-1] == ':' {
+			search = pos + 2
+			continue
+		}
+		// A scheme-relative URL starts at index 0 or after whitespace /
+		// common delimiters, and has non-whitespace immediately after "//".
+		if (pos == 0 || isSchemeRelBoundary(s[pos-1])) && pos+2 < len(s) && !isURLTerminator(s[pos+2]) {
+			return pos, true
+		}
+		search = pos + 2
+	}
+}
+
+func isSchemeRelBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '"', '\'', '(', '[', '{', '<', '=', ',', ';':
+		return true
+	}
+	return false
+}
+
+// redactSchemeRelative redacts credentials from a scheme-relative URL
+// ("//user:pass@host/path"), including passwords containing unencoded '@',
+// '#', or '/'. Non-credential scheme-relative URLs and comments are returned
+// unchanged.
+func redactSchemeRelative(raw string) (string, []string) {
+	end := len(raw)
+	for end > 0 && strings.IndexByte(trailingPunctuation, raw[end-1]) >= 0 {
+		end--
+	}
+	body, trailing := raw[:end], raw[end:]
+	if !strings.HasPrefix(body, "//") {
+		return raw, nil
+	}
+	after := body[2:]
+	at := strings.LastIndexByte(after, '@')
+	if at < 0 {
+		return raw, nil
+	}
+	hostPart := after[at+1:]
+	hostEnd := strings.IndexAny(hostPart, "/?#")
+	hostOnly := hostPart
+	if hostEnd >= 0 {
+		hostOnly = hostPart[:hostEnd]
+	}
+	if !looksLikeAuthorityHost(hostOnly) {
+		return raw, nil
+	}
+	// Preserve a plain username when the userinfo has a clear "user:pass"
+	// split before any '#', '?', or '/'; otherwise redact the whole userinfo.
+	userinfo := after[:at]
+	var pieces []string
+	if h := strings.IndexAny(userinfo, "#/?"); h >= 0 {
+		if lead := userinfo[:h]; lead != "" && !strings.ContainsAny(lead, ":") {
+			pieces = append(pieces, lead)
+		}
+	}
+	if colon := strings.IndexByte(userinfo, ':'); colon > 0 {
+		if delim := strings.IndexAny(userinfo, "/?#"); delim < 0 || colon < delim {
+			user := userinfo[:colon]
+			return "//" + user + ":" + redacted + after[at:] + trailing, pieces
+		}
+	}
+	return "//" + redacted + after[at:] + trailing, pieces
+}
+
+func looksLikeAuthorityHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if strings.HasPrefix(host, "[") && strings.Contains(host, "]") {
+		return true
+	}
+	if h, _, err := strings.Cut(host, ":"); err {
+		host = h
+	}
+	if host == "localhost" {
+		return true
+	}
+	dot := strings.IndexByte(host, '.')
+	return dot > 0 && dot < len(host)-1
+}
+
+// outerSensitiveParams lists query parameter names redacted when appended to
+// a nested URL inside an outer URL's query context.
+var outerSensitiveParams = map[string]bool{
+	"key":           true,
+	"api_key":       true,
+	"apikey":        true,
+	"token":         true,
+	"access_token":  true,
+	"secret":        true,
+	"password":      true,
+	"passwd":        true,
+	"auth":          true,
+	"sig":           true,
+	"signature":     true,
+	"credential":    true,
+	"client_secret": true,
+}
+
+func isOuterQueryWordBreak(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func redactOuterQueryPrefix(prefix string) (string, bool) {
+	for i := 0; i < len(prefix); i++ {
+		if isOuterQueryWordBreak(prefix[i]) {
+			return redactOuterQueryParams(prefix[:i]) + prefix[i:], false
+		}
+	}
+	return redactOuterQueryParams(prefix), true
+}
+
+func redactOuterQueryWord(s string) string {
+	for i := 0; i < len(s); i++ {
+		if isOuterQueryWordBreak(s[i]) {
+			return redactOuterQueryParams(s[:i]) + s[i:]
+		}
+	}
+	return redactOuterQueryParams(s)
+}
+
+func redactOuterQueryInNestedURL(u string) string {
+	return redactOuterQueryParams(u)
+}
+
+// redactOuterQueryParams replaces values of sensitive key=value pairs in an
+// outer query tail (handling both '&' and JSON-escaped '\u0026' separators).
+func redactOuterQueryParams(s string) string {
+	if !strings.Contains(s, "=") {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		// Copy delimiter if present.
+		sepLen := 0
+		if s[i] == '&' || s[i] == '"' || s[i] == '<' {
+			sepLen = 1
+		} else if strings.HasPrefix(s[i:], `\u0026`) || strings.HasPrefix(s[i:], `\u0026`) {
+			sepLen = 6
+		}
+		if sepLen > 0 {
+			out.WriteString(s[i : i+sepLen])
+			i += sepLen
+		}
+		// Find next separator.
+		next := len(s)
+		for j := i; j < len(s); j++ {
+			if s[j] == '&' || s[j] == '"' || s[j] == '<' || strings.HasPrefix(s[j:], `\u0026`) {
+				next = j
+				break
+			}
+		}
+		seg := s[i:next]
+		if eq := strings.IndexByte(seg, '='); eq > 0 {
+			rawName := strings.ToLower(seg[:eq])
+			// Strip any leading path/host prefix before '&' wasn't present.
+			if outerSensitiveParams[rawName] {
+				out.WriteString(seg[:eq+1])
+				out.WriteString(redacted)
+				i = next
+				continue
+			}
+		}
+		out.WriteString(seg)
+		i = next
+	}
+	return out.String()
+}
+
+// redactJSONEscapedSlashes handles URLs inside JSON strings where '/' is
+// escaped as '\/' (e.g. "https:\/\/host\/?q=1\"next=https:\/\/n\/p\u0026key=...").
+func redactJSONEscapedSlashes(message string) string {
+	const escSentinel = "\x00ESCSLASH\x00"
+	const rawSentinel = "\x00RAWSLASH\x00"
+	s := strings.ReplaceAll(message, `\/`, escSentinel)
+	s = strings.ReplaceAll(s, "/", rawSentinel)
+	s = strings.ReplaceAll(s, escSentinel, "/")
+	redactedMsg := RedactCredentials(s)
+	restored := strings.ReplaceAll(redactedMsg, "/", `\/`)
+	return strings.ReplaceAll(restored, rawSentinel, "/")
 }
 
 // misreadUserinfo is what url.Parse took for the host and the port of a URL
