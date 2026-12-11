@@ -1243,6 +1243,13 @@ export const toDrafts = (data = {}) => {
   };
 };
 
+// How many more scenarios the unsaved changes hold than the saved count, which
+// is what runs use; 0 when none wait or either count is unknown.
+export const unsavedScenarioCount = (drafts, saved) => {
+  const draft = drafts?.suite?.scenarioCount;
+  return draft != null && saved != null ? Math.max(0, draft - saved) : 0;
+};
+
 // Not polled: the edits that change it (a chat turn, a Scenarios-tab edit, a
 // save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {

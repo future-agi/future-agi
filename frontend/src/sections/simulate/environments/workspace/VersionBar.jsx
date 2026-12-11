@@ -4,6 +4,8 @@ import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
   isVersioningDisabled,
+  unsavedScenarioCount,
+  useDrafts,
   useEnvironmentVersions,
   useRefreshWhenChecked,
 } from "src/api/simulate-environments/versions";
@@ -92,6 +94,8 @@ export default function VersionBar({
   const { data, error } = useEnvironmentVersions(env?.id, {
     enabled,
   });
+  // Shares the draft bar's query, so it reads no more than the bar already does.
+  const { data: drafts } = useDrafts(env?.id, { enabled });
   // Always mounted, so a check that lands with the drawer closed still
   // refreshes what follows the default.
   useRefreshWhenChecked(env?.id, data?.agent);
@@ -121,6 +125,9 @@ export default function VersionBar({
   const scenarioCount = fromSuite
     ? suiteV.scenarioCount
     : env?.counts?.scenarios ?? envState?.scenarios?.length ?? 0;
+  // The table already lists unsaved scenarios while the count is the saved
+  // version's, so say how many are still waiting to be saved.
+  const unsaved = unsavedScenarioCount(drafts, fromSuite ? scenarioCount : null);
 
   return (
     // No gap of its own: the dots between the parts carry the spacing.
@@ -325,7 +332,7 @@ export default function VersionBar({
           >
             {building && !fromSuite && scenarioCount > 0
               ? `Building ${scenarioCount} scenario${scenarioCount === 1 ? "" : "s"}`
-              : versionBar.scenariosShared(scenarioCount)}
+              : versionBar.scenariosShared(scenarioCount, unsaved)}
           </Typography>
         </Tooltip>
       )}

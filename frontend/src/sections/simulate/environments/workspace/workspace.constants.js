@@ -93,6 +93,9 @@ export const GAP_AREA_TO_TAB = {
 };
 
 // Header, overflow-menu and empty-state copy for the workspace shell.
+// Trails a saved scenario count while the unsaved changes hold more.
+export const unsavedNote = (n) => (n > 0 ? ` · ${n} unsaved` : "");
+
 export const WORKSPACE_COPY = {
   buildLock: {
     building: "Available once the build finishes.",
@@ -240,7 +243,8 @@ export const WORKSPACE_COPY = {
     beforeVersioning: "before versioning",
     beingBuilt: "being built",
     noAgent: "none",
-    scenariosShared: (n) => `${n} scenario${n === 1 ? "" : "s"}`,
+    scenariosShared: (n, unsaved = 0) =>
+      `${n} scenario${n === 1 ? "" : "s"}${unsavedNote(unsaved)}`,
     // Either label can be missing: an environment with agent versions but no
     // environment version yet, or one with no default agent version.
     pairingTooltip: (envLabel, envNote, agentLabel) =>

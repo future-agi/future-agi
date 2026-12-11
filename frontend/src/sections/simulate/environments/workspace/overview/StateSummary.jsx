@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Stack } from "@mui/material";
+import { unsavedNote } from "../workspace.constants";
 
 const plural = (count, word) => `${word}${count === 1 ? "" : "s"}`;
 
@@ -15,6 +16,7 @@ export default function StateSummary({ env, envState, counts, onGo }) {
       value: scenarioCount,
       word: "scenario",
       to: "scenarios",
+      note: unsavedNote(counts?.unsavedScenarios),
     },
     { id: "evals", value: evalCount, word: "evaluation", to: "evals" },
     { id: "runs", value: runCount, word: "run", to: "runs" },
@@ -58,7 +60,7 @@ export default function StateSummary({ env, envState, counts, onGo }) {
             >
               {item.value}
             </Box>
-            {` ${plural(item.value, item.word)}`}
+            {` ${plural(item.value, item.word)}${item.note || ""}`}
           </Box>
         </Box>
       ))}
@@ -74,6 +76,7 @@ StateSummary.propTypes = {
     evaluations: PropTypes.number,
     runs: PropTypes.number,
     hardRules: PropTypes.number,
+    unsavedScenarios: PropTypes.number,
   }),
   onGo: PropTypes.func,
 };
