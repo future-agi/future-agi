@@ -259,13 +259,13 @@ tools:
     operation: {method: GET, path: "/tracer/eval-task/{id}/"}
     access: read
   - name: create_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Create an online evaluation task.
     operation: {method: POST, path: "/tracer/eval-task/"}
     access: write
     open_world: true
   - name: update_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.
     operation: {method: PATCH, path: "/tracer/eval-task/update_eval_task/"}
     access: destructive
@@ -279,7 +279,7 @@ tools:
     pagination:
       limit: {maximum: 100}
   - name: create_eval_config
-    group: observability
+    group: observability_eval_writes
     description: Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.
     operation: {method: POST, path: "/tracer/custom-eval-config/"}
     access: write
@@ -305,12 +305,12 @@ tools:
     pagination:
       page_size: {maximum: 100}
   - name: pause_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.
     operation: {method: POST, path: "/tracer/eval-task/pause_eval_task/"}
     access: write
   - name: resume_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.
     operation: {method: POST, path: "/tracer/eval-task/unpause_eval_task/"}
     access: write
