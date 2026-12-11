@@ -519,10 +519,13 @@ const L2_BACKEND_CONFIGS = {
 };
 
 // ---------- Main component ----------
-const CacheConfigTab = ({ cache, onChange }) => {
+const CacheConfigTab = ({ cache, onChange, gatewayCacheEnabled }) => {
   const config = cache || {};
   const semantic = config.semantic || {};
   const edge = config.edge || {};
+  const showRuntimeNotice =
+    gatewayCacheEnabled === false ||
+    (gatewayCacheEnabled === undefined && !config.enabled);
 
   const handleChange = (field, value) => {
     onChange({ ...config, [field]: value });
@@ -564,18 +567,20 @@ const CacheConfigTab = ({ cache, onChange }) => {
 
   return (
     <Stack spacing={2}>
-      <Alert severity="info" data-testid="cache-config-runtime-notice">
-        Response caching requires <code>GATEWAY_CACHE_ENABLED=true</code> (and{" "}
-        <code>REDIS_URL</code> for Redis backends) on the gateway runtime.{" "}
-        <Link
-          href={CACHE_SETUP_DOCS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="cache-config-docs-link"
-        >
-          Gateway response cache setup guide
-        </Link>
-      </Alert>
+      {showRuntimeNotice && (
+        <Alert severity="info" data-testid="cache-config-runtime-notice">
+          Response caching requires <code>cache.enabled: true</code> in the
+          gateway config referenced by <code>AGENTCC_CONFIG_PATH</code>.{" "}
+          <Link
+            href={CACHE_SETUP_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="cache-config-docs-link"
+          >
+            Gateway response cache setup guide
+          </Link>
+        </Alert>
+      )}
       {/* ===================== CACHE ENABLED + BASICS ===================== */}
       <CollapsibleSection
         title="Cache Settings"

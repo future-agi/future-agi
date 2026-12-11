@@ -29,8 +29,10 @@ describe("Gateway response cache setup notice and real doc links", () => {
 
     expect(screen.getByText("Disabled on gateway runtime")).toBeInTheDocument();
     const notice = screen.getByTestId("gateway-cache-runtime-notice");
-    expect(notice).toHaveTextContent("GATEWAY_CACHE_ENABLED=true");
-    expect(notice).toHaveTextContent("REDIS_URL");
+    expect(notice).toHaveTextContent("cache.enabled");
+    expect(notice).toHaveTextContent("AGENTCC_CONFIG_PATH");
+    expect(notice).not.toHaveTextContent("GATEWAY_CACHE_ENABLED");
+    expect(notice).not.toHaveTextContent("REDIS_URL");
     const link = screen.getByTestId("gateway-cache-docs-link");
     expect(link).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
     expect(link.getAttribute("href")).toContain(
@@ -38,16 +40,42 @@ describe("Gateway response cache setup notice and real doc links", () => {
     );
   });
 
-  it("CacheConfigTab displays the same runtime notice, config keys, and clickable documentation link", () => {
-    render(<CacheConfigTab cache={{ enabled: false }} onChange={vi.fn()} />);
+  it("CacheConfigTab displays the runtime notice conditionally citing cache.enabled and AGENTCC_CONFIG_PATH", () => {
+    const { rerender } = render(
+      <CacheConfigTab cache={{ enabled: false }} onChange={vi.fn()} />,
+    );
 
     const notice = screen.getByTestId("cache-config-runtime-notice");
-    expect(notice).toHaveTextContent("GATEWAY_CACHE_ENABLED=true");
-    expect(notice).toHaveTextContent("REDIS_URL");
+    expect(notice).toHaveTextContent("cache.enabled");
+    expect(notice).toHaveTextContent("AGENTCC_CONFIG_PATH");
+    expect(notice).not.toHaveTextContent("GATEWAY_CACHE_ENABLED");
+    expect(notice).not.toHaveTextContent("REDIS_URL");
     const link = screen.getByTestId("cache-config-docs-link");
     expect(link).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
     expect(link.getAttribute("href")).toContain(
       "INSTALLATION.md#gateway-response-cache",
     );
+
+    // Gated off when cache is enabled and gateway runtime supports cache
+    rerender(
+      <CacheConfigTab
+        cache={{ enabled: true }}
+        gatewayCacheEnabled
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("cache-config-runtime-notice")).toBeNull();
+
+    // Still shown when gateway runtime explicitly reports cache_enabled=false
+    rerender(
+      <CacheConfigTab
+        cache={{ enabled: true }}
+        gatewayCacheEnabled={false}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("cache-config-runtime-notice"),
+    ).toBeInTheDocument();
   });
 });

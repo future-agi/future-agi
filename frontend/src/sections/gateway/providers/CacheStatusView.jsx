@@ -147,8 +147,8 @@ const CacheStatusView = ({ config, gatewayId }) => {
               sx={{ mb: 1.5 }}
             >
               Gateway response caching requires{" "}
-              <code>GATEWAY_CACHE_ENABLED=true</code> (and <code>REDIS_URL</code>{" "}
-              for shared cache) on the gateway runtime.{" "}
+              <code>cache.enabled: true</code> in the gateway config referenced
+              by <code>AGENTCC_CONFIG_PATH</code>.{" "}
               <Link
                 href={CACHE_SETUP_DOCS_URL}
                 target="_blank"
