@@ -26,7 +26,7 @@ from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
@@ -47,6 +47,7 @@ from tracer.serializers.feed import (
 )
 from tracer.serializers.shared_link import (
     AddAccessSerializer,
+    SharedIssueTraceQuerySerializer,
     SharedLinkAccessSerializer,
     SharedLinkCreateSerializer,
     SharedLinkDetailSerializer,
@@ -293,6 +294,7 @@ def resolve_shared_link(request, token):
 
 @swagger_auto_schema(
     method="get",
+    query_serializer=SharedIssueTraceQuerySerializer,
     responses={
         200: TraceDetailResponseSerializer,
         401: SharedLinkResolveErrorSerializer,
@@ -300,10 +302,23 @@ def resolve_shared_link(request, token):
         404: SharedLinkResolveErrorSerializer,
         410: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
+    runtime_response_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([TraceDetailJSONRenderer])
+@validated_api_request(
+    query_serializer=SharedIssueTraceQuerySerializer,
+    responses={
+        200: TraceDetailResponseSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_issue_trace(request, token, trace_id):
     """One trace of a shared Error Feed issue, under the issue link's rules.
 
@@ -446,7 +461,7 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, project_ids, group = scope
+    shared_cluster_id, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
     # issue's project, never the viewer's own scope. The projects searched
@@ -466,8 +481,22 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        cluster_id=shared_cluster_id,
+        restrict_to_cluster=True,
         scope_project_ids=project_ids,
     )
+    if isinstance(detail, dict) and "issues" in detail:
+        filtered_issues = [
+            item
+            for item in (detail.get("issues") or [])
+            if isinstance(item, dict) and item.get("cluster_id") == shared_cluster_id
+        ]
+        if filtered_issues:
+            detail["issues"] = filtered_issues
+            detail["active_cluster_id"] = shared_cluster_id
+        else:
+            detail.pop("issues", None)
+            detail.pop("active_cluster_id", None)
     if link.organization is None and isinstance(detail, dict):
         from typing import cast
 
