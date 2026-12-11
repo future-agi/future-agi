@@ -52,16 +52,9 @@ def _send(template: str, recipients: list[str], context: dict) -> None:
 
 
 def maintainer_emails() -> list[str]:
-    from django.contrib.auth import get_user_model
+    from omega_hub.permissions import effective_maintainer_users
 
-    from omega_hub.permissions import is_maintainer
-
-    users = (
-        get_user_model()
-        .objects.filter(is_active=True, user_permissions__codename="hub_maintainer")
-        .distinct()
-    )
-    return [user.email for user in users if is_maintainer(user)]
+    return [user.email for user in effective_maintainer_users() if user.email]
 
 
 def publisher_emails(publisher) -> list[str]:
@@ -98,11 +91,13 @@ def checks_failed(submission) -> None:
 
 
 def check_error(submission) -> None:
-    _send(
-        "check_error",
-        [*([e] if (e := _submitter_email(submission)) else []), *maintainer_emails()],
-        _sub_ctx(submission),
-    )
+    ctx = _sub_ctx(submission)
+    submitter = _submitter_email(submission)
+    if submitter:
+        _send("check_error", [submitter], ctx)
+    maintainers = [e for e in maintainer_emails() if e != submitter]
+    if maintainers:
+        _send("check_error", maintainers, ctx)
 
 
 def decision(submission, version) -> None:

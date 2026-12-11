@@ -4,6 +4,7 @@ person on any view (SPEC §9.3)."""
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.http import HttpResponse
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -29,11 +30,16 @@ try:
     from omega_rollout.hub_gate import check_checker_request, check_hub_request
 except ImportError:
 
+    def _fail_closed_without_rollout():
+        if getattr(settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False):
+            return None
+        raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+
     def check_checker_request(request, view=None):
-        return None
+        return _fail_closed_without_rollout()
 
     def check_hub_request(request, view=None):
-        return None
+        return _fail_closed_without_rollout()
 
 
 DEFAULT_PAGE_SIZE = 24
@@ -103,7 +109,7 @@ class CheckerView(APIView):
         # it counts while the Hub is paused too, because the checker is still there.
         checker_presence.record_seen(self.checker_id(request))
         # A paused Hub drains its checks (READINESS 3.13).
-        check_checker_request(self, request)
+        check_checker_request(request, self)
 
     def checker_id(self, request) -> str:
         return (request.headers.get("X-Omega-Hub-Checker-Id") or "checker")[:120]

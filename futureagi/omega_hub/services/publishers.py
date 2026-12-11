@@ -77,7 +77,7 @@ def _check_profile(updates: dict, handle: str) -> dict:
 
 @transaction.atomic
 def create_publisher(
-    user, *, handle, kind, display_name, organization_id=None
+    user, *, handle, kind, display_name, organization_id=None, bound_org_id=None
 ) -> Publisher:
     email_verification.require_verified(
         user
@@ -85,11 +85,20 @@ def create_publisher(
     handle = check_handle(handle)
     display_name = check_display_name(display_name, handle)
     if kind == Publisher.Kind.USER:
+        if bound_org_id is not None:
+            raise HubError(
+                "OMEGA_HUB_FORBIDDEN",
+                403,
+                "An independent user session is required to create a personal publisher.",
+            )
         if Publisher.objects.filter(kind=Publisher.Kind.USER, owner_user=user).exists():
             raise HubError("OMEGA_HUB_ONE_USER_PUBLISHER", 409)
         fields = {"owner_user": user}
     elif kind == Publisher.Kind.ORGANIZATION:
-        if not organization_id or org_level(user, organization_id) < Level.ADMIN:
+        if (
+            not organization_id
+            or org_level(user, organization_id, bound_org_id=bound_org_id) < Level.ADMIN
+        ):
             raise HubError(
                 "OMEGA_HUB_FORBIDDEN",
                 403,
@@ -117,26 +126,32 @@ def create_publisher(
 
 
 @transaction.atomic
-def update_profile(user, publisher: Publisher, updates: dict) -> Publisher:
-    if not can_act_for_publisher(user, publisher):
+def update_profile(
+    user, publisher: Publisher, updates: dict, *, bound_org_id=None
+) -> Publisher:
+    locked = Publisher.objects.select_for_update().get(pk=publisher.pk)
+    if not can_act_for_publisher(user, locked, bound_org_id=bound_org_id):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
-    clean = _check_profile(updates, publisher.handle)
+    clean = _check_profile(updates, locked.handle)
     for field, value in clean.items():
-        setattr(publisher, field, value)
-    publisher.save()
+        setattr(locked, field, value)
+    if clean:
+        locked.save(update_fields=[*clean.keys(), "updated_at"])
     audit.record(
         "publisher.updated",
         target_type="publisher",
-        target_id=publisher.pk,
+        target_id=locked.pk,
         actor=user,
-        publisher=publisher,
+        publisher=locked,
         data={"fields": sorted(clean)},
     )
-    return publisher
+    return locked
 
 
-def set_avatar(user, publisher: Publisher, data: bytes) -> Publisher:
-    if not can_act_for_publisher(user, publisher):
+def set_avatar(
+    user, publisher: Publisher, data: bytes, *, bound_org_id=None
+) -> Publisher:
+    if not can_act_for_publisher(user, publisher, bound_org_id=bound_org_id):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
     if len(data) > 256 * 1024:
         raise HubError("OMEGA_HUB_AVATAR_INVALID", 400)
@@ -146,7 +161,9 @@ def set_avatar(user, publisher: Publisher, data: bytes) -> Publisher:
         ext = "jpg"
     else:
         raise HubError("OMEGA_HUB_AVATAR_INVALID", 400)
+    other_ext = "jpg" if ext == "png" else "png"
     key = storage.avatar_key(publisher.pk, ext)
+    other_key = storage.avatar_key(publisher.pk, other_ext)
     storage.put_bytes(key, data)
     with transaction.atomic():
         publisher.avatar_key = key
@@ -159,12 +176,15 @@ def set_avatar(user, publisher: Publisher, data: bytes) -> Publisher:
             publisher=publisher,
             data={"fields": ["avatar"]},
         )
+        transaction.on_commit(lambda: storage.get_store().purge(other_key))
     return publisher
 
 
 @transaction.atomic
-def request_verification(user, publisher: Publisher, evidence) -> Publisher:
-    if not can_act_for_publisher(user, publisher):
+def request_verification(
+    user, publisher: Publisher, evidence, *, bound_org_id=None
+) -> Publisher:
+    if not can_act_for_publisher(user, publisher, bound_org_id=bound_org_id):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
     if not isinstance(evidence, str) or not 1 <= len(evidence.strip()) <= 1000:
         raise HubError("OMEGA_HUB_INVALID", 400, "evidence is 1-1,000 characters")
@@ -184,20 +204,21 @@ def request_verification(user, publisher: Publisher, evidence) -> Publisher:
     return publisher
 
 
-def publishers_for(user) -> list[Publisher]:
+def publishers_for(user, *, bound_org_id=None) -> list[Publisher]:
     from accounts.models.organization_membership import OrganizationMembership
 
-    org_ids = list(
-        OrganizationMembership.no_workspace_objects.filter(
-            user=user, is_active=True
-        ).values_list("organization_id", "level", "role")
-    )
+    qs = OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
+    if bound_org_id is not None:
+        qs = qs.filter(organization_id=bound_org_id)
+    org_ids = list(qs.values_list("organization_id", "level", "role"))
     admin_orgs = [
         org
         for org, level, role in org_ids
         if (level if level is not None else Level.STRING_TO_LEVEL.get(role, 0))
         >= Level.ADMIN
     ]
+    if bound_org_id is not None:
+        return list(Publisher.objects.filter(owner_org_id__in=admin_orgs))
     return list(
         Publisher.objects.filter(owner_user=user)
         | Publisher.objects.filter(owner_org_id__in=admin_orgs)

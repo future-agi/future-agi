@@ -11,6 +11,8 @@ Pattern:
 """
 
 # Config (no temporalio)
+import importlib.util
+
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
@@ -47,7 +49,7 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
-    *HUB_SCHEDULES,
+    *(HUB_SCHEDULES if importlib.util.find_spec("omega_rollout") is not None else []),
 ]
 
 # Manager functions

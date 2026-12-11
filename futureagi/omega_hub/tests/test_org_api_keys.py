@@ -59,8 +59,6 @@ PUBLIC_READS = {
 
 
 def make_key(person, key_type: str) -> OrgApiKey:
-    from accounts.tests.personal_keys import personal_key_for
-
     tag = uuid.uuid4().hex[:12]
     fields = {
         "api_key": f"ak-{tag}",
@@ -68,7 +66,17 @@ def make_key(person, key_type: str) -> OrgApiKey:
         "workspace": person.workspace,
     }
     if key_type == "user":
-        return personal_key_for(person.user, person.organization, **fields)
+        try:
+            from accounts.tests.personal_keys import personal_key_for
+
+            return personal_key_for(person.user, person.organization, **fields)
+        except ImportError:
+            return OrgApiKey.objects.create(
+                organization=person.organization,
+                type="user",
+                user=person.user,
+                **fields,
+            )
     return OrgApiKey.objects.create(
         organization=person.organization, type=key_type, user=None, **fields
     )
@@ -109,14 +117,21 @@ def system_key(world):
     return make_key(world.maint_a, "system")
 
 
-def test_system_key_admission_is_retired(system_key):
-    """The historical maintainer pair must fail admission, not name a person."""
-    from accounts.api_key_policy import APIKeyRetired
+def test_system_key_admission_is_retired_or_refused_by_hub(world, system_key):
+    """The historical system pair either fails platform admission (APIKeyRetired) or is refused by Hub views."""
+    try:
+        from accounts.api_key_policy import APIKeyRetired
+    except ImportError:
+        APIKeyRetired = None
 
-    with pytest.raises(APIKeyRetired) as retired:
-        resolved_user(system_key)
-    assert retired.value.get_codes() == "api_key_retired"
-    assert retired.value.create_url == "/dashboard/keys"
+    if APIKeyRetired is not None:
+        with pytest.raises(APIKeyRetired) as retired:
+            resolved_user(system_key)
+        assert retired.value.get_codes() == "api_key_retired"
+        assert retired.value.create_url == "/dashboard/keys"
+    else:
+        resp = key_client(system_key).get("/omega-hub/v1/me")
+        assert refusal(resp) == (403, "OMEGA_HUB_SESSION_REQUIRED")
 
 
 def test_the_system_key_cannot_approve_a_members_own_submission(world, system_key):

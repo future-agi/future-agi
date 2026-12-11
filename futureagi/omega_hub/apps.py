@@ -21,13 +21,20 @@ class OmegaHubConfig(AppConfig):
         check_storage_config()
         # The deploy-wiring checks (W004-W008, ops_checks.py) and the outbox's account-erasure
         # receiver (outbox_erasure.py) register on import.
+        # Connecting writes nothing; the receiver runs only after an explicit, authorized
+        # `migrate` when omega_rollout is installed (or explicitly allowed in test config).
+        import importlib.util
+
+        from django.conf import settings
+
         import omega_hub.ops_checks  # noqa: F401
         import omega_hub.outbox_erasure  # noqa: F401
 
-        # Connecting writes nothing; the receiver runs only after an explicit, authorized
-        # `migrate` (every deploy shape's bootstrap step) and provisions the Hub bucket there.
-        post_migrate.connect(
-            provision_after_migrate,
-            sender=self,
-            dispatch_uid="omega_hub_storage_provision",
-        )
+        if importlib.util.find_spec("omega_rollout") is not None or getattr(
+            settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False
+        ):
+            post_migrate.connect(
+                provision_after_migrate,
+                sender=self,
+                dispatch_uid="omega_hub_storage_provision",
+            )

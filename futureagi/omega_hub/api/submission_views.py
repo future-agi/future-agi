@@ -19,6 +19,7 @@ from omega_hub.permissions import (
     is_hub_token,
     is_maintainer,
     require_publisher,
+    scoped_org_id,
 )
 from omega_hub.services import community, intake, moderation, storage
 from omega_hub.services import publishers as publisher_service
@@ -29,10 +30,11 @@ def can_see_submission(request, submission: Submission) -> bool:
     if is_hub_token(request):
         return bool(request.auth.publisher_id == submission.publisher_id)
     user = request.user
+    bound_org_id = scoped_org_id(request)
     return (
         submission.submitted_by_id == user.pk
-        or can_act_for_publisher(user, submission.publisher)
-        or is_maintainer(user)
+        or can_act_for_publisher(user, submission.publisher, bound_org_id=bound_org_id)
+        or is_maintainer(user, bound_org_id=bound_org_id)
     )
 
 
@@ -54,7 +56,13 @@ class SubmissionsView(HubView):
         if is_hub_token(request):
             rows = Submission.objects.filter(publisher=request.auth.publisher)
         else:
-            mine = [p.pk for p in publisher_service.publishers_for(request.user)]
+            bound_org_id = scoped_org_id(request)
+            mine = [
+                p.pk
+                for p in publisher_service.publishers_for(
+                    request.user, bound_org_id=bound_org_id
+                )
+            ]
             rows = Submission.objects.filter(
                 Q(submitted_by=request.user) | Q(publisher_id__in=mine)
             )
@@ -113,7 +121,9 @@ class SubmissionView(HubView):
 class SubmissionBundleView(HubView):
     def get(self, request, submission_id):
         found = visible_submission(request, submission_id)
-        if found.submitted_by_id != request.user.pk and not is_maintainer(request.user):
+        if found.submitted_by_id != request.user.pk and not is_maintainer(
+            request.user, bound_org_id=scoped_org_id(request)
+        ):
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         if not found.raw_key or not storage.get_store().exists(found.raw_key):
             raise HubError("OMEGA_HUB_GONE", 410)

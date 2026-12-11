@@ -47,6 +47,7 @@ def hub_rollout_open(request, settings):
     try:
         from omega_rollout.testing import declare_released
     except ImportError:
+        settings.OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT = True
         yield
         return
 

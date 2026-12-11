@@ -38,17 +38,24 @@ _LIKED = "_omega_hub_liked_entries"
 
 
 def forget_avatars(publishers, using) -> None:
-    """Delete the stored avatars of publishers being tombstoned, once the deletion commits."""
-    keys = [p.avatar_key for p in publishers if p.avatar_key]
+    """Purge all stored avatar keys and versions (both png and jpg) of tombstoned publishers after commit."""
+    from omega_hub.services import storage
+
+    keys: set[str] = set()
+    for p in publishers:
+        if p.avatar_key:
+            keys.add(p.avatar_key)
+        if getattr(p, "pk", None):
+            keys.add(storage.avatar_key(p.pk, "png"))
+            keys.add(storage.avatar_key(p.pk, "jpg"))
     if not keys:
         return
+    ordered_keys = sorted(keys)
 
     def remove():
-        from omega_hub.services import storage
-
         store = storage.get_store()
-        for key in keys:
-            store.delete(key)
+        for key in ordered_keys:
+            store.purge(key)
 
     transaction.on_commit(remove, using=using)
 

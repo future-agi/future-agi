@@ -19,9 +19,15 @@ MAX_DAYS = 365
 
 @transaction.atomic
 def create_token(
-    user, publisher: Publisher, name: str, days: int | None = None
+    user,
+    publisher: Publisher,
+    name: str,
+    days: int | None = None,
+    *,
+    bound_org_id=None,
+    session_origin: str = "independent",
 ) -> tuple[HubToken, str]:
-    if not can_act_for_publisher(user, publisher):
+    if not can_act_for_publisher(user, publisher, bound_org_id=bound_org_id):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
     if publisher.suspended_at is not None:
         raise HubError("OMEGA_HUB_PUBLISHER_SUSPENDED", 403)
@@ -47,7 +53,11 @@ def create_token(
         target_id=token.pk,
         actor=user,
         publisher=publisher,
-        data={"prefix": token.prefix, "expiresAt": token.expires_at.isoformat()},
+        data={
+            "prefix": token.prefix,
+            "expiresAt": token.expires_at.isoformat(),
+            "sessionOrigin": session_origin,
+        },
     )
     return token, plaintext
 

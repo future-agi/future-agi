@@ -6,10 +6,12 @@ workspace Viewer could not like, report or publish (SPEC §1.2, §9.1).
 
 from __future__ import annotations
 
+from django.conf import settings
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from accounts.authentication import workspace_read_only
+from accounts.permissions import RequiresIndependentAuth
 from omega_hub.api.base import HubView, PublicView, body, bytes_response, viewer
 from omega_hub.api.lookups import live_entry
 from omega_hub.api.serializers import cards as card_shapes
@@ -22,6 +24,7 @@ from omega_hub.permissions import (
     TokenScope,
     is_hub_token,
     is_maintainer,
+    scoped_org_id,
 )
 from omega_hub.services import (
     community,
@@ -46,7 +49,9 @@ except ImportError:
     readiness = None
 
     def require_hub_part(part, request):
-        return None
+        if getattr(settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False):
+            return None
+        raise HubError("OMEGA_HUB_NOT_FOUND", 404)
 
 
 class MeView(HubView):
@@ -73,13 +78,17 @@ class MeView(HubView):
                     },
                 }
             )
+        bound_org_id = scoped_org_id(request)
         return Response(
             {
                 "user": {"id": str(user.pk), "email": user.email, "name": user.name},
                 "publishers": [
-                    owned(p) for p in publisher_service.publishers_for(user)
+                    owned(p)
+                    for p in publisher_service.publishers_for(
+                        user, bound_org_id=bound_org_id
+                    )
                 ],
-                "isMaintainer": is_maintainer(user),
+                "isMaintainer": is_maintainer(user, bound_org_id=bound_org_id),
                 "emailVerified": email_verification.is_verified(user),
             }
         )
@@ -130,6 +139,7 @@ class PublishersCreateView(PublicView):
             kind=data.get("kind"),
             display_name=data.get("displayName"),
             organization_id=data.get("organizationId"),
+            bound_org_id=scoped_org_id(request),
         )
         return Response(owned(publisher), status=201)
 
@@ -160,7 +170,12 @@ class PublisherView(PublicView):
         publisher = community.publisher_by_handle(handle)
         return Response(
             owned(
-                publisher_service.update_profile(request.user, publisher, body(request))
+                publisher_service.update_profile(
+                    request.user,
+                    publisher,
+                    body(request),
+                    bound_org_id=scoped_org_id(request),
+                )
             )
         )
 
@@ -193,7 +208,10 @@ class PublisherAvatarView(PublicView):
         if upload is None or upload.size > 256 * 1024:
             raise HubError("OMEGA_HUB_AVATAR_INVALID", 400)
         publisher = publisher_service.set_avatar(
-            request.user, community.publisher_by_handle(handle), upload.read()
+            request.user,
+            community.publisher_by_handle(handle),
+            upload.read(),
+            bound_org_id=scoped_org_id(request),
         )
         return Response(owned(publisher))
 
@@ -205,7 +223,10 @@ class VerificationRequestView(HubView):
         return Response(
             owned(
                 publisher_service.request_verification(
-                    request.user, publisher, body(request).get("evidence")
+                    request.user,
+                    publisher,
+                    body(request).get("evidence"),
+                    bound_org_id=scoped_org_id(request),
                 )
             )
         )
@@ -238,11 +259,20 @@ class TokensView(HubView):
             require_hub_part(
                 readiness.HUB_CLI, request
             )  # a Hub token's only use is `omega hub login`
+        else:
+            require_hub_part("hub_cli", request)
+        # Support sessions and org-bound SAML sessions must never mint long-lived Hub tokens.
+        RequiresIndependentAuth().has_permission(request, self)
         data = body(request)
         publisher = community.publisher_by_handle(data.get("publisher") or "")
         days = data.get("days")
         token, plaintext = tokens.create_token(
-            request.user, publisher, str(data.get("name") or ""), days
+            request.user,
+            publisher,
+            str(data.get("name") or ""),
+            days,
+            bound_org_id=scoped_org_id(request),
+            session_origin="independent",
         )
         return Response({**_token_row(token), "token": plaintext}, status=201)
 

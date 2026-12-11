@@ -10,6 +10,7 @@ import contextvars
 from contextlib import contextmanager
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.db.models.signals import m2m_changed
 from django.dispatch import receiver
 
@@ -49,6 +50,56 @@ def audit_maintainer_grant(sender, instance, action, reverse, model, pk_set, **k
     from omega_hub.services import audit
 
     ctx = _context.get() or {"via": "django-admin", "by": None}
+    audit.record(
+        "maintainer.granted" if action == "post_add" else "maintainer.revoked",
+        target_type="user",
+        target_id=instance.pk,
+        actor=ctx.get("by"),
+        data={"via": ctx["via"], "email": instance.email},
+    )
+
+
+@receiver(m2m_changed, sender=Group.permissions.through)
+def audit_group_maintainer_grant(
+    sender, instance, action, reverse, model, pk_set, **kwargs
+):
+    if (
+        reverse
+        or action not in ("post_add", "post_remove")
+        or not _is_maintainer_perm(pk_set)
+    ):
+        return
+    from omega_hub.services import audit
+
+    ctx = _context.get() or {"via": "django-admin-group", "by": None}
+    event = "maintainer.granted" if action == "post_add" else "maintainer.revoked"
+    for member in instance.user_set.all():
+        audit.record(
+            event,
+            target_type="user",
+            target_id=member.pk,
+            actor=ctx.get("by"),
+            data={"via": ctx["via"], "group": instance.name, "email": member.email},
+        )
+
+
+@receiver(m2m_changed, sender=get_user_model().groups.through)
+def audit_user_group_maintainer_membership(
+    sender, instance, action, reverse, model, pk_set, **kwargs
+):
+    if reverse or action not in ("post_add", "post_remove") or not pk_set:
+        return
+    from omega_hub.permissions import MAINTAINER_CODENAME
+    from omega_hub.services import audit
+
+    has_hub_perm = Group.objects.filter(
+        pk__in=pk_set,
+        permissions__content_type__app_label="omega_hub",
+        permissions__codename=MAINTAINER_CODENAME,
+    ).exists()
+    if not has_hub_perm:
+        return
+    ctx = _context.get() or {"via": "django-admin-group", "by": None}
     audit.record(
         "maintainer.granted" if action == "post_add" else "maintainer.revoked",
         target_type="user",

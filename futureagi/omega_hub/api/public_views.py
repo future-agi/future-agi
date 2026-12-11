@@ -88,7 +88,7 @@ class VersionFileView(PublicView):
         ext = posixpath.splitext(path)[1].lower()
         csp = {
             "Content-Security-Policy": "default-src 'none'",
-            "Cache-Control": "public, max-age=31536000, immutable",
+            "Cache-Control": "no-store",
         }
         if ext in IMAGE_TYPES:
             return bytes_response(data, IMAGE_TYPES[ext], csp)
@@ -138,7 +138,7 @@ class VersionCastView(PublicView):
         return bytes_response(
             storage.read_bytes(found.cast_key),
             "text/plain; charset=utf-8",
-            {"Cache-Control": "public, max-age=31536000, immutable"},
+            {"Cache-Control": "no-store"},
         )
 
 

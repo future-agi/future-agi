@@ -96,7 +96,11 @@ def for_version(version) -> list[str] | None:
     """A version's excerpt: read from storage once, then served from the cache.
 
     A cache or storage failure gives None; it never fails the request.
+    Fails closed (returns None) when the platform's full credential_scrub module
+    is not installed, rather than relying on a reduced fallback regex list.
     """
+    if credential_scrub is None:
+        return None
     if version is None or not version.cast_key:
         return None
     key = f"{CACHE_PREFIX}{version.pk}"
