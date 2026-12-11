@@ -1731,7 +1731,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if trace_metadata is not None:
             # One more row with no attributes, as the gate below reads it.
             gate_rows.append(({}, trace_metadata, None))
-        trace_evidence = simulation_recordings.read_detail_trace_evidence(
+        detail_evidence = simulation_recordings.read_detail_trace_evidence(
             organization,
             gate_rows,
             row["project_id"],
@@ -1742,7 +1742,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             memo=recording_memo,
         )
         span_evidence = TraceSpanEvidence(
-            elements=trace_evidence.elements, strict=trace_evidence.strict
+            elements=detail_evidence.elements, strict=detail_evidence.strict
         )
         # Where the evidence read serves the trace in strict mode, or the
         # organization is unknown and a stored row names anything, the span is
