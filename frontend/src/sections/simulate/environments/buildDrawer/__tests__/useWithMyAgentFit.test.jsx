@@ -188,9 +188,15 @@ describe("the fit on screen", () => {
     expect(asked[0].body.agent_version_id).toBe("version-a2");
     expect(asked[0].body).not.toHaveProperty("pairing");
     expect(screen.queryByText("World tool")).toBeNull();
+    // Adapting shows at once, on the step under way.
+    const progress = screen.getByRole("status", {
+      name: /^Adapting the environment to /,
+    });
     expect(
-      screen.getByRole("progressbar", { name: "Reading your agent's tools" }),
-    ).toBeInTheDocument();
+      within(progress)
+        .getByText("Reading your agent's tools")
+        .closest("[data-state]"),
+    ).toHaveAttribute("data-state", "running");
     expect(adapt()).toBeDisabled();
     expect(run()).toBeDisabled();
   });

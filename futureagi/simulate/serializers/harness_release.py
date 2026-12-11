@@ -331,6 +331,33 @@ class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )
+    progress_id = serializers.UUIDField(
+        required=False,
+        help_text="An id the page makes, to read this fit's steps while it runs "
+        "(`GET harness-releases/fit/progress/{progress_id}/`).",
+    )
+
+
+class HarnessReleaseFitStepSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=("agent", "map", "check", "count"))
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    state = serializers.ChoiceField(
+        choices=("pending", "running", "done", "skipped", "failed")
+    )
+    detail = serializers.CharField(
+        allow_null=True,
+        help_text="What the step found, or why it failed.",
+    )
+
+
+class HarnessReleaseFitProgressSerializer(serializers.Serializer):
+    """Where a fit has got: every step, how many are finished, the one under way."""
+
+    steps = HarnessReleaseFitStepSerializer(many=True)
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    current = serializers.CharField(allow_null=True)
+    failed = serializers.BooleanField()
 
 
 class HarnessReleaseFitRowSerializer(serializers.Serializer):

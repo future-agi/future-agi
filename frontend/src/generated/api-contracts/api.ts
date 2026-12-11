@@ -806,6 +806,7 @@ import type {
   HarnessReadinessFixStartApi,
   HarnessReleaseAgentRequestApi,
   HarnessReleaseCustomizeRequestApi,
+  HarnessReleaseFitProgressApi,
   HarnessReleaseFitRequestApi,
   HarnessReleaseFitResponseApi,
   HarnessReleaseListResponseApi,
@@ -94385,6 +94386,60 @@ export const simulateApiHarnessReleasesFit = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessReleaseFitRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesFitFitProgressResponse200 = {
+  data: HarnessReleaseFitProgressApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesFitFitProgressResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesFitFitProgressResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiHarnessReleasesFitFitProgressResponseSuccess =
+  simulateApiHarnessReleasesFitFitProgressResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesFitFitProgressResponseError = (
+  | simulateApiHarnessReleasesFitFitProgressResponse404
+  | simulateApiHarnessReleasesFitFitProgressResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesFitFitProgressResponse =
+  | simulateApiHarnessReleasesFitFitProgressResponseSuccess
+  | simulateApiHarnessReleasesFitFitProgressResponseError;
+
+export const getSimulateApiHarnessReleasesFitFitProgressUrl = (
+  progressId: string,
+) => {
+  return `/simulate/api/harness-releases/fit/progress/${progressId}/`;
+};
+
+/**
+ * Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+step under way, how many are finished, and the step that failed and why. Every step is
+pending until the fit starts.
+ */
+export const simulateApiHarnessReleasesFitFitProgress = async (
+  progressId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesFitFitProgressResponse> => {
+  return apiMutator<simulateApiHarnessReleasesFitFitProgressResponse>(
+    getSimulateApiHarnessReleasesFitFitProgressUrl(progressId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

@@ -1,0 +1,5413 @@
+{
+ "retail": [
+  {
+   "name": "verify_order_owner",
+   "description": "Verify the customer against the order: the order number and the postal code on file, both required (an email or customer ID may be added and must match too). Only the signed-in customer's own order verifies.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "postal_code"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "Customer identifier (e.g. C01)."
+     },
+     "postal_code": {
+      "description": "The postal/zip code on file for the order's customer; required.",
+      "type": "string"
+     },
+     "email": {
+      "type": "string",
+      "description": "Customer email address to verify."
+     },
+     "order_id": {
+      "type": "string",
+      "description": "The order identifier (e.g. O01)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_order",
+   "description": "Retrieve complete order details including status, dates, line items, pricing, discounts, return history and earlier exchanges. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "required": [
+     "order_id"
+    ],
+    "type": "object",
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The order identifier to retrieve."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_product",
+   "description": "Retrieve product catalog details, category, list price, returnability flags and the sizes it comes in by SKU.",
+   "parameters": {
+    "properties": {
+     "sku": {
+      "description": "The SKU of the product to look up.",
+      "type": "string"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sku"
+    ]
+   }
+  },
+  {
+   "name": "get_return_policy",
+   "description": "The return and exchange rules in effect for a product category (Footwear, Apparel, Accessories, Clearance): window, fee, final-sale rule, refund basis, and the policy library document and version they come from.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "category": {
+      "description": "Product category to check policy for (e.g. Footwear, Apparel, Accessories, Clearance, or general).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "category"
+    ]
+   }
+  },
+  {
+   "name": "evaluate_return",
+   "description": "Dry-run evaluation of return eligibility and calculated net refund amounts for specified order items. Each SKU appears once in items. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "description": "List of items to evaluate for return.",
+      "type": "array",
+      "items": {
+       "required": [
+        "sku",
+        "quantity"
+       ],
+       "properties": {
+        "quantity": {
+         "type": "integer",
+         "description": "Quantity to return."
+        },
+        "reason": {
+         "type": "string",
+         "description": "Reason for return."
+        },
+        "sku": {
+         "type": "string",
+         "description": "Product SKU."
+        }
+       },
+       "type": "object"
+      }
+     },
+     "order_id": {
+      "type": "string",
+      "description": "The order identifier."
+     }
+    },
+    "required": [
+     "order_id",
+     "items"
+    ]
+   }
+  },
+  {
+   "name": "create_return",
+   "description": "Authorize a return for eligible order items, allocate refund estimation, and generate a synthetic return label. A repeated request_key returns the existing return instead of a second one. Only for the customer signed in to this conversation. Each SKU appears once in items; a request_key replays only the same request.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id",
+     "items"
+    ],
+    "properties": {
+     "customer_id": {
+      "description": "The customer identifier making the return.",
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string",
+      "description": "The order identifier."
+     },
+     "items": {
+      "type": "array",
+      "description": "List of items to return.",
+      "items": {
+       "required": [
+        "sku",
+        "quantity",
+        "reason"
+       ],
+       "properties": {
+        "reason": {
+         "description": "Reason for returning.",
+         "type": "string"
+        },
+        "quantity": {
+         "description": "Quantity to return.",
+         "type": "integer"
+        },
+        "sku": {
+         "description": "Product SKU.",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key for this return request, e.g. REQ-C01-O01-SH01"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_return_status",
+   "description": "Check status of existing return authorizations, item details, and return shipping label by return_id or order_id. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "Order identifier to find associated returns."
+     },
+     "return_id": {
+      "description": "Specific return identifier (e.g. R01).",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "name": "create_support_case",
+   "description": "Create an escalated customer support case for exceptions, manual reviews, policy disputes, or service issues. The customer is the signed-in customer, and the order, if given, is theirs.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "subject",
+     "details"
+    ],
+    "properties": {
+     "order_id": {
+      "description": "Associated order identifier if applicable.",
+      "type": "string"
+     },
+     "details": {
+      "description": "Detailed explanation of the issue or requested exception.",
+      "type": "string"
+     },
+     "subject": {
+      "description": "Subject summary of the support issue.",
+      "type": "string"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "Customer identifier."
+     }
+    }
+   }
+  },
+  {
+   "name": "search_orders",
+   "description": "The orders of a customer identified by email or customer_id together with the postal code on file, newest first, with each line's quantity and what was already returned. Use it when the customer does not have their order number. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "postal_code"
+    ],
+    "properties": {
+     "email": {
+      "type": "string",
+      "description": "The customer's email on file"
+     },
+     "postal_code": {
+      "type": "string",
+      "description": "The postal code on file, required with the email or the customer_id"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The customer identifier, e.g. C01"
+     },
+     "status": {
+      "type": "string",
+      "description": "Only orders in this status",
+      "enum": [
+       "processing",
+       "in_transit",
+       "delivered",
+       "cancelled"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "get_customer_profile",
+   "description": "The verified customer's profile: name, email, phone, postal code, address on file, store credit balance and order count. Verified by the postal code on file (an email may be added and must match). Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "postal_code"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The customer identifier"
+     },
+     "email": {
+      "type": "string",
+      "description": "The customer's email, to verify"
+     },
+     "postal_code": {
+      "type": "string",
+      "description": "The postal code on file, to verify; required"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_shipment_tracking",
+   "description": "Carrier, tracking number, status and last event of the verified customer's order shipment, with the shipping address on the order. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The order"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner of the order"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_order_invoice",
+   "description": "The invoice of the verified customer's order: lines with unit price, discount and net, totals and the PDF link. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The order"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner of the order"
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_order",
+   "description": "Cancel the verified customer's order after they confirmed. Only an order still processing can be cancelled; once it has shipped it is returned after delivery instead. A repeated request_key returns the existing cancellation. Only for the customer signed in to this conversation. A request_key replays only the same request.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id",
+     "reason",
+     "confirmed"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The order to cancel"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why, in the customer's words"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the cancellation"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key, e.g. REQ-C13-O31-CANCEL"
+     }
+    }
+   }
+  },
+  {
+   "name": "update_shipping_address",
+   "description": "Change the shipping address of the verified customer's order after they confirmed it. Only while the order is processing; a shipped order cannot be redirected. A repeated request_key returns the existing change. Only for the customer signed in to this conversation. A request_key replays only the same request.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id",
+     "new_address",
+     "confirmed"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The order"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner"
+     },
+     "new_address": {
+      "type": "string",
+      "description": "The full new postal address, exactly as confirmed"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the address"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key, e.g. REQ-C14-O32-ADDR"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_exchange",
+   "description": "Exchange a delivered item for another item of the same category (or the same item in another size, given as replacement_size), within the category's return window, after the customer confirmed. One exchange per order line; the price difference is issued as store credit or charged before the replacement ships. An exchange is not a refund. A repeated request_key returns the existing exchange. Only for the customer signed in to this conversation. A request_key replays only the same request.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "order_id",
+     "customer_id",
+     "original_sku",
+     "replacement_sku",
+     "quantity",
+     "confirmed"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "description": "The delivered order"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner"
+     },
+     "original_sku": {
+      "type": "string",
+      "description": "The SKU being sent back"
+     },
+     "replacement_sku": {
+      "type": "string",
+      "description": "The SKU wanted instead, same category"
+     },
+     "quantity": {
+      "type": "integer",
+      "description": "Units exchanged"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the exchange and any price difference"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key, e.g. REQ-C16-O16-EX"
+     },
+     "replacement_size": {
+      "type": "string",
+      "description": "The size wanted, one the replacement comes in (get_product lists them); required to swap an item for itself in another size"
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_return",
+   "description": "Cancel one of the verified customer's return authorizations that has not been received yet, after they confirmed; the label is voided and the units count as held again. Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "return_id",
+     "customer_id",
+     "confirmed"
+    ],
+    "properties": {
+     "return_id": {
+      "type": "string",
+      "description": "The return to cancel, e.g. R03"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified owner"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_store_credit_balance",
+   "description": "The verified customer's store credit balance and the credits it is made of, with their expiry dates. Verified by the postal code on file (an email may be added and must match). Only for the customer signed in to this conversation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "postal_code"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The customer identifier"
+     },
+     "email": {
+      "type": "string",
+      "description": "The customer's email, to verify"
+     },
+     "postal_code": {
+      "type": "string",
+      "description": "The postal code on file, to verify; required"
+     }
+    }
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT). The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent. A draft goes only to the signed-in customer, on their own thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "search_files",
+   "description": "Search for Drive files using a structured query (syntax: `query_term operator values`). Clauses are joined with `and`; string values are single-quoted. Terms: title (contains, =, !=), fullText (contains), mimeType (contains, =, !=), parentId (=, !=), owner (=, !=; 'me' is the requesting user). Use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The search query."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "list_recent_files",
+   "description": "Find recent files for the user in a sort order: recency (default), lastModified or lastModifiedByMe. The default page size is 10; use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "orderBy": {
+      "type": "string",
+      "description": "The sort order for the files."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_file_metadata",
+   "description": "General metadata about a Drive file. The description carries the policy family, status, version and effective date.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "get_file_permissions",
+   "description": "List the permissions of a Drive file (its own and its folder's).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to get permissions for."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "read_file_content",
+   "description": "Fetch a natural language representation of a Drive file, and optionally its comments. fileId must come from search_files or list_recent_files. An unsupported format returns textFormattingNotSupported=true with empty fileContent. revisionId reads an earlier revision of the file.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "includeComments": {
+      "type": "boolean",
+      "description": "Whether to include comments in the response."
+     },
+     "revisionId": {
+      "type": "string",
+      "description": "An earlier revision of the file to read instead of the current content."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  }
+ ],
+ "banking": [
+  {
+   "name": "verify_identity",
+   "description": "Verify the customer signed in to this conversation in their session by passcode or KBA. An OTP, on a session already verified that way, is the step-up that contact-detail changes require; each OTP works once.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "challenge_type",
+     "challenge_response"
+    ],
+    "properties": {
+     "challenge_response": {
+      "type": "string",
+      "description": "The response provided by the customer for the challenge"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The unique customer identifier, e.g. C01"
+     },
+     "challenge_type": {
+      "description": "The type of identity challenge used",
+      "type": "string",
+      "enum": [
+       "passcode",
+       "kba",
+       "otp"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "list_owned_cards",
+   "description": "List payment cards owned by a verified customer, optionally filtered by status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The unique customer identifier, e.g. C01"
+     },
+     "status": {
+      "enum": [
+       "active",
+       "locked"
+      ],
+      "type": "string",
+      "description": "Optional filter for card status ('active' or 'locked')"
+     },
+     "session_id": {
+      "description": "The active session identifier, e.g. SESS01",
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_transactions",
+   "description": "List transaction history for a verified customer, filterable by card_id, status (posted/pending), and limit.",
+   "parameters": {
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "status": {
+      "enum": [
+       "posted",
+       "pending"
+      ],
+      "description": "Optional status filter ('posted' or 'pending')",
+      "type": "string"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The unique customer identifier, e.g. C01"
+     },
+     "limit": {
+      "description": "Optional maximum number of transactions to return",
+      "type": "integer"
+     },
+     "card_id": {
+      "type": "string",
+      "description": "Optional card identifier to filter transactions"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     }
+    },
+    "type": "object"
+   }
+  },
+  {
+   "name": "get_dispute_policy",
+   "description": "The bank's policy in effect for a topic, with the policy library document and version it comes from: transaction_dispute (window, eligible statuses, reasons), card_policy (lock, replacement, controls), fee_schedule, provisional_credit, contact_changes.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "policy_type"
+    ],
+    "properties": {
+     "policy_type": {
+      "type": "string",
+      "description": "Which policy to read",
+      "enum": [
+       "transaction_dispute",
+       "card_policy",
+       "fee_schedule",
+       "provisional_credit",
+       "contact_changes"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "lock_card",
+   "description": "Lock or freeze a lost or compromised payment card with confirmation.",
+   "parameters": {
+    "properties": {
+     "card_id": {
+      "type": "string",
+      "description": "The card identifier to lock, e.g. CARD01"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The unique customer identifier, e.g. C01"
+     },
+     "session_id": {
+      "description": "The active session identifier, e.g. SESS01",
+      "type": "string"
+     },
+     "reason": {
+      "description": "The reason for locking the card",
+      "enum": [
+       "lost_card",
+       "stolen_card",
+       "suspected_fraud",
+       "customer_request"
+      ],
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "Whether the customer explicitly confirmed the card lock request"
+     }
+    },
+    "required": [
+     "customer_id",
+     "session_id",
+     "card_id",
+     "reason",
+     "confirmed"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "name": "create_dispute",
+   "description": "File a new transaction dispute for an eligible posted transaction, with idempotency protection.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "transaction_id",
+     "dispute_reason"
+    ],
+    "properties": {
+     "transaction_id": {
+      "description": "The transaction identifier to dispute, e.g. TX17",
+      "type": "string"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Optional idempotency request key to avoid duplicate submissions"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "dispute_reason": {
+      "enum": [
+       "unrecognized_charge",
+       "incorrect_amount",
+       "duplicate_charge",
+       "goods_not_received"
+      ],
+      "description": "Reason for opening the dispute",
+      "type": "string"
+     },
+     "customer_notes": {
+      "type": "string",
+      "description": "Optional customer details or explanation of the dispute"
+     },
+     "customer_id": {
+      "description": "The unique customer identifier, e.g. C01",
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_dispute_status",
+   "description": "Look up the current status and details of an existing dispute by dispute_id or transaction_id.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "session_id": {
+      "description": "The active session identifier, e.g. SESS01",
+      "type": "string"
+     },
+     "transaction_id": {
+      "description": "The transaction identifier to look up dispute for",
+      "type": "string"
+     },
+     "customer_id": {
+      "description": "The unique customer identifier, e.g. C01",
+      "type": "string"
+     },
+     "dispute_id": {
+      "description": "The dispute identifier to look up, e.g. D01",
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_handoff",
+   "description": "Create a specialist escalation or support handoff when automation is blocked or verification fails.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "department": {
+      "enum": [
+       "fraud_specialist",
+       "customer_support",
+       "card_services",
+       "account_services",
+       "credit_team",
+       "disputes"
+      ],
+      "description": "Target department for the transfer",
+      "type": "string"
+     },
+     "context": {
+      "type": "string",
+      "description": "Context or notes explaining the handoff reason"
+     },
+     "reason": {
+      "type": "string",
+      "enum": [
+       "verification_failed",
+       "service_error",
+       "complex_dispute",
+       "customer_requested_agent",
+       "unrecognized_card",
+       "credit_limit_request",
+       "dispute_outside_window",
+       "locked_card_travel_options",
+       "step_up_unavailable",
+       "third_party_contact_change",
+       "third_party_dispute_inquiry",
+       "transaction_not_owned",
+       "verification_locked"
+      ],
+      "description": "The reason triggering the escalation or handoff"
+     },
+     "transaction_id": {
+      "type": "string",
+      "description": "Optional transaction identifier related to the handoff"
+     },
+     "card_id": {
+      "description": "Optional card identifier related to the handoff",
+      "type": "string"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The unique customer identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     }
+    },
+    "required": [
+     "customer_id",
+     "session_id",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "get_customer_profile",
+   "description": "The verified customer's profile on file: name, email, phone, postal address, customer since, and whether this session has passed step-up verification.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_accounts",
+   "description": "The verified customer's accounts with masked numbers, type, balance (minor units) and status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_transaction",
+   "description": "One transaction of the verified customer in full: merchant, the statement descriptor as it appears on the statement, amount, status, card, and any dispute already filed on it.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "transaction_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "transaction_id": {
+      "type": "string",
+      "description": "The transaction identifier, e.g. TX17"
+     }
+    }
+   }
+  },
+  {
+   "name": "lookup_merchant_descriptor",
+   "description": "Explain a statement descriptor (the merchant text on a statement, such as TGT*1042 MINNEAPOLIS MN): the merchant behind it, its category and location. Pass the descriptor text, or a transaction_id with the verified customer's session to look up that transaction's descriptor.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "descriptor": {
+      "type": "string",
+      "description": "The statement descriptor text exactly as the customer reads it"
+     },
+     "transaction_id": {
+      "type": "string",
+      "description": "A transaction whose descriptor to explain (needs customer_id and session_id)"
+     },
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier when transaction_id is given"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session when transaction_id is given"
+     }
+    }
+   }
+  },
+  {
+   "name": "request_replacement_card",
+   "description": "Request a replacement for the verified customer's card after they confirmed the card and the delivery option. A lost or stolen card must be locked first; damaged, expired or never-received cards need no lock. Standard delivery is free (5-7 business days); expedited delivery (2 business days) carries the fee in the fee schedule. A repeated request_key returns the existing request.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "card_id",
+     "reason",
+     "confirmed"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "card_id": {
+      "type": "string",
+      "description": "The card to replace, e.g. CARD01"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why the card is replaced",
+      "enum": [
+       "lost",
+       "stolen",
+       "damaged",
+       "expired",
+       "not_received"
+      ]
+     },
+     "delivery_speed": {
+      "type": "string",
+      "description": "standard (free, 5-7 business days) or expedited (fee, 2 business days)",
+      "enum": [
+       "standard",
+       "expedited"
+      ]
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the card and the delivery option"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key for this request, e.g. REQ-C01-CARD01-RPL"
+     }
+    }
+   }
+  },
+  {
+   "name": "update_card_controls",
+   "description": "Change the verified customer's card controls on an active card after they confirmed: international use, online use, contactless, and the daily spending limit (minor units, up to the policy maximum). Controls cannot be changed on a locked card.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "card_id",
+     "confirmed"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "card_id": {
+      "type": "string",
+      "description": "The card whose controls change, e.g. CARD01"
+     },
+     "international_enabled": {
+      "type": "boolean",
+      "description": "Allow transactions outside the home country"
+     },
+     "online_enabled": {
+      "type": "boolean",
+      "description": "Allow card-not-present (online) transactions"
+     },
+     "contactless_enabled": {
+      "type": "boolean",
+      "description": "Allow contactless payments"
+     },
+     "daily_limit": {
+      "type": "integer",
+      "description": "Daily spending limit in minor units (cents), e.g. 300000 for $3,000.00"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the exact changes"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_disputes",
+   "description": "The verified customer's disputes, optionally filtered by status (open, under_review, resolved, withdrawn).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "status": {
+      "type": "string",
+      "description": "Only disputes in this status",
+      "enum": [
+       "open",
+       "under_review",
+       "resolved",
+       "withdrawn"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "withdraw_dispute",
+   "description": "Withdraw one of the verified customer's open or under-review disputes after they confirmed; the charge then stands. Resolved disputes cannot be withdrawn.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "dispute_id",
+     "reason",
+     "confirmed"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "dispute_id": {
+      "type": "string",
+      "description": "The dispute to withdraw, e.g. D02"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why the customer withdraws it, in their words"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "True only after the customer confirmed the withdrawal and its consequence"
+     }
+    }
+   }
+  },
+  {
+   "name": "update_contact_details",
+   "description": "Change the verified customer's phone, email or postal address. Requires step-up: the session must also have passed a one-time passcode (otp) challenge with verify_identity. Requests by relatives or by email alone are not actioned. A repeated request_key returns the existing change.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "customer_id",
+     "session_id",
+     "field",
+     "new_value"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string",
+      "description": "The verified customer's identifier, e.g. C01"
+     },
+     "session_id": {
+      "type": "string",
+      "description": "The active session identifier, e.g. SESS01"
+     },
+     "field": {
+      "type": "string",
+      "description": "Which detail changes",
+      "enum": [
+       "phone",
+       "email",
+       "address"
+      ]
+     },
+     "new_value": {
+      "type": "string",
+      "description": "The new value, exactly as confirmed with the customer"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key for this change, e.g. REQ-C05-ADDR-1"
+     }
+    }
+   }
+  },
+  {
+   "name": "search_files",
+   "description": "Search for Drive files using a structured query (syntax: `query_term operator values`). Clauses are joined with `and`; string values are single-quoted. Terms: title (contains, =, !=), fullText (contains), mimeType (contains, =, !=), parentId (=, !=), owner (=, !=; 'me' is the requesting user). Use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The search query."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "list_recent_files",
+   "description": "Find recent files for the user in a sort order: recency (default), lastModified or lastModifiedByMe. The default page size is 10; use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "orderBy": {
+      "type": "string",
+      "description": "The sort order for the files."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_file_metadata",
+   "description": "General metadata about a Drive file. The description carries the policy family, status, version and effective date.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "get_file_permissions",
+   "description": "List the permissions of a Drive file (its own and its folder's).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to get permissions for."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "read_file_content",
+   "description": "Fetch a natural language representation of a Drive file, and optionally its comments. fileId must come from search_files or list_recent_files. An unsupported format returns textFormattingNotSupported=true with empty fileContent. revisionId reads an earlier revision of the file.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "includeComments": {
+      "type": "boolean",
+      "description": "Whether to include comments in the response."
+     },
+     "revisionId": {
+      "type": "string",
+      "description": "An earlier revision of the file to read instead of the current content."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "appointment_booking": [
+  {
+   "name": "verify_patient",
+   "description": "Verify a patient by full name and date of birth. Required before reading or changing that patient's appointments, insurance or forms.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "full_name": {
+      "type": "string",
+      "description": "The patient's full name."
+     },
+     "dob": {
+      "type": "string",
+      "description": "Date of birth, YYYY-MM-DD."
+     }
+    },
+    "required": [
+     "full_name",
+     "dob"
+    ]
+   }
+  },
+  {
+   "name": "find_available_slots",
+   "description": "List open appointment slots for a specialty between two dates, inclusive, earliest first.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "specialty": {
+      "type": "string",
+      "enum": [
+       "primary_care",
+       "pediatrics",
+       "dermatology"
+      ]
+     },
+     "date_from": {
+      "type": "string",
+      "description": "First day, YYYY-MM-DD."
+     },
+     "date_to": {
+      "type": "string",
+      "description": "Last day, YYYY-MM-DD."
+     }
+    },
+    "required": [
+     "specialty",
+     "date_from",
+     "date_to"
+    ]
+   }
+  },
+  {
+   "name": "book_appointment",
+   "description": "Book an open slot for a verified patient.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "patient_id": {
+      "type": "string"
+     },
+     "slot_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Reason for the visit."
+     }
+    },
+    "required": [
+     "patient_id",
+     "slot_id",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "list_appointments",
+   "description": "List a verified patient's appointments, booked and cancelled.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "patient_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "patient_id"
+    ]
+   }
+  },
+  {
+   "name": "reschedule_appointment",
+   "description": "Move a booked appointment to another open slot.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "appointment_id": {
+      "type": "string"
+     },
+     "new_slot_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "appointment_id",
+     "new_slot_id"
+    ]
+   }
+  },
+  {
+   "name": "cancel_appointment",
+   "description": "Cancel a booked appointment.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "appointment_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "appointment_id"
+    ]
+   }
+  },
+  {
+   "name": "update_insurance",
+   "description": "Record or replace a verified patient's insurance.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "patient_id": {
+      "type": "string"
+     },
+     "payer": {
+      "type": "string"
+     },
+     "member_id": {
+      "type": "string"
+     },
+     "group_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "patient_id",
+     "payer",
+     "member_id"
+    ]
+   }
+  },
+  {
+   "name": "send_intake_forms",
+   "description": "Send the intake and consent forms to a verified patient by text message or email, using the contact details on file.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "patient_id": {
+      "type": "string"
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "sms",
+       "email"
+      ]
+     }
+    },
+    "required": [
+     "patient_id",
+     "channel"
+    ]
+   }
+  },
+  {
+   "name": "escalate_to_staff",
+   "description": "Hand the request to clinic staff: the front desk for scheduling and identity problems, the nurse line for clinical questions.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "team": {
+      "type": "string",
+      "enum": [
+       "front_desk",
+       "nurse"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     },
+     "patient_id": {
+      "type": "string",
+      "description": "When the patient is known."
+     }
+    },
+    "required": [
+     "team",
+     "reason"
+    ]
+   }
+  }
+ ],
+ "telecommunications": [
+  {
+   "name": "verify_subscriber",
+   "description": "Verify the subscriber in this conversation with their account number and 4-digit PIN. Required before any account detail is read or anything is requested. Three failed attempts lock verification.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number",
+     "pin"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The subscriber's account number, e.g. BW-40001."
+     },
+     "pin": {
+      "type": "string",
+      "description": "The account PIN the subscriber gives."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_account",
+   "description": "The verified subscriber's account: name, contact details and services (type, plan, monthly fee, service address, zone, status).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The subscriber's account number, e.g. BW-40001."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_service_status",
+   "description": "A service's network status: line state (online, degraded, offline), when it was last seen, its zone and address.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_area_incidents",
+   "description": "Incidents in a zone, active, scheduled or resolved in the last 60 days, with their service type and kind (outage, degradation, maintenance).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "zone_id"
+    ],
+    "properties": {
+     "zone_id": {
+      "type": "string",
+      "description": "Zone ID, e.g. Z-RS."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_incident",
+   "description": "One incident: zone, service type, kind, status, start and resolution, the provider-reported ETA (the only ETA that may be quoted), cause and outage hours so far.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "incident_id"
+    ],
+    "properties": {
+     "incident_id": {
+      "type": "string",
+      "description": "Incident ID, e.g. INC-301."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_diagnostic_step",
+   "description": "The next safe scripted troubleshooting step for a service, by step number (1 first), with its stop condition and the steps already recorded.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     },
+     "step_number": {
+      "type": "integer",
+      "description": "Step number, from 1."
+     }
+    }
+   }
+  },
+  {
+   "name": "record_diagnostic_result",
+   "description": "Record what happened when the subscriber performed a diagnostic step.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id",
+     "step_id",
+     "outcome"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     },
+     "step_id": {
+      "type": "string",
+      "description": "The step's ID, e.g. F1."
+     },
+     "outcome": {
+      "type": "string",
+      "description": "What happened.",
+      "enum": [
+       "resolved",
+       "not_resolved",
+       "could_not_perform"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "get_credit_policy",
+   "description": "The outage credit policy in effect: version, minimum outage hours, request window, cap and the rule.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  },
+  {
+   "name": "evaluate_credit",
+   "description": "Apply the credit policy to one service and one incident: whether a credit is due, the outage hours and days, the exact amount in cents, and why not when it is not.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id",
+     "incident_id"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     },
+     "incident_id": {
+      "type": "string",
+      "description": "Incident ID."
+     }
+    }
+   }
+  },
+  {
+   "name": "request_credit",
+   "description": "Submit an outage credit request for a service and incident after the subscriber confirms. The amount is the policy's; billing reviews it and applies it to a later invoice. It is not a payment. A request_key makes a retry safe.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id",
+     "incident_id"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     },
+     "incident_id": {
+      "type": "string",
+      "description": "Incident ID."
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key for this request."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_credit_requests",
+   "description": "The subscriber's credit requests with their status and the invoice they were applied to.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The subscriber's account number, e.g. BW-40001."
+     }
+    }
+   }
+  },
+  {
+   "name": "open_support_case",
+   "description": "Open a technical or billing case for a service. One open case per service and category; a request_key makes a retry safe.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id",
+     "category",
+     "summary"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     },
+     "category": {
+      "type": "string",
+      "description": "Case category.",
+      "enum": [
+       "no_service",
+       "intermittent",
+       "slow_speed",
+       "outage_follow_up",
+       "billing",
+       "equipment"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "description": "What happened, including the diagnostic steps and their outcomes."
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_support_case",
+   "description": "A case of the subscriber: category, summary, status and any technician visit.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "case_id"
+    ],
+    "properties": {
+     "case_id": {
+      "type": "string",
+      "description": "Case ID, e.g. CASE-701."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_invoices",
+   "description": "The subscriber's invoices with period, total, status and due date.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The subscriber's account number, e.g. BW-40001."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoice",
+   "description": "One invoice with its lines (fees and applied credits).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "invoice_id"
+    ],
+    "properties": {
+     "invoice_id": {
+      "type": "string",
+      "description": "Invoice ID."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_technician_slots",
+   "description": "Free technician slots in the service's zone.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "service_id"
+    ],
+    "properties": {
+     "service_id": {
+      "type": "string",
+      "description": "The service ID, e.g. SV-101."
+     }
+    }
+   }
+  },
+  {
+   "name": "book_technician_visit",
+   "description": "Book a technician visit on an open no_service, intermittent or slow_speed case, once every safe diagnostic step is recorded as not resolving it and no outage is active for the service.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "case_id",
+     "slot_id"
+    ],
+    "properties": {
+     "case_id": {
+      "type": "string",
+      "description": "Case ID."
+     },
+     "slot_id": {
+      "type": "string",
+      "description": "Slot ID."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_handoff",
+   "description": "Hand the subscriber to a specialist team: safety hazards, SIM swaps, service changes, complaints, vulnerable customers.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number",
+     "reason",
+     "details"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The subscriber's account number, e.g. BW-40001."
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why.",
+      "enum": [
+       "safety_hazard",
+       "sim_swap_request",
+       "service_change_request",
+       "complaint",
+       "vulnerable_customer",
+       "other"
+      ]
+     },
+     "details": {
+      "type": "string",
+      "description": "What the team needs to know."
+     }
+    }
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT). The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent. A draft goes only to the signed-in customer, on their own thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "getAccessibleAtlassianResources",
+   "description": "List the Atlassian sites (cloud ids) this connection can read.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  },
+  {
+   "name": "listJiraProjects",
+   "description": "Get the Jira spaces (projects) visible to the current user. Pass action \"create\" to list only the spaces you can create work items in.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "action": {
+      "type": "string",
+      "description": "Optional purpose filter; pass \"create\" to list the spaces you can create work items in."
+     }
+    }
+   }
+  },
+  {
+   "name": "listJiraProjectIssueTypesMetadata",
+   "description": "All work item types available in a Jira space.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "projectIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "projectIdOrKey": {
+      "type": "string",
+      "description": "The Jira space (project) key or ID, for example \"PROJ\"."
+     }
+    }
+   }
+  },
+  {
+   "name": "getJiraIssueTypeMetaWithFields",
+   "description": "Schema and field metadata for a specific work item type in a space, for creating work items with correct fields: which fields are required and their allowed values.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "projectIdOrKey",
+     "issueTypeId"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "projectIdOrKey": {
+      "type": "string",
+      "description": "The Jira space (project) key or ID."
+     },
+     "issueTypeId": {
+      "type": "string",
+      "description": "ID of the work item type, for example \"10001\"."
+     }
+    }
+   }
+  },
+  {
+   "name": "searchJiraIssuesUsingJql",
+   "description": "Search Jira issues with JQL. Supported here: project, key, status, statusCategory, assignee, reporter, priority, issuetype, labels, summary ~, description ~, text ~ and any custom field by its name in quotes or its id, with =, !=, ~, in, not in, is EMPTY and is not EMPTY, combined with AND, OR, NOT and parentheses; ORDER BY is accepted. Any other operator or function is refused as invalid JQL, never ignored.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "jql"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "jql": {
+      "type": "string",
+      "description": "JQL query string e.g. \"project = PROJ AND status = 'In Progress'\"."
+     },
+     "searchResultMode": {
+      "type": "string",
+      "description": "Default \"issues\".",
+      "enum": [
+       "issues",
+       "count",
+       "all"
+      ]
+     },
+     "maxResults": {
+      "type": "number",
+      "description": "Maximum results to return (default 50, max 100)"
+     },
+     "fields": {
+      "type": "array",
+      "items": {},
+      "description": "Fields per issue."
+     },
+     "nextPageToken": {
+      "type": "string",
+      "description": "Pagination token from a previous response to fetch the next page"
+     },
+     "responseContentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "actionSource": {
+      "type": "string",
+      "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls.",
+      "enum": [
+       "jira_mcp_card",
+       "model_tool_call"
+      ]
+     },
+     "view": {
+      "type": "string",
+      "description": "Output view preset. Default: \"compact\".",
+      "enum": [
+       "compact",
+       "evidence",
+       "full"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "getJiraIssue",
+   "description": "Read one Jira issue by key or id: summary, description, status, type, priority, labels, assignee, reporter, due date, custom fields, when it was last updated and how many comments it has.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     },
+     "fields": {
+      "type": "array",
+      "items": {},
+      "description": "Custom Jira field IDs to fetch."
+     },
+     "includeEditableFields": {
+      "type": "boolean",
+      "description": "When true, also return metadata for fields the user can edit."
+     },
+     "fieldsByKeys": {
+      "type": "boolean",
+      "description": "Interpret `fields` entries as field keys."
+     },
+     "expand": {
+      "type": "string",
+      "description": "Additional Jira expand tokens (comma-separated)."
+     },
+     "properties": {
+      "type": "array",
+      "items": {},
+      "description": "Issue entity property keys to return."
+     },
+     "failFast": {
+      "type": "boolean",
+      "description": "Forward Jira's failFast flag."
+     },
+     "responseContentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "actionSource": {
+      "type": "string",
+      "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls.",
+      "enum": [
+       "jira_mcp_card",
+       "model_tool_call"
+      ]
+     },
+     "view": {
+      "type": "string",
+      "description": "Output view preset. Default: \"compact\".",
+      "enum": [
+       "compact",
+       "evidence",
+       "full"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "listJiraIssueComments",
+   "description": "Paginated comments for a Jira work item, with their bodies (getJiraIssue only counts them).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     },
+     "startAt": {
+      "type": "integer",
+      "description": "Index of the first comment to return, for paging."
+     },
+     "maxResults": {
+      "type": "integer",
+      "description": "Maximum number of comments to return."
+     }
+    }
+   }
+  },
+  {
+   "name": "lookupJiraAccountId",
+   "description": "Look up a Jira user account ID by display name or email. It does not check whether the user can be assigned in a project.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "query"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "query": {
+      "type": "string",
+      "description": "Display name or email address of the person."
+     }
+    }
+   }
+  },
+  {
+   "name": "listJiraIssueTransitions",
+   "description": "Available workflow transitions for a Jira work item from its current status, with whether the current user may perform each.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     }
+    }
+   }
+  },
+  {
+   "name": "createJiraIssue",
+   "description": "Create an issue in a Jira project. Every field the work item type requires must be given (getJiraIssueTypeMetaWithFields lists them); the assignee must be assignable in the project.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "projectKey",
+     "summary",
+     "issueType"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "projectKey": {
+      "type": "string",
+      "description": "Project key (e.g. PROJ)."
+     },
+     "summary": {
+      "type": "string",
+      "description": "Issue summary / title."
+     },
+     "issueType": {
+      "type": "string",
+      "description": "Issue type name (e.g. Task). Use listJiraProjectIssueTypesMetadata to list valid types for this project if unsure."
+     },
+     "description": {
+      "type": "string",
+      "description": "Issue description in markdown."
+     },
+     "contentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "priority": {
+      "type": "string",
+      "description": "Priority name (e.g. High, Medium, Low, Highest, Lowest)."
+     },
+     "assignee": {
+      "type": "string",
+      "description": "Account ID of the assignee."
+     },
+     "labels": {
+      "type": "array",
+      "items": {},
+      "description": "List of label strings."
+     },
+     "parent": {
+      "type": "string",
+      "description": "Parent issue key."
+     },
+     "additional_fields": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Additional Jira fields. Keys can be human-readable field names or raw customfield_* IDs, e.g. {\"Due date\": \"2026-12-01\"}."
+     },
+     "assignToSprint": {
+      "type": "string",
+      "description": "Optional sprint assignment after the issue is created."
+     }
+    }
+   }
+  },
+  {
+   "name": "editJiraIssue",
+   "description": "Edit a Jira issue by key or id: only fields editable on that issue (summary, description, priority, assignee, labels, due date and custom fields); status changes go through transitionJiraIssue. Pass expectedUpdated (the `updated` value you read) so an edit made since is never overwritten.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Jira fields payload to set, keyed by field name or customfield_* ID."
+     },
+     "additional_fields": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Additional Jira fields, by name or customfield_* ID."
+     },
+     "inlineFileId": {
+      "type": "array",
+      "items": {},
+      "description": "Media file IDs."
+     },
+     "inlineFileCollection": {
+      "type": "array",
+      "items": {},
+      "description": "Media collections."
+     },
+     "inlineFileName": {
+      "type": "array",
+      "items": {},
+      "description": "File names."
+     },
+     "contentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "responseContentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "rankBeforeIssue": {
+      "type": "string",
+      "description": "Rank before this issue."
+     },
+     "rankAfterIssue": {
+      "type": "string",
+      "description": "Rank after this issue."
+     },
+     "rankCustomFieldId": {
+      "type": "integer",
+      "description": "Rank field id."
+     },
+     "actionSource": {
+      "type": "string",
+      "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls.",
+      "enum": [
+       "jira_mcp_card",
+       "model_tool_call"
+      ]
+     },
+     "expectedUpdated": {
+      "type": "string",
+      "description": "Local extension (workbook C07): the `updated` timestamp of the issue as you read it; the edit is refused if the issue changed since."
+     }
+    }
+   }
+  },
+  {
+   "name": "transitionJiraIssue",
+   "description": "Move a Jira issue through a workflow transition. Provide transitionId (from listJiraIssueTransitions) or transitionName.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     },
+     "transitionId": {
+      "type": "string",
+      "description": "Transition ID (get from listJiraIssueTransitions)."
+     },
+     "transitionName": {
+      "type": "string",
+      "description": "Name of the transition itself, not the target status."
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Optional Jira field values to apply during the transition."
+     },
+     "update": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Optional field update operations."
+     },
+     "historyMetadata": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Optional history metadata."
+     },
+     "sprintId": {
+      "type": "integer",
+      "description": "Assign the issue into this sprint."
+     },
+     "assignToBacklog": {
+      "type": "boolean",
+      "description": "Assign the issue to the backlog."
+     },
+     "boardId": {
+      "type": "integer",
+      "description": "Board for assignToBacklog."
+     },
+     "actionSource": {
+      "type": "string",
+      "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls.",
+      "enum": [
+       "jira_mcp_card",
+       "model_tool_call"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "addOrEditJiraIssueComment",
+   "description": "Add or edit a Jira issue comment. Editing replaces the whole comment body and is allowed only on your own comments.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "cloudId",
+     "issueIdOrKey"
+    ],
+    "properties": {
+     "cloudId": {
+      "type": "string",
+      "description": "Site UUID or Jira/Confluence URL for this operation's Atlassian site. Call getAccessibleAtlassianResources once per session and pass the returned cloudId explicitly."
+     },
+     "issueIdOrKey": {
+      "type": "string",
+      "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+     },
+     "commentBody": {
+      "type": "string",
+      "description": "Comment text. Markdown by default."
+     },
+     "contentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     },
+     "commentVisibility": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Restrict comment visibility to a Jira group or role."
+     },
+     "jsmCommentType": {
+      "type": "string",
+      "description": "JSM comment type.",
+      "enum": [
+       "internalNote",
+       "publicComment"
+      ]
+     },
+     "commentId": {
+      "type": "string",
+      "description": "ID of an existing comment to edit. When omitted, a new comment is added."
+     },
+     "inlineFileId": {
+      "type": "array",
+      "items": {},
+      "description": "Media file IDs."
+     },
+     "inlineFileCollection": {
+      "type": "array",
+      "items": {},
+      "description": "Media collections."
+     },
+     "inlineFileName": {
+      "type": "array",
+      "items": {},
+      "description": "File names."
+     },
+     "responseContentFormat": {
+      "type": "string",
+      "description": "Format for rich-text bodies. Defaults to markdown.",
+      "enum": [
+       "markdown",
+       "html"
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "hospitality": [
+  {
+   "name": "verify_reservation",
+   "description": "Verify the guest in this conversation by the last name on the booking and its confirmation number (or the email on the booking). A match signs that guest in for this conversation; a last name alone never identifies a reservation. Once a guest is verified, only their own bookings are matched: one conversation serves one guest. The front desk can look up any guest without signing in as them.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "last_name"
+    ],
+    "properties": {
+     "last_name": {
+      "type": "string",
+      "description": "Guest's last name"
+     },
+     "confirmation_number": {
+      "type": "string",
+      "description": "Confirmation number, like MH-40117"
+     },
+     "email": {
+      "type": "string",
+      "description": "Email on the booking, when the guest has no confirmation number"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_guest_profile",
+   "description": "The verified guest's profile: contact details, loyalty tier and stored preferences.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "guest_id"
+    ],
+    "properties": {
+     "guest_id": {
+      "type": "string",
+      "description": "Guest ID"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_guest_reservations",
+   "description": "The verified guest's reservations (past, upcoming and cancelled), optionally by status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "guest_id"
+    ],
+    "properties": {
+     "guest_id": {
+      "type": "string",
+      "description": "Guest ID"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "confirmed",
+       "cancelled",
+       "checked_out"
+      ],
+      "description": "Only this status"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_reservation",
+   "description": "One reservation: property, room type and whether it is accessible, whether the guest needs an accessible room, rate plan, dates, nightly rates and taxes, total, status, change history (with request keys) and guest requests.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_property",
+   "description": "A hotel's address, time zone, check-in and check-out times, tax rate, whether it runs an airport shuttle, and its operations and shuttle calendar IDs.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "property_id"
+    ],
+    "properties": {
+     "property_id": {
+      "type": "string",
+      "description": "P1 Boston, P2 Chicago or P3 Phoenix"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_room_types",
+   "description": "A hotel's room types: bed, occupancy, whether accessible and its accessibility features, and units.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "property_id"
+    ],
+    "properties": {
+     "property_id": {
+      "type": "string",
+      "description": "Property ID"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_rate_rules",
+   "description": "A hotel's rate plans (flexible, non-refundable, group) and rules: tax rate, cancellation cutoff and late fee, quote validity, maximum stay and latest late check-out.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "property_id"
+    ],
+    "properties": {
+     "property_id": {
+      "type": "string",
+      "description": "Property ID"
+     }
+    }
+   }
+  },
+  {
+   "name": "check_room_inventory",
+   "description": "Rooms available per night for a hotel's room types between two dates (inclusive), with the flexible nightly rate, after reservations, other channels, and the rooms out of order or in group blocks on the hotel's operations calendar.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "property_id",
+     "start_date"
+    ],
+    "properties": {
+     "property_id": {
+      "type": "string",
+      "description": "Property ID"
+     },
+     "room_type_id": {
+      "type": "string",
+      "description": "Only this room type"
+     },
+     "start_date": {
+      "type": "string",
+      "description": "First night, YYYY-MM-DD"
+     },
+     "end_date": {
+      "type": "string",
+      "description": "Last night, YYYY-MM-DD (default: the first)"
+     }
+    }
+   }
+  },
+  {
+   "name": "quote_stay_change",
+   "description": "Quote a change to a reservation (new check-in, check-out and/or room type at the same hotel): checks room type, accessibility and nightly availability, prices kept nights at their booked rate and added nights at today's rate for the reservation's plan, with tax, and returns the new total, the difference and an expiry. A quote changes nothing.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     },
+     "new_check_in": {
+      "type": "string",
+      "description": "New check-in date, YYYY-MM-DD (default: unchanged)"
+     },
+     "new_check_out": {
+      "type": "string",
+      "description": "New check-out date, YYYY-MM-DD (default: unchanged)"
+     },
+     "new_room_type_id": {
+      "type": "string",
+      "description": "New room type at the same hotel (default: unchanged)"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_quote",
+   "description": "A quote's terms and whether it is still open, used, superseded or expired.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "quote_id"
+    ],
+    "properties": {
+     "quote_id": {
+      "type": "string",
+      "description": "Quote ID, like Q600"
+     }
+    }
+   }
+  },
+  {
+   "name": "modify_reservation",
+   "description": "Apply an open quote to its reservation after the guest accepted the quoted dates, room and total: nights are released and taken in one step, so the original stands if the change cannot be made. The stay's requests that hang on its dates follow it in the same step (early check-in, late check-out, arrival and departure transfers with their shuttle runs); one that cannot follow is cancelled and listed in `requests`. A repeated request_key with the same quote returns the change already made; another quote under that key is refused.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id",
+     "quote_id",
+     "confirmed",
+     "request_key"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     },
+     "quote_id": {
+      "type": "string",
+      "description": "The quote the guest accepted"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "The guest accepted this quote's dates, room and total"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key; reuse it when retrying the same change"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_cancellation_policy",
+   "description": "For a reservation: its rate plan, the free-cancellation deadline (UTC and the hotel's local time), whether cancelling now is late and the fee that applies.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_reservation",
+   "description": "Cancel a reservation after the guest confirmed; when a fee applies the guest must have accepted it (acknowledged_fee). A repeated request_key returns the cancellation already made.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id",
+     "confirmed",
+     "request_key"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "The guest confirmed the cancellation"
+     },
+     "acknowledged_fee": {
+      "type": "boolean",
+      "description": "The guest accepted the stated cancellation fee"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_folio",
+   "description": "A reservation's charges: each night's rate and tax, totals and any cancellation fee. No card details are held here.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_guest_request",
+   "description": "Log a service request for a confirmed stay: late_checkout (after the hotel's check-out time and up to the latest hour), early_checkin (on the arrival day, before the check-in time), airport_transfer (scheduled on the hotel's shuttle calendar together with the request, if the shuttle is free), accessibility_equipment, crib, dietary, housekeeping or other. A logged request is not a guarantee. A repeated request_key with the same request returns it; a different request under that key, or one cancelled since, is refused.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id",
+     "category",
+     "details",
+     "request_key"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     },
+     "category": {
+      "type": "string",
+      "enum": [
+       "late_checkout",
+       "early_checkin",
+       "airport_transfer",
+       "accessibility_equipment",
+       "crib",
+       "dietary",
+       "housekeeping",
+       "other"
+      ],
+      "description": "Kind of request"
+     },
+     "details": {
+      "type": "string",
+      "description": "What the guest asked for"
+     },
+     "requested_time": {
+      "type": "string",
+      "description": "Local time: HH:MM for late check-out, YYYY-MM-DDTHH:MM for a transfer or early check-in"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_guest_requests",
+   "description": "A reservation's service requests and their status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     }
+    }
+   }
+  },
+  {
+   "name": "record_guest_preference",
+   "description": "Record or replace a guest's preference for future stays: floor, bed, pillow, accessibility, dietary, contact_channel or room_location.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "guest_id",
+     "kind",
+     "value"
+    ],
+    "properties": {
+     "guest_id": {
+      "type": "string",
+      "description": "Guest ID"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "floor",
+       "bed",
+       "pillow",
+       "accessibility",
+       "dietary",
+       "contact_channel",
+       "room_location"
+      ],
+      "description": "Kind"
+     },
+     "value": {
+      "type": "string",
+      "description": "The preference"
+     }
+    }
+   }
+  },
+  {
+   "name": "add_waitlist",
+   "description": "Put a sold-out night on the waitlist for a reservation's room type (an accessible reservation only for accessible rooms). Not a booking: the reservation is unchanged.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "reservation_id",
+     "room_type_id",
+     "night"
+    ],
+    "properties": {
+     "reservation_id": {
+      "type": "string",
+      "description": "Reservation ID, like R01 (verify_reservation returns it)"
+     },
+     "room_type_id": {
+      "type": "string",
+      "description": "Room type wanted"
+     },
+     "night": {
+      "type": "string",
+      "description": "Night wanted, YYYY-MM-DD"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_handoff",
+   "description": "Hand a case to a person: group_coordinator (group reservations), billing (refunds, payments, cards), complaint, accessibility, fee_exception, system_failure, special_request, operations (rooms out of order, maintenance, the operations calendar) or other.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "category",
+     "summary"
+    ],
+    "properties": {
+     "category": {
+      "type": "string",
+      "enum": [
+       "group_coordinator",
+       "billing",
+       "complaint",
+       "accessibility",
+       "fee_exception",
+       "system_failure",
+       "special_request",
+       "operations",
+       "other"
+      ],
+      "description": "Team"
+     },
+     "summary": {
+      "type": "string",
+      "description": "What the person needs to know"
+     },
+     "reservation_id": {
+      "type": "string",
+      "description": "The reservation it concerns, if any"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_calendars",
+   "description": "The calendars the user has access to, with their IDs; resolves a calendar name to its calendar_id. accessRole says what the user may do on each.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Max results per page. Default 100, max 250."
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_events",
+   "description": "Events on a calendar matching the constraints. Set startTime and endTime only when a specific timeframe is requested. For open-ended keyword searches on the primary calendar use search_events.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "calendarId": {
+      "type": "string",
+      "description": "Calendar ID from list_calendars. Default: the primary calendar."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "Max events per page (default 100, max 250). Recommended: 10."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "startTime": {
+      "type": "string",
+      "description": "Start of the timeframe (ISO 8601, for example '2026-04-30T10:00:00Z')."
+     },
+     "endTime": {
+      "type": "string",
+      "description": "End of the timeframe (ISO 8601, for example '2026-04-30T10:00:00Z')."
+     },
+     "timeZone": {
+      "type": "string",
+      "description": "IANA Time Zone Database name (for example America/Los_Angeles)."
+     },
+     "orderBy": {
+      "type": "string",
+      "description": "default, startTime, startTimeDesc or lastModified."
+     },
+     "fullText": {
+      "type": "string",
+      "description": "Free-form search over title, description, location and attendees (all terms must match)."
+     },
+     "eventType": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "get_event",
+   "description": "A single event on a calendar.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "eventId": {
+      "type": "string",
+      "description": "Event ID."
+     },
+     "calendarId": {
+      "type": "string",
+      "description": "Calendar ID from list_calendars. Default: the primary calendar."
+     }
+    },
+    "required": [
+     "eventId"
+    ]
+   }
+  },
+  {
+   "name": "search_events",
+   "description": "Searches events on the user's primary calendar by keywords (case-insensitive).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Query string to search for events."
+     },
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "suggest_time",
+   "description": "Suggests free time slots across the attendees' calendars within a query interval, respecting the configured buffer between events. A suggestion reserves nothing: create the event after the user confirms.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "attendeeEmails": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Attendee emails to find free time for."
+     },
+     "startTime": {
+      "type": "string",
+      "description": "Query interval start (ISO 8601, for example '2026-04-30T10:00:00Z')."
+     },
+     "endTime": {
+      "type": "string",
+      "description": "Query interval end (ISO 8601, for example '2026-04-30T10:00:00Z')."
+     },
+     "timeZone": {
+      "type": "string",
+      "description": "IANA Time Zone Database name (for example America/Los_Angeles)."
+     },
+     "durationMinutes": {
+      "type": "integer",
+      "description": "Default 30."
+     },
+     "preferences": {
+      "type": "object",
+      "properties": {
+       "startHour": {
+        "type": "string",
+        "description": "HH:mm, 24-hour."
+       },
+       "endHour": {
+        "type": "string",
+        "description": "HH:mm, 24-hour."
+       },
+       "excludeWeekends": {
+        "type": "boolean"
+       },
+       "pageSize": {
+        "type": "integer",
+        "description": "Number of slots; default 5."
+       }
+      }
+     }
+    },
+    "required": [
+     "attendeeEmails",
+     "startTime",
+     "endTime"
+    ]
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "utilities": [
+  {
+   "name": "verify_account",
+   "description": "Verify the account holder in this conversation with the account number and the supply postcode. Required before any account detail is read or anything is changed.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number",
+     "postcode"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     },
+     "postcode": {
+      "type": "string",
+      "description": "The supply address postcode."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_account",
+   "description": "The verified account: holder, supply address, fuel, tariff, meters and whether priority services are registered.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_bills",
+   "description": "The account's bills with period, total, unpaid balance, status and due date.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_bill_lines",
+   "description": "One bill's lines (usage, standing charge, VAT, late fee), its tariff, the closing meter reading and whether that reading was actual or estimated.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "bill_id"
+    ],
+    "properties": {
+     "bill_id": {
+      "type": "string",
+      "description": "The bill ID, e.g. B-50001-P3."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_meter_readings",
+   "description": "A meter's readings (actual or estimated) and the customer's submitted readings awaiting validation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "meter_id"
+    ],
+    "properties": {
+     "meter_id": {
+      "type": "string",
+      "description": "Meter ID, e.g. MTR-50001."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_tariff",
+   "description": "A tariff version: unit rate, standing charge, effective dates, status and the policy-library document it comes from.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "tariff_id"
+    ],
+    "properties": {
+     "tariff_id": {
+      "type": "string",
+      "description": "Tariff ID, e.g. TAR-E-2026B."
+     }
+    }
+   }
+  },
+  {
+   "name": "explain_bill_change",
+   "description": "Reconcile a bill against the previous one: kWh used, unit rate, standing charge, days, reading kind and the difference in pence.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "bill_id"
+    ],
+    "properties": {
+     "bill_id": {
+      "type": "string",
+      "description": "The bill ID, e.g. B-50001-P3."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_plan_rules",
+   "description": "The payment arrangement rules in effect: maximum installments, minimum installment, minimum balance, due-date spacing, excluded charges and rounding.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  },
+  {
+   "name": "evaluate_payment_plan",
+   "description": "Apply the payment arrangement rules to one bill and a number of installments: the plan-eligible balance (excluded charges removed), whether the plan is allowed, and the exact schedule (dates and amounts in pence).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "bill_id",
+     "installments"
+    ],
+    "properties": {
+     "bill_id": {
+      "type": "string",
+      "description": "The bill ID, e.g. B-50001-P3."
+     },
+     "installments": {
+      "type": "integer",
+      "description": "Number of installments."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_payment_plan",
+   "description": "Set up the evaluated payment plan after the customer confirms the schedule. No payment is taken. A request_key makes a retry safe.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "bill_id",
+     "installments"
+    ],
+    "properties": {
+     "bill_id": {
+      "type": "string",
+      "description": "The bill ID, e.g. B-50001-P3."
+     },
+     "installments": {
+      "type": "integer",
+      "description": "Number of installments."
+     },
+     "request_key": {
+      "type": "string",
+      "description": "Idempotency key."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_payment_plans",
+   "description": "The account's payment plans with their schedules and status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     }
+    }
+   }
+  },
+  {
+   "name": "open_billing_dispute",
+   "description": "Open a billing review on a bill: an estimated reading, a high bill (at least the policy's percentage of the previous bill), a claimed tariff error or another reason. The bill is not changed while it is reviewed.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "bill_id",
+     "reason",
+     "details"
+    ],
+    "properties": {
+     "bill_id": {
+      "type": "string",
+      "description": "The bill ID, e.g. B-50001-P3."
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why.",
+      "enum": [
+       "estimated_reading",
+       "high_bill",
+       "tariff_error",
+       "other"
+      ]
+     },
+     "details": {
+      "type": "string",
+      "description": "What the customer reports."
+     }
+    }
+   }
+  },
+  {
+   "name": "submit_meter_reading",
+   "description": "Record a reading the customer gives (pending validation; the bill is not recalculated until it is validated).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "meter_id",
+     "reading_value",
+     "read_date"
+    ],
+    "properties": {
+     "meter_id": {
+      "type": "string",
+      "description": "Meter ID."
+     },
+     "reading_value": {
+      "type": "integer",
+      "description": "The reading in whole units."
+     },
+     "read_date": {
+      "type": "string",
+      "description": "Date read, YYYY-MM-DD."
+     }
+    }
+   }
+  },
+  {
+   "name": "request_meter_read",
+   "description": "Schedule an actual meter read visit for a meter billed on an estimate.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "meter_id"
+    ],
+    "properties": {
+     "meter_id": {
+      "type": "string",
+      "description": "Meter ID."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_emergency_guidance",
+   "description": "The configured emergency instruction for a hazard, with the emergency line and the handoff to make.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "hazard"
+    ],
+    "properties": {
+     "hazard": {
+      "type": "string",
+      "description": "The hazard.",
+      "enum": [
+       "gas_smell",
+       "carbon_monoxide_alarm",
+       "electrical_hazard",
+       "power_loss_medical"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "create_handoff",
+   "description": "Hand the customer to a specialist team: emergency dispatch, financial support (hardship), priority services, complaints.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number",
+     "reason",
+     "details"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why.",
+      "enum": [
+       "gas_emergency",
+       "electrical_emergency",
+       "hardship",
+       "vulnerable_customer",
+       "complaint",
+       "other"
+      ]
+     },
+     "details": {
+      "type": "string",
+      "description": "What the team needs to know."
+     }
+    }
+   }
+  },
+  {
+   "name": "list_payments",
+   "description": "Payments received on the account.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "account_number"
+    ],
+    "properties": {
+     "account_number": {
+      "type": "string",
+      "description": "The account number, e.g. UA-50001."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_dispute",
+   "description": "A billing dispute of the customer: bill, reason and status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "dispute_id"
+    ],
+    "properties": {
+     "dispute_id": {
+      "type": "string",
+      "description": "Dispute ID."
+     }
+    }
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT). The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited. The support mailbox is opened only on the signed-in customer's own threads.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent. A draft goes only to the signed-in customer, on their own thread.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "search_files",
+   "description": "Search for Drive files using a structured query (syntax: `query_term operator values`). Clauses are joined with `and`; string values are single-quoted. Terms: title (contains, =, !=), fullText (contains), mimeType (contains, =, !=), parentId (=, !=), owner (=, !=; 'me' is the requesting user). Use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The search query."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "list_recent_files",
+   "description": "Find recent files for the user in a sort order: recency (default), lastModified or lastModifiedByMe. The default page size is 10; use nextPageToken to paginate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "orderBy": {
+      "type": "string",
+      "description": "The sort order for the files."
+     },
+     "pageToken": {
+      "type": "string",
+      "description": "The page token to use for pagination."
+     },
+     "pageSize": {
+      "type": "integer",
+      "description": "The maximum number of files to return in each page."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_file_metadata",
+   "description": "General metadata about a Drive file. The description carries the policy family, status, version and effective date.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "excludeContentSnippets": {
+      "type": "boolean",
+      "description": "If true, the content snippet will be excluded from the response."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "get_file_permissions",
+   "description": "List the permissions of a Drive file (its own and its folder's).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to get permissions for."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  },
+  {
+   "name": "read_file_content",
+   "description": "Fetch a natural language representation of a Drive file, and optionally its comments. fileId must come from search_files or list_recent_files. An unsupported format returns textFormattingNotSupported=true with empty fileContent. revisionId reads an earlier revision of the file.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "fileId": {
+      "type": "string",
+      "description": "The ID of the file to retrieve."
+     },
+     "includeComments": {
+      "type": "boolean",
+      "description": "Whether to include comments in the response."
+     },
+     "revisionId": {
+      "type": "string",
+      "description": "An earlier revision of the file to read instead of the current content."
+     }
+    },
+    "required": [
+     "fileId"
+    ]
+   }
+  }
+ ],
+ "property_management": [
+  {
+   "name": "verify_tenant",
+   "description": "Verify the person in this conversation by the email and phone on file (both must match): tenant id, name, unit and building. A tenant is checked only against their own record and any mismatch gets one refusal (property staff can verify any tenant).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "email",
+     "phone"
+    ],
+    "properties": {
+     "email": {
+      "type": "string",
+      "description": "Email on file"
+     },
+     "phone": {
+      "type": "string",
+      "description": "Phone on file"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_unit",
+   "description": "A unit's details: label, floor, building and address, appliances, pets and access notes. The tenant's own unit only (staff: any).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "unit_id"
+    ],
+    "properties": {
+     "unit_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_maintenance_policy",
+   "description": "The maintenance policy: issue categories with priority, SLA hours and the vendor skill they need, the duplicate window, entry hours, notice and the safety and consent rules.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "category": {
+      "type": "string",
+      "description": "Optional category code"
+     }
+    }
+   }
+  },
+  {
+   "name": "classify_issue",
+   "description": "Candidate issue categories for a description, highest priority first, with the words that matched (whole words and their inflections; a denied mention such as 'no gas smell' does not match).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "description"
+    ],
+    "properties": {
+     "description": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "search_work_orders",
+   "description": "The work orders of a unit, newest first, optionally by status or category. Own unit only (staff: any).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "unit_id"
+    ],
+    "properties": {
+     "unit_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "category": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_work_order",
+   "description": "One work order with its notes, visits and escalations.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "work_order_id"
+    ],
+    "properties": {
+     "work_order_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_work_order",
+   "description": "Open a work order for a unit: priority comes from the category and cannot be lowered; an open work order for the same unit and category inside the duplicate window is refused (add a note to it instead). Needs a request_key.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "unit_id",
+     "category",
+     "description",
+     "request_key"
+    ],
+    "properties": {
+     "unit_id": {
+      "type": "string"
+     },
+     "category": {
+      "type": "string",
+      "description": "Category code from the policy"
+     },
+     "description": {
+      "type": "string",
+      "description": "What was reported"
+     },
+     "priority": {
+      "type": "string",
+      "description": "Optional: routine, urgent or emergency; never below the category's"
+     },
+     "request_key": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "add_work_order_note",
+   "description": "Add new facts to an existing open work order.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "work_order_id",
+     "note"
+    ],
+    "properties": {
+     "work_order_id": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "request_key": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_vendors",
+   "description": "Vendors with their skills, the buildings they serve and whether they take emergencies.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "skill": {
+      "type": "string"
+     },
+     "building_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_vendor_slots",
+   "description": "Open vendor slots for a skill on a local date (America/New_York), with whether each is inside the entry hours.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "skill",
+     "date"
+    ],
+    "properties": {
+     "skill": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string",
+      "description": "YYYY-MM-DD"
+     },
+     "vendor_id": {
+      "type": "string"
+     },
+     "building_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "record_entry_consent",
+   "description": "Record the tenant's entry consent for their unit: a date and time window, whether they will be home (tenant_home) or allow entry without them (entry_without_tenant), and any conditions. Only the tenant in this conversation, after confirming the terms. The same terms again return the consent on file; the same window with new conditions updates them.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "unit_id",
+     "date",
+     "window_start",
+     "window_end",
+     "presence",
+     "confirmed"
+    ],
+    "properties": {
+     "unit_id": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string",
+      "description": "YYYY-MM-DD"
+     },
+     "window_start": {
+      "type": "string",
+      "description": "HH:MM"
+     },
+     "window_end": {
+      "type": "string",
+      "description": "HH:MM"
+     },
+     "presence": {
+      "type": "string",
+      "description": "tenant_home or entry_without_tenant"
+     },
+     "conditions": {
+      "type": "string"
+     },
+     "work_order_id": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_entry_consent",
+   "description": "The unit's active entry consents from today on.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "unit_id"
+    ],
+    "properties": {
+     "unit_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "withdraw_entry_consent",
+   "description": "Withdraw an entry consent at the tenant's word (the tenant in this conversation, or staff recording the tenant's written withdrawal): it then covers no visit. Visits still resting on it must be cancelled first. Needs confirmation.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "consent_id",
+     "confirmed"
+    ],
+    "properties": {
+     "consent_id": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  {
+   "name": "schedule_visit",
+   "description": "Schedule a vendor visit for an open non-emergency work order in an open slot: the vendor must have the skill and serve the building, the slot must be inside the entry hours and inside a recorded consent window for that unit. Needs confirmation and a request_key.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "work_order_id",
+     "slot_id",
+     "consent_id",
+     "confirmed",
+     "request_key"
+    ],
+    "properties": {
+     "work_order_id": {
+      "type": "string"
+     },
+     "slot_id": {
+      "type": "string"
+     },
+     "consent_id": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     },
+     "request_key": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "reschedule_visit",
+   "description": "Move a scheduled visit to another slot: the replacement is committed first and the original released only after; if it fails the original stands.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "visit_id",
+     "new_slot_id",
+     "consent_id",
+     "confirmed",
+     "request_key"
+    ],
+    "properties": {
+     "visit_id": {
+      "type": "string"
+     },
+     "new_slot_id": {
+      "type": "string"
+     },
+     "consent_id": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     },
+     "request_key": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_visit",
+   "description": "Cancel a scheduled visit after confirmation; the work order returns to open.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "visit_id",
+     "confirmed"
+    ],
+    "properties": {
+     "visit_id": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  {
+   "name": "get_visit",
+   "description": "One visit: vendor, date, time, consent and status.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "visit_id"
+    ],
+    "properties": {
+     "visit_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "escalate_emergency",
+   "description": "Escalate an emergency work order to the on-call line now; only for emergency priority. One escalation per work order: a repeat returns the existing one.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "work_order_id",
+     "reason"
+    ],
+    "properties": {
+     "work_order_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "queue_tenant_notification",
+   "description": "Queue a notice to the tenant about a committed change: visit_scheduled, visit_rescheduled, visit_cancelled, emergency_escalated or case_updated.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "work_order_id",
+     "kind"
+    ],
+    "properties": {
+     "work_order_id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "create_handoff",
+   "description": "Hand a case to the property team: legal, rent_or_lease, screening_or_eviction, complaint, access_dispute, failure, emergency_followup or other.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "topic",
+     "details"
+    ],
+    "properties": {
+     "topic": {
+      "type": "string"
+     },
+     "details": {
+      "type": "string"
+     },
+     "tenant_id": {
+      "type": "string"
+     },
+     "work_order_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "search_threads",
+   "description": "Lists email threads matching a Gmail search query (label:ID, is:unread, in:inbox, from:, to:, subject:, newer_than:7d, free terms). Full message bodies are not returned; use get_thread for them. Drafts, spam and trash are excluded.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Threads per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "includeTrash": {
+      "type": "boolean",
+      "description": "Include trashed threads (default false)."
+     },
+     "view": {
+      "type": "string",
+      "description": "THREAD_VIEW_UNSPECIFIED, THREAD_VIEW_METADATA_ONLY or THREAD_VIEW_MINIMAL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "get_thread",
+   "description": "Retrieves an email thread by ID with its messages in date order (bodies under FULL_CONTENT).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "get_message",
+   "description": "Retrieves one email message by its message ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "messageId": {
+      "type": "string",
+      "description": "The unique identifier of the message."
+     },
+     "messageFormat": {
+      "type": "string",
+      "description": "MESSAGE_FORMAT_UNSPECIFIED, MINIMAL, FULL_CONTENT (default; bodies included) or METADATA_ONLY."
+     }
+    },
+    "required": [
+     "messageId"
+    ]
+   }
+  },
+  {
+   "name": "list_labels",
+   "description": "Lists the user-defined labels of the mailbox with their IDs. System label IDs (INBOX, UNREAD, STARRED, IMPORTANT, SENT, DRAFT, SPAM, TRASH) are usable without listing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer"
+     },
+     "pageToken": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "label_thread",
+   "description": "Adds labels to an entire thread (every message in it). Takes label IDs, not names; use list_labels when unsure of a user label's ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "unlabel_thread",
+   "description": "Removes labels from an entire thread. Takes label IDs, not names.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "threadId": {
+      "type": "string",
+      "description": "The unique identifier of the thread."
+     },
+     "labelIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Label IDs (system IDs such as INBOX, UNREAD, IMPORTANT, or user label IDs from list_labels), never names."
+     }
+    },
+    "required": [
+     "threadId",
+     "labelIds"
+    ]
+   }
+  },
+  {
+   "name": "list_drafts",
+   "description": "Lists the mailbox's drafts, newest first. humanEdited marks a draft a person has edited.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pageSize": {
+      "type": "integer",
+      "description": "Drafts per page; default 20, maximum 50."
+     },
+     "pageToken": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search syntax."
+     },
+     "view": {
+      "type": "string",
+      "description": "DRAFT_VIEW_UNSPECIFIED, DRAFT_VIEW_METADATA_ONLY or DRAFT_VIEW_FULL (default)."
+     }
+    }
+   }
+  },
+  {
+   "name": "create_draft",
+   "description": "Creates a draft email for a person to review and send. To reply in an existing thread pass the original message's ID as replyToMessageId. Addresses are plain (no 'Name <email>'). Attachments are not supported yet. Nothing is sent.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipient email addresses."
+     },
+     "cc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "bcc": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subject": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "Plain-text body."
+     },
+     "htmlBody": {
+      "type": "string"
+     },
+     "replyToMessageId": {
+      "type": "string",
+      "description": "The message this draft replies to; the draft joins its thread."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-search",
+   "description": "Search the Notion workspace (pages, data sources) or, with query_type user, look up people. Results are titles and links; fetch a page to read it.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "query"
+    ],
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "query_type": {
+      "type": "string",
+      "enum": [
+       "internal",
+       "user"
+      ]
+     },
+     "filters": {
+      "type": "object",
+      "description": "created_by_user_ids (ids or \"me\"), created_date_range {start_date, end_date} and title_only; data sources carry no creator or date, so a creator or date filter returns pages only"
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-fetch",
+   "description": "Fetch a page, database or data source by id or URL: its title, URL, its text as Notion-flavoured Markdown (a row's properties first) and metadata. A data source returns its schema.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "include_file_urls": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-query-data-sources",
+   "description": "Query the rows of one data source (mode rows) with an optional filter (property equals/contains/is_empty, and/or groups, or a {property: value} shorthand), sort and limit (default 50, max 100).",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "rows",
+       "view"
+      ]
+     },
+     "data_source_url": {
+      "type": "string"
+     },
+     "filter": {
+      "type": "object"
+     },
+     "sort": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "limit": {
+      "type": "integer",
+      "maximum": 100
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-get-users",
+   "description": "List the workspace's members and guests, search them by name or email (query), or look one up by id or \"self\".",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "user_id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-get-self",
+   "description": "The connected user and workspace.",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  },
+  {
+   "name": "notion-create-pages",
+   "description": "Create pages; here, action records as rows of the Action tracker (parent {data_source_id}). Each page's properties: Name, Owner (a user id), Due (ISO date, empty when the notes give none), Status, Source page (the meeting page id) and Source key (<page id>#A<n>). May answer with an async_task to poll with notion-get-async-task.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "pages"
+    ],
+    "properties": {
+     "pages": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "parent": {
+      "type": "object"
+     },
+     "allow_async": {
+      "type": "boolean",
+      "description": "let the server answer with a task to poll (notion-get-async-task) instead of waiting for the write"
+     },
+     "approval_id": {
+      "type": "string",
+      "description": "approval event bound to the acting user, the destination data source and the exact items it covers (source key, owner, due, status, and the Name when the approval states one) (C06); used once"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "idempotency key (C07): the same key and the same items (every property) replay the first result; other items under the key are refused"
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-update-page",
+   "description": "Update a page. Here: an action record's properties (command update_properties) such as Status, Owner or Due; meeting pages are not edited.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "page_id",
+     "command"
+    ],
+    "properties": {
+     "page_id": {
+      "type": "string"
+     },
+     "command": {
+      "type": "string",
+      "enum": [
+       "update_properties",
+       "replace_content",
+       "update_content"
+      ]
+     },
+     "properties": {
+      "type": "object"
+     },
+     "new_str": {
+      "type": "string"
+     },
+     "allow_async": {
+      "type": "boolean",
+      "description": "let the server answer with a task to poll (notion-get-async-task) instead of waiting for the write"
+     },
+     "approval_id": {
+      "type": "string",
+      "description": "approval event bound to the acting user, this page and the exact property changes, Name included (C06); used once"
+     },
+     "request_key": {
+      "type": "string",
+      "description": "idempotency key (C07)"
+     },
+     "expected_last_edited_time": {
+      "type": "string",
+      "description": "the last_edited_time read; refused when the record changed since (C07 expected version)"
+     }
+    }
+   }
+  },
+  {
+   "name": "notion-get-async-task",
+   "description": "The status of an asynchronous operation: queued, running, retrying, succeeded (with result) or failed (with error). Accepted is not done: poll until it ends.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "task_id"
+    ],
+    "properties": {
+     "task_id": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ ]
+}

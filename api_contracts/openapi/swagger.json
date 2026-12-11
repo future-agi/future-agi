@@ -84640,6 +84640,45 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-releases/fit/progress/{progress_id}/": {
+            "get": {
+                "operationId": "simulate_api_harness-releases_fit_fit_progress",
+                "description": "Where a fit asked with this `progress_id` has got, step by step, while it runs: the\nstep under way, how many are finished, and the step that failed and why. Every step is\npending until the fit starts.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseFitProgress"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "progress_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-source-reviews/": {
             "post": {
                 "operationId": "simulate_api_harness-source-reviews_create",
@@ -228986,6 +229025,92 @@
                         "minLength": 1,
                         "x-nullable": true
                     }
+                },
+                "progress_id": {
+                    "title": "Progress id",
+                    "description": "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`).",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HarnessReleaseFitStep": {
+            "required": [
+                "key",
+                "label",
+                "state",
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "map",
+                        "check",
+                        "count"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "done",
+                        "skipped",
+                        "failed"
+                    ]
+                },
+                "detail": {
+                    "title": "Detail",
+                    "description": "What the step found, or why it failed.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessReleaseFitProgress": {
+            "required": [
+                "steps",
+                "done",
+                "total",
+                "current",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseFitStep"
+                    }
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "current": {
+                    "title": "Current",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "boolean"
                 }
             }
         },
