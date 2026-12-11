@@ -679,15 +679,16 @@ def test_a_template_test_run_hands_on_a_mapped_call_context_with_no_url(
 
 
 @pytest.mark.parametrize("place", TEMPLATE_TEST_PLACES)
-def test_a_template_test_run_hands_on_no_mapped_call_context_with_a_url_key(
+def test_a_template_test_run_hands_on_a_mapped_call_context_without_its_url_key(
     judge, template_test_run, call_execution, place
 ):
     context = _url_key_context(call_execution, "top-level-key")
 
     template_test_run(_template_test_sent_in(place, context))
 
-    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
-    assert "call_context" not in judge.logged[0]
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    served = _template_test_context(place, run_kwargs, judge.logged[0])
+    assert served == _url_key_served("top-level-key")
 
 
 @pytest.fixture
@@ -745,7 +746,7 @@ def test_a_function_template_test_run_hands_on_its_call_context_with_no_url(
         _assert_fields_without_a_url_are_kept(context)
 
 
-def test_a_function_template_test_run_hands_on_no_call_context_with_a_url_key(
+def test_a_function_template_test_run_hands_on_its_call_context_without_its_url_key(
     judge, function_template_test_run, call_execution
 ):
     context = _url_key_context(call_execution, "top-level-key")
@@ -753,5 +754,10 @@ def test_a_function_template_test_run_hands_on_no_call_context_with_a_url_key(
     function_template_test_run({"call_context": context})
 
     run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
-    assert "call_context" not in run_kwargs["configuration"]["config"]
-    assert "call_context" not in judge.logged[0]
+    logged = json.loads(judge.logged[0])
+    for served in (
+        run_kwargs["configuration"]["config"]["call_context"],
+        logged["configuration"]["config"]["call_context"],
+        logged["config"]["call_context"],
+    ):
+        assert served == _url_key_served("top-level-key")
