@@ -1,5 +1,6 @@
 """The RL evaluations API: what a trainer sends to score a checkpoint on the test split, and
-the counts it reads back. No field names a task; the split is not a field."""
+the counts it reads back. No field names a task (per_task uses an opaque task id and is populated
+only once terminal); the split is not a field."""
 
 from rest_framework import serializers
 
@@ -38,6 +39,14 @@ class RlEvaluationProvenanceSerializer(serializers.Serializer):
     suite = RlReleaseRefSerializer()
 
 
+class RlEvaluationPerTaskSerializer(serializers.Serializer):
+    task_id = serializers.CharField()
+    trials = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    ungraded = serializers.IntegerField()
+
+
 class RlEvaluationSerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
     env_name = serializers.CharField()
@@ -56,6 +65,7 @@ class RlEvaluationSerializer(serializers.Serializer):
     running = serializers.IntegerField()
     waiting = serializers.IntegerField()
     ungraded_by = serializers.DictField(child=serializers.IntegerField())
+    per_task = RlEvaluationPerTaskSerializer(many=True)
     pass_rate = serializers.FloatField(allow_null=True)
     pass_rate_wilson_95 = serializers.ListField(
         child=serializers.FloatField(), allow_null=True

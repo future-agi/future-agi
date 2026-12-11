@@ -255,6 +255,7 @@ lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression
 lib/key-administrator.ts	factory req=request	1	ApiClient
 lib/licensed-customer.ts	factory req=pwRequest	1	ApiClient
+lib/licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/mock-model-fixtures.ts	factory req=request	1	ApiClient
 lib/otlp-delivery.ts	send req.post url	1	reviewed first-hop expression
 lib/page-sign-in.ts	factory req=request	1	ApiClient

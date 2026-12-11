@@ -2530,6 +2530,7 @@ def _isolation_boot(
     monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: provider)
     monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
     monkeypatch.setattr(rl_sessions, "_start_boot", rl_sessions.boot)
+    monkeypatch.setattr(rl_sessions, "_start_tools_discovery", lambda *_a, **_kw: None)
 
     def _sandbox_call(method, url, headers=None, data=b"", json=None, **_kwargs):
         body = data if json is None else __import__("json").dumps(json)
