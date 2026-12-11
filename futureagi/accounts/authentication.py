@@ -17,6 +17,7 @@ from django.db import (
     OperationalError,
     transaction,
 )
+from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
 from django.http import JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
@@ -41,6 +42,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
@@ -55,8 +57,10 @@ from accounts.services.scope_selection import (
 )
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
+from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.routers import primary_required
 from tfc.utils.api_errors import (
     ApiErrorCode,
     build_error_envelope,
@@ -177,6 +181,7 @@ WORKSPACE_WRITE_EXEMPT_PATHS = (
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
 NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
+ORGANIZATION_MEMBERSHIP_DENIED = "You're not a member of this organization."
 NO_ORGANIZATION_WRITE_PATHS = (
     "/accounts/organizations/create/",
     "/accounts/organizations/new/",
@@ -472,6 +477,7 @@ class APIKeyAuthentication(BaseAuthentication):
             return None
         return self._authenticate_key_pair(request, api_key, secret_key)
 
+    @primary_required
     def _authenticate_key_pair(self, request, api_key, secret_key):
         """The user an organization API key pair acts as, with every key refusal applied."""
         if _has_nul(api_key, secret_key):
@@ -506,14 +512,7 @@ class APIKeyAuthentication(BaseAuthentication):
             if user is None:
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
-            # Store the API key info in request for workspace context
-            request.org_api_key = org_api_key
-
-            # Bind user context for structured logging
-            self._bind_user_context(user)
-
-            # Set workspace context after API key authentication
-            self._set_workspace_context(request, user)
+            self._set_api_key_context(request, user, org_api_key)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -522,6 +521,11 @@ class APIKeyAuthentication(BaseAuthentication):
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
+
+    def _set_api_key_context(self, request, user, org_api_key):
+        request.org_api_key = org_api_key
+        self._bind_user_context(user)
+        self._set_workspace_context(request, user)
 
     @staticmethod
     def _bind_request_scope(
@@ -541,6 +545,7 @@ class APIKeyAuthentication(BaseAuthentication):
         """Bind the authorized scope for views, response middleware and model code."""
         from tfc.middleware.workspace_context import set_workspace_context
 
+        require_active_membership = getattr(request, "org_api_key", None) is not None
         # --- Step 1: Resolve current organization ---
         organization = self._resolve_organization(request, user)
 
@@ -566,7 +571,11 @@ class APIKeyAuthentication(BaseAuthentication):
             )
             return
 
-        org_level = user.get_membership_level(organization)
+        if require_active_membership:
+            membership = user.get_membership(organization)
+            org_level = membership.level_or_legacy if membership is not None else None
+        else:
+            org_level = user.get_membership_level(organization)
         if org_level is None:
             logger.warning(
                 "access_denied",
@@ -576,7 +585,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 path=request.path,
                 method=request.method,
             )
-            raise PermissionDenied("You're not a member of this organization.")
+            raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -585,7 +594,11 @@ class APIKeyAuthentication(BaseAuthentication):
             if getattr(request, "auth_scope", None) is not None:
                 workspace = self._get_scoped_default_workspace(user, organization)
             else:
-                workspace = self._get_user_default_workspace(user, organization)
+                workspace = self._get_user_default_workspace(
+                    user,
+                    organization,
+                    require_active_membership=require_active_membership,
+                )
 
         # Reads without a current workspace stay in the caller's workspaces.
         # Below organization Admin, that is the organization's default
@@ -597,8 +610,12 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace = self._seated_default_workspace(user, organization)
             no_workspace_access = workspace is None
 
-        # Check workspace access permissions
-        if workspace and not self._user_has_workspace_access(user, workspace):
+        # A key's workspace access is checked with its grants below.
+        if (
+            not require_active_membership
+            and workspace
+            and not self._user_has_workspace_access(user, workspace)
+        ):
             raise PermissionDenied("Access denied to this workspace")
 
         # A marked request reads only the routes on NO_WORKSPACE_ALLOWED_URL_NAMES
@@ -609,32 +626,47 @@ class APIKeyAuthentication(BaseAuthentication):
         # request. A request without the mark takes the write check below.
         if no_workspace_access:
             refuse_without_workspace(request)
-        elif _is_workspace_write(request):
-            if workspace is None:
-                can_write = org_level >= Level.ADMIN
-            elif request.method == "POST" and re.fullmatch(
+
+        is_write = not no_workspace_access and _is_workspace_write(request)
+        # Workspace access was verified above. Any member may remove their own
+        # queue membership; the action checks workspace write access before
+        # removing anyone else.
+        removes_own_queue_membership = (
+            is_write
+            and workspace is not None
+            and request.method == "POST"
+            and re.fullmatch(
                 r"/model-hub/annotation-queues/[^/]+/remove-member/?", request.path
-            ):
-                # Workspace access was verified above. Any member may remove
-                # their own queue membership; the action checks workspace
-                # write access before removing anyone else.
-                can_write = True
-            else:
-                can_write = self._can_write_to_workspace(user, workspace)
-            if not can_write:
-                logger.info(
-                    "access_denied",
-                    reason="read_only" if workspace else "no_workspace",
-                    user_id=str(user.id),
-                    organization_id=str(organization.id),
-                    path=request.path,
-                    method=request.method,
+            )
+        )
+        if require_active_membership:
+            org_level, can_write = self._key_workspace_permissions(
+                user, organization, workspace
+            )
+            can_write = can_write or bool(removes_own_queue_membership)
+        elif workspace is None:
+            can_write = not is_write or org_level >= Level.ADMIN
+        else:
+            can_write = (
+                not is_write
+                or bool(removes_own_queue_membership)
+                or self._can_write_to_workspace(user, workspace)
+            )
+
+        if is_write and not can_write:
+            logger.info(
+                "access_denied",
+                reason="read_only" if workspace else "no_workspace",
+                user_id=str(user.id),
+                organization_id=str(organization.id),
+                path=request.path,
+                method=request.method,
+            )
+            if workspace is None and org_level >= Level.MEMBER:
+                raise PermissionDenied(
+                    "Ask an admin to add you to a workspace before making changes."
                 )
-                if workspace is None and org_level >= Level.MEMBER:
-                    raise PermissionDenied(
-                        "Ask an admin to add you to a workspace before making changes."
-                    )
-                raise workspace_write_denied(request)
+            raise workspace_write_denied(request)
 
         self._bind_request_scope(
             request,
@@ -782,6 +814,8 @@ class APIKeyAuthentication(BaseAuthentication):
         else:
             return self._key_default_workspace(key, user, organization)
 
+        # A workspace-bound key has exactly one candidate, and the acting
+        # user's access is checked for the workspace selected.
         workspace = Workspace.no_workspace_objects.filter(
             pk=workspace_id, organization=organization, is_active=True
         ).first()
@@ -827,6 +861,48 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace_id is not None:
             raise selection_denied(request, "workspace")
 
+    @staticmethod
+    def _key_workspace_permissions(user, organization, workspace):
+        """Read the key user's active membership and workspace grant together."""
+        memberships = OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization, is_active=True
+        )
+        if workspace is not None:
+            if workspace.organization_id != organization.pk:
+                raise PermissionDenied("Access denied to this workspace")
+            grants = WorkspaceMembership.no_workspace_objects.filter(
+                Q(organization_membership=OuterRef("pk"))
+                | Q(organization_membership__isnull=True),
+                user=user,
+                workspace=workspace,
+                is_active=True,
+            ).annotate(
+                writable=Case(
+                    When(level=Level.WORKSPACE_VIEWER, then=False),
+                    When(
+                        level__in=(Level.WORKSPACE_MEMBER, Level.WORKSPACE_ADMIN),
+                        then=True,
+                    ),
+                    default=Q(role__in=RolePermissions.WRITE_ACCESS_ROLES),
+                    output_field=BooleanField(),
+                )
+            )
+            memberships = memberships.annotate(
+                grant_writable=Subquery(grants.values("writable")[:1])
+            )
+        membership = memberships.first()
+        if membership is None:
+            raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
+        org_level = membership.level_or_legacy
+        if workspace is None:
+            return org_level, org_level >= Level.ADMIN
+        # The queryset annotation above; None means no grant row.
+        grant_writable = getattr(membership, "grant_writable", None)
+        if org_level < Level.ADMIN and grant_writable is None:
+            raise PermissionDenied("Access denied to this workspace")
+        can_write = org_level in (Level.ADMIN, Level.OWNER) or bool(grant_writable)
+        return org_level, can_write
+
     def _user_has_workspace_access(self, user, workspace):
         """Check if user has access to the workspace"""
         return user.can_access_workspace(workspace)
@@ -835,7 +911,9 @@ class APIKeyAuthentication(BaseAuthentication):
         """Check if user has write access to the workspace"""
         return user.can_write_to_workspace(workspace)
 
-    def _get_user_default_workspace(self, user, organization):
+    def _get_user_default_workspace(
+        self, user, organization, *, require_active_membership=False
+    ):
         """Get user's preferred workspace within the given organization."""
         if not organization:
             return None
@@ -870,21 +948,34 @@ class APIKeyAuthentication(BaseAuthentication):
                 pass
 
         # Fallback: use first existing workspace membership in this org
-        existing_ws_membership = (
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=user,
-                workspace__organization=organization,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                is_active=True,
-            )
-            .select_related("workspace")
-            .first()
-        )
+        workspace_grants = WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).select_related("workspace")
+        existing_ws_membership = workspace_grants.first()
         if existing_ws_membership:
             return existing_ws_membership.workspace
 
         # Only org Admins and Owners can bootstrap a missing seat.
+        if require_active_membership:
+            from accounts.utils import lock_account_and_membership
+
+            with transaction.atomic():
+                membership = lock_account_and_membership(
+                    organization, user, no_key=True
+                )
+                if membership is None or not membership.is_active:
+                    raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
+                # Honor any workspace assigned while this request waited for the locks.
+                existing_ws_membership = workspace_grants.first()
+                if existing_ws_membership:
+                    return existing_ws_membership.workspace
+                return self._get_or_create_default_workspace(
+                    user, organization, locked_membership=membership
+                )
         return self._get_or_create_default_workspace(user, organization)
 
     def _get_scoped_default_workspace(self, user, organization):
@@ -926,12 +1017,20 @@ class APIKeyAuthentication(BaseAuthentication):
         )
         return membership.workspace if membership else None
 
-    def _get_or_create_default_workspace(self, user, organization):
-        """Bootstrap the default workspace only for a current org Admin or Owner."""
+    def _get_or_create_default_workspace(
+        self, user, organization, *, locked_membership=None
+    ):
+        """Bootstrap the default workspace only for a current org Admin or Owner.
+
+        ``locked_membership`` is the caller's already locked membership; it is
+        used as is instead of locking the account again.
+        """
         from accounts.utils import lock_account_and_membership
 
         with transaction.atomic():
-            membership = lock_account_and_membership(organization, user)
+            membership = locked_membership or lock_account_and_membership(
+                organization, user
+            )
             if (
                 membership is None
                 or not membership.is_active
@@ -939,6 +1038,8 @@ class APIKeyAuthentication(BaseAuthentication):
             ):
                 return None
             try:
+                # A concurrent first login may create it between our read and
+                # insert; the helper then returns that workspace instead.
                 default_workspace, _created = get_or_create_default_workspace(
                     organization, created_by=user
                 )
@@ -983,6 +1084,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
     ``APIKeyAuthentication`` tries (and fails) to JWT-decode it.
     """
 
+    @primary_required
     def authenticate(self, request):
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
 
@@ -1034,9 +1136,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         if user is None:
             raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
-        request.org_api_key = org_api_key
-        self._bind_user_context(user)
-        self._set_workspace_context(request, user)
+        self._set_api_key_context(request, user, org_api_key)
         return user, None
 
 

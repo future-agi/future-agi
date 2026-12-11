@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
@@ -33,6 +34,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
     workspace_context,
 )
+from tfc.routers import force_primary
 
 
 def ensure_urlconf_loaded() -> None:
@@ -356,27 +358,30 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            self._require_tenant_access(context)
-            authentication = APIKeyAuthentication()
-            authentication._set_workspace_context(request, context.user)
-            self._require_authenticated_tenant(request, context)
-            # Some legacy GET APIs create a workbench draft. Their catalog
-            # write classification must not bypass Django's write-role check.
-            if (
-                method in {"GET", "HEAD", "OPTIONS"}
-                and not tool.annotations["readOnlyHint"]
-                # This view checks write access itself, only where it would
-                # create the first draft, so viewers can open saved templates.
-                and tool.name != "get_prompt_template"
-                and request.workspace
-                and not authentication._can_write_to_workspace(
-                    context.user, request.workspace
-                )
-                and not (
-                    read_detail and self._is_queue_member_for_item(context, arguments)
-                )
-            ):
-                raise workspace_write_denied(request)
+            with force_primary() if context.api_key is not None else nullcontext():
+                self._require_tenant_access(context)
+                authentication = APIKeyAuthentication()
+                authentication._set_workspace_context(request, context.user)
+                self._require_authenticated_tenant(request, context)
+                # Some legacy GET APIs create a workbench draft. Django's
+                # write-role check applies to them whatever their catalog
+                # write classification says.
+                if (
+                    method in {"GET", "HEAD", "OPTIONS"}
+                    and not tool.annotations["readOnlyHint"]
+                    # This view checks write access itself, only where it would
+                    # create the first draft, so viewers can open saved templates.
+                    and tool.name != "get_prompt_template"
+                    and request.workspace
+                    and not authentication._can_write_to_workspace(
+                        context.user, request.workspace
+                    )
+                    and not (
+                        read_detail
+                        and self._is_queue_member_for_item(context, arguments)
+                    )
+                ):
+                    raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
