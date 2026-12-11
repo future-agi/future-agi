@@ -254,6 +254,44 @@ class SyntheticTaskManager:
             )
             return False
 
+    def mark_failed(
+        self, dataset_id: str, error: str, request_uuid: str | None = None
+    ) -> bool:
+        """
+        Mark a synthetic dataset generation task as failed so pollers stop waiting at 0%.
+        """
+        try:
+            task_key = self._get_task_key(dataset_id)
+            task_data = cache.get(task_key) or {
+                "task_id": request_uuid or "",
+                "dataset_id": str(dataset_id),
+                "request_uuid": request_uuid or "",
+            }
+            if request_uuid and task_data.get("request_uuid") not in (
+                None,
+                "",
+                request_uuid,
+            ):
+                logger.warning(
+                    f"Skipping mark_failed due to request UUID mismatch for dataset {dataset_id}"
+                )
+                return False
+
+            task_data["status"] = "failed"
+            task_data["error"] = str(error)[:1000]
+            task_data["progress"] = 100.0
+            task_data["last_updated"] = str(int(time.time()))
+            cache.set(task_key, task_data, timeout=86400)
+            logger.info(
+                f"Marked synthetic task failed for dataset {dataset_id}: {task_data['error']}"
+            )
+            return True
+        except Exception as e:
+            logger.error(
+                f"Failed to mark synthetic task failed for dataset {dataset_id}: {str(e)}"
+            )
+            return False
+
     def get_progress(self, dataset_id: str, request_uuid: None) -> float | None:
         """
         Get the current progress percentage for a specific task.

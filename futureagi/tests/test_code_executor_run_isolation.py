@@ -263,3 +263,19 @@ def test_the_shared_base_lies_under_the_directory_each_jail_replaces():
     assert binds == ["/", f"{run_dir}:/sandbox"]
     # The old directory every run shared is gone.
     assert "/sandbox/scripts" not in SERVER.read_text()
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_each_default_jail_enforces_process_limit(executor, language):
+    jail = Jail(executor)
+    with mock.patch.object(executor.subprocess, "run", jail):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "success"
+    (call,) = jail.calls
+    argv = call["argv"]
+    jail_args = argv[: argv.index("--")]
+    assert "--rlimit_nproc" in jail_args
+    nproc_value = jail_args[jail_args.index("--rlimit_nproc") + 1]
+    assert int(nproc_value) == executor.FALLBACK_MAX_PROCESSES
+    assert int(nproc_value) > 0

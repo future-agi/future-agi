@@ -1889,12 +1889,20 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         else None
                     )
 
+            run_error_key = f"prompt_template_{template.id}_{version_to_use}_run_error"
+            cached_run_error = cache.get(run_error_key)
+            if cached_run_error and not error_message:
+                error_message = cached_run_error
+
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
             if run_status is None:
-                finished = not still_streaming and len(data["output"]) == max_len
-                run_status = "completed" if finished else "running"
+                if error_message and not still_streaming:
+                    run_status = "failed"
+                else:
+                    finished = not still_streaming and len(data["output"]) == max_len
+                    run_status = "completed" if finished else "running"
 
             return self._gm.success_response(
                 {
@@ -2022,6 +2030,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             else:
                 responses = []
                 value_infos = []
+
+            if is_run is True:
+                is_run = "prompt"
+            effective_version = (
+                version_to_run if version_to_run else execution.template_version
+            )
+            run_error_key = (
+                f"prompt_template_{template.id}_{effective_version}_run_error"
+            )
+            cache.delete(run_error_key)
+
             for i in indices_to_process:
                 # Map the current index to the variable values
                 variable_combination = {
@@ -2156,6 +2175,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except UnavailableModelError as exc:
                     logger.warning("prompt_model_unavailable", result_index=i)
                     message = unavailable_model_message(exc.model_name)
+                    cache.set(run_error_key, message, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
@@ -2173,6 +2193,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
+                    cache.set(run_error_key, str(e), timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),

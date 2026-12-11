@@ -250,6 +250,8 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                     "1",  # 1 MB file writes
                     "--rlimit_nofile",
                     "64",  # Max open files (needs more for network)
+                    "--rlimit_nproc",
+                    str(FALLBACK_MAX_PROCESSES),  # Cap processes/threads per uid
                     "--time_limit",
                     str(timeout),  # Wall clock limit
                 ],
@@ -413,6 +415,10 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                     str(timeout),
                     "--rlimit_nofile",
                     "64",
+                    "--rlimit_nproc",
+                    str(
+                        FALLBACK_MAX_PROCESSES
+                    ),  # Cap processes/threads (covers V8/libuv)
                     "--time_limit",
                     str(timeout),
                 ],
