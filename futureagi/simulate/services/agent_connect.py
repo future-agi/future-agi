@@ -791,6 +791,7 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
@@ -830,6 +831,7 @@ def connect_agent(
         source=cleaned,
         name=name,
         secret_values=env_values,
+        secret_files=secret_files,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
     )

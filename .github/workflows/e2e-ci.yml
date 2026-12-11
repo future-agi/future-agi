@@ -810,7 +810,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -960,6 +960,9 @@ jobs:
           persist-credentials: false
 
       - name: Reclaim runner disk
+        # Frontend builds use < 5 GB and do not relocate Docker's data-root, so
+        # e2e-images-frontend can run on Blacksmith as well as hosted runners.
+        if: matrix.image != 'frontend'
         env:
           RECLAIM_DELETE: background
         run: scripts/reclaim-runner-disk.sh
@@ -1037,13 +1040,14 @@ jobs:
     # error-feed-db-control do not wait for it (see e2e-images). Runtime
     # container env (VITE_HOST_API, VITE_INSIGHTS_HUB, VITE_SKILL_TRACES)
     # configures UI flags via frontend/docker-entrypoint.sh. The env and steps
-    # are e2e-images's.
+    # are e2e-images's (Reclaim runner disk is skipped for frontend, so no
+    # data-root relocation runs here).
     name: E2E images (${{ matrix.image }})
-    needs: [changes, queue-forks]
+    needs: [changes, queue-forks, queue-pool]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
       && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -1264,17 +1268,58 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      # The @saml flows start e2e/lib/saml_idp_server.py on the runner. It
+      # signs with the backend's own pysaml2 fixtures, which need pysaml2,
+      # cryptography and the xmlsec1 binary; the runner's python3 lacks pysaml2
+      # and xmlsec1. Versions match futureagi/uv.lock. Start it in the
+      # background while images download/load and the harness installs; the
+      # await step below checks its exit status and exports E2E_SAML_PYTHON.
+      - name: Install the local SAML IdP's dependencies
+        shell: bash
+        run: |
+          : > /tmp/e2e-saml.log
+          rm -f /tmp/e2e-saml.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c '
+            set -o pipefail
+            status=0
+            {
+              sudo apt-get update -qq &&
+              sudo apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends xmlsec1 &&
+              python3 -m venv "$1/saml-idp" &&
+              "$1/saml-idp/bin/pip" install --quiet pysaml2==7.5.0 cryptography==46.0.5
+            } || status=$?
+            echo "$status" > /tmp/e2e-saml.status
+          ' saml "$RUNNER_TEMP" < /dev/null >> /tmp/e2e-saml.log 2>&1 &
+
       - name: Download the images built once for this run
-        # The e2e-images job's artifacts, with this job's own artifact access
-        # (no extra permission). Skipped where that job did not run (pull
-        # requests). The next build step loads the ones this leg runs; a
-        # missing one only makes the leg bake its images itself.
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
         if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: e2e-image-*
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
           path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
@@ -1350,7 +1395,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -1396,16 +1441,14 @@ jobs:
         working-directory: e2e
         run: yarn catalog:check
 
-      # The @saml flows start e2e/lib/saml_idp_server.py on the runner. It
-      # signs with the backend's own pysaml2 fixtures, which need pysaml2,
-      # cryptography and the xmlsec1 binary; the runner's python3 lacks pysaml2
-      # and xmlsec1. Versions match futureagi/uv.lock.
-      - name: Install the local SAML IdP's dependencies
+      - name: Await the local SAML IdP's dependencies
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xmlsec1
-          python3 -m venv "$RUNNER_TEMP/saml-idp"
-          "$RUNNER_TEMP/saml-idp/bin/pip" install --quiet pysaml2==7.5.0 cryptography==46.0.5
+          for _ in $(seq 300); do [ -s /tmp/e2e-saml.status ] && break; sleep 1; done
+          cat /tmp/e2e-saml.log
+          [ -s /tmp/e2e-saml.status ] || { echo "::error::The local SAML IdP dependency install did not finish."; exit 1; }
+          status=$(cat /tmp/e2e-saml.status)
+          [ "$status" = 0 ] || exit "$status"
           echo "E2E_SAML_PYTHON=$RUNNER_TEMP/saml-idp/bin/python" >> "$GITHUB_ENV"
 
       - name: Await the vendor image prefetch
@@ -1426,7 +1469,7 @@ jobs:
       # restored here before the boot when this run restores the stack, and
       # checked against a fresh migrate on shard 3 after the suite.
       - name: Download the saved database dump
-        if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2110,16 +2153,33 @@ jobs:
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
       - name: Download the images built once for this run
-        # The e2e-images job's artifacts, with this job's own artifact access
-        # (no extra permission). Skipped where that job did not run (pull
-        # requests). The next build step loads the ones this leg runs; a
-        # missing one only makes the leg bake its images itself.
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
         if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: e2e-image-*
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
           path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
@@ -2195,7 +2255,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -2264,7 +2324,7 @@ jobs:
       # boots on the same futureagi-e2e-standalone Postgres volume). Not the
       # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2561,16 +2621,33 @@ jobs:
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
       - name: Download the images built once for this run
-        # The e2e-images job's artifacts, with this job's own artifact access
-        # (no extra permission). Skipped where that job did not run (pull
-        # requests). The next build step loads the ones this leg runs; a
-        # missing one only makes the leg bake its images itself.
+        id: download-images
+        # The e2e-images job's artifacts for this stack's backend variant plus
+        # the shared services (and this run's saved DB dump when present, so
+        # legs hit the Artifacts API once instead of twice), with this job's
+        # own artifact access (no extra permission). Skipped where e2e-images
+        # did not run (pull requests). The next build step loads the ones this
+        # leg runs; a missing one only makes the leg bake its images itself.
         if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: e2e-image-*
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
           path: ${{ runner.temp }}/e2e-images
+
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        # Move the DB dump out of $RUNNER_TEMP/e2e-images before e2e_images.py
+        # removes that workdir; only when download-images succeeded cleanly.
+        if: ${{ steps.download-images.outcome == 'success' && matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
@@ -2646,7 +2723,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
 
@@ -2715,7 +2792,7 @@ jobs:
       # boots on the same futureagi-e2e-standalone Postgres volume). Not the
       # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && steps.db-prefetched.outputs.staged != 'true' }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2995,16 +3072,30 @@ jobs:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
       - name: Download the images built once for this run
-        # The e2e-images job's artifacts, with this job's own artifact access
-        # (no extra permission). Skipped where that job did not run (pull
-        # requests). The next build step loads the ones this leg runs; a
-        # missing one only makes the leg bake its images itself.
+        id: download-images
+        # The e2e-images job's artifacts for the standard backend plus the
+        # shared services (and this run's saved DB dump when present), with
+        # this job's own artifact access (no extra permission). Skipped where
+        # that job did not run (pull requests). The next build step loads the
+        # ones this leg runs; a missing one only makes the leg bake its images
+        # itself.
         if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: e2e-image-*
+          pattern: "{e2e-image-backend-standard-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
           path: ${{ runner.temp }}/e2e-images
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        if: ${{ steps.download-images.outcome == 'success' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the five profile images from the tested commit
         # Use the standard backend as built: this profile mounts its fixtures.
         # docker-bake.hcl gives every stack but Standalone the Dockerfile's
@@ -3038,7 +3129,7 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: yarn
           cache-dependency-path: e2e/yarn.lock
       - name: Check the entitled spec inventory and receipt controls
@@ -3093,7 +3184,7 @@ jobs:
       # with a fresh entitled migrate and gates the run. A restore that fails
       # takes the stack down and the boot migrates from zero.
       - name: Download the saved database dump
-        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && steps.db-prefetched.outputs.staged != 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -3242,16 +3333,29 @@ jobs:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
       - name: Download the images built once for this run
-        # The e2e-images job's artifacts, with this job's own artifact access
-        # (no extra permission). Skipped where that job did not run (pull
-        # requests). The next build step loads the ones this leg runs; a
-        # missing one only makes the leg bake its images itself.
+        id: download-images
+        # The e2e-images job's standard backend artifact (and this run's saved
+        # DB dump), with this job's own artifact access (no extra permission).
+        # Skipped where that job did not run (pull requests). The next build
+        # step loads the backend image; a missing one only makes the leg bake
+        # it itself.
         if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: e2e-image-*
+          pattern: ${{ needs.changes.outputs.db_artifact != '' && format('{0}e2e-image-backend-standard-*,{1}{2}', '{', needs.changes.outputs.db_artifact, '}') || 'e2e-image-backend-standard-*' }}
           path: ${{ runner.temp }}/e2e-images
+      - name: Stage prefetched database dump
+        id: db-prefetched
+        if: ${{ steps.download-images.outcome == 'success' && needs.changes.outputs.db_artifact != '' }}
+        env:
+          DB_ARTIFACT: ${{ needs.changes.outputs.db_artifact }}
+        run: |
+          if [ -d "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" ]; then
+            rm -rf -- "$RUNNER_TEMP/e2e-db-record"
+            mv -- "$RUNNER_TEMP/e2e-images/$DB_ARTIFACT" "$RUNNER_TEMP/e2e-db-record"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the backend image the Error Feed legs run
         # The legs' build, backend only: the migrate needs no other image.
         # The registry login (if any) is in the private Docker config;
@@ -3284,6 +3388,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
             -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
       - name: Download the saved database dump
+        if: steps.db-prefetched.outputs.staged != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.changes.outputs.db_artifact }}
@@ -3355,7 +3460,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.18"
+          node-version: "22"
           cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' && 'yarn' || '' }}
           cache-dependency-path: e2e/yarn.lock
 

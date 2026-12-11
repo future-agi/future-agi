@@ -3031,6 +3031,39 @@ class ExecutionStatusOnlyView(APIView):
         return Response({"status": execution.status})
 
 
+def _save_column_order(
+    test_execution: TestExecution,
+    column_order: list[Any],
+    *,
+    mark_provider: bool = False,
+    touch_updated_at: bool = False,
+) -> None:
+    """Store ``column_order`` (and the ``Provider`` flag when asked) on the
+    execution's row as it is now, leaving its other metadata keys alone.
+
+    The instance may have been loaded before a runner stamped another key, such
+    as ``result_sink``; saving that stale copy whole would drop the stamp. Call
+    only on an execution already found within the caller's scope.
+    """
+    update_fields = ["execution_metadata"]
+    if touch_updated_at:
+        update_fields.append("updated_at")
+    with transaction.atomic():
+        current = (
+            TestExecution.all_objects.select_for_update()
+            .only("execution_metadata")
+            .get(pk=test_execution.pk)
+        )
+        stored = current.execution_metadata
+        metadata = dict(stored) if isinstance(stored, dict) else {}
+        metadata["column_order"] = column_order
+        if mark_provider:
+            metadata["Provider"] = True
+        current.execution_metadata = metadata
+        current.save(update_fields=update_fields)
+    test_execution.execution_metadata = metadata
+
+
 class TestExecutionDetailView(APIView):
     """
     API View to retrieve a specific test execution with all its details and paginated call executions
@@ -4564,9 +4597,9 @@ class TestExecutionColumnOrderView(APIView):
             if not isinstance(test_execution.execution_metadata, dict):
                 test_execution.execution_metadata = {}
             column_order = request.validated_data["column_order"]
-            test_execution.execution_metadata["column_order"] = column_order
-            test_execution.execution_metadata["Provider"] = True
-            test_execution.save()
+            _save_column_order(
+                test_execution, column_order, mark_provider=True, touch_updated_at=True
+            )
 
             return Response(
                 {
@@ -5736,9 +5769,11 @@ class UpdateEvalConfigView(APIView):
                         "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun"
                     )
 
-                # Get all call executions from this test execution
+                # Only finished calls are graded; failed or cancelled ones have
+                # nothing to evaluate.
                 call_executions = CallExecution.objects.filter(
-                    test_execution=test_execution
+                    test_execution=test_execution,
+                    status=CallExecution.CallStatus.COMPLETED,
                 )
 
                 if not call_executions.exists():

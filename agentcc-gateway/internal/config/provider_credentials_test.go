@@ -44,6 +44,79 @@ func TestProviderCredentials(t *testing.T) {
 	}
 }
 
+// Headers known to carry an identifier, type, version, scope or limit are not
+// listed, while every header that carries a credential is.
+func TestProviderCredentials_HeaderNames(t *testing.T) {
+	excluded := map[string]string{
+		"x-api-key-id":       "excluded-id-value-0101",
+		"x-auth-type":        "excluded-type-value-0102",
+		"x-auth-scheme":      "excluded-scheme-value-0103",
+		"x-token-version":    "excluded-version-value-0104",
+		"x-token-scope":      "excluded-scope-value-0105",
+		"x-token-scopes":     "excluded-scopes-value-0106",
+		"x-key-limit":        "excluded-limit-value-0107",
+		"x-key-budget":       "excluded-budget-value-0108",
+		"Idempotency-Key":    "excluded-idem-value-0109",
+		"x-portkey-provider": "excluded-provider-value-0110",
+	}
+	included := map[string]string{
+		"Authorization":        "included-auth-value-0201",
+		"api-key":              "included-api-value-0202",
+		"x-api-key":            "included-xapi-value-0203",
+		"x-goog-api-key":       "included-goog-value-0204",
+		"x-amz-security-token": "included-amz-value-0205",
+		"X-Portkey-Api-Key":    "included-portkey-value-0206",
+	}
+	headers := map[string]string{}
+	for name, value := range excluded {
+		headers[name] = value
+	}
+	for name, value := range included {
+		headers[name] = value
+	}
+
+	cfg := &Config{Providers: map[string]ProviderConfig{"p": {Headers: headers}}}
+	got := cfg.ProviderCredentials()
+	for name, value := range excluded {
+		if slices.Contains(got, value) {
+			t.Errorf("the value of header %q was listed as a credential", name)
+		}
+		if credentialHeaderName(name) {
+			t.Errorf("header %q was treated as a credential name", name)
+		}
+	}
+	for name, value := range included {
+		if !slices.Contains(got, value) {
+			t.Errorf("the value of header %q is missing", name)
+		}
+	}
+}
+
+// The second word of a header value is listed on its own only after a known
+// scheme; the whole value is listed either way.
+func TestProviderCredentials_SchemeToken(t *testing.T) {
+	cfg := &Config{Providers: map[string]ProviderConfig{"p": {Headers: map[string]string{
+		"Authorization": "bearer scheme-token-value-0301",
+		"x-api-key":     "unknown-scheme second-word-value-0302",
+		"x-fal-auth":    "Key key-scheme-token-value-0303",
+	}}}}
+	got := cfg.ProviderCredentials()
+	for _, want := range []string{
+		"bearer scheme-token-value-0301",
+		"scheme-token-value-0301",
+		"unknown-scheme second-word-value-0302",
+		"Key key-scheme-token-value-0303",
+		"key-scheme-token-value-0303",
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("a configured credential is missing (%d listed)", len(got))
+		}
+	}
+	if slices.Contains(got, "second-word-value-0302") {
+		t.Error("the second word after an unknown scheme was listed")
+	}
+}
+
 // A Google service account's private key is listed; the rest of its key
 // file, and a value that is not a key file, add nothing.
 func TestProviderCredentials_ServiceAccountPrivateKey(t *testing.T) {
