@@ -2902,19 +2902,25 @@ class TestFirstActivationStillWorks:
         invitee = User.objects.get(email=email)
         password = invitee.password
 
-        def cancel_before_lock(_password):
+        def cancel_before_lock(*args, **kwargs):
+            # The view checks the password against the account the link names;
+            # a cancel commits while that check runs, before the locked re-read.
             OrganizationInvite.objects.filter(
                 organization=org, target_email=email
             ).update(status=InviteStatus.CANCELLED)
 
         with patch(
             "accounts.views.signup.validate_password", side_effect=cancel_before_lock
-        ):
+        ) as checked:
             resp = _anonymous().post(
                 _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
             )
 
+        checked.assert_called_once()
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert (
+            resp.json()["message"] == "This invitation has been cancelled or expired."
+        )
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
         assert invite.accepted_by_id == invitee.pk
         assert invite.status == InviteStatus.CANCELLED
