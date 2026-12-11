@@ -429,11 +429,12 @@ export default function RunDetail({
     identity?.agentVersion,
   );
   const agentLabel = versionLabel || subjectName || "-";
-  const connectedAgentName = isUnconnectedBenchmarkEnv(env)
-    ? null
-    : (typeof subjectName === "string" && subjectName.trim()) ||
-      env?.composition?.agent?.name?.trim() ||
-      null;
+  const connectedAgentName =
+    isBenchmark && !isUnconnectedBenchmarkEnv(env)
+      ? (typeof subjectName === "string" && subjectName.trim()) ||
+        env?.composition?.agent?.name?.trim() ||
+        null
+      : null;
   const agentSubLine = connectedAgentName
     ? versionLabel && versionLabel !== "-"
       ? `${connectedAgentName} · ${versionLabel}`
