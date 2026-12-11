@@ -1,14 +1,15 @@
-"""API key scopes.
+"""API key scope primitives (library module).
 
 A key carries one scope. ``full`` (the default, and every key made before
 scopes existed) acts as the person who made it. ``observe:read`` reads the
 public Observe query API and nothing else.
 
-A narrower scope is refused everywhere by default: a view admits it only by
-listing ``RequiresKeyScope(<scope>)`` in its ``permission_classes``, and then
-only for reads (GET/HEAD/OPTIONS). ``refuse_scoped_key_request`` enforces that
-during key authentication, so a route that never heard of scopes stays closed
-to a read-only key. Session and JWT callers are never affected.
+A narrower scope is refused everywhere by default when auth wiring is active:
+a view admits it only by listing ``RequiresKeyScope(<scope>)`` in its
+``permission_classes``, and then only for reads (GET/HEAD/OPTIONS). Callers in
+``accounts.authentication`` invoke ``refuse_scoped_key_request`` once the org
+API key scope field and issuance flow are wired in. Session and JWT callers are
+never affected.
 """
 
 from __future__ import annotations

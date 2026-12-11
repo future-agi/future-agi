@@ -87,7 +87,7 @@ def _validate_prompt_run(run, using):
     """Validate scalar links before reading execution data or analysis results."""
     from simulate.models import AgentOptimiser, AgentOptimiserRun, TestExecution
 
-    anchor = run.tenant_lineage
+    anchor = getattr(run, "tenant_lineage", None)
     required = {
         "organization_id",
         "workspace_id",

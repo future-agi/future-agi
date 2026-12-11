@@ -69,3 +69,42 @@ def test_model_catalog_and_pricing_available():
     assert len(AVAILABLE_MODELS) > 0
     pricing = get_model_pricing("gpt-4o")
     assert pricing is not None
+
+    # Retired dev-priced models remain priceable without returning to pickers.
+    retired_expected = {
+        "claude-3-opus": (15.0, 75.0),
+        "claude-3-opus-20240229": (15.0, 75.0),
+        "openrouter/anthropic/claude-3-opus": (15.0, 75.0),
+        "openrouter/anthropic/claude-3-sonnet": (3.0, 15.0),
+        "openrouter/anthropic/claude-3.5-sonnet:beta": (3.0, 15.0),
+        "openrouter/anthropic/claude-3-haiku": (0.25, 1.25),
+        "openrouter/anthropic/claude-3-haiku-20240307": (0.25, 1.25),
+        "openrouter/meta-llama/llama-3-70b-instruct": (0.12, 0.12),
+        "openrouter/meta-llama/llama-3-70b-instruct:nitro": (0.12, 0.12),
+        "openrouter/meta-llama/llama-3-8b-instruct:extended": (0.06, 0.06),
+        "openrouter/meta-llama/llama-3-8b-instruct:free": (0.0, 0.0),
+        "openrouter/mistralai/mistral-7b-instruct:free": (0.0, 0.0),
+        "gemini-1.5-pro": (1.25, 5.0),
+        "gemini-1.5-flash": (0.075, 0.30),
+        "openrouter/google/gemini-pro-1.5": (1.25, 5.0),
+    }
+    picker_names = {m["model_name"] for m in AVAILABLE_MODELS if "model_name" in m}
+    for name, (inp, out) in retired_expected.items():
+        p = get_model_pricing(name)
+        assert p is not None, f"retired model {name} lost pricing"
+        assert p["input_per_1M_tokens"] == inp
+        assert p["output_per_1M_tokens"] == out
+        assert name not in picker_names
+
+
+@pytest.mark.unit
+def test_prompt_optimizer_scope_fails_closed_without_tenant_lineage():
+    from types import SimpleNamespace
+
+    from simulate.utils.prompt_optimizer_scope import (
+        PromptOptimiserScopeError,
+        _validate_prompt_run,
+    )
+
+    with pytest.raises(PromptOptimiserScopeError):
+        _validate_prompt_run(SimpleNamespace(id="run-1"), using="default")

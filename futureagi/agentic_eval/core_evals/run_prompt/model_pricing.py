@@ -9,9 +9,20 @@ _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
 # Only genuine snapshot/alias suffixes (date stamps, -latest, or Bedrock -vN:M)
 # may inherit pricing from a base model. Cross-version suffixes like ".9"
 # (grok-4.9), "-9" (claude-sonnet-5-9), or ".1-flash" (deepseek-v4 -> v4.1-flash)
-# MUST NOT inherit another model's price (OME-1597).
+# MUST NOT inherit another model's price.
 _SNAPSHOT_SUFFIX_RE = re.compile(
-    r"^(?:-latest|-\d{4}-\d{2}-\d{2}|-\d{8}|@\d{8}|-\d{8}-v\d+:\d+|-v\d+:\d+)$"
+    r"^(?:"
+    r"-latest"
+    r"|-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)*"
+    r"|[-@]\d{8}(?:-[a-z0-9]+)*"
+    r"|-\d{2}-\d{4}"
+    r"|-\d{4}"
+    r"|-\d{8}-v\d+:\d+"
+    r"|-v\d+(?::\d+)?"
+    r"|@\d{3}"
+    r"|-(?:preview(?:-[a-z0-9-]+)?|exp(?:-[a-z0-9-]+)?|beta)"
+    r"|:(?:free|beta|exacto|nitro|floor|thinking|extended)"
+    r")$"
 )
 _ROUTER_PROVIDERS = {"openrouter"}
 _PROVIDER_PRIORITY = (
@@ -442,6 +453,72 @@ _PRICING_MODELS = [
         "model_name": "vertex_ai/gemini-2.5-flash-preview-05-20",
         "providers": "vertex_ai",
         "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
+    },
+    # Retired catalog models retained for historical pricing only (not selectable in pickers).
+    {
+        "model_name": "gemini-1.5-pro",
+        "providers": "vertex_ai",
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 5.0},
+    },
+    {
+        "model_name": "gemini-1.5-flash",
+        "providers": "vertex_ai",
+        "pricing": {"input_per_1M_tokens": 0.075, "output_per_1M_tokens": 0.30},
+    },
+    {
+        "model_name": "openrouter/google/gemini-pro-1.5",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 5.0},
+    },
+    {
+        "model_name": "openrouter/anthropic/claude-3-opus",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 15.0, "output_per_1M_tokens": 75.0},
+    },
+    {
+        "model_name": "openrouter/anthropic/claude-3-sonnet",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+    },
+    {
+        "model_name": "openrouter/anthropic/claude-3.5-sonnet:beta",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+    },
+    {
+        "model_name": "openrouter/anthropic/claude-3-haiku",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 1.25},
+    },
+    {
+        "model_name": "openrouter/anthropic/claude-3-haiku-20240307",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.25, "output_per_1M_tokens": 1.25},
+    },
+    {
+        "model_name": "openrouter/meta-llama/llama-3-70b-instruct",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.12, "output_per_1M_tokens": 0.12},
+    },
+    {
+        "model_name": "openrouter/meta-llama/llama-3-70b-instruct:nitro",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.12, "output_per_1M_tokens": 0.12},
+    },
+    {
+        "model_name": "openrouter/meta-llama/llama-3-8b-instruct:extended",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.06, "output_per_1M_tokens": 0.06},
+    },
+    {
+        "model_name": "openrouter/meta-llama/llama-3-8b-instruct:free",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
+    },
+    {
+        "model_name": "openrouter/mistralai/mistral-7b-instruct:free",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
     },
 ]
 
