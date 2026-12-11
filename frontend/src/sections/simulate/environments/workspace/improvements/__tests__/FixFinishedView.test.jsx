@@ -828,25 +828,34 @@ describe("FixFinishedView", () => {
   };
   const runLink = { name: "Open variations run" };
 
-  it("surfaces the failure message instead of suggesting writing variations again when variations already ran", () => {
+  it("shows post-variations count and guidance instead of suggesting writing variations again", () => {
     const serverMsg =
-      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+      "The run had 9 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
     const { unmount } = view({
-      ...tooFew({ v1: "a" }),
-      failure: { code: "fix_targets_too_few", message: serverMsg },
+      ...tooFew({}),
+      check_runs: [],
+      failure: { code: "fix_variations_none", message: serverMsg },
     });
     const ending = within(screen.getByTestId("epoch-ending"));
     expect(ending.getByText(serverMsg)).toBeInTheDocument();
+    expect(
+      ending.getByTestId("too-few-variations-guidance"),
+    ).toHaveTextContent(
+      "Add more failing scenarios to the environment or run again.",
+    );
     expect(ending.queryByText(/let the epoch write variations/)).toBeNull();
     unmount();
 
     view(tooFew({ v1: "a" }));
     const fallbackEnding = within(screen.getByTestId("epoch-ending"));
     expect(
-      fallbackEnding.getByText(/fewer than 12 scenarios failed/i),
+      fallbackEnding.getByText(/wrote variations and still found too few/i),
     ).toBeInTheDocument();
     expect(
       fallbackEnding.queryByText(/let the epoch write variations/),
+    ).toBeNull();
+    expect(
+      fallbackEnding.queryByTestId("too-few-variations-guidance"),
     ).toBeNull();
   });
 
