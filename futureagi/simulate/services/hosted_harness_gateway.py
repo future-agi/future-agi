@@ -1618,6 +1618,14 @@ def _sandbox_collector_url() -> str:
     ).strip()
 
 
+def _harness_observability_url() -> str:
+    """Self-tracing collector URL for the harness controller only, decoupled from simulation export."""
+    return (
+        str(os.environ.get("HARNESS_OBSERVABILITY_URL") or "").strip()
+        or _sandbox_collector_url()
+    )
+
+
 def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
     """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
 
@@ -1768,9 +1776,13 @@ def _platform_simulator_material() -> dict[str, str]:
     # Send only the credentials each job needs. The platform's Observe keys are not
     # among them: a hosted run grades through AgentCC and the platform, so nothing in
     # it uses them.
+    observability_project = (
+        str(os.environ.get("HARNESS_OBSERVABILITY_PROJECT") or "").strip()
+        or str(os.environ.get("FI_HARNESS_PROJECT") or "").strip()
+    )
+    if observability_project:
+        values["HARNESS_OBSERVABILITY_PROJECT"] = observability_project
     for name in (
-        # Where the harness's own traces would go; read only when self-tracing is on.
-        "FI_HARNESS_PROJECT",
         # The caller's surroundings. Without these a hosted call is always heard in the clear,
         # whatever the scenario asked for, because the simulator reads them from its environment.
         "ALK_BACKGROUND_NOISE",
@@ -1788,11 +1800,10 @@ def _platform_simulator_material() -> dict[str, str]:
     catalogue = _noise_catalogue_setting()
     if catalogue:
         values["ALK_BACKGROUND_NOISE_CATALOG"] = catalogue
-    # The sandbox resolves nothing on our network, so the guest's collector is configured
-    # separately and only falls back to ours when they are the same host.
-    collector = _sandbox_collector_url()
-    if collector:
-        values["FI_BASE_URL"] = collector
+    # Keep harness self-tracing endpoint under HARNESS_OBSERVABILITY_URL so FI_BASE_URL stays the customer's.
+    observability_url = _harness_observability_url()
+    if observability_url:
+        values["HARNESS_OBSERVABILITY_URL"] = observability_url
     return values
 
 
@@ -4067,9 +4078,21 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
             # closed rather than falling back to the cloud gateway.
             domains.add(AGENTCC_DEFAULT_HOST)
+    if str(values.get("FI_API_KEY") or "").strip():
+        _fi_base_name, fi_base = configured_base(values, ("FI_BASE_URL",))
+        if fi_base:
+            if fi_base.lower().startswith("https://"):
+                base_host = _base_url_host(values, ("FI_BASE_URL",))
+                if base_host:
+                    try:
+                        ipaddress.ip_address(base_host)
+                    except ValueError:
+                        domains.add(base_host)
+        else:
+            domains.add("api.futureagi.com")
     # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
-    # public https host named by a domain opens. The names above keep their own rules, and the
-    # collector's host (FI_BASE_URL) stays closed.
+    # public https host named by a domain opens. The names above keep their own rules, and bare
+    # FI_BASE_URL stays closed without FI_API_KEY.
     owned = {
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
