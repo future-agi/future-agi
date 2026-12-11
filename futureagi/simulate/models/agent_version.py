@@ -352,7 +352,9 @@ class AgentVersion(BaseModel):
 
             kb_id = snapshot["knowledge_base"]
             if kb_id is not None and knowledge_base_in_scope(kb_id, agent=agent):
-                agent.knowledge_base_id = kb_id
+                agent.knowledge_base_id = (
+                    kb_id if isinstance(kb_id, uuid.UUID) else uuid.UUID(str(kb_id))
+                )
             else:
                 agent.knowledge_base_id = None
         from simulate.models.agent_skill import AgentVersionSkill
