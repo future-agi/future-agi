@@ -239,6 +239,52 @@ class InstallBootstrapFailFastTests(unittest.TestCase):
         self.assertIn("ready-loop-finished", result.stdout)
         self.assertNotIn("die:", result.stderr)
 
+    def test_unhandled_traceback_reports_cause_line_not_bare_traceback(self) -> None:
+        result = self._run(
+            "app-1  | Traceback (most recent call last):\n"
+            'app-1  |   File "/opt/futureagi/bin/bootstrap.py", line 739, in <module>\n'
+            "app-1  |     main()\n"
+            "app-1  | RuntimeError: createcachetable is disabled during mutation-free startup\n"
+            "app-1  | [bootstrap] retrying in 30s\n"
+        )
+
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn(
+            "[bootstrap] FAILED: RuntimeError: createcachetable is disabled during mutation-free startup",
+            result.stderr,
+        )
+        self.assertNotIn("die: Traceback", result.stderr)
+        self.assertFalse(self.sleep_log.exists())
+
+    def test_timeout_without_migration_progress_omits_slow_host_hint(self) -> None:
+        (self.project / ".env").write_text(
+            "INSTALL_READY_TIMEOUT_SECONDS=60\nINSTALL_READY_MAX_SECONDS=300\n",
+            encoding="utf-8",
+        )
+        result = self._run(
+            "app-1  | [bootstrap] waiting for postgres\n",
+            max_sleeps=100,
+        )
+
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("No migration progress was observed", result.stderr)
+        self.assertNotIn("slow host", result.stderr)
+        self.assertNotIn("INSTALL_READY_MAX_SECONDS", result.stderr)
+
+    def test_timeout_with_migration_progress_includes_slow_host_hint(self) -> None:
+        (self.project / ".env").write_text(
+            "INSTALL_READY_TIMEOUT_SECONDS=60\nINSTALL_READY_MAX_SECONDS=300\n",
+            encoding="utf-8",
+        )
+        result = self._run(
+            "app-1  |   Applying accounts.0001_initial... OK\n",
+            max_sleeps=100,
+        )
+
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("slow host", result.stderr)
+        self.assertIn("INSTALL_READY_MAX_SECONDS", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2965,9 +2965,15 @@ nothing. Change what they are derived from instead, or use a
 
     [[part.section.row]]
     keys = ["STARTUP_DB_MUTATION_MODE"]
-    default = "`operator`"
+    default = "fixed (`operator` on the bootstrap process only)"
     setups = ["S", "D"]
-    text = "Allows the standalone bootstrap job to run database migrations when `ENV_TYPE=production`."
+    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_BOOTSTRAP_MAX_RETRIES"]
+    default = "`5`"
+    setups = ["S"]
+    text = "Maximum consecutive Standalone bootstrap attempts before `[program:bootstrap]` logs `[bootstrap] FAILED:` and stops retrying."
 
     [[part.section.row]]
     keys = ["FI_EMBEDDED_TEMPORAL_WORKER", "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT"]
