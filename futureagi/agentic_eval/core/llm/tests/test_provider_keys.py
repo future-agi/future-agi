@@ -72,7 +72,9 @@ class TestProviderKeyHelpers:
         assert exc.value.provider == "xai"
         assert exc.value.env_var == "XAI_API_KEY"
 
-    def test_gateway_byok_key_is_consulted_when_env_and_supplied_missing(self, clean_env):
+    def test_gateway_byok_key_is_consulted_when_env_and_supplied_missing(
+        self, clean_env
+    ):
         with patch(
             "agentic_eval.core.llm.provider_keys._lookup_gateway_byok_key",
             return_value="test-gateway-byok-openrouter-key",

@@ -3474,7 +3474,7 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3531,7 +3531,11 @@ class GetDatasetTableView(APIView):
                     if task_failed or config_failed or dataset_failed:
                         response_data["synthetic_dataset_status"] = "failed"
                         response_data["synthetic_dataset_error"] = (
-                            (task_info.get("error") if isinstance(task_info, dict) else None)
+                            (
+                                task_info.get("error")
+                                if isinstance(task_info, dict)
+                                else None
+                            )
                             or dataset_config.get("synthetic_generation_error")
                             or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
                         )

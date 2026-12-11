@@ -172,23 +172,38 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
     cell_qs = MagicMock()
 
     with (
-        patch.object(develop_dataset.Organization.objects, "get", return_value=fake_org),
+        patch.object(
+            develop_dataset.Organization.objects, "get", return_value=fake_org
+        ),
         patch.object(develop_dataset, "_dataset_knowledge_base_id", return_value=None),
         patch.object(develop_dataset.Dataset.objects, "get", return_value=fake_dataset),
-        patch.object(develop_dataset.Column.objects, "filter", return_value=col_qs) as col_filter,
-        patch.object(develop_dataset.Cell.objects, "filter", return_value=cell_qs) as cell_filter,
+        patch.object(
+            develop_dataset.Column.objects, "filter", return_value=col_qs
+        ) as col_filter,
+        patch.object(
+            develop_dataset.Cell.objects, "filter", return_value=cell_qs
+        ) as cell_filter,
         patch.object(
             develop_dataset,
             "SyntheticDataAgent",
-            side_effect=SyntheticDataCredentialsError(MISSING_SYNTHETIC_CREDENTIALS_MESSAGE),
+            side_effect=SyntheticDataCredentialsError(
+                MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
+            ),
         ),
-        patch("ee.usage.services.metering.check_usage", return_value=SimpleNamespace(allowed=True, reason="")),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
     ):
         mgr = SyntheticTaskManager()
         req_id = mgr.start_task(ds_id)
         with pytest.raises(SyntheticDataCredentialsError):
             develop_dataset.create_synthetic_dataset._original_func(
-                validated_data={"dataset": {"name": "t"}, "columns": [], "num_rows": 10},
+                validated_data={
+                    "dataset": {"name": "t"},
+                    "columns": [],
+                    "num_rows": 10,
+                },
                 dataset_id=ds_id,
                 organization_id=org_id,
                 creating_synthetic_dataset=True,
@@ -197,10 +212,17 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
 
     assert fake_dataset.status == StatusType.FAILED.value
     assert fake_dataset.dataset_config["synthetic_generation_status"] == "failed"
-    assert fake_dataset.dataset_config["synthetic_generation_error"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
-    col_filter.assert_called_once_with(dataset=fake_dataset, status=StatusType.RUNNING.value)
+    assert (
+        fake_dataset.dataset_config["synthetic_generation_error"]
+        == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
+    )
+    col_filter.assert_called_once_with(
+        dataset=fake_dataset, status=StatusType.RUNNING.value
+    )
     col_qs.update.assert_called_once_with(status=StatusType.FAILED.value)
-    cell_filter.assert_called_once_with(dataset=fake_dataset, status=CellStatus.RUNNING.value)
+    cell_filter.assert_called_once_with(
+        dataset=fake_dataset, status=CellStatus.RUNNING.value
+    )
     cell_qs.update.assert_called_once_with(status=CellStatus.ERROR.value)
     info = mgr.get_task_info(ds_id)
     assert info["status"] == "failed"

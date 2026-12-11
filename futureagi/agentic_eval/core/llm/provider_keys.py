@@ -36,18 +36,30 @@ def _lookup_gateway_byok_key(
     if not provider or not organization_id:
         return None
     try:
+        from django.core.exceptions import ImproperlyConfigured
+        from django.db import DatabaseError
         from model_hub.services.gateway_provider_keys import (
             lookup_gateway_provider_credential,
         )
         from model_hub.utils.model_endpoints import refuse_platform_values
-
+    except ImportError:
+        return None
+    try:
         plain_key, _ = lookup_gateway_provider_credential(
             organization_id, provider, workspace_id=workspace_id
         )
         if isinstance(plain_key, str) and plain_key.strip():
             refuse_platform_values(plain_key)
             return plain_key.strip()
-    except Exception:
+    except (
+        DatabaseError,
+        ImproperlyConfigured,
+        LookupError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
         return None
     return None
 

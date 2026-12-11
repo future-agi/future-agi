@@ -73,9 +73,12 @@ def _lookup_org_byok_key(
     if not organization_id:
         return None
     try:
+        from django.core.exceptions import ImproperlyConfigured
+        from django.db import DatabaseError
+        from model_hub.utils.model_endpoints import refuse_platform_values
+
         from model_hub.models.api_key import ApiKey
-        from model_hub.utils.custom_model_credentials import refuse_platform_values
-    except Exception:
+    except ImportError:
         return None
 
     try:
@@ -87,7 +90,11 @@ def _lookup_org_byok_key(
         candidates = []
         if workspace_id:
             candidates.extend(
-                list(base_qs.filter(workspace_id=workspace_id).order_by("-updated_at")[:2])
+                list(
+                    base_qs.filter(workspace_id=workspace_id).order_by("-updated_at")[
+                        :2
+                    ]
+                )
             )
         candidates.extend(
             list(base_qs.filter(workspace__isnull=True).order_by("-updated_at")[:2])
@@ -98,16 +105,34 @@ def _lookup_org_byok_key(
         for row in candidates:
             try:
                 key_val = row.actual_key
-            except Exception:
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                logger.debug(
+                    "synthetic_byok_key_read_failed",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
                 continue
             if not isinstance(key_val, str) or not key_val.strip():
                 continue
             try:
                 refuse_platform_values(key_val)
-            except Exception:
+            except ValueError as exc:
+                logger.debug(
+                    "synthetic_byok_key_rejected",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
                 continue
             return key_val.strip()
-    except Exception as exc:
+    except (
+        DatabaseError,
+        ImproperlyConfigured,
+        LookupError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as exc:
         logger.warning(
             "synthetic_byok_key_lookup_failed",
             provider=provider,
@@ -141,7 +166,9 @@ def resolve_synthetic_llm_config(
        BYOK key, then provider env var, then fallback providers.
     4. If nothing is configured -> raise ``SyntheticDataCredentialsError``.
     """
-    explicit_key = api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
+    explicit_key = (
+        api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
+    )
     requested_provider = (provider or "").strip().lower()
 
     if requested_provider and requested_provider != "vertex_ai":
