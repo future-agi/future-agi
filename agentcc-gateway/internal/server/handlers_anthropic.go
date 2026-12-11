@@ -359,7 +359,9 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 func (h *Handlers) handleAnthropicCountTokens(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	respBody, statusCode, err := ap.CountAnthropicTokens(ctx, body, headers)
 	if err != nil {
-		writeAnthropicErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 	h.setAgentccHeaders(w, rc)
@@ -413,7 +415,9 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeAnthropicErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -508,7 +512,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeAnthropicErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeAnthropicErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 

@@ -1,8 +1,10 @@
 package common
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -33,6 +35,32 @@ func NewNativeRelayClient(transport http.RoundTripper, timeout time.Duration) *h
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// unsentRequest is NativeRelayFailure's text for an error that names no
+// cause it can report.
+const unsentRequest = "the request could not be sent"
+
+// NativeRelayFailure is the text a native relay reports for err, the error of
+// a call that got no response from the upstream. http.Client.Do returns it as
+// a *url.Error, whose text quotes the whole URL called, and a base URL's path
+// or query can hold a credential. This is the cause that error wraps instead,
+// such as "dial tcp 127.0.0.1:1: connect: connection refused", which names at
+// most the host and port dialed. An error with no *url.Error in it, or one
+// with no cause, is reported as unsentRequest.
+func NativeRelayFailure(err error) string {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.Err == nil {
+		return unsentRequest
+	}
+	cause := urlErr.Err
+	for errors.As(cause, &urlErr) {
+		if urlErr.Err == nil {
+			return unsentRequest
+		}
+		cause = urlErr.Err
+	}
+	return cause.Error()
 }
 
 // ReadNativeRelayResponse returns only the status for a provider rejection.

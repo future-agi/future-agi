@@ -243,16 +243,17 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)
 }
 
-// writeAssistantsResponse writes a relayed Assistants response. An error body
-// that quotes a credential (see withholdUpstreamError) is not relayed: the
-// caller gets the same status with a fixed message, the gateway's request id
-// as x-request-id, and none of the upstream's headers.
+// writeAssistantsResponse writes a relayed Assistants response. A body whose
+// status is outside 2xx, an error status or a redirect the provider did not
+// follow, and that quotes a credential (see withholdUpstreamError), is not
+// relayed: the caller gets the same status with a fixed message, the
+// gateway's request id as x-request-id, and none of the upstream's headers.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
-	if statusCode >= http.StatusBadRequest && withholdUpstreamError(rc, statusCode, respBody) {
+	if (statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices) && withholdUpstreamError(rc, statusCode, respBody) {
 		// The request id is the gateway's own, sent as on any relayed answer.
 		if rc.RequestID != "" {
 			w.Header().Set("x-request-id", rc.RequestID)

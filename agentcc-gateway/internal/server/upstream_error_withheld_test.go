@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -36,6 +41,12 @@ import (
 // builds from the upstream's text is treated alike when its message quotes
 // one: the caller gets that error's own status, type and code, with the fixed
 // message.
+//
+// Either is withheld for any upstream status outside 2xx, a redirect the
+// provider did not follow included, and a provider's error also when it has
+// no upstream status at all, as on the native routes when a call gets no
+// response. The error for such a call names its cause, not the URL called, so
+// nothing a base URL's path holds reaches the caller or the logs through it.
 
 // withheldFixtureValue is registered by the tests in this file and by no other
 // test. encoding/json escapes its '&', so its JSON-escaped spelling differs.
@@ -633,15 +644,19 @@ func TestAssistantsWithheldErrorTypeForEachStatus(t *testing.T) {
 }
 
 // withheldProviderError returns err itself, and logs nothing, for an error
-// that is not a *models.APIError, and for an upstream status below 400, though
-// the error quotes the org provider key the request carries. The same
-// *models.APIError with an error status is withheld: the caller gets a copy
-// with the fixed message, and the error itself is left as it was.
+// that is not a *models.APIError, though it quotes the org provider key the
+// request carries, and for a *models.APIError that quotes no key. A
+// *models.APIError that quotes the key is withheld whatever the upstream
+// status: none, as for a call that reached no upstream, a redirect the
+// provider did not follow, or an error status. The caller gets a copy with
+// the fixed message, the error itself is left as it was, and the operator log
+// records the status given.
 func TestWithheldProviderErrorKeepsOtherErrors(t *testing.T) {
 	message := "key " + withheldOrgKey + " was refused; " + withheldMarker
 	quoting := func() *models.APIError {
 		return &models.APIError{Status: http.StatusBadGateway, Type: models.ErrTypeUpstream, Code: "provider_401", Message: message}
 	}
+	quotesNoKey := &models.APIError{Status: http.StatusBadGateway, Type: models.ErrTypeUpstream, Code: "provider_0", Message: "key was refused; " + withheldMarker}
 	for _, tc := range []struct {
 		name     string
 		status   int
@@ -649,8 +664,9 @@ func TestWithheldProviderErrorKeepsOtherErrors(t *testing.T) {
 		withheld bool
 	}{
 		{"an error that is not an APIError", http.StatusUnauthorized, errors.New(message), false},
-		{"an APIError with no upstream status", 0, quoting(), false},
-		{"an APIError with a redirect status", http.StatusFound, quoting(), false},
+		{"an APIError that quotes no key, with no upstream status", 0, quotesNoKey, false},
+		{"an APIError with no upstream status", 0, quoting(), true},
+		{"an APIError with a redirect status", http.StatusFound, quoting(), true},
 		{"an APIError with an error status", http.StatusUnauthorized, quoting(), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1101,5 +1117,377 @@ func assistantsErrorRoutes() []assistantsErrorRoute {
 		{"assistant get", http.MethodGet, "/v1/assistants/asst_1", "", "/assistants/asst_1", "assistants"},
 		{"vector store get", http.MethodGet, "/v1/vector_stores/vs_1", "", "/vector_stores/vs_1", "vector_stores"},
 		{"vector store search", http.MethodPost, "/v1/vector_stores/vs_1/search", `{"query":"q"}`, "/search", "vector_stores"},
+	}
+}
+
+// Assistants and Vector Stores calls that the upstream answers with a 302
+// that has no Location, which the OpenAI provider's client returns without
+// following it. The provider reports it as an error built from the
+// upstream's error object, with the 302 beside it, and the caller gets that
+// error's status, type and code: a 502, with the object's type and code. An
+// error that quotes a registered value, as supplied or JSON-escaped, or the
+// org provider key the request carries, as supplied or JSON-escaped, is
+// withheld though 302 is not an error status: the same 502, type and code,
+// with the fixed message, and the operator log records the 302. Any other
+// carries the upstream's message.
+func TestAssistantsUnfollowedRedirectErrorWithCredentialIsWithheld(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const status = http.StatusFound
+	for _, route := range assistantsErrorRoutes() {
+		t.Run(route.name, func(t *testing.T) {
+			for _, tc := range providerErrorCases() {
+				t.Run(tc.name, func(t *testing.T) {
+					upstreamBody := `{"error":{"message":"` + tc.message + `","type":"invalid_request_error","code":"invalid_api_key"}}`
+					gateway := orgKeyGateway(t, rejectingUpstreamOn(t, status, upstreamBody, route.upstreamSuffix))
+					logged := captureErrorLogs(t, withheldLogMessage)
+
+					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
+
+					assertWithheldLoggedFor(t, logged(withheldLogMessage), tc.withheld, gatewayRequestID(t, resp), route.endpoint, status)
+					var payload models.ErrorResponse
+					if err := json.Unmarshal([]byte(body), &payload); err != nil {
+						t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
+					}
+					if resp.StatusCode != http.StatusBadGateway || payload.Error.Type != "invalid_request_error" || payload.Error.Code != "invalid_api_key" {
+						t.Errorf("error = %d %q %q, want the provider's %d %q %q",
+							resp.StatusCode, payload.Error.Type, payload.Error.Code, http.StatusBadGateway, "invalid_request_error", "invalid_api_key")
+					}
+					if tc.withheld {
+						assertNoUpstreamText(t, resp.StatusCode, body, http.StatusBadGateway)
+						if payload.Error.Message != upstreamErrorWithheld {
+							t.Errorf("message = %q, want the fixed message", payload.Error.Message)
+						}
+						return
+					}
+					if payload.Error.Message != tc.message {
+						t.Errorf("message = %q, want the upstream's %q", payload.Error.Message, tc.message)
+					}
+				})
+			}
+		})
+	}
+}
+
+// A run call relayed without a stream and answered with a 302 that has no
+// Location. The OpenAI provider reports any status outside 2xx as an error
+// before the relay, so no upstream answer takes this branch; the provider
+// here hands over the body with its status, as the relay expects. A body that
+// quotes the org provider key the request carries is not relayed, though 302
+// is not an error status: the caller gets the 302, typed as the gateway types
+// a status it has no other mapping for, coded with the status, with the fixed
+// message and none of the upstream's headers, and the operator log records
+// the 302. Any other body is relayed as sent.
+func TestAssistantsRedirectBodyWithOrgKeyIsWithheld(t *testing.T) {
+	const status = http.StatusFound
+	for _, tc := range orgKeyErrorCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := captureErrorLogs(t, withheldLogMessage)
+			h := &Handlers{engine: pipeline.NewEngine()}
+			rc := orgKeyRequest(t, "assistants", tc.carried)
+			w := httptest.NewRecorder()
+			p := upstreamErrorProvider{status: status, body: tc.body, headers: upstreamVersionHeader()}
+
+			h.proxyRunCall(w, context.Background(), rc, p, "/v1/threads/thread_1/runs", []byte(`{"assistant_id":"asst_1"}`), true)
+
+			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, status)
+			if !tc.withheld {
+				assertRelayedAsSent(t, w.Code, w.Body.String(), status, tc.body)
+				return
+			}
+			if got := w.Header().Get("openai-version"); got != "" {
+				t.Errorf("openai-version = %q, want no upstream header on the fixed error", got)
+			}
+			assertNoUpstreamText(t, w.Code, w.Body.String(), status)
+			var payload models.ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("not an OpenAI error body: %v\n%s", err, w.Body.String())
+			}
+			if payload.Error.Type != models.ErrTypeUpstream || payload.Error.Code != "provider_302" || payload.Error.Message != upstreamErrorWithheld {
+				t.Errorf("error = %q %q %q, want %q %q with the fixed message",
+					payload.Error.Type, payload.Error.Code, payload.Error.Message, models.ErrTypeUpstream, "provider_302")
+			}
+		})
+	}
+}
+
+// unreachableProviderBase is a base URL on which every connection is refused:
+// nothing listens on port 1. A provider call to it gets no response.
+const unreachableProviderBase = "http://127.0.0.1:1"
+
+// baseURLPathKey is shaped like an Anthropic key, for a base URL's path. No
+// test registers it or records it on a request, so no check on an error's
+// text withholds it: only an error that leaves out the URL it called keeps it
+// from the caller and from the logs.
+var baseURLPathKey = "sk-ant-" + strings.Repeat("Ab3", 13) + "Z"
+
+// baseURLPathSegment is a path segment that only the native transport failure
+// test puts in a base URL, beside baseURLPathKey. A log line that holds it
+// names that URL, whatever it shows of the key.
+const baseURLPathSegment = "native-relay-fixture"
+
+// captureEveryLogLine sends slog, and the standard logger through it, to a
+// text handler that keeps every line at debug level and above for the rest of
+// the test, and returns a function that reads what has been logged so far.
+func captureEveryLogLine(t *testing.T) func() string {
+	t.Helper()
+	old := slog.Default()
+	oldOutput, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
+	buf := &syncBuffer{}
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() {
+		slog.SetDefault(old)
+		log.SetOutput(oldOutput)
+		log.SetFlags(oldFlags)
+		log.SetPrefix(oldPrefix)
+	})
+	return buf.String
+}
+
+// anthropicProviderAt is the Anthropic provider, calling baseURL.
+func anthropicProviderAt(t *testing.T, baseURL string) *anthropic.Provider {
+	t.Helper()
+	p, err := anthropic.New("anthropic", config.ProviderConfig{BaseURL: baseURL, APIKey: "test-key"})
+	if err != nil {
+		t.Fatalf("creating the Anthropic provider: %v", err)
+	}
+	return p
+}
+
+// geminiProviderAt is the Gemini provider, calling baseURL.
+func geminiProviderAt(t *testing.T, baseURL string) *gemini.Provider {
+	t.Helper()
+	p, err := gemini.New("gemini", config.ProviderConfig{BaseURL: baseURL, APIKey: "test-key"})
+	if err != nil {
+		t.Fatalf("creating the Gemini provider: %v", err)
+	}
+	return p
+}
+
+// anthropicTransportFailure checks that body is the Anthropic error a native
+// route sends for a provider call that reached no upstream: a 502, typed by
+// that status and coded provider_0. It returns the error's message.
+func anthropicTransportFailure(t *testing.T, gotStatus int, body string) string {
+	t.Helper()
+	payload := decodeAnthropicError(t, body)
+	code := ""
+	if payload.Error.Code != nil {
+		code = *payload.Error.Code
+	}
+	wantType := anthropicfmt.MapStatusToErrorType(http.StatusBadGateway)
+	if gotStatus != http.StatusBadGateway || payload.Error.Type != wantType || code != "provider_0" {
+		t.Errorf("error = %d %q %q, want %d %q %q",
+			gotStatus, payload.Error.Type, code, http.StatusBadGateway, wantType, "provider_0")
+	}
+	return payload.Error.Message
+}
+
+// genaiTransportFailure checks that body is the Google error a native route
+// sends for a provider call that reached no upstream: a 502, as its code and
+// as the Google status it maps to. It returns the error's message.
+func genaiTransportFailure(t *testing.T, gotStatus int, body string) string {
+	t.Helper()
+	var payload genaiErrorBody
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("not a Google error body: %v\n%s", err, body)
+	}
+	wantGoogleStatus := genaifmt.MapStatusToGoogleStatus(http.StatusBadGateway)
+	if gotStatus != http.StatusBadGateway || payload.Error.Code != http.StatusBadGateway || payload.Error.Status != wantGoogleStatus {
+		t.Errorf("error = %d %d %q, want %d %d %q",
+			gotStatus, payload.Error.Code, payload.Error.Status, http.StatusBadGateway, http.StatusBadGateway, wantGoogleStatus)
+	}
+	return payload.Error.Message
+}
+
+// failingNativeProvider fails every native Anthropic and GenAI call with err
+// before any upstream answers, as a provider whose connection fails does: no
+// body and no stream, and the gateway's own 502 beside err.
+type failingNativeProvider struct{ err error }
+
+func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+func (p failingNativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+	return nil, http.StatusBadGateway, p.err
+}
+
+// nativeErrorRoute is a native Anthropic or GenAI route, called directly with
+// a provider, and the route the operator log records for it. viaAnthropic is
+// set on an Anthropic route, viaGenAI on a GenAI route. pipelined is set when
+// the call goes through the pipeline, which logs a failed call.
+type nativeErrorRoute struct {
+	name, route  string
+	pipelined    bool
+	viaAnthropic func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.AnthropicNativeProvider)
+	viaGenAI     func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider)
+}
+
+// failure checks that body is the error the route answers a call that got no
+// response with, in the route's error format (see anthropicTransportFailure
+// and genaiTransportFailure), and returns its message.
+func (r nativeErrorRoute) failure(t *testing.T, gotStatus int, body string) string {
+	t.Helper()
+	if r.viaAnthropic != nil {
+		return anthropicTransportFailure(t, gotStatus, body)
+	}
+	return genaiTransportFailure(t, gotStatus, body)
+}
+
+// nativeErrorRoutes are /v1/messages without and with a stream, and
+// /v1/messages/count_tokens; and generateContent, streamGenerateContent,
+// countTokens and embedContent.
+func nativeErrorRoutes() []nativeErrorRoute {
+	const (
+		countTokensBody = `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+		embedBody       = `{"content":{"parts":[{"text":"hi"}]}}`
+		geminiModel     = "gemini-3.7-flash"
+	)
+	ctx := context.Background()
+	return []nativeErrorRoute{
+		{name: "messages", route: "anthropic_messages", pipelined: true, viaAnthropic: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.AnthropicNativeProvider) {
+			h.handleAnthropicNonStream(ctx, w, rc, p, []byte(nonStreaming(nativeRoute).body), nil)
+		}},
+		{name: "messages stream", route: "anthropic_messages", pipelined: true, viaAnthropic: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.AnthropicNativeProvider) {
+			rc.IsStream = true
+			h.handleAnthropicStream(ctx, w, rc, p, []byte(nativeRoute.body), nil)
+		}},
+		{name: "count_tokens", route: "anthropic_count_tokens", viaAnthropic: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.AnthropicNativeProvider) {
+			h.handleAnthropicCountTokens(ctx, w, rc, p, []byte(countTokensBody), nil)
+		}},
+		{name: "generateContent", route: "genai_generate", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
+			h.handleGenAINonStream(ctx, w, rc, p, geminiModel, []byte(genaiNativeRoute.body), nil)
+		}},
+		{name: "streamGenerateContent", route: "genai_stream", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
+			rc.IsStream = true
+			h.handleGenAIStream(ctx, w, rc, p, geminiModel, []byte(genaiNativeRoute.body), nil)
+		}},
+		{name: "countTokens", route: "genai_count_tokens", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
+			})
+		}},
+		{name: "embedContent", route: "genai_embed", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
+			})
+		}},
+	}
+}
+
+// Every native Anthropic and GenAI route, through its real provider, on a
+// base URL whose path holds a key-shaped segment that is neither registered
+// nor recorded on the request, and whose host refuses the connection, so the
+// call gets no response. The provider reports that as a 502 coded provider_0
+// whose message is the connection's cause, which names the host and port
+// dialed but not the URL called. Neither the caller's answer, in the route's
+// error format, nor any line logged during the call holds the URL or the
+// segment, and a call made through the pipeline is still logged as failed.
+func TestNativeTransportFailureLeavesOutTheBaseURL(t *testing.T) {
+	baseURL := unreachableProviderBase + "/" + baseURLPathSegment + "/" + baseURLPathKey + "/v1"
+	unreachableHost := strings.TrimPrefix(unreachableProviderBase, "http://")
+	for _, route := range nativeErrorRoutes() {
+		t.Run(route.name, func(t *testing.T) {
+			logs := captureEveryLogLine(t)
+			h := &Handlers{engine: pipeline.NewEngine()}
+			rc := orgKeyRequest(t, route.route, false)
+			w := httptest.NewRecorder()
+
+			if route.viaAnthropic != nil {
+				route.viaAnthropic(h, w, rc, anthropicProviderAt(t, baseURL))
+			} else {
+				route.viaGenAI(h, w, rc, geminiProviderAt(t, baseURL))
+			}
+
+			message := route.failure(t, w.Code, w.Body.String())
+			if !strings.Contains(message, unreachableHost) {
+				t.Errorf("message = %q, want the connection's cause, naming %s", message, unreachableHost)
+			}
+			logged := logs()
+			if route.pipelined && !strings.Contains(logged, "provider call failed") {
+				t.Errorf("the failed call was not logged:\n%s", logged)
+			}
+			for _, text := range []string{baseURLPathKey, baseURLPathSegment} {
+				if strings.Contains(w.Body.String(), text) {
+					t.Errorf("the answer holds %q:\n%s", text, w.Body.String())
+				}
+				if strings.Contains(logged, text) {
+					t.Errorf("the log holds %q:\n%s", text, logged)
+				}
+			}
+		})
+	}
+}
+
+// Every native Anthropic and GenAI route, with a provider whose call fails
+// before any upstream answers, with an error that quotes the org provider key
+// the request carries, as supplied or JSON-escaped. The caller gets that
+// error's 502, type and code, in the route's error format, with the fixed
+// message and the key in neither spelling, and the operator log records the
+// request id, the route and no upstream status (0). An error that quotes no
+// key, or a key the request does not carry, reaches the caller with the
+// provider's message, and nothing is logged.
+func TestNativeProviderErrorWithOrgKeyIsWithheld(t *testing.T) {
+	refused := func(quoted string) string { return "request failed: key " + quoted + " was refused; " + withheldMarker }
+	for _, route := range nativeErrorRoutes() {
+		t.Run(route.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name     string
+				message  string
+				carried  bool
+				withheld bool
+			}{
+				{"quotes the request's org key", refused(withheldOrgKey), true, true},
+				{"quotes the org key JSON-escaped", refused(withheldOrgKeyEscaped), true, true},
+				{"quotes no key", "request failed: key was refused; " + withheldMarker, true, false},
+				{"quotes a key the request does not carry", refused(withheldOrgKey), false, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					logged := captureErrorLogs(t, withheldLogMessage)
+					h := &Handlers{engine: pipeline.NewEngine()}
+					rc := orgKeyRequest(t, route.route, tc.carried)
+					w := httptest.NewRecorder()
+					p := failingNativeProvider{err: models.ErrUpstreamProvider(0, tc.message)}
+
+					if route.viaAnthropic != nil {
+						route.viaAnthropic(h, w, rc, p)
+					} else {
+						route.viaGenAI(h, w, rc, p)
+					}
+
+					assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, 0)
+					message := route.failure(t, w.Code, w.Body.String())
+					if tc.withheld {
+						assertNoUpstreamText(t, w.Code, w.Body.String(), http.StatusBadGateway)
+						if message != upstreamErrorWithheld {
+							t.Errorf("message = %q, want the fixed message", message)
+						}
+						return
+					}
+					if message != tc.message {
+						t.Errorf("message = %q, want the provider's %q", message, tc.message)
+					}
+				})
+			}
+		})
 	}
 }

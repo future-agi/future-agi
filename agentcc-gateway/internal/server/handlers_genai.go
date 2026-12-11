@@ -362,7 +362,9 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -406,7 +408,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 
@@ -630,7 +634,9 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
 		}
-		writeGenAIErrorFromError(w, err)
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError).
+		writeGenAIErrorFromError(w, withheldProviderError(rc, 0, err))
 		return
 	}
 	if respBody == nil {

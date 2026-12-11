@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"log/slog"
-	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -29,21 +28,34 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 	return true
 }
 
-// withheldProviderError is the error a handler writes for err, an error from
-// a provider that reports an upstream error status as an error whose message
-// is the upstream's text rather than handing the body to the handler: the
-// OpenAI provider on every Assistants and Vector Stores call. statusCode is
-// the upstream status the provider returned with err, and 0 when err is not
-// the provider's; below 400 there is no upstream error to withhold.
+// withheldProviderError is the error a handler writes for err, an error a
+// provider returned in place of an answer, whose message can carry text the
+// handler never sees otherwise. Two kinds of caller pass it one:
+//   - the Assistants and Vector Stores handlers, for the OpenAI provider, which
+//     reports an upstream status outside 2xx as an error whose message is the
+//     upstream's text rather than handing the body to the handler;
+//   - the native Anthropic routes (messages, with and without a stream, and
+//     count_tokens) and the native GenAI routes (generateContent,
+//     streamGenerateContent, countTokens and embedContent), for every error
+//     their providers return, such as the one for a call that got no
+//     response, a refused connection or a failed DNS lookup. That error names
+//     its cause, not the URL called (see common.NativeRelayFailure).
+//
+// statusCode is the upstream status the provider returned with err, for the
+// operator log only, and 0 when there is none, such as for a call that
+// reached no upstream or an error that is not the provider's. The native
+// routes pass 0 for every error: beside a call that reached no upstream their
+// providers return the gateway's own 502, not an upstream's status.
 //
 // It is err itself unless err is a *models.APIError whose message quotes a
-// credential (see withholdUpstreamError). Then it is a copy of that error with
-// upstreamErrorWithheld as its message: the caller gets the status, type and
-// code it would get without withholding, written by the same writer.
+// credential (see withholdUpstreamError), whatever statusCode is: 0, a
+// redirect the provider did not follow, or an error status. Then it is a copy
+// of that error with upstreamErrorWithheld as its message: the caller gets the
+// status, type and code it would get without withholding, written by the same
+// writer, in the route's own error format.
 func withheldProviderError(rc *models.RequestContext, statusCode int, err error) error {
 	var apiErr *models.APIError
-	if statusCode < http.StatusBadRequest || !errors.As(err, &apiErr) ||
-		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) {
+	if !errors.As(err, &apiErr) || !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) {
 		return err
 	}
 	withheld := *apiErr
