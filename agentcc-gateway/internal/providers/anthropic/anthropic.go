@@ -289,7 +289,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating anthropic native request: %v", err))
+		return nil, 0, models.ErrInternal("anthropic request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -313,7 +313,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating anthropic count_tokens request: %v", err))
+		return nil, 0, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -338,7 +338,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
 		p.releaseSemaphore()
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating streaming anthropic request: %v", err))
+		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)

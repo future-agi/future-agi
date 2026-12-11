@@ -928,6 +928,18 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	return &result, nil
 }
 
+// escapedPath is path, an Assistants or Vector Stores path, with each of its
+// segments escaped as a URL path segment. The handlers build path from ids
+// the caller sent, already decoded, so a '%', '?' or '#' in an id can neither
+// break the URL nor change which path or query the upstream gets.
+func escapedPath(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
+}
+
 // ProxyAssistantsRequest forwards a non-streaming Assistants API request to OpenAI.
 func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, path string, body []byte, queryParams url.Values) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -935,7 +947,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer p.releaseSemaphore()
 
-	upstreamURL := p.endpoint(path)
+	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
 		upstreamURL += "?" + queryParams.Encode()
 	}
@@ -947,7 +959,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		return nil, 0, nil, models.ErrInternal(fmt.Sprintf("creating assistants request: %v", err))
+		return nil, 0, nil, models.ErrInternal("assistants request could not be built")
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -961,7 +973,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("assistants request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("assistants request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, "assistants request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -1003,7 +1015,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 	}
 	// NOTE: semaphore is released when the caller closes the returned ReadCloser.
 
-	upstreamURL := p.endpoint(path)
+	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
 		upstreamURL += "?" + queryParams.Encode()
 	}
@@ -1016,7 +1028,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
 		p.releaseSemaphore()
-		return nil, 0, nil, models.ErrInternal(fmt.Sprintf("creating streaming assistants request: %v", err))
+		return nil, 0, nil, models.ErrInternal("streaming assistants request could not be built")
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1032,7 +1044,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("streaming assistants request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming assistants request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, "streaming assistants request failed: "+common.NativeRelayFailure(err))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -1056,7 +1068,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer p.releaseSemaphore()
 
-	upstreamURL := p.endpoint(path)
+	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
 		upstreamURL += "?" + queryParams.Encode()
 	}
@@ -1068,7 +1080,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		return nil, 0, nil, models.ErrInternal(fmt.Sprintf("creating vector stores request: %v", err))
+		return nil, 0, nil, models.ErrInternal("vector stores request could not be built")
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1081,7 +1093,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("vector stores request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("vector stores request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, "vector stores request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 

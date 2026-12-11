@@ -1,10 +1,15 @@
 package common
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
+	"net"
 	"net/http"
-	"net/url"
+	"os"
+	"syscall"
 	"time"
 )
 
@@ -37,30 +42,66 @@ func NewNativeRelayClient(transport http.RoundTripper, timeout time.Duration) *h
 	}
 }
 
-// unsentRequest is NativeRelayFailure's text for an error that names no
-// cause it can report.
-const unsentRequest = "the request could not be sent"
+// The fixed set of texts NativeRelayFailure reports: one for each kind of
+// failure it tells apart, and RelayRequestNotSent for any other. It returns
+// nothing else.
+const (
+	RelayTimedOut           = "timed out"
+	RelayConnectionRefused  = "connection refused"
+	RelayConnectionReset    = "connection reset"
+	RelayHostNotFound       = "host not found"
+	RelayHostLookupFailed   = "host lookup failed"
+	RelayTLSHandshakeFailed = "TLS handshake failed"
+	RelayInvalidAddress     = "invalid address"
+	RelayRequestNotSent     = "the request could not be sent"
+)
 
-// NativeRelayFailure is the text a native relay reports for err, the error of
-// a call that got no response from the upstream. http.Client.Do returns it as
-// a *url.Error, whose text quotes the whole URL called, and a base URL's path
-// or query can hold a credential. This is the cause that error wraps instead,
-// such as "dial tcp 127.0.0.1:1: connect: connection refused", which names at
-// most the host and port dialed. An error with no *url.Error in it, or one
-// with no cause, is reported as unsentRequest.
+// NativeRelayFailure is the text a relay reports for err, the error of a call
+// that got no response from the upstream: one of the Relay constants above,
+// naming the kind of failure, and none of err's own text. http.Client.Do
+// returns a *url.Error, whose text quotes the whole URL called. Its cause can
+// name the host and port dialed, and when url.Parse read part of a base URL's
+// userinfo as the host and port (a password with a '/' in it, say), it names
+// those pieces of the userinfo. Any of them can hold a credential.
 func NativeRelayFailure(err error) string {
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) || urlErr.Err == nil {
-		return unsentRequest
-	}
-	cause := urlErr.Err
-	for errors.As(cause, &urlErr) {
-		if urlErr.Err == nil {
-			return unsentRequest
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var addrErr *net.AddrError
+	switch {
+	case err == nil:
+		return RelayRequestNotSent
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		(errors.As(err, &netErr) && netErr.Timeout()):
+		return RelayTimedOut
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return RelayConnectionRefused
+	case errors.Is(err, syscall.ECONNRESET):
+		return RelayConnectionReset
+	case errors.As(err, &dnsErr):
+		if dnsErr.IsNotFound {
+			return RelayHostNotFound
 		}
-		cause = urlErr.Err
+		return RelayHostLookupFailed
+	case tlsFailure(err):
+		return RelayTLSHandshakeFailed
+	case errors.As(err, &addrErr):
+		return RelayInvalidAddress
 	}
-	return cause.Error()
+	return RelayRequestNotSent
+}
+
+// tlsFailure reports whether err is a failed TLS handshake: a certificate the
+// client could not verify, an alert from the server, or an answer that is not
+// TLS at all.
+func tlsFailure(err error) bool {
+	var verification *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	var alert tls.AlertError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	return errors.As(err, &verification) || errors.As(err, &record) || errors.As(err, &alert) ||
+		errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalid)
 }
 
 // ReadNativeRelayResponse returns only the status for a provider rejection.

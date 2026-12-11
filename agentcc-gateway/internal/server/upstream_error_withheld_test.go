@@ -22,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -45,8 +46,9 @@ import (
 // Either is withheld for any upstream status outside 2xx, a redirect the
 // provider did not follow included, and a provider's error also when it has
 // no upstream status at all, as on the native routes when a call gets no
-// response. The error for such a call names its cause, not the URL called, so
-// nothing a base URL's path holds reaches the caller or the logs through it.
+// response. The error for such a call, or for a request that could not be
+// built, names the kind of failure only, not the URL called, so nothing a
+// base URL holds reaches the caller or the logs through it.
 
 // withheldFixtureValue is registered by the tests in this file and by no other
 // test. encoding/json escapes its '&', so its JSON-escaped spelling differs.
@@ -1220,10 +1222,115 @@ const unreachableProviderBase = "http://127.0.0.1:1"
 // from the caller and from the logs.
 var baseURLPathKey = "sk-ant-" + strings.Repeat("Ab3", 13) + "Z"
 
-// baseURLPathSegment is a path segment that only the native transport failure
-// test puts in a base URL, beside baseURLPathKey. A log line that holds it
-// names that URL, whatever it shows of the key.
+// baseURLPathSegment is a path segment that only the tests below put in a base
+// URL, beside baseURLPathKey. A log line that holds it names that URL, whatever
+// it shows of the key.
 const baseURLPathSegment = "native-relay-fixture"
+
+// keyInPathBase is a base URL on which every connection is refused, with
+// baseURLPathSegment and baseURLPathKey in its path.
+var keyInPathBase = unreachableProviderBase + "/" + baseURLPathSegment + "/" + baseURLPathKey
+
+// unbuildableBase is keyInPathBase with an escape no URL parser accepts, "%zz",
+// right after the key, so no request can be built on it.
+var unbuildableBase = keyInPathBase + "%zz"
+
+// url.Parse reads a base URL whose password holds a '/' with the userinfo's
+// head as the host and the port: misreadUser and misreadPassword. The port is
+// out of range, so a call fails on it before any lookup or connection.
+const (
+	misreadUser     = "native-relay-user"
+	misreadPassword = "424242424"
+)
+
+// misreadUserinfoBase is a base URL whose password holds a '/', with
+// baseURLPathSegment and baseURLPathKey in the rest of its userinfo.
+var misreadUserinfoBase = "http://" + misreadUser + ":" + misreadPassword + "/" + baseURLPathSegment + "/" + baseURLPathKey + "@127.0.0.1:1"
+
+// keyInPathPieces are what neither an answer nor a log line may hold for a
+// call to keyInPathBase, refused: the base URL's path segments, its host and
+// port as the URL and the dial error name them, and the dial error's own text.
+var keyInPathPieces = []string{baseURLPathSegment, baseURLPathKey, "127.0.0.1:1/", "127.0.0.1:1:", "dial tcp", "connect: connection refused"}
+
+// misreadUserinfoPieces are the same for a call to misreadUserinfoBase: the
+// base URL's path segments, the userinfo's pieces, the host and port after
+// them, and the dial error's own text.
+var misreadUserinfoPieces = []string{baseURLPathSegment, baseURLPathKey, misreadUser, misreadPassword, "@127.0.0.1:1", "dial tcp", "invalid port"}
+
+// unbuildablePieces are the same for a request built on unbuildableBase: the
+// base URL's path segments, its host and port, and the parse error's own text.
+var unbuildablePieces = []string{baseURLPathSegment, baseURLPathKey, "%zz", "127.0.0.1:1/", "invalid URL escape"}
+
+// assertRelayFailure checks that message, the message of an error for a call
+// that got no response, names that call and then exactly want, one of the
+// fixed texts common.NativeRelayFailure reports, and holds no IP address.
+func assertRelayFailure(t *testing.T, message, want string) {
+	t.Helper()
+	if _, failure, found := strings.Cut(message, "request failed: "); !found || failure != want || strings.Contains(message, "127.0.0.1") {
+		t.Errorf("message = %q, want the call named and then exactly %q", message, want)
+	}
+}
+
+// assertNoPieces checks that neither an answer nor a log holds any of pieces,
+// parts of a base URL or of the error a call to it failed with.
+func assertNoPieces(t *testing.T, body, logged string, pieces ...string) {
+	t.Helper()
+	for _, piece := range pieces {
+		if strings.Contains(body, piece) {
+			t.Errorf("the answer holds %q:\n%s", piece, body)
+		}
+		if strings.Contains(logged, piece) {
+			t.Errorf("the log holds %q:\n%s", piece, logged)
+		}
+	}
+}
+
+// gatewayOn serves the full handler chain, as streamingGateway does, with an
+// OpenAI provider and a Gemini provider on baseURL. Both are marked as not
+// local, so no check at startup calls baseURL and logs it.
+func gatewayOn(t *testing.T, baseURL string) string {
+	t.Helper()
+	notLocal := false
+	cfg := config.DefaultConfig()
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL: baseURL, APIKey: "test-key", APIFormat: "openai",
+		Models: []string{"gpt-4o"}, Local: &notLocal,
+	}
+	cfg.Providers["gemini"] = config.ProviderConfig{
+		BaseURL: baseURL, APIKey: "test-key", APIFormat: "gemini",
+		Models: []string{"gemini-3.7-flash"}, Local: &notLocal,
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+	ts := httptest.NewServer(srv.httpServer.Handler)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+// plainCall makes one request to target, a gateway URL, with no key, and
+// returns the answer's status and body.
+func plainCall(t *testing.T, method, target, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, target, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the answer: %v", err)
+	}
+	return resp.StatusCode, string(out)
+}
 
 // captureEveryLogLine sends slog, and the standard logger through it, to a
 // text handler that keeps every line at debug level and above for the rest of
@@ -1263,37 +1370,51 @@ func geminiProviderAt(t *testing.T, baseURL string) *gemini.Provider {
 	return p
 }
 
-// anthropicTransportFailure checks that body is the Anthropic error a native
-// route sends for a provider call that reached no upstream: a 502, typed by
-// that status and coded provider_0. It returns the error's message.
-func anthropicTransportFailure(t *testing.T, gotStatus int, body string) string {
+// anthropicErrorAnswer checks that body is an Anthropic error with
+// wantStatus, typed by that status and coded wantCode, and returns its
+// message.
+func anthropicErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int, wantCode string) string {
 	t.Helper()
 	payload := decodeAnthropicError(t, body)
 	code := ""
 	if payload.Error.Code != nil {
 		code = *payload.Error.Code
 	}
-	wantType := anthropicfmt.MapStatusToErrorType(http.StatusBadGateway)
-	if gotStatus != http.StatusBadGateway || payload.Error.Type != wantType || code != "provider_0" {
+	wantType := anthropicfmt.MapStatusToErrorType(wantStatus)
+	if gotStatus != wantStatus || payload.Error.Type != wantType || code != wantCode {
 		t.Errorf("error = %d %q %q, want %d %q %q",
-			gotStatus, payload.Error.Type, code, http.StatusBadGateway, wantType, "provider_0")
+			gotStatus, payload.Error.Type, code, wantStatus, wantType, wantCode)
 	}
 	return payload.Error.Message
 }
 
-// genaiTransportFailure checks that body is the Google error a native route
-// sends for a provider call that reached no upstream: a 502, as its code and
-// as the Google status it maps to. It returns the error's message.
-func genaiTransportFailure(t *testing.T, gotStatus int, body string) string {
+// genaiErrorAnswer checks that body is a Google error with wantStatus, as its
+// code and as the Google status it maps to, and returns its message.
+func genaiErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int) string {
 	t.Helper()
 	var payload genaiErrorBody
 	if err := json.Unmarshal([]byte(body), &payload); err != nil {
 		t.Fatalf("not a Google error body: %v\n%s", err, body)
 	}
-	wantGoogleStatus := genaifmt.MapStatusToGoogleStatus(http.StatusBadGateway)
-	if gotStatus != http.StatusBadGateway || payload.Error.Code != http.StatusBadGateway || payload.Error.Status != wantGoogleStatus {
+	wantGoogleStatus := genaifmt.MapStatusToGoogleStatus(wantStatus)
+	if gotStatus != wantStatus || payload.Error.Code != wantStatus || payload.Error.Status != wantGoogleStatus {
 		t.Errorf("error = %d %d %q, want %d %d %q",
-			gotStatus, payload.Error.Code, payload.Error.Status, http.StatusBadGateway, http.StatusBadGateway, wantGoogleStatus)
+			gotStatus, payload.Error.Code, payload.Error.Status, wantStatus, wantStatus, wantGoogleStatus)
+	}
+	return payload.Error.Message
+}
+
+// openAIErrorAnswer checks that body is an OpenAI error with wantStatus,
+// wantType and wantCode, and returns its message.
+func openAIErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int, wantType, wantCode string) string {
+	t.Helper()
+	var payload models.ErrorResponse
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
+	}
+	if gotStatus != wantStatus || payload.Error.Type != wantType || payload.Error.Code != wantCode {
+		t.Errorf("error = %d %q %q, want %d %q %q",
+			gotStatus, payload.Error.Type, payload.Error.Code, wantStatus, wantType, wantCode)
 	}
 	return payload.Error.Message
 }
@@ -1342,15 +1463,25 @@ type nativeErrorRoute struct {
 	viaGenAI     func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider)
 }
 
-// failure checks that body is the error the route answers a call that got no
-// response with, in the route's error format (see anthropicTransportFailure
-// and genaiTransportFailure), and returns its message.
-func (r nativeErrorRoute) failure(t *testing.T, gotStatus int, body string) string {
+// answer checks that body is an error in the route's own format with
+// wantStatus, coded wantCode on an Anthropic route (see anthropicErrorAnswer
+// and genaiErrorAnswer), and returns its message.
+func (r nativeErrorRoute) answer(t *testing.T, gotStatus int, body string, wantStatus int, wantCode string) string {
 	t.Helper()
 	if r.viaAnthropic != nil {
-		return anthropicTransportFailure(t, gotStatus, body)
+		return anthropicErrorAnswer(t, gotStatus, body, wantStatus, wantCode)
 	}
-	return genaiTransportFailure(t, gotStatus, body)
+	return genaiErrorAnswer(t, gotStatus, body, wantStatus)
+}
+
+// serveAt calls the route through its real provider, built on baseURL.
+func (r nativeErrorRoute) serveAt(t *testing.T, h *Handlers, w http.ResponseWriter, rc *models.RequestContext, baseURL string) {
+	t.Helper()
+	if r.viaAnthropic != nil {
+		r.viaAnthropic(h, w, rc, anthropicProviderAt(t, baseURL))
+		return
+	}
+	r.viaGenAI(h, w, rc, geminiProviderAt(t, baseURL))
 }
 
 // nativeErrorRoutes are /v1/messages without and with a stream, and
@@ -1395,16 +1526,54 @@ func nativeErrorRoutes() []nativeErrorRoute {
 }
 
 // Every native Anthropic and GenAI route, through its real provider, on a
-// base URL whose path holds a key-shaped segment that is neither registered
-// nor recorded on the request, and whose host refuses the connection, so the
-// call gets no response. The provider reports that as a 502 coded provider_0
-// whose message is the connection's cause, which names the host and port
-// dialed but not the URL called. Neither the caller's answer, in the route's
-// error format, nor any line logged during the call holds the URL or the
-// segment, and a call made through the pipeline is still logged as failed.
+// base URL that holds a key-shaped segment neither registered nor recorded on
+// the request: in its path, with a host that refuses the connection; and in
+// its userinfo, with a password that holds a '/', so that url.Parse reads the
+// userinfo's head as a host and a port out of range. Either way the call gets
+// no response, and the provider reports a 502 coded provider_0 whose message
+// names the kind of failure only, as exactly one of the fixed texts: not the
+// URL called, the host, IP or port dialed, any piece of the userinfo, or the
+// error's own text. Neither the caller's answer, in the route's error format,
+// nor any line logged during the call holds any of them, and a call made
+// through the pipeline is still logged as failed.
 func TestNativeTransportFailureLeavesOutTheBaseURL(t *testing.T) {
-	baseURL := unreachableProviderBase + "/" + baseURLPathSegment + "/" + baseURLPathKey + "/v1"
-	unreachableHost := strings.TrimPrefix(unreachableProviderBase, "http://")
+	for _, tc := range []struct {
+		name, baseURL, failure string
+		pieces                 []string
+	}{
+		{"key in the path", keyInPathBase + "/v1", common.RelayConnectionRefused, keyInPathPieces},
+		{"password that holds a '/'", misreadUserinfoBase + "/v1", common.RelayInvalidAddress, misreadUserinfoPieces},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, route := range nativeErrorRoutes() {
+				t.Run(route.name, func(t *testing.T) {
+					logs := captureEveryLogLine(t)
+					h := &Handlers{engine: pipeline.NewEngine()}
+					rc := orgKeyRequest(t, route.route, false)
+					w := httptest.NewRecorder()
+
+					route.serveAt(t, h, w, rc, tc.baseURL)
+
+					message := route.answer(t, w.Code, w.Body.String(), http.StatusBadGateway, "provider_0")
+					assertRelayFailure(t, message, tc.failure)
+					logged := logs()
+					if route.pipelined && !strings.Contains(logged, "provider call failed") {
+						t.Errorf("the failed call was not logged:\n%s", logged)
+					}
+					assertNoPieces(t, w.Body.String(), logged, tc.pieces...)
+				})
+			}
+		})
+	}
+}
+
+// Every native Anthropic and GenAI route, through its real provider, on a
+// base URL with an escape no URL parser accepts right after a key-shaped
+// segment in its path, so no request can be built. The caller gets a 500
+// coded internal_error, in the route's error format, whose message says the
+// request could not be built and names no URL, and neither the answer nor any
+// line logged during the call holds a piece of the base URL.
+func TestNativeRequestBuildFailureLeavesOutTheBaseURL(t *testing.T) {
 	for _, route := range nativeErrorRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			logs := captureEveryLogLine(t)
@@ -1412,28 +1581,95 @@ func TestNativeTransportFailureLeavesOutTheBaseURL(t *testing.T) {
 			rc := orgKeyRequest(t, route.route, false)
 			w := httptest.NewRecorder()
 
-			if route.viaAnthropic != nil {
-				route.viaAnthropic(h, w, rc, anthropicProviderAt(t, baseURL))
-			} else {
-				route.viaGenAI(h, w, rc, geminiProviderAt(t, baseURL))
-			}
+			route.serveAt(t, h, w, rc, unbuildableBase+"/v1")
 
-			message := route.failure(t, w.Code, w.Body.String())
-			if !strings.Contains(message, unreachableHost) {
-				t.Errorf("message = %q, want the connection's cause, naming %s", message, unreachableHost)
+			message := route.answer(t, w.Code, w.Body.String(), http.StatusInternalServerError, "internal_error")
+			if !strings.HasSuffix(message, "request could not be built") {
+				t.Errorf("message = %q, want one that says the request could not be built", message)
 			}
-			logged := logs()
-			if route.pipelined && !strings.Contains(logged, "provider call failed") {
-				t.Errorf("the failed call was not logged:\n%s", logged)
+			assertNoPieces(t, w.Body.String(), logs(), unbuildablePieces...)
+		})
+	}
+}
+
+// Assistants and Vector Stores calls, through the full handler chain, to an
+// OpenAI provider whose base URL holds a key-shaped segment, neither
+// registered nor recorded, in its path, with a host that refuses the
+// connection. The caller gets a 502 coded provider_0 whose message names the
+// kind of failure only, as exactly one of the fixed texts, and neither the
+// answer nor any line logged during the call holds a piece of the base URL,
+// the host, IP or port dialed, or the error's own text.
+func TestAssistantsTransportFailureLeavesOutTheBaseURL(t *testing.T) {
+	for _, route := range assistantsErrorRoutes() {
+		t.Run(route.name, func(t *testing.T) {
+			gateway := gatewayOn(t, keyInPathBase)
+			logs := captureEveryLogLine(t)
+
+			status, body := plainCall(t, route.method, gateway+route.path, route.body)
+
+			message := openAIErrorAnswer(t, status, body, http.StatusBadGateway, models.ErrTypeUpstream, "provider_0")
+			assertRelayFailure(t, message, common.RelayConnectionRefused)
+			assertNoPieces(t, body, logs(), keyInPathPieces...)
+		})
+	}
+}
+
+// Assistants and Vector Stores calls, through the full handler chain, to an
+// OpenAI provider whose base URL has an escape no URL parser accepts right
+// after a key-shaped segment in its path, so no request can be built. The
+// caller gets a 500 coded internal_error whose message says the request could
+// not be built and names no URL, and neither the answer nor any line logged
+// during the call holds a piece of the base URL.
+func TestAssistantsRequestBuildFailureLeavesOutTheBaseURL(t *testing.T) {
+	for _, route := range assistantsErrorRoutes() {
+		t.Run(route.name, func(t *testing.T) {
+			gateway := gatewayOn(t, unbuildableBase)
+			logs := captureEveryLogLine(t)
+
+			status, body := plainCall(t, route.method, gateway+route.path, route.body)
+
+			message := openAIErrorAnswer(t, status, body, http.StatusInternalServerError, models.ErrTypeServer, "internal_error")
+			if !strings.HasSuffix(message, "request could not be built") {
+				t.Errorf("message = %q, want one that says the request could not be built", message)
 			}
-			for _, text := range []string{baseURLPathKey, baseURLPathSegment} {
-				if strings.Contains(w.Body.String(), text) {
-					t.Errorf("the answer holds %q:\n%s", text, w.Body.String())
-				}
-				if strings.Contains(logged, text) {
-					t.Errorf("the log holds %q:\n%s", text, logged)
-				}
+			assertNoPieces(t, body, logs(), unbuildablePieces...)
+		})
+	}
+}
+
+// A caller's model, and a caller's thread id, that hold a '%' not followed by
+// two hex digits, sent percent-encoded in the request path: generateContent
+// through the Gemini provider, and a thread read through the OpenAI provider,
+// both on a base URL whose path holds a key-shaped segment and whose host
+// refuses the connection. The id goes upstream as one escaped path segment,
+// so the request is built and sent, and the caller gets the 502 for the
+// refused connection, in the route's error format. Neither the answer nor any
+// line logged during the call holds a piece of the base URL.
+func TestCallerPathSegmentIsEscapedUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+		answer                   func(t *testing.T, status int, body string) string
+		want                     string
+	}{
+		{"generateContent", http.MethodPost, "/v1beta/models/gemini/x%25zz:generateContent", genaiNativeRoute.body,
+			func(t *testing.T, status int, body string) string {
+				return genaiErrorAnswer(t, status, body, http.StatusBadGateway)
+			}, "gemini: native request failed: " + common.RelayConnectionRefused},
+		{"thread get", http.MethodGet, "/v1/threads/x%25zz", "",
+			func(t *testing.T, status int, body string) string {
+				return openAIErrorAnswer(t, status, body, http.StatusBadGateway, models.ErrTypeUpstream, "provider_0")
+			}, "assistants request failed: " + common.RelayConnectionRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := gatewayOn(t, keyInPathBase)
+			logs := captureEveryLogLine(t)
+
+			status, body := plainCall(t, tc.method, gateway+tc.path, tc.body)
+
+			if message := tc.answer(t, status, body); message != tc.want {
+				t.Errorf("message = %q, want %q", message, tc.want)
 			}
+			assertNoPieces(t, body, logs(), keyInPathPieces...)
 		})
 	}
 }
@@ -1475,7 +1711,7 @@ func TestNativeProviderErrorWithOrgKeyIsWithheld(t *testing.T) {
 					}
 
 					assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, 0)
-					message := route.failure(t, w.Code, w.Body.String())
+					message := route.answer(t, w.Code, w.Body.String(), http.StatusBadGateway, "provider_0")
 					if tc.withheld {
 						assertNoUpstreamText(t, w.Code, w.Body.String(), http.StatusBadGateway)
 						if message != upstreamErrorWithheld {

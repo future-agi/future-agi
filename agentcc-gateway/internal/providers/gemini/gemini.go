@@ -597,7 +597,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
 		p.releaseSemaphore()
-		return nil, 0, models.ErrInternal(fmt.Sprintf("gemini: creating native stream request: %v", err))
+		return nil, 0, models.ErrInternal("gemini: streaming request could not be built")
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
@@ -631,7 +631,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("gemini: creating native request: %v", err))
+		return nil, 0, models.ErrInternal("gemini: native request could not be built")
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
@@ -646,8 +646,12 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
 }
 
-// buildNativeURL constructs the upstream URL for native GenAI requests.
+// buildNativeURL constructs the upstream URL for native GenAI requests. The
+// model is the caller's, taken from the request path, and goes in as one
+// escaped path segment: a '%', '?', '#' or '/' in it can neither break the URL
+// nor change which path or query the upstream gets.
 func (p *Provider) buildNativeURL(model string, action string) string {
+	model = url.PathEscape(model)
 	if p.vertexAI {
 		if strings.Contains(p.baseURL, "/projects/") {
 			return fmt.Sprintf("%s/publishers/google/models/%s:%s", p.baseURL, model, action)

@@ -39,7 +39,8 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 //     streamGenerateContent, countTokens and embedContent), for every error
 //     their providers return, such as the one for a call that got no
 //     response, a refused connection or a failed DNS lookup. That error names
-//     its cause, not the URL called (see common.NativeRelayFailure).
+//     the kind of failure only, not the URL called (see
+//     common.NativeRelayFailure).
 //
 // statusCode is the upstream status the provider returned with err, for the
 // operator log only, and 0 when there is none, such as for a call that
