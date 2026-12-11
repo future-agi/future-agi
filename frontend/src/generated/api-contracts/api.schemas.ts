@@ -27180,6 +27180,11 @@ export interface AgentConnectRequestApi {
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
   /**
+   * Names the scan found the agent requires; kept on its first version.
+   * @maxItems 200
+   */
+  required_env_names?: string[];
+  /**
    * Credential files staged through secret-files/, by their refs.
    * @maxItems 10
    */

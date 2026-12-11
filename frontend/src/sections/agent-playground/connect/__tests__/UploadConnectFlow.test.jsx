@@ -464,6 +464,22 @@ describe("UploadConnectFlow", () => {
       entry: "billing.py",
       env_values: { BILLING_API_KEY: "sk-billing" },
     });
+    expect(mockConnect.mock.calls[0][0].required_env_names).toEqual([
+      "BILLING_API_KEY",
+    ]);
+  });
+
+  it("sends no required names when the scan lists none", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+
+    expect(connectBody()).not.toHaveProperty("required_env_names");
   });
 
   it("connects with a warning when only the keys failed preflight", () => {

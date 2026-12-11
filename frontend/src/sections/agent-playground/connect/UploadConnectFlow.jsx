@@ -349,6 +349,9 @@ export default function UploadConnectFlow({
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(requiredEnvNames.length
+          ? { required_env_names: requiredEnvNames }
+          : {}),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },

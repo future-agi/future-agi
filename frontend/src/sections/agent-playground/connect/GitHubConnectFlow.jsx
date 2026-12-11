@@ -926,6 +926,9 @@ export default function GitHubConnectFlow({
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(requiredEnvNames.length
+          ? { required_env_names: requiredEnvNames }
+          : {}),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },

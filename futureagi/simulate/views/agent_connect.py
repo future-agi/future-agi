@@ -203,6 +203,7 @@ class AgentConnectView(_ConnectView):
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        required_names = data.pop("required_env_names", None)
         staged = data.pop("files", None)
         secret_files = None
         if staged:
@@ -222,6 +223,7 @@ class AgentConnectView(_ConnectView):
             env_values=env_values,
             secret_files=secret_files,
             project_selection=project_selection,
+            required_names=required_names,
         )
         body = {
             "agent_id": connected.definition.id,

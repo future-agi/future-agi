@@ -66297,6 +66297,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        required_env_names: {
+          description:
+            "Names the scan found the agent requires; kept on its first version.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
         files: {
           description:
             "Credential files staged through secret-files/, by their refs.",

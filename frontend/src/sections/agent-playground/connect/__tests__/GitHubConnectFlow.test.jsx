@@ -317,6 +317,22 @@ describe("GitHubConnectFlow", () => {
       entry: "agents/billing/agent.py",
       env_values: { BILLING_API_KEY: "sk-billing" },
     });
+    expect(connectBody().required_env_names).toEqual(["BILLING_API_KEY"]);
+  });
+
+  it("sends no required names when the scan lists none", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+
+    expect(connectBody()).not.toHaveProperty("required_env_names");
   });
 
   it("says leaving the link field also finds its agents", () => {

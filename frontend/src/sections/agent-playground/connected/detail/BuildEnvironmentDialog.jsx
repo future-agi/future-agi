@@ -414,6 +414,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           id: detail.data.id,
           label: detail.data.label,
           isActive: detail.data.isActive,
+          check: detail.data.check,
           source: detail.data.source,
         }
       : null);
@@ -421,6 +422,16 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const preflight = useBuildPreflight(agent.id, chosen || null, {
     enabled: !!chosen || !list.isLoading,
   });
+  const checkStatus = version?.check;
+  const refetchPreflight = preflight.refetch;
+  const seenCheck = useRef(checkStatus);
+  useEffect(() => {
+    const was = seenCheck.current;
+    seenCheck.current = checkStatus;
+    if (was === "pending" && checkStatus && checkStatus !== "pending") {
+      refetchPreflight();
+    }
+  }, [checkStatus, refetchPreflight]);
   const blocked = !preflight.data?.ok;
   // A LiveKit or phone version without its prompt or dispatch name can't be
   // built; the preflight names it and says what to pick instead.

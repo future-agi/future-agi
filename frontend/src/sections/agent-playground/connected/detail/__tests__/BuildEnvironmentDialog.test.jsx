@@ -1197,6 +1197,56 @@ describe("BuildEnvironmentDialog", () => {
     ).toBeDisabled();
   });
 
+  describe("refetching the preflight when a version's check settles", () => {
+    const withCheck = (status) => {
+      versionsPage.results = [
+        {
+          id: "v1",
+          version_number: 1,
+          version_name_display: "v1",
+          is_active: true,
+          preflight_status: status,
+          source: { kind: "github", repository: "acme/agent" },
+        },
+      ];
+    };
+
+    const mountWith = (status) => {
+      const refetch = vi.fn();
+      preflight.current = { data: { ok: true, checks: [] }, refetch };
+      withCheck(status);
+      const client = new QueryClient();
+      const ui = () => (
+        <QueryClientProvider client={client}>
+          <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+        </QueryClientProvider>
+      );
+      const view = render(ui());
+      return { refetch, rerender: () => view.rerender(ui()) };
+    };
+
+    it("refetches once when the check goes from pending to passed", () => {
+      const { refetch, rerender } = mountWith("pending");
+      expect(refetch).not.toHaveBeenCalled();
+
+      withCheck("passed");
+      rerender();
+      expect(refetch).toHaveBeenCalledTimes(1);
+
+      rerender();
+      expect(refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not refetch when the check was never pending", () => {
+      const { refetch, rerender } = mountWith("passed");
+
+      withCheck("failed");
+      rerender();
+      rerender();
+      expect(refetch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("the version a build uses", () => {
     const NO_PROMPT =
       "Version v1 has no prompt (target_system_prompt), which a LiveKit agent needs to be built. Pick a version that has one, or make the version that has one production, then build again.";

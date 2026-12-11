@@ -58768,6 +58768,10 @@ export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
+export const simulateAgentsConnectCreateBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvNamesMax = 200;
+
 export const simulateAgentsConnectCreateBodyFilesItemKeyMax = 255;
 
 export const simulateAgentsConnectCreateBodyFilesItemVersionMax = 255;
@@ -58830,6 +58834,18 @@ export const SimulateAgentsConnectCreateBody = zod.object({
       zod.string().min(1).max(simulateAgentsConnectCreateBodyEnvValuesMaxOne),
     )
     .optional(),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateAgentsConnectCreateBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateAgentsConnectCreateBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the scan found the agent requires; kept on its first version.",
+    ),
   files: zod
     .array(
       zod.object({
