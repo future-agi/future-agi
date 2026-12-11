@@ -2018,13 +2018,16 @@ def test_outside_replay_reads_moves_stored_as_json_text():
                 ),
             },
             {"tool": "say", "arguments": "not json", "ok": True, "output": "plain reply"},
+            {"tool": "say", "arguments": "{}", "ok": True, "output": json.dumps({"note": "x"})},
         ],
     )
     replay = _outside_replay(session)
     assert replay[0] == {"role": "customer", "text": "Where is my order?"}
     assert replay[1]["role"] == "tool"
     assert replay[1]["arguments"] == {"order_id": "A1"}
+    assert replay[1]["output"] == {"status": "shipped"}
     assert replay[2] == {"role": "agent", "text": "It has shipped."}
     assert replay[3] == {"role": "customer", "text": "Thanks!"}
     assert replay[4] == {"role": "customer", "text": "plain reply"}
-    assert len(replay) == 5
+    assert replay[5] == {"role": "customer", "text": json.dumps({"note": "x"})}
+    assert len(replay) == 6

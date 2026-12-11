@@ -1013,7 +1013,7 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
                 replay.append({"role": "agent", "text": str(agent_msg)})
             customer_msg = _json_value(move.get("output"))
             if isinstance(customer_msg, Mapping):
-                customer_msg = customer_msg.get("customer")
+                customer_msg = customer_msg.get("customer") or move.get("output")
             if customer_msg:
                 replay.append({"role": "customer", "text": str(customer_msg)})
         elif tool == "end_conversation":
@@ -1028,7 +1028,7 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
                     "tool": tool,
                     "arguments": args if isinstance(args, Mapping) else {},
                     "ok": bool(move.get("ok")),
-                    "output": move.get("output"),
+                    "output": _json_value(move.get("output")),
                 }
             )
     return replay
