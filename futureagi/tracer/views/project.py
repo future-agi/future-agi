@@ -1392,6 +1392,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            # A request that resolved no workspace queues no graph refresh.
+            graph_organization_id: str | None = (
+                str(project.organization_id) if workspace_id else None
+            )
 
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
@@ -1419,7 +1423,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         metric_id=metric_id,
                         timeout_ms=graph_action_remaining_ms(deadline),
                         refresh=refresh,
-                        organization_id=str(project.organization_id),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                     )
                     graph_data = enforce_exact_graph_data_contract(graph_data)
@@ -1463,7 +1467,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
@@ -1485,7 +1489,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
