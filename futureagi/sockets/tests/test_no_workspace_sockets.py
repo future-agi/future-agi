@@ -169,6 +169,22 @@ def test_a_seatless_members_prompt_stream_socket_is_refused():
     assert events == [REFUSAL]
 
 
+def test_a_frame_sent_before_the_prompt_stream_refusal_is_read_is_not_answered():
+    org, _, workspace, _ = create_organization()
+    member = create_seatless_member(org)
+
+    # A frame of an unknown type is otherwise answered with an error frame.
+    connected, events = handshake(
+        PromptStreamConsumer,
+        f"/ws/prompt-stream/?workspace_id={workspace.pk}",
+        member,
+        first_frame={"type": "synthetic_probe"},
+    )
+
+    assert connected
+    assert events == [REFUSAL]
+
+
 def test_a_seated_members_relay_socket_connects_as_before():
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)

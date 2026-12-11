@@ -79,6 +79,8 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
         await mark_socket(self.scope, self.user, await self._socket_organization())
         if await refuse_marked_socket(self):
+            # The refusal sent its close without close(); no frame is answered.
+            self._close_sent = True
             return
 
         # The per-user group lets a sign-in that ends close this socket even

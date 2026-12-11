@@ -13,6 +13,11 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 
+from accounts.services.credential_generation import (
+    CREDENTIAL_GENERATION_SCOPE_KEY,
+    generation_is_current,
+    ordinary_sign_in_is_current,
+)
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.stream_buffer import StreamBuffer
@@ -698,12 +703,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         The order is the one the SAML sign-in and identity-provider changes
         take: the identity provider first, then the account, the organization
-        membership, the workspace and its membership, and the SAML credential
-        last.
+        membership, the workspace and its membership, and the sign-in's row
+        (SAML or ordinary) last, followed by the user's credential generation.
         """
         from django.db.models import QuerySet
 
         from accounts.models.auth_token import AuthToken
+        from accounts.models.credential_generation import CredentialGeneration
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -711,6 +717,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         if self.user is None:
             return
+        # Opened through JWTAuthMiddleware: a sign-in row and generation to read.
+        bound = CREDENTIAL_GENERATION_SCOPE_KEY in self.scope
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
         if self.scope.get("auth_scope") is not None:
@@ -718,6 +726,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             # Read unlocked, so the identity provider's row is locked first.
             idp_id = token.values_list("origin_idp_id", flat=True).first()
             rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
+        elif bound:
+            # The ordinary sign-in's row, read by _sign_in_current_now.
+            token = AuthToken.objects.filter(pk=self.scope.get("auth_token_id"))
         # The user lock also orders new FK memberships against legacy access.
         rows.extend(
             [
@@ -738,6 +749,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
         if token is not None:
             rows.append(token)
+        if bound:
+            rows.append(CredentialGeneration.objects.filter(user_id=self.user.pk))
         for qs in rows:
             list(qs.select_for_update().order_by("pk").values_list("pk", flat=True))
 
@@ -1205,7 +1218,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 delivered = await self._deliver_json(
                     {"type": "cancelled", "data": {"conversation_id": conversation_id}}
                 )
-                if not (delivered or self._access_refused() or self._socket_closed()):
+                if not (
+                    delivered
+                    or self._access_refused()
+                    or self._socket_closed()
+                    or self._close_sent
+                ):
                     # Delivery itself could not be checked; let the client reconnect.
                     await self.close(code=1013)
             return
@@ -1465,19 +1483,47 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         """Read the run's access independently of socket state, without writes.
 
         Check the account is active and still a member of the
-        organization; for a SAML sign-in, the credential still passes the
-        socket's rules (see ``_saml_sign_in_valid_now``); and the user can
-        still use the socket's workspace. A missing row refuses.
+        organization; the sign-in the socket was opened with still stands
+        (see ``_sign_in_current_now``); for a SAML sign-in, the credential
+        still passes the socket's rules (see ``_saml_sign_in_valid_now``); and
+        the user can still use the socket's workspace. A missing row refuses.
         """
         user = self.user
         if user is None or self.organization_id is None:
             return False
         if not organization_membership_is_active(user.id, self.organization_id):
             return False
+        if not self._sign_in_current_now():
+            return False
         if self.scope.get("auth_scope") is not None:
             if not self._saml_sign_in_valid_now():
                 return False
         return self._workspace_allowed_now()
+
+    def _sign_in_current_now(self) -> bool:
+        """Whether the sign-in the socket was opened with still stands, read only.
+
+        The socket recorded its sign-in row and the user's credential
+        generation at connect, and its own check reads both (see
+        ``sockets.saml_guard``). A run that goes on after its socket closed
+        reads them here: an ordinary sign-in needs its row active and the
+        generation unchanged, so a password reset, a sign-out or any other end
+        of the user's sessions ends the run as well. A SAML sign-in needs the
+        generation unchanged; ``_saml_sign_in_valid_now`` reads its
+        credential. A socket that recorded no generation (built without
+        ``JWTAuthMiddleware``) has none to read.
+        """
+        user = self.user
+        if user is None:
+            return False
+        if CREDENTIAL_GENERATION_SCOPE_KEY not in self.scope:
+            return True
+        generation = self.scope[CREDENTIAL_GENERATION_SCOPE_KEY]
+        if self.scope.get("auth_scope") is None:
+            return ordinary_sign_in_is_current(
+                self.scope.get("auth_token_id"), user.pk, generation
+            )
+        return generation_is_current(user.pk, generation)
 
     def _saml_sign_in_valid_now(self) -> bool:
         """Whether the socket's SAML credential still passes the socket's rules.
