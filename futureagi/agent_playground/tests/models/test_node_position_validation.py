@@ -101,6 +101,11 @@ class TestRejectedPositions:
         with pytest.raises(ValidationError, match="must be finite"):
             _position({"x": bad, "y": 0})._validate_position()
 
+    def test_integer_too_large_for_a_float_is_rejected(self):
+        """JSON allows any integer; math.isfinite() would raise OverflowError."""
+        with pytest.raises(ValidationError, match="'y' must be finite"):
+            _position({"x": 0, "y": 10**400})._validate_position()
+
     def test_error_names_the_offending_axis(self):
         """The point of validating here is a field-level message, so the axis
         has to appear in it."""

@@ -171,10 +171,13 @@ class Node(BaseModel):
                     f"Node position '{axis}' must be a number, "
                     f"got {type(value).__name__}"
                 )
-            if not math.isfinite(value):
-                raise ValidationError(
-                    f"Node position '{axis}' must be finite, got {value}"
-                )
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An integer too large for a float is no usable coordinate either.
+                finite = False
+            if not finite:
+                raise ValidationError(f"Node position '{axis}' must be finite")
 
     def _validate_subgraph_node_config(self) -> None:
         """
