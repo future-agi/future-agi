@@ -53008,7 +53008,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           search: {
@@ -53136,7 +53135,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           time_range_days: {
@@ -58554,10 +58552,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/shared/{token}/traces/{trace_id}/": {
       get: {
         operationId: "tracer_shared_traces_read",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          cluster_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/TraceDetailResponse",
@@ -60647,6 +60652,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "string",
               format: "uuid",
+            },
+          },
+          cluster_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
             },
           },
         },
@@ -66405,6 +66417,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 65536,
             minLength: 1,
           },
+        },
+        files: {
+          description:
+            "Credential files staged through secret-files/, by their refs.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/SecretReference",
+          },
+          maxItems: 10,
         },
       },
     },
@@ -72506,15 +72527,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        slack_enabled: {
+          title: "Slack enabled",
+          type: "boolean",
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
+        },
+        email_enabled: {
+          title: "Email enabled",
+          type: "boolean",
+        },
+        email_recipients: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+          maxItems: 10,
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -126806,6 +126845,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SecretReference: {
+      required: ["manager", "key", "purpose"],
+      type: "object",
+      properties: {
+        manager: {
+          title: "Manager",
+          type: "string",
+          enum: ["platform-vault", "platform-config"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        purpose: {
+          title: "Purpose",
+          type: "string",
+          enum: ["target_provider", "simulator_provider", "source_checkout"],
+        },
+      },
+    },
     AgentEpochConstraints: {
       required: [
         "surfaces",
@@ -129895,6 +129963,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        required_env_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },
@@ -130131,35 +130208,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         target_speaks_first: {
           title: "Target speaks first",
           type: "boolean",
-        },
-      },
-    },
-    SecretReference: {
-      required: ["manager", "key", "purpose"],
-      type: "object",
-      properties: {
-        manager: {
-          title: "Manager",
-          type: "string",
-          enum: ["platform-vault", "platform-config"],
-        },
-        key: {
-          title: "Key",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        version: {
-          title: "Version",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        purpose: {
-          title: "Purpose",
-          type: "string",
-          enum: ["target_provider", "simulator_provider", "source_checkout"],
         },
       },
     },
@@ -130542,20 +130590,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        slack_enabled: {
+          title: "Slack enabled",
+          type: "boolean",
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
         },
         slack_channel_name: {
           title: "Slack channel name",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
+        },
+        email_enabled: {
+          title: "Email enabled",
+          type: "boolean",
+        },
+        email_recipients: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -130768,7 +130833,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         slack_ts: {
           title: "Slack ts",
           type: "string",
-          minLength: 1,
         },
       },
     },
@@ -159557,6 +159621,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "failed",
         "measured",
         "errored",
+        "input_missing",
         "missing",
         "pass_rate",
         "average_score",
@@ -159588,6 +159653,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         errored: {
           title: "Errored",
+          type: "integer",
+        },
+        input_missing: {
+          title: "Input missing",
           type: "integer",
         },
         missing: {
@@ -173551,6 +173620,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Graph",
           type: "object",
         },
+        issues: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceErrorFeedIssue",
+          },
+        },
+        active_cluster_id: {
+          title: "Active cluster id",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     TraceErrorAnalysisResult: {
@@ -173758,7 +173838,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         table: {
           description:
-            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
           type: "array",
           items: {
             type: "object",
@@ -190527,6 +190607,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        severity: {
+          title: "Severity",
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          "x-nullable": true,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        rca: {
+          $ref: "#/definitions/InvestigationRca",
+        },
         attribution: {
           $ref: "#/definitions/FindingAttribution",
         },
@@ -200034,6 +200129,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceErrorFeedIssue: {
+      required: ["cluster_id", "title", "severity", "status"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        origin_span_id: {
+          title: "Origin span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        symptom_span_id: {
+          title: "Symptom span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     TraceObserveListMetadata: {
       required: ["total_rows"],
       type: "object",
@@ -204936,6 +205069,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/FindingAttributionRole",
         },
       },
+    },
+    InvestigationRca: {
+      type: "object",
+      properties: {
+        title: {
+          title: "Title",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          "x-nullable": true,
+        },
+        workflow_type: {
+          title: "Workflow type",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        root_cause: {
+          title: "Root cause",
+          type: "string",
+          maxLength: 32000,
+          "x-nullable": true,
+        },
+        trigger_span_id: {
+          title: "Trigger span id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        trigger_span_alias: {
+          title: "Trigger span alias",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        symptom_span_id: {
+          title: "Symptom span id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        causal_chain: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 2000,
+            minLength: 1,
+          },
+          maxItems: 50,
+        },
+        user_impact: {
+          title: "User impact",
+          type: "string",
+          maxLength: 16000,
+          "x-nullable": true,
+        },
+        suggested_fix: {
+          title: "Suggested fix",
+          type: "string",
+          maxLength: 16000,
+          "x-nullable": true,
+        },
+        evidence_refs: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        linked_traces: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        media_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+      },
+      "x-nullable": true,
     },
     QueueAnalyticsThroughputDaily: {
       required: ["date", "count"],

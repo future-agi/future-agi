@@ -173,6 +173,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merged_row_span_attributes,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS,
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
     read_trace_detail,
@@ -346,8 +347,8 @@ TRACE_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 TRACE_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The wall of the voice call detail's reads: the detail read and, where a span
 # of the call has stored rows the detail does not serve, its recording
-# evidence read.
-VOICE_CALL_DETAIL_DEADLINE_MS = 6000
+# evidence read. They share the trace detail's wall, which runs the same reads.
+VOICE_CALL_DETAIL_DEADLINE_MS = TRACE_DETAIL_DEADLINE_MS
 _CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
 _OPTIONAL_USER_ENRICHMENT_ERROR_CODES = frozenset({497})
 
@@ -2437,6 +2438,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=query.get("project_id"),
                 test_execution_id=query.get("test_execution_id"),
                 call_execution_id=query.get("call_execution_id"),
+                cluster_id=query.get("cluster_id"),
             )
             return self._gm.success_response(handler.fetch())
         except Trace.DoesNotExist as exc:
@@ -6824,6 +6826,48 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if filter_evidence["query_applied_filter_count"]:
                 metadata.update(filter_evidence)
+        if table_data:
+            try:
+                from tracer.queries.trace_error_feed import (
+                    is_error_feed_entitled,
+                    list_issues_for_traces,
+                )
+
+                entitlement_org = org or _get_request_organization(request)
+                entitlement_org_id = getattr(entitlement_org, "id", None)
+                if is_error_feed_entitled(organization_id=entitlement_org_id):
+                    row_project_ids = {
+                        str(row["project_id"])
+                        for row in table_data
+                        if row.get("project_id")
+                    }
+                    if project_id:
+                        row_project_ids.add(str(project_id))
+                    row_trace_ids = [
+                        str(row["trace_id"])
+                        for row in table_data
+                        if row.get("trace_id")
+                    ]
+                    issues_by_trace = list_issues_for_traces(
+                        project_ids=row_project_ids,
+                        trace_ids=row_trace_ids,
+                    )
+                    for row in table_data:
+                        row["issues"] = issues_by_trace.get(
+                            str(row.get("trace_id") or ""), []
+                        )
+            except (
+                DatabaseError,
+                LookupError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+            ) as exc:
+                logger.warning(
+                    "trace_list_error_feed_enrichment_failed",
+                    project_id=str(project_id) if project_id else None,
+                    error=str(exc),
+                )
         response = {
             "metadata": metadata,
             "table": _sanitize_nonfinite_floats(table_data),

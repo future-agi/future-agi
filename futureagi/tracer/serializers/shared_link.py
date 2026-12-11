@@ -174,3 +174,11 @@ class SharedLinkResolveResponseSerializer(serializers.Serializer):
 
 class SharedLinkResolveErrorSerializer(ApiTextErrorResponseSerializer):
     pass
+
+
+class SharedIssueTraceQuerySerializer(serializers.Serializer):
+    cluster_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional Error Feed cluster ID; responses remain restricted to the shared issue.",
+    )
