@@ -213,9 +213,14 @@ class InviteUsersTool(BaseTool):
             persist_pending_org_invite,
             send_invite_email,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         inviter = context.user
