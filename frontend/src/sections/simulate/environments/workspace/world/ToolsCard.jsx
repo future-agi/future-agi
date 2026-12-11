@@ -78,94 +78,97 @@ export default function ToolsCard({
                 const Row = onOpenTool ? ButtonBase : Box;
                 return (
                   <Box key={tool.tool}>
-                  <Row
-                    {...(onOpenTool && {
-                      onClick: () => onOpenTool(tool),
-                      "aria-label": T.expand(tool.tool),
-                    })}
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      px: 2,
-                      minHeight: 36,
-                      gap: 1.5,
-                      justifyContent: "flex-start",
-                      bgcolor: open ? "action.selected" : "transparent",
-                      ...(onOpenTool && {
-                        "&:hover": {
-                          bgcolor: open ? "action.selected" : "action.hover",
-                        },
-                      }),
-                    }}
-                  >
-                    {onOpenTool && (
-                      <Iconify
-                        icon="solar:alt-arrow-right-linear"
-                        width={12}
-                        sx={{ color: "text.tertiary", flexShrink: 0 }}
-                      />
-                    )}
-                    <Typography
-                      noWrap
+                    <Row
+                      {...(onOpenTool && {
+                        onClick: () => onOpenTool(tool),
+                        "aria-label": T.expand(tool.tool),
+                      })}
                       sx={{
-                        typography: "s2",
-                        fontWeight: 500,
-                        fontFamily: MONO,
-                        width: 220,
-                        flexShrink: 0,
-                        textAlign: "left",
+                        display: "flex",
+                        // A button sizes to its content; the row and its hover span the card.
+                        width: "100%",
+                        alignItems: "center",
+                        px: 2,
+                        minHeight: 36,
+                        gap: 1.5,
+                        justifyContent: "flex-start",
+                        bgcolor: open ? "action.selected" : "transparent",
+                        ...(onOpenTool && {
+                          "&:hover": {
+                            bgcolor: open ? "action.selected" : "action.hover",
+                          },
+                        }),
                       }}
                     >
-                      {tool.tool}
-                    </Typography>
-                    <OverflowTooltip title={tool.description || ""}>
                       <Typography
                         noWrap
                         sx={{
-                          typography: "s3",
-                          color: "text.secondary",
-                          flex: 1,
-                          minWidth: 0,
+                          typography: "s2",
+                          fontWeight: 500,
+                          fontFamily: MONO,
+                          width: 220,
+                          flexShrink: 0,
                           textAlign: "left",
                         }}
                       >
-                        {tool.description}
+                        {tool.tool}
                       </Typography>
-                    </OverflowTooltip>
-                    {!onOpenTool && removal && (
-                      <ViewerLock
-                        locked={Boolean(removal.blockedReason)}
-                        title={removal.blockedReason || D.remove}
-                      >
-                        <IconButton
-                          size="small"
-                          aria-label={D.removeNamed(tool.tool)}
-                          disabled={Boolean(removal.blockedReason)}
-                          onClick={() => removal.onRemove(tool)}
-                          sx={{ flexShrink: 0, color: "text.tertiary" }}
+                      <OverflowTooltip title={tool.description || ""}>
+                        <Typography
+                          noWrap
+                          sx={{
+                            typography: "s3",
+                            color: "text.secondary",
+                            flex: 1,
+                            minWidth: 0,
+                            textAlign: "left",
+                          }}
                         >
-                          <Iconify
-                            icon="solar:trash-bin-minimalistic-linear"
-                            width={16}
-                          />
-                        </IconButton>
-                      </ViewerLock>
+                          {tool.description}
+                        </Typography>
+                      </OverflowTooltip>
+                      {!onOpenTool && removal && (
+                        <ViewerLock
+                          locked={Boolean(removal.blockedReason)}
+                          title={removal.blockedReason || D.remove}
+                        >
+                          <IconButton
+                            size="small"
+                            aria-label={D.removeNamed(tool.tool)}
+                            disabled={Boolean(removal.blockedReason)}
+                            onClick={() => removal.onRemove(tool)}
+                            sx={{ flexShrink: 0, color: "text.tertiary" }}
+                          >
+                            <Iconify
+                              icon="solar:trash-bin-minimalistic-linear"
+                              width={16}
+                            />
+                          </IconButton>
+                        </ViewerLock>
+                      )}
+                      {onOpenTool && (
+                        // Trailing, like other rows that open a drawer; a leading
+                        // chevron here means the row expands in place.
+                        <Iconify
+                          icon="solar:alt-arrow-right-linear"
+                          width={14}
+                          sx={{ color: "text.tertiary", flexShrink: 0 }}
+                        />
+                      )}
+                    </Row>
+                    {tool.status_reason && (
+                      <Typography
+                        data-testid="tool-status-reason"
+                        sx={{
+                          typography: "s3",
+                          color: "text.subtitle",
+                          px: 2,
+                          pb: 1,
+                        }}
+                      >
+                        {tool.status_reason}
+                      </Typography>
                     )}
-                  </Row>
-                  {tool.status_reason && (
-                    <Typography
-                      data-testid="tool-status-reason"
-                      sx={{
-                        typography: "s3",
-                        color: "text.subtitle",
-                        px: 2,
-                        pl: onOpenTool ? 5 : 2,
-                        pb: 1,
-                      }}
-                    >
-                      {tool.status_reason}
-                    </Typography>
-                  )}
                   </Box>
                 );
               })}

@@ -99,6 +99,28 @@ def test_without_catalog_resources_are_not_automatically_increased():
     assert (result.cpu_units, result.memory_mb, result.parallelism) == (2, 4096, 1)
 
 
+def test_without_catalog_width_never_exceeds_cpu_units():
+    result = select_capacity(
+        {"parallelism": 8, "cpu_units": 7, "memory_mb": 9216},
+        scenario_count=8,
+        connector="retell_chat",
+        profiles=[],
+    )
+    assert (result.cpu_units, result.parallelism) == (7, 7)
+
+
+@pytest.mark.parametrize("cpu_units", range(2, 65))
+def test_without_catalog_any_cpu_size_stays_within_guest_cpu_bound(cpu_units):
+    # One CPU cannot fit the control process and a world; that case is covered below.
+    result = select_capacity(
+        {"parallelism": 8, "cpu_units": cpu_units, "memory_mb": 65536},
+        scenario_count=8,
+        connector="chat",
+        profiles=[],
+    )
+    assert 1 <= result.parallelism <= cpu_units
+
+
 @pytest.mark.parametrize(
     "runtime",
     [

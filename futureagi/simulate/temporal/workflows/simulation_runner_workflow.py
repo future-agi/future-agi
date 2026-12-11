@@ -11,7 +11,8 @@ All steps run on the ``simulation_runner`` queue.
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import CancelledError
+from temporalio.exceptions import CancelledError, TimeoutType
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 
 from simulate.temporal.constants import (
     HOSTED_RUNNER_CHAT_MODE,
@@ -29,6 +30,26 @@ from simulate.temporal.types.hosted_runner import (
     SimulationRunnerInput,
     SimulationRunnerOutput,
 )
+
+
+def _failure_reason_from_outcome(outcome: RunHostedJobOutput) -> str | None:
+    if outcome.phase == "timed_out":
+        return "timed_out"
+    if outcome.phase == "completed" and outcome.submission_status != "submitted":
+        return "platform_error"
+    return None
+
+
+def _failure_reason_from_exception(exc: BaseException) -> str | None:
+    cause = getattr(exc, "cause", None)
+    if isinstance(cause, ActivityTimeoutError):
+        if cause.type in (
+            TimeoutType.START_TO_CLOSE,
+            TimeoutType.SCHEDULE_TO_CLOSE,
+        ):
+            return "timed_out"
+        return "platform_error"
+    return None
 
 
 @workflow.defn
@@ -104,12 +125,14 @@ class SimulationRunnerWorkflow:
                 and outcome.submission_status == "submitted"
             )
             finalize_phase = "completed" if completed else "failed"
+            status_reason = None if completed else _failure_reason_from_outcome(outcome)
 
             await workflow.execute_activity(
                 "finalize_hosted_execution",
                 FinalizeRunnerInput(
                     test_execution_id=input.test_execution_id,
                     job_phase=finalize_phase,
+                    status_reason=status_reason,
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=DB_RETRY_POLICY,
@@ -161,6 +184,7 @@ class SimulationRunnerWorkflow:
                     FinalizeRunnerInput(
                         test_execution_id=input.test_execution_id,
                         job_phase="failed",
+                        status_reason=_failure_reason_from_exception(exc),
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=DB_RETRY_POLICY,
