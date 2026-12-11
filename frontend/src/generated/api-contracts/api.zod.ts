@@ -158735,9 +158735,6 @@ export const usageLedgerV1BalanceListResponseGatewaySpentMicrosMin = 0;
 
 export const usageLedgerV1BalanceListResponseGatewayHeldMicrosMin = 0;
 
-export const usageLedgerV1BalanceListResponseGatewayMarkupPercentMin = 0;
-export const usageLedgerV1BalanceListResponseGatewayMarkupPercentMax = 100;
-
 export const usageLedgerV1BalanceListResponseLowBalanceThresholdMicrosMin = 0;
 
 export const usageLedgerV1BalanceListResponseAutoTopupThresholdMicrosMin = 0;
@@ -158830,10 +158827,6 @@ export const UsageLedgerV1BalanceListResponse = zod.object({
         .number()
         .min(usageLedgerV1BalanceListResponseGatewayHeldMicrosMin),
       available_micros: zod.number(),
-      markup_percent: zod
-        .number()
-        .min(usageLedgerV1BalanceListResponseGatewayMarkupPercentMin)
-        .max(usageLedgerV1BalanceListResponseGatewayMarkupPercentMax),
     })
     .describe(
       "The gateway's current credit totals and request holds. Numeric values are null unless state is ok.",
@@ -158965,8 +158958,6 @@ export const usageLedgerV1EntriesListResponseEntriesItemRequestIdMax = 255;
 
 export const usageLedgerV1EntriesListResponseEntriesItemModelMax = 255;
 
-export const usageLedgerV1EntriesListResponseEntriesItemMarkupBpsMin = 0;
-
 export const usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionMax = 32;
 
 export const usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionRegExp =
@@ -159086,9 +159077,6 @@ export const UsageLedgerV1EntriesListResponse = zod.object({
             .string()
             .min(1)
             .max(usageLedgerV1EntriesListResponseEntriesItemModelMax),
-          markup_bps: zod
-            .number()
-            .min(usageLedgerV1EntriesListResponseEntriesItemMarkupBpsMin),
           price_catalog_version: zod
             .string()
             .max(
@@ -159779,8 +159767,6 @@ export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemRequestIdMax =
 
 export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemModelMax = 255;
 
-export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemMarkupBpsMin = 0;
-
 export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionMax = 32;
 
 export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionRegExp =
@@ -159925,11 +159911,6 @@ export const UsageLedgerV1WorkspacesEntriesListResponse = zod.object({
             .string()
             .min(1)
             .max(usageLedgerV1WorkspacesEntriesListResponseEntriesItemModelMax),
-          markup_bps: zod
-            .number()
-            .min(
-              usageLedgerV1WorkspacesEntriesListResponseEntriesItemMarkupBpsMin,
-            ),
           price_catalog_version: zod
             .string()
             .max(

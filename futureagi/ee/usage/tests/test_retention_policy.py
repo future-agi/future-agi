@@ -307,33 +307,33 @@ class TestRetentionPolicyUpgradesAndFloors:
             "simulation_recordings": 30,
         }
 
-        # Independently upgrade traces to 90d, gateway_logs to 60d + raw_050; eval_results stays 30d
+        # Independently upgrade traces to 90d, gateway_logs to 90d + raw_050; eval_results stays 30d
         updated = apply_retention_change(
             org,
             {
                 "traces": 90,
-                "gateway_logs": 60,
+                "gateway_logs": 90,
                 "gateway_log_storage_mode": "raw_050",
             },
             actor=admin_user,
             stored_gb_map={"traces": 60, "gateway_logs": 30, "eval_results": 10},
         )
         assert updated["retention_days"]["traces"] == 90
-        assert updated["retention_days"]["gateway_logs"] == 60
+        assert updated["retention_days"]["gateway_logs"] == 90
         assert updated["retention_days"]["eval_results"] == 30
         assert updated["gateway_log_storage_mode"] == "raw_050"
-        # traces: 60/30*60*0.20 = 24.00; gateway_logs: 30/30*30*0.20 = 6.00 => 30.00 extra retention
-        assert updated["extra_retention_monthly_usd"] == 30.0
+        # traces: 60/30*60*0.20 = 24.00; gateway_logs: 30/30*60*0.20 = 12.00 => 36.00 extra retention
+        assert updated["extra_retention_monthly_usd"] == 36.0
         # gateway log storage ingest: 30 GB * $0.50 = $15.00
         assert updated["gateway_log_monthly_cost_usd"] == 15.0
-        assert updated["total_monthly_cost_usd"] == 45.0
+        assert updated["total_monthly_cost_usd"] == 51.0
 
         # Entitlements.get_retention_days reads OrganizationRetentionPolicy first + cache invalidated
         assert "org-team-1" in retention_env.invalidated_orgs
         assert get_effective_retention_days("org-team-1", "traces") == 90
-        assert get_effective_retention_days("org-team-1", "gateway_logs") == 60
+        assert get_effective_retention_days("org-team-1", "gateway_logs") == 90
         assert Entitlements.get_retention_days("org-team-1", "traces") == 90
-        assert Entitlements.get_retention_days("org-team-1", "gateway_logs") == 60
+        assert Entitlements.get_retention_days("org-team-1", "gateway_logs") == 90
 
     def test_tier_included_floor_and_plan_ceiling_enforced(self, retention_env):
         dev_org = _make_org("org-dev", "Dev Org", plan_key="developer")

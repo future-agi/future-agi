@@ -415,13 +415,34 @@ class CustomContractInvoice(BaseModel):
             ),
         ]
 
-    def __str__(self) -> str:
-        return f"{self.invoice_number} (${self.amount_usd} · {self.status})"
+    def clean(self) -> None:
+        super().clean()
+        if self.contract_id:
+            contract_org_id = self.contract.organization_id
+            if not self.organization_id:
+                self.organization_id = contract_org_id
+            elif self.organization_id != contract_org_id:
+                raise ValidationError(
+                    {
+                        "organization": "Invoice organization must match the parent contract's organization."
+                    }
+                )
 
     def save(self, *args, **kwargs):
-        if self.contract_id and not self.organization_id and self.contract is not None:
-            self.organization_id = self.contract.organization_id
+        if self.contract_id:
+            contract_org_id = self.contract.organization_id
+            if not self.organization_id:
+                self.organization_id = contract_org_id
+            elif self.organization_id != contract_org_id:
+                raise ValidationError(
+                    {
+                        "organization": "Invoice organization must match the parent contract's organization."
+                    }
+                )
         super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.invoice_number} (${self.amount_usd} · {self.status})"
 
 
 class ScopedCreditGrant(BaseModel):

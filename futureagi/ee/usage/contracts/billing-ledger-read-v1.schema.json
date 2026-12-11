@@ -241,8 +241,7 @@
             "granted_version",
             "spent_micros",
             "held_micros",
-            "available_micros",
-            "markup_percent"
+            "available_micros"
           ],
           "description": "The gateway's current credit totals and request holds. Numeric values are null unless state is ok.",
           "properties": {
@@ -256,12 +255,6 @@
             "held_micros": { "$ref": "#/$defs/NullableMicros" },
             "available_micros": {
               "anyOf": [{ "type": "integer" }, { "type": "null" }]
-            },
-            "markup_percent": {
-              "anyOf": [
-                { "type": "number", "minimum": 0, "maximum": 100 },
-                { "type": "null" }
-              ]
             }
           },
           "allOf": [
@@ -282,8 +275,7 @@
                   "granted_version": { "type": "null" },
                   "spent_micros": { "type": "null" },
                   "held_micros": { "type": "null" },
-                  "available_micros": { "type": "null" },
-                  "markup_percent": { "type": "null" }
+                  "available_micros": { "type": "null" }
                 }
               }
             }

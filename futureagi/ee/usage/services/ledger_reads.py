@@ -167,7 +167,6 @@ def decode_cursor(cursor: str, params) -> tuple[datetime, str]:
 
 def _gateway_block(org) -> dict[str, Any]:
     import httpx
-    from agentcc.services.gateway_admin import credits as gateway_credits
 
     from agentcc.services.gateway_client import GatewayClientError
     from ee.usage.services.gateway_push import is_managed_off
@@ -178,8 +177,11 @@ def _gateway_block(org) -> dict[str, Any]:
         "spent_micros": None,
         "held_micros": None,
         "available_micros": None,
-        "markup_percent": None,
     }
+    try:
+        from agentcc.services.gateway_admin import credits as gateway_credits
+    except ImportError:
+        return {"state": "na_managed_off", **nulls}
     try:
         state = gateway_credits.get_credits(str(org.pk))
     except (GatewayClientError, httpx.HTTPError, ValueError) as exc:
@@ -199,12 +201,6 @@ def _gateway_block(org) -> dict[str, Any]:
         if not isinstance(value, int) or isinstance(value, bool):
             return {"state": "unreachable", **nulls}
         block[name] = value
-    markup = state.get("markup_percent")
-    block["markup_percent"] = (
-        markup
-        if isinstance(markup, (int, float)) and not isinstance(markup, bool)
-        else None
-    )
     return block
 
 

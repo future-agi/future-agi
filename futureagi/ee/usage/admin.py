@@ -11,10 +11,10 @@ from django.utils import timezone
 
 from .models.custom_billing import (
     CREDIT_SCOPE_CHOICES,
+    ContractInvoiceStatusChoices,
     ContractStatusChoices,
     CustomContractInvoice,
     OrganizationBillingContract,
-    ScopedCreditEntryTypeChoices,
     ScopedCreditGrant,
     ScopedCreditLedgerEntry,
     validate_eligible_categories,
@@ -757,7 +757,7 @@ class CustomContractInvoiceInline(admin.TabularInline):
         "stripe_invoice_id",
         "paid_at",
     )
-    readonly_fields = ("paid_at",)
+    readonly_fields = ("status", "paid_at")
 
 
 class ScopedCreditLedgerEntryInline(admin.TabularInline):
@@ -809,7 +809,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         "plan_display_name",
         "stripe_subscription_id",
     )
-    readonly_fields = ("created_at", "updated_at", "updated_by")
+    readonly_fields = ("status", "created_at", "updated_at", "updated_by")
     inlines = (ScopedCreditGrantInline, CustomContractInvoiceInline)
     actions = (
         "action_apply_startup_preset",
@@ -906,17 +906,70 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
 
     def save_model(self, request, obj, form, change):
         obj.updated_by = request.user
+        if not self._has_finance_action_permission(request):
+            if change and obj.pk:
+                existing_status = (
+                    OrganizationBillingContract.objects.filter(pk=obj.pk)
+                    .values_list("status", flat=True)
+                    .first()
+                )
+                if existing_status is not None:
+                    obj.status = existing_status
+            else:
+                obj.status = ContractStatusChoices.PENDING_PAYMENT
         super().save_model(request, obj, form, change)
 
     def save_formset(self, request, form, formset, change):
+        from django.db import transaction
+
+        can_approve = self._has_finance_action_permission(request)
+        changed_by_pk: dict[int, list[str]] = {}
+        for subform in getattr(formset, "forms", ()):
+            if getattr(subform, "instance", None) is not None and subform.instance.pk:
+                changed_by_pk[subform.instance.pk] = list(
+                    getattr(subform, "changed_data", ())
+                )
         instances = formset.save(commit=False)
         for inst in instances:
             if hasattr(inst, "organization_id") and not inst.organization_id:
                 inst.organization = form.instance.organization
-            if isinstance(inst, ScopedCreditGrant) and not inst.created_by_id:
-                inst.created_by = request.user
-            if isinstance(inst, CustomContractInvoice) and not inst.recorded_by_id:
-                inst.recorded_by = request.user
+            if isinstance(inst, ScopedCreditGrant):
+                if not inst.created_by_id:
+                    inst.created_by = request.user
+                if inst.pk:
+                    concrete_names = {
+                        f.name
+                        for f in ScopedCreditGrant._meta.concrete_fields
+                        if f.name not in ("id", "remaining_balance_usd")
+                    }
+                    fields_to_update = [
+                        f for f in changed_by_pk.get(inst.pk, []) if f in concrete_names
+                    ]
+                    with transaction.atomic():
+                        locked = ScopedCreditGrant.objects.select_for_update().get(
+                            pk=inst.pk
+                        )
+                        for fname in fields_to_update:
+                            setattr(locked, fname, getattr(inst, fname))
+                        if fields_to_update:
+                            locked.save(update_fields=[*fields_to_update, "updated_at"])
+                        inst.remaining_balance_usd = locked.remaining_balance_usd
+                    continue
+            if isinstance(inst, CustomContractInvoice):
+                inst.organization = form.instance.organization
+                if not inst.recorded_by_id:
+                    inst.recorded_by = request.user
+                if not can_approve:
+                    if inst.pk:
+                        existing_status = (
+                            CustomContractInvoice.objects.filter(pk=inst.pk)
+                            .values_list("status", flat=True)
+                            .first()
+                        )
+                        if existing_status is not None:
+                            inst.status = existing_status
+                    else:
+                        inst.status = ContractInvoiceStatusChoices.DRAFT
             inst.save()
         for deleted_obj in formset.deleted_objects:
             deleted_obj.delete()
@@ -1066,41 +1119,28 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
         return readonly
 
     def save_model(self, request, obj, form, change):
-        import uuid as _uuid
-
         from django.db import transaction
 
         if not obj.created_by_id:
             obj.created_by = request.user
-        with transaction.atomic():
-            prior_balance = None
-            if change and obj.pk:
-                prior_balance = (
-                    ScopedCreditGrant.objects.select_for_update()
-                    .filter(pk=obj.pk)
-                    .values_list("remaining_balance_usd", flat=True)
-                    .first()
-                )
-            super().save_model(request, obj, form, change)
-            if prior_balance is not None and obj.remaining_balance_usd != prior_balance:
-                delta = obj.remaining_balance_usd - prior_balance
-                ScopedCreditLedgerEntry.objects.create(
-                    grant=obj,
-                    organization=obj.organization,
-                    entry_type=ScopedCreditEntryTypeChoices.ADJUST,
-                    category="all",
-                    amount_usd=delta,
-                    balance_after_usd=obj.remaining_balance_usd,
-                    idempotency_key=f"admin-adjust:{obj.pk}:{_uuid.uuid4().hex}",
-                    reference_id="django-admin",
-                    actor=request.user
-                    if getattr(request, "user", None) and request.user.is_authenticated
-                    else None,
-                    metadata={
-                        "prior_balance_usd": str(prior_balance),
-                        "new_balance_usd": str(obj.remaining_balance_usd),
-                    },
-                )
+        if change and obj.pk:
+            concrete_names = {
+                f.name
+                for f in ScopedCreditGrant._meta.concrete_fields
+                if f.name not in ("id", "remaining_balance_usd")
+            }
+            changed_fields = [
+                f for f in getattr(form, "changed_data", ()) if f in concrete_names
+            ]
+            with transaction.atomic():
+                locked = ScopedCreditGrant.objects.select_for_update().get(pk=obj.pk)
+                for fname in changed_fields:
+                    setattr(locked, fname, getattr(obj, fname))
+                if changed_fields:
+                    locked.save(update_fields=[*changed_fields, "updated_at"])
+                obj.remaining_balance_usd = locked.remaining_balance_usd
+            return
+        super().save_model(request, obj, form, change)
 
     @admin.action(
         description="Refill monthly credits now",
@@ -1156,9 +1196,27 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
         "stripe_invoice_id",
         "organization__name",
     )
-    readonly_fields = ("paid_at", "recorded_by", "created_at", "updated_at")
+    readonly_fields = ("status", "paid_at", "recorded_by", "created_at", "updated_at")
     actions = ("action_mark_paid_and_activate",)
     finance_actions = ("action_mark_paid_and_activate",)
+
+    def save_model(self, request, obj, form, change):
+        if obj.contract_id and not obj.organization_id:
+            obj.organization = obj.contract.organization
+        if not obj.recorded_by_id:
+            obj.recorded_by = request.user
+        if not self._has_finance_action_permission(request):
+            if change and obj.pk:
+                existing_status = (
+                    CustomContractInvoice.objects.filter(pk=obj.pk)
+                    .values_list("status", flat=True)
+                    .first()
+                )
+                if existing_status is not None:
+                    obj.status = existing_status
+            else:
+                obj.status = ContractInvoiceStatusChoices.DRAFT
+        super().save_model(request, obj, form, change)
 
     @admin.action(
         description="Mark Mercury Bank Transfer / Invoice Paid & Activate",

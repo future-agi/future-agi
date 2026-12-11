@@ -142,9 +142,12 @@ def test_public_ledger_descriptions_do_not_expose_internal_or_ui_notation():
 
 def test_entry_kinds_and_nullable_fields_come_from_authoritative_contract():
     entry = contract_schema(READ, "Entry")
+    balance = contract_schema(READ, "Balance")
     assert entry["properties"]["kind"]["enum"] == READ["$defs"]["Kind"]["enum"]
     assert "usage_debit" in entry["properties"]["kind"]["enum"]
     assert entry["properties"]["workspace_id"]["x-nullable"] is True
+    assert "markup_bps" not in entry["properties"]
+    assert "markup_percent" not in balance["properties"]["gateway"]["properties"]
     assert "x-jsonSchemaConstraints" in entry
     assert "#/$defs/" not in json.dumps(entry)
 

@@ -31,7 +31,9 @@ try:
 except ImportError:
 
     def resolve_managed_tool_rate(*args: Any, **kwargs: Any) -> Any:
-        return None
+        raise RuntimeError(
+            "Managed tool pricing service is unavailable; refusing to settle at $0."
+        )
 
 
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
@@ -134,7 +136,21 @@ def settle_managed_tool_call(
         )
 
     # 2. Resolve live rate from ManagedToolPriceRate -> DEFAULT_MANAGED_TOOL_RATES.
-    rate = resolve_managed_tool_rate(norm_app, norm_tool)
+    # Only skip rate lookup when an explicit price_table billed amount is already
+    # provided on a successful call; otherwise missing pricing MUST fail closed.
+    has_explicit_price = (
+        succeeded
+        and cost_source == "price_table"
+        and reported_billed_micros is not None
+        and int(reported_billed_micros) >= 0
+    )
+    if has_explicit_price:
+        try:
+            rate = resolve_managed_tool_rate(norm_app, norm_tool)
+        except RuntimeError:
+            rate = None
+    else:
+        rate = resolve_managed_tool_rate(norm_app, norm_tool)
 
     # 3. Free on upstream failure when configured (default True).
     if not succeeded:
@@ -302,13 +318,21 @@ def settle_managed_tool_call(
 
         # Step B: Debit any uncovered remainder from ManagedCreditAccount wallet
         # under the canonical gateway-aligned key `tool:<org>:<canonical_key>`.
-        if remainder_micros > 0:
-            wallet_charge_state = (
-                "settled_mixed" if scoped_applied > 0 else "settled_wallet"
-            )
-            # Proportional upstream/markup attribution for the wallet share.
-            wallet_upstream = min(upstream_micros, remainder_micros)
-            wallet_markup = max(0, remainder_micros - wallet_upstream)
+        # Even when scoped credits cover 100% (remainder_micros == 0), record a
+        # zero-debit `settled_scoped` marker under the canonical key so a later
+        # gateway outbox drain for the same tool call sees it as already settled
+        # and cannot double-charge the wallet.
+        if remainder_micros > 0 or scoped_applied > 0:
+            if remainder_micros > 0:
+                wallet_charge_state = (
+                    "settled_mixed" if scoped_applied > 0 else "settled_wallet"
+                )
+                wallet_upstream = min(upstream_micros, remainder_micros)
+                wallet_markup = max(0, remainder_micros - wallet_upstream)
+            else:
+                wallet_charge_state = "settled_scoped"
+                wallet_upstream = 0
+                wallet_markup = 0
             tool_record: dict[str, Any] = {
                 "v": "1",
                 "kind": "spend",
@@ -319,7 +343,7 @@ def settle_managed_tool_call(
                 "billed_micros": remainder_micros,
                 "upstream_cost_micros": wallet_upstream,
                 "markup_micros": wallet_markup,
-                "markup_bps": markup_bps,
+                "markup_bps": markup_bps if remainder_micros > 0 else 0,
                 "dimension": (norm_app or "managed_tool")[:30],
                 "unit": unit[:32],
                 "quantity": quantity_str,
@@ -340,7 +364,7 @@ def settle_managed_tool_call(
             wallet_entry_id = str(entry.pk)
 
         is_replay = (scoped_applied > 0 and scoped_replay) or (
-            remainder_micros > 0 and wallet_replay
+            (remainder_micros > 0 or scoped_applied > 0) and wallet_replay
         )
         if scoped_applied > 0 and wallet_debited > 0:
             charge_state = "settled_mixed"

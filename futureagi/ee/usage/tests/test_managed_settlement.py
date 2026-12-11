@@ -857,12 +857,13 @@ def test_i6_needs_push_clamps_granted_and_floors_spent(rds, make_org, gateway):
 
 
 def test_i10_markup_drift_is_settled_and_flagged(rds, make_org):
-    """I10: every SPEND entry's markup_bps equals the catalog markup (5% =
-    500 bps). The money was already charged at the gateway, so a spend at
-    another markup is still settled (refusing it would break I5 and I6),
-    and it is counted and logged as an error for the R4 reconciler."""
+    """I10: every SPEND entry's markup_bps equals the catalog markup (0% =
+    0 bps by default for gateway managed models). The money was already
+    charged at the gateway, so a spend at another markup is still settled
+    (refusing it would break I5 and I6), and it is counted and logged as an
+    error for the R4 reconciler."""
     org = make_org()
-    _xadd(rds, org, _record(org, "req_markup_ok"))
+    _xadd(rds, org, _record(org, "req_markup_ok", markup_bps=0))
     _xadd(rds, org, _record(org, "req_markup_bad", markup_bps=700))
     _xadd(rds, org, _record(org, "req_markup_missing", markup_bps=""))
 
@@ -876,8 +877,8 @@ def test_i10_markup_drift_is_settled_and_flagged(rds, make_org):
         "req_markup_missing",
     ]
     assert all(e["log_level"] == "error" for e in drift)
-    assert all(e["expected_bps"] == 500 for e in drift)
-    assert ms.expected_markup_bps() == 500
+    assert all(e["expected_bps"] == 0 for e in drift)
+    assert ms.expected_markup_bps() == 0
     assert _settled_spend(org) == 3 * GOLDEN_BILLED
 
 

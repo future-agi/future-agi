@@ -148,12 +148,10 @@
     },
     "ModelPricing": {
       "type": "object", "additionalProperties": false,
-      "required": ["list_price_basis", "list_price_source", "markup_bps", "tool_markup_bps", "byok_model_cost_billed", "byok_request_fee_dimension", "rounding", "managed_models_live", "site_display"],
+      "required": ["list_price_basis", "list_price_source", "byok_model_cost_billed", "byok_request_fee_dimension", "rounding", "managed_models_live", "site_display"],
       "properties": {
         "list_price_basis": {"$ref": "#/$defs/PV", "properties": {"value": {"enum": ["host_list_price"]}}},
         "list_price_source": {"$ref": "#/$defs/PVText"},
-        "markup_bps": {"$ref": "#/$defs/PVBps"},
-        "tool_markup_bps": {"$ref": "#/$defs/PVBpsOrNull"},
         "byok_model_cost_billed": {"$ref": "#/$defs/PVBool"},
         "byok_request_fee_dimension": {"$ref": "#/$defs/PV", "properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/DimensionId"}]}}},
         "rounding": {"$ref": "#/$defs/PV", "properties": {"value": {"enum": ["half_up_per_attempt_micros"]}}},

@@ -117,6 +117,15 @@ def consume_scoped_credits(
     extra_meta = dict(metadata or {})
 
     with transaction.atomic():
+        # Serialize concurrent retries for the same organization before reading
+        # existing idempotency rows so two callers with the same idempotency_key
+        # cannot both miss existing_entries and double-bill the uncovered share.
+        org_pk = getattr(organization, "pk", None)
+        if org_pk is not None:
+            from accounts.models.organization import Organization
+
+            Organization.objects.select_for_update().filter(pk=org_pk).first()
+
         # Check idempotent replay first (handles both single-grant and split multi-grant keys)
         existing_entries = list(
             ScopedCreditLedgerEntry.objects.select_related("grant")
@@ -286,11 +295,9 @@ def refill_monthly_scoped_credits(
 
         prev_balance = locked.remaining_balance_usd
         if locked.rollover_unused:
-            new_balance = (prev_balance + locked.monthly_amount_usd).quantize(
-                Decimal("0.01")
-            )
+            new_balance = (prev_balance + locked.monthly_amount_usd).quantize(_MICRO_Q)
         else:
-            new_balance = locked.monthly_amount_usd.quantize(Decimal("0.01"))
+            new_balance = locked.monthly_amount_usd.quantize(_MICRO_Q)
 
         locked.remaining_balance_usd = new_balance
         locked.months_granted = locked.months_granted + 1
@@ -543,6 +550,10 @@ def mark_contract_invoice_paid(
         locked_contract = OrganizationBillingContract.objects.select_for_update().get(
             pk=locked_inv.contract_id
         )
+        if locked_inv.organization_id != locked_contract.organization_id:
+            raise ValueError(
+                "Invoice organization does not match parent contract organization."
+            )
 
         locked_inv.status = ContractInvoiceStatusChoices.PAID
         if not locked_inv.paid_at:
@@ -567,12 +578,14 @@ def mark_contract_invoice_paid(
                 locked_contract.updated_by = actor
             locked_contract.save(update_fields=["status", "updated_by", "updated_at"])
 
-        # Trigger due scoped-credit refills for this contract/org
+        # Trigger due scoped-credit refills for this contract/org, respecting starts_at
         due_grants = list(
             ScopedCreditGrant.objects.filter(
-                organization=locked_inv.organization,
+                organization_id=locked_contract.organization_id,
                 active=True,
-            ).order_by("id")
+            )
+            .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+            .order_by("id")
         )
         refills = []
         for grant in due_grants:

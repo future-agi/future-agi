@@ -208,9 +208,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                     pass
     except Exception:  # noqa: BLE001 - best-effort contract lookup
         logger.debug("retention_contract_lookup_failed", exc_info=True)
-        # Check Pricing V2 subscription tier first (Cloud V2 orgs store legacy
-        # OrganizationSubscription.plan='payg' while their active V2 plan is
-        # developer/team/business/enterprise).
+
+    # Check Pricing V2 subscription tier when no active contract defines the plan
+    # (Cloud V2 orgs store legacy OrganizationSubscription.plan='payg' while their
+    # active V2 plan is developer/team/business/enterprise).
+    if raw_plan is None:
         try:
             from ee.cloud.billing.billing_v2_views import (
                 _subscription as _v2_subscription,
@@ -229,6 +231,8 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                 raw_plan = str(v2_plan)
         except Exception:  # noqa: BLE001 - optional cloud v2 state lookup
             logger.debug("retention_cloud_v2_state_lookup_failed", exc_info=True)
+
+    if raw_plan is None:
         try:
             from ee.usage.models.usage import OrganizationSubscription
 
@@ -430,10 +434,52 @@ def _load_org_policies(organization) -> dict[str, OrganizationRetentionPolicy]:
     return {row.data_type: row for row in rows}
 
 
+def _retention_deletion_worker_available() -> bool:
+    """Return True only when an actual scheduled retention deletion worker is installed."""
+    try:
+        from ee.usage.tasks import retention as retention_tasks
+    except Exception:  # noqa: BLE001 - optional retention task module probe
+        return False
+    return callable(getattr(retention_tasks, "soft_delete_expired_data", None))
+
+
+def _effective_days_for_row(
+    policy: OrganizationRetentionPolicy | None,
+    plan_cfg: PlanRetentionConfig,
+    now: datetime,
+) -> int:
+    """Resolve the single as-of-time effective retention window for a row.
+
+    Once ``pending_effective_at <= now``, ``pending_days`` is the active window
+    across summaries, previews, mutations, and enforcement reads.
+    """
+    if policy is None:
+        days = plan_cfg.included_days
+    elif (
+        policy.pending_days is not None
+        and policy.pending_effective_at is not None
+        and policy.pending_effective_at <= now
+    ):
+        days = policy.pending_days
+    else:
+        days = policy.retention_days
+    if days < plan_cfg.included_days and not plan_cfg.allow_custom_days:
+        return plan_cfg.included_days
+    return days
+
+
 def _serialize_pending_change(
     policy: OrganizationRetentionPolicy | None,
+    *,
+    now: datetime | None = None,
 ) -> dict[str, Any] | None:
     if policy is None or policy.pending_days is None:
+        return None
+    if (
+        now is not None
+        and policy.pending_effective_at is not None
+        and policy.pending_effective_at <= now
+    ):
         return None
     effective_on = (
         policy.pending_effective_at.date().isoformat()
@@ -458,15 +504,18 @@ def get_org_retention_summary(
     is_admin: bool = True,
     stored_gb_map: dict[str, Decimal | float | int] | None = None,
     self_hosted: bool = False,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the canonical retention policy summary for an organization.
 
     Schema satisfies both ``GET /usage/v2/retention/`` (used by ``DataRetentionSection.jsx``)
     and ``GET /usage/retention-policy/``.
     """
+    now = now or timezone.now()
     plan_cfg = resolve_org_plan_config(organization)
     policies = _load_org_policies(organization)
     volumes = _get_measured_stored_gb_30d(organization, stored_gb_map=stored_gb_map)
+    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
     gw_mode = (
@@ -493,10 +542,7 @@ def get_org_retention_summary(
 
     for dt in CANONICAL_RETENTION_DATA_TYPES:
         pol = policies.get(dt)
-        active_days = pol.retention_days if pol is not None else plan_cfg.included_days
-        # Ensure active_days never reports below plan included_days unless enterprise custom override
-        if active_days < plan_cfg.included_days and not plan_cfg.allow_custom_days:
-            active_days = plan_cfg.included_days
+        active_days = _effective_days_for_row(pol, plan_cfg, now)
 
         stored_gb = (
             Decimal("0.00")
@@ -515,7 +561,7 @@ def get_org_retention_summary(
         total_extra_monthly = _q2(total_extra_monthly + Decimal(cost["monthly_usd"]))
 
         row_options = sorted(set(plan_cfg.allowed_windows) | {active_days})
-        pending = _serialize_pending_change(pol)
+        pending = _serialize_pending_change(pol, now=now)
         row_read_only = (not is_admin) or (
             plan_cfg.plan_key == "developer"
             and dt != RetentionDataTypeChoices.GATEWAY_LOGS
@@ -568,6 +614,7 @@ def get_org_retention_summary(
         "plan_minimum_usd": float(plan_cfg.plan_minimum_usd),
         "counts_toward_minimum": plan_cfg.counts_toward_minimum,
         "shortening_grace_days": SHORTENING_GRACE_DAYS,
+        "enforcement_available": enforcement_available,
         "gateway_log_storage_mode": gw_mode,
         "gateway_log_storage": {
             "mode": gw_mode,
@@ -719,17 +766,16 @@ def preview_retention_change(
 
     changes: list[dict[str, Any]] = []
     shortening_streams: list[str] = []
+    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
-    deletes_on_str = grace_at.date().isoformat()
+    deletes_on_str = grace_at.date().isoformat() if enforcement_available else None
 
     primary_retention_preview: dict[str, Any] | None = None
 
     for dt, target_days in updates.items():
         is_custom_override = _validate_days_for_plan(plan_cfg, dt, target_days)
         pol = policies.get(dt)
-        current_days = pol.retention_days if pol is not None else plan_cfg.included_days
-        if current_days < plan_cfg.included_days and not plan_cfg.allow_custom_days:
-            current_days = plan_cfg.included_days
+        current_days = _effective_days_for_row(pol, plan_cfg, now)
 
         stored_gb = (
             Decimal("0.00")
@@ -791,6 +837,7 @@ def preview_retention_change(
             "requires_confirmation": is_shortening,
             "grace_days": SHORTENING_GRACE_DAYS if is_shortening else 0,
             "deletes_on": deletes_on_str if is_shortening else None,
+            "enforcement_available": enforcement_available,
             "custom_enterprise_override": is_custom_override,
         }
         changes.append(item)
@@ -829,6 +876,7 @@ def preview_retention_change(
         "shortening_streams": shortening_streams,
         "grace_days": SHORTENING_GRACE_DAYS,
         "deletes_on": deletes_on_str if shortening_streams else None,
+        "enforcement_available": enforcement_available,
         "changes": changes,
     }
     if primary_retention_preview is not None:
@@ -841,7 +889,11 @@ def preview_retention_change(
 def _is_shortening_confirmed(
     payload: dict[str, Any], target_days_list: list[int]
 ) -> bool:
-    if payload.get("confirm") is True or payload.get("confirmed") is True:
+    if (
+        payload.get("confirm_shortening") is True
+        or payload.get("confirm") is True
+        or payload.get("confirmed") is True
+    ):
         return True
     text = (
         str(payload.get("confirmation") or payload.get("confirm_text") or "")
@@ -903,23 +955,36 @@ def apply_retention_change(
         shortening_targets: list[int] = []
         for dt, target_days in updates.items():
             cur = existing.get(dt)
-            cur_days = cur.retention_days if cur is not None else plan_cfg.included_days
+            cur_days = _effective_days_for_row(cur, plan_cfg, now)
             if target_days < cur_days:
                 shortening_targets.append(target_days)
+
+        if (
+            shortening_targets
+            and self_hosted
+            and not _retention_deletion_worker_available()
+        ):
+            raise RetentionPolicyError(
+                "Shortening retention windows is not supported on self-hosted "
+                "deployments without a scheduled retention deletion worker.",
+                code="retention_enforcement_unavailable",
+                status_code=409,
+            )
 
         if shortening_targets and not _is_shortening_confirmed(
             payload, shortening_targets
         ):
             raise RetentionPolicyError(
                 "Shortening a retention window requires explicit confirmation "
-                "(confirm_days matching target days, confirm=true, or confirmation='CONFIRM') "
+                "(confirm_shortening=true, confirm_days matching target days, "
+                "confirm=true, or confirmation='CONFIRM') "
                 "and schedules permanent deletion after a 7-day grace window.",
                 code="shortening_confirmation_required",
             )
 
         for dt, target_days in updates.items():
             cur = existing.get(dt)
-            cur_days = cur.retention_days if cur is not None else plan_cfg.included_days
+            cur_days = _effective_days_for_row(cur, plan_cfg, now)
             is_shortening = target_days < cur_days
 
             if cur is None:
@@ -945,7 +1010,9 @@ def apply_retention_change(
                 existing[dt] = cur
             else:
                 if is_shortening:
-                    # Keep active retention_days during the 7-day grace period; schedule shortening.
+                    # Promote any already-elapsed pending window into retention_days
+                    # before scheduling the new 7-day grace window.
+                    cur.retention_days = cur_days
                     cur.pending_days = target_days
                     cur.pending_effective_at = grace_at
                 else:
@@ -1023,6 +1090,7 @@ def apply_retention_change(
         is_admin=True,
         stored_gb_map=stored_gb_map,
         self_hosted=self_hosted,
+        now=now,
     )
 
 

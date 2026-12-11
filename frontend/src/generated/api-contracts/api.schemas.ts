@@ -71436,11 +71436,6 @@ export type UsageLedgerV1BalanceList200Gateway = {
   /** @minimum 0 */
   held_micros: number;
   available_micros: number;
-  /**
-   * @minimum 0
-   * @maximum 100
-   */
-  markup_percent: number;
 };
 
 export type UsageLedgerV1BalanceList200AutoTopup = {
@@ -71842,8 +71837,6 @@ export type UsageLedgerV1EntriesList200EntriesItem = {
    * @maxLength 255
    */
   model: string;
-  /** @minimum 0 */
-  markup_bps: number;
   /**
    * @maxLength 32
    * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$
@@ -73217,8 +73210,6 @@ export type UsageLedgerV1WorkspacesEntriesList200EntriesItem = {
    * @maxLength 255
    */
   model: string;
-  /** @minimum 0 */
-  markup_bps: number;
   /**
    * @maxLength 32
    * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$

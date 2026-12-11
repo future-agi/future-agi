@@ -1,11 +1,10 @@
 """Catalog selection and the phase-2a rater (PLAN 1.4, usage-event-v1 sections 6-8).
 
-**The catalog.** The one price catalog lives in the private future-agi/ee repo
-(``catalog/price-catalog.v<N>.json``), mounted at runtime under
-``settings.BILLING_PRICE_CATALOG_DIR`` (default ``<BASE_DIR>/ee/cloud/catalog``).
-This public tree never holds a price: ``LedgerCatalog`` reads only ids,
-products, units, divisors, settlement classes, event-type mappings and
-``model_pricing.markup_bps`` (public by price-catalog-v1 section 3). Which
+**The catalog.** The price catalog (``catalog/price-catalog.v<N>.json``) is
+mounted at runtime under ``settings.BILLING_PRICE_CATALOG_DIR`` (default
+``<BASE_DIR>/ee/cloud/catalog``). This tree never holds customer prices:
+``LedgerCatalog`` reads only ids, products, units, divisors, settlement
+classes, event-type mappings and internal settlement configuration. Which
 version a consumer may use is price-catalog-v1 section 1:
 
 - validation (ingest): the approved version in force at ``occurred_at``, else

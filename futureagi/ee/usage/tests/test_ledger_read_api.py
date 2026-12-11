@@ -38,6 +38,8 @@ INTERNAL = (
     "landed_cost_micros",
     "upstream_fee_bps",
     "processing_fee_bps",
+    "markup_bps",
+    "markup_percent",
     "upstream_key_id",
     "payment_fee_micros",
     "note",
@@ -178,7 +180,6 @@ class TestBalance:
             "spent_micros": None,
             "held_micros": None,
             "available_micros": None,
-            "markup_percent": None,
         }
 
     def test_unreachable_gateway_still_answers_200(self, auth_client, history):

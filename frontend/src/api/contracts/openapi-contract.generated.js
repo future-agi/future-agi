@@ -62820,7 +62820,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                   "spent_micros",
                   "held_micros",
                   "available_micros",
-                  "markup_percent",
                 ],
                 type: "object",
                 properties: {
@@ -62850,12 +62849,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                   },
                   available_micros: {
                     type: "integer",
-                    "x-nullable": true,
-                  },
-                  markup_percent: {
-                    type: "number",
-                    maximum: 100,
-                    minimum: 0,
                     "x-nullable": true,
                   },
                 },
@@ -62904,9 +62897,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                             type: "null",
                           },
                           available_micros: {
-                            type: "null",
-                          },
-                          markup_percent: {
                             type: "null",
                           },
                         },
@@ -63328,7 +63318,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                     "source_ref",
                     "request_id",
                     "model",
-                    "markup_bps",
                     "price_catalog_version",
                     "gateway_catalog_snapshot_id",
                     "stripe_ref",
@@ -63474,11 +63463,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                       type: "string",
                       maxLength: 255,
                       minLength: 1,
-                      "x-nullable": true,
-                    },
-                    markup_bps: {
-                      type: "integer",
-                      minimum: 0,
                       "x-nullable": true,
                     },
                     price_catalog_version: {
@@ -65451,7 +65435,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                     "source_ref",
                     "request_id",
                     "model",
-                    "markup_bps",
                     "price_catalog_version",
                     "gateway_catalog_snapshot_id",
                     "stripe_ref",
@@ -65597,11 +65580,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
                       type: "string",
                       maxLength: 255,
                       minLength: 1,
-                      "x-nullable": true,
-                    },
-                    markup_bps: {
-                      type: "integer",
-                      minimum: 0,
                       "x-nullable": true,
                     },
                     price_catalog_version: {

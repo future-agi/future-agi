@@ -135,10 +135,10 @@ RUN_DEADLINE_S = 25.0
 DEAD_ERROR = "drain_error"
 DEAD_SOURCE = "outbox_id"
 _ERROR_CHARS = 500
-# The catalog markup in basis points: managed.markup_percent 5 is 500
-# (internal/config/config.go). AGENTCC_MANAGED_MARKUP_BPS overrides it once
-# the price catalog names another markup.
-DEFAULT_MARKUP_BPS = 500
+# Gateway managed model usage is pass-through (0% = 0 bps); any nonzero gateway
+# markup is flagged as drift unless explicitly configured via
+# AGENTCC_MANAGED_MARKUP_BPS.
+DEFAULT_MARKUP_BPS = 0
 # A managed capability attempt's request id is <request_id>.<n>.
 _ATTEMPT_SUFFIX = re.compile(r"^(?P<base>.+)\.\d+$")
 # The database is down or the connection was lost: retry the record later.

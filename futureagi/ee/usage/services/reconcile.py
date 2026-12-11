@@ -390,19 +390,22 @@ def record_run(result: InvariantResult, org: Any = None) -> None:
 
 def check_gateway(org: Any) -> tuple[InvariantResult, ...]:
     """I5, I6 and I11 for one org from one gateway read; records the run (R4)."""
-    from agentcc.services.gateway_admin import credits as gateway_credits
-
     from agentcc.services.gateway_client import GatewayClientError
     from ee.usage.services.gateway_push import is_managed_off
 
     state: dict[str, Any] | None
     unreachable = None
     try:
-        state = gateway_credits.get_credits(str(org.pk))
-    except (GatewayClientError, httpx.HTTPError, ValueError) as exc:
+        from agentcc.services.gateway_admin import credits as gateway_credits
+    except ImportError:
         state = None
-        if not is_managed_off(exc):
-            unreachable = str(exc)[:200]
+    else:
+        try:
+            state = gateway_credits.get_credits(str(org.pk))
+        except (GatewayClientError, httpx.HTTPError, ValueError) as exc:
+            state = None
+            if not is_managed_off(exc):
+                unreachable = str(exc)[:200]
     i5 = check_i5(org)
     if unreachable is not None:
         i6 = _result("I6", 0, [f"gateway unreachable: {unreachable}"])

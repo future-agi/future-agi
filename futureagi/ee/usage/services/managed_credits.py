@@ -745,16 +745,20 @@ def settle_spend(
             or entry.source_ref != fields["source_ref"]
         ):
             # When the Django tool-credit settlement backstop already booked a
-            # mixed scoped+wallet charge for this exact tool call, a gateway
-            # outbox replay carries the full un-split billed_micros. Accept it
-            # idempotently rather than dead-lettering or double-charging.
-            is_mixed_tool_replay = (
+            # scoped-only or mixed scoped+wallet charge for this exact tool call,
+            # a gateway outbox replay carries the full un-split billed_micros.
+            # Accept it idempotently rather than dead-lettering or double-charging.
+            note = entry.note or ""
+            is_scoped_tool_replay = (
                 shape == SHAPE_TOOL
                 and entry.source_ref == fields["source_ref"]
-                and '"charge_state":"settled_mixed"' in (entry.note or "")
-                and 0 < -entry.amount_micros <= billed
+                and (
+                    '"charge_state":"settled_mixed"' in note
+                    or '"charge_state":"settled_scoped"' in note
+                )
+                and 0 <= -entry.amount_micros <= billed
             )
-            if not is_mixed_tool_replay:
+            if not is_scoped_tool_replay:
                 # The same request (or tool key) already booked another amount or
                 # request: nothing more is written; the drain dead-letters it.
                 raise IdempotencyConflict(
