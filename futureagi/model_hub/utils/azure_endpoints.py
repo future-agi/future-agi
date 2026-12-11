@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from typing import Dict
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import ParseResult, parse_qs, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +42,57 @@ def _infer_endpoint_type(api_base: str) -> str:
     return "foundry"
 
 
-def _strip_legacy_base(api_base: str) -> str:
-    if not api_base:
-        return api_base
-    parsed = urlparse(api_base)
+_ALLOWED_AZURE_SCHEMES = frozenset({"http", "https"})
+
+
+def _parse_azure_base(
+    api_base: object, *, allow_missing_scheme: bool = False
+) -> ParseResult | None:
+    if not isinstance(api_base, str):
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in api_base):
+        return None
+    raw = api_base.strip()
+    if not raw or any(ch.isspace() for ch in raw) or "\\" in raw:
+        return None
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
     if not parsed.scheme:
-        # Try adding https:// and re-parsing
-        parsed = urlparse(f"https://{api_base}")
+        if not allow_missing_scheme:
+            return None
+        if raw.startswith(("/", ":")) or "://" in raw:
+            return None
+        try:
+            parsed = urlparse(f"https://{raw}")
+        except ValueError:
+            return None
+    if parsed.scheme not in _ALLOWED_AZURE_SCHEMES:
+        return None
+    if "@" in parsed.netloc:
+        return None
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if not hostname or hostname in {".", ".."}:
+        return None
+    if port == 0:
+        return None
+    return parsed
+
+
+def is_valid_azure_api_base(api_base: object) -> bool:
+    """True when ``api_base`` is an HTTP(S) URL with a non-empty host."""
+    return _parse_azure_base(api_base, allow_missing_scheme=False) is not None
+
+
+def _strip_legacy_base(api_base: str) -> str:
+    parsed = _parse_azure_base(api_base, allow_missing_scheme=True)
+    if parsed is None:
+        return ""
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
@@ -57,12 +101,9 @@ _FOUNDRY_KEEP_PATHS = ("/anthropic", "/api/projects/")
 
 
 def _strip_foundry_base(api_base: str) -> str:
-    if not api_base:
-        return api_base
-    parsed = urlparse(api_base)
-    if not parsed.scheme:
-        # Try adding https:// and re-parsing
-        parsed = urlparse(f"https://{api_base}")
+    parsed = _parse_azure_base(api_base, allow_missing_scheme=True)
+    if parsed is None:
+        return ""
     path = parsed.path.rstrip("/")
     for prefix in _FOUNDRY_KEEP_PATHS:
         idx = path.find(prefix)
@@ -72,7 +113,8 @@ def _strip_foundry_base(api_base: str) -> str:
 
 
 def normalize_azure_custom_model_config(config_json: Dict) -> Dict:
-    api_base = config_json.get("api_base") or config_json.get("apiBase")
+    raw_api_base = config_json.get("api_base") or config_json.get("apiBase")
+    api_base = raw_api_base if isinstance(raw_api_base, str) else ""
     api_key = config_json.get("api_key") or config_json.get("apiKey")
     api_version = config_json.get("api_version") or config_json.get("apiVersion")
 
