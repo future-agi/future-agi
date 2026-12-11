@@ -16,6 +16,7 @@ import useFitHeight from "src/hooks/use-fit-height";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { readQuery, endpoints } from "src/utils/axios";
 import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterComponents/NumberQuickFilterPopover/NumberQuickFilterPopover";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import {
   applyQuickFilters,
@@ -1128,6 +1129,7 @@ const TraceGrid = React.forwardRef(
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
+    const isQueryError = readMessage === QUERY_FAILED_RETRY_MESSAGE;
 
     return (
       <Box
@@ -1141,7 +1143,7 @@ const TraceGrid = React.forwardRef(
         }}
         className={cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}
       >
-        {readMessage && (
+        {readMessage && !isQueryError && (
           <Box
             role="status"
             sx={{
@@ -1168,6 +1170,23 @@ const TraceGrid = React.forwardRef(
           pending={Boolean(continuationNotice)}
           onContinue={continueCursorSearch}
         />
+        {isQueryError && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load traces"
+            detail={readMessage}
+            onRetry={() => refreshGrid(true)}
+            sx={{ flex: 1 }}
+          />
+        )}
+        <Box
+          sx={{
+            display: isQueryError ? "none" : "flex",
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "column",
+          }}
+        >
         <AgGridReact
           key={`trace-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
@@ -1260,6 +1279,7 @@ const TraceGrid = React.forwardRef(
             return null;
           }}
         />
+        </Box>
         <CursorGridPagination
           disabled={
             !enabled ||
