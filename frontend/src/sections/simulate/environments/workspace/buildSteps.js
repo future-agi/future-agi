@@ -6,7 +6,7 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
 import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
-import { BUILD_STOPPED_COPY } from "./workspace.constants";
+import { FAILURE_ATTRIBUTION_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
 export const BUILD_STEP_TOTAL = 12;
@@ -461,17 +461,19 @@ export function stopCase(status, step) {
     return "needsInput";
   }
   if (status?.stage === "canceled") return "canceled";
+  const publicAttribution = status?.public_failure?.attribution;
+  if (publicAttribution) return publicAttribution;
   const summaryOwner = status?.failure_summary?.owner;
   if (summaryOwner === "agent_code") return "agentCode";
   if (summaryOwner === "agent_config") return "agentConfig";
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
-  if (step.phase === "agent") return "agent";
-  if (step.phase === "checks")
+  if (step?.phase === "agent") return "agent";
+  if (step?.phase === "checks")
     return step.stage === "connecting_agent" || failure.domain === "agent"
       ? "checks"
       : "checksOther";
-  if (step.phase === "scenarios") return "scenarios";
+  if (step?.phase === "scenarios") return "scenarios";
   return "world";
 }
 
@@ -481,8 +483,20 @@ const rejectedTool = (failure) =>
   REJECTED_TOOL.exec(failure?.message || "")?.[1] || null;
 
 export function stopSentence(status, step) {
+  if (status?.stage === "canceled") {
+    return FAILURE_ATTRIBUTION_COPY.fallbacks.canceled;
+  }
+  const publicFailure = status?.public_failure;
+  if (publicFailure) {
+    return (
+      publicFailure.message ||
+      publicFailure.title ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks[publicFailure.attribution] ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+    );
+  }
   const kind = stopCase(status, step);
-  const words = BUILD_STOPPED_COPY.sentence;
+  const words = FAILURE_ATTRIBUTION_COPY.sentence;
   if (kind === "needsInput") {
     return status?.input_request?.summary || words.needsInput;
   }
@@ -521,18 +535,19 @@ export function stopSentence(status, step) {
     return failure.person_message;
   }
   if (kind === "checks") return status?.failure?.person_message || words.checks;
-  if (kind === "agent")
-    return (
-      status?.failure?.person_message || status?.failure?.message || words.agent
-    );
+  if (kind === "agent") return status?.failure?.person_message || words.agent;
   if (
     (kind === "world" || kind === "scenarios") &&
-    step.stage === "validating_environment"
+    step?.stage === "validating_environment"
   ) {
     const tool = rejectedTool(status?.failure);
     if (tool) return words.toolUntruthful(tool);
     if (status?.failure?.person_message) return status.failure.person_message;
     return words.worldCheck;
   }
-  return words[kind];
+  return (
+    words[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+  );
 }

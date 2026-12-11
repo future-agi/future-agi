@@ -9,6 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { useBuildEnvironment } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -215,6 +216,7 @@ export default function usePanelBuild() {
     if (
       !prepared ||
       !keyGate(preflight.data).proceed ||
+      hasBlockingPreflightCheck(preflight.data) ||
       !preflight.data?.credentials ||
       sources.blocked ||
       committing ||
@@ -357,12 +359,14 @@ export default function usePanelBuild() {
     : { formRows: refusedRows, agentRows: [] };
 
   const keys = preflight.data ? keyGate(preflight.data) : null;
-  const passed = preflight.data?.ready_to_submit === true;
+  const hasBlock = hasBlockingPreflightCheck(preflight.data);
+  const passed = preflight.data?.ready_to_submit === true && !hasBlock;
   const canCommit =
     !createRefusal.length &&
     !(
       parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
     ) &&
+    !hasBlock &&
     Boolean(keys?.proceed) &&
     !!preflight.data?.credentials;
 
