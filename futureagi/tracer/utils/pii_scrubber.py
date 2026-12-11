@@ -14,6 +14,7 @@ import base64
 import binascii
 import json
 import re
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -837,8 +838,31 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
 _PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
 # Attributes conversion stores as a span's or an end user's metadata. They hold
 # whatever the sender puts there, so their whole value is scrubbed, as the
-# metadata columns are.
+# metadata columns are — keeping valid UUID call/run link ids intact for the
+# recording gates (``scrub_pii_in_metadata``).
 _METADATA_KEYS = frozenset({"metadata", "user.metadata"})
+# Link keys the recording gates read from span and trace metadata
+# (``tracer.services.simulation_recordings.SIMULATOR_CALL_EXECUTION_KEYS``,
+# ``_NESTED_LINK_PARENT``/``_NESTED_LINK_KEYS``, and
+# ``_MARK_PARENT``/``_RUN_REFERENCE_FIELDS``). A valid UUID under one of these
+# keys identifies a call or run and carries no free text; keeping it intact
+# stops analyzer false positives on digit runs from dropping the link, while
+# non-UUID values under the same key are still scrubbed as usual.
+_METADATA_LINK_ID_KEYS = frozenset(
+    {
+        "fi.simulator.call_execution_id",
+        "fi.simulator.callExecutionId",
+        "call_execution_id",
+        "callExecutionId",
+        "fi.simulation.run_id",
+        "fi.simulation.run_test_id",
+    }
+)
+_METADATA_NESTED_LINK_ID_KEYS: dict[str, frozenset[str]] = {
+    "simulator": frozenset({"call_execution_id", "callExecutionId"}),
+    "simulation": frozenset({"run_id", "run_test_id"}),
+}
+_UNHANDLED = object()
 # Attributes conversion reads a span's model, provider, operation name, request
 # parameters and tags from (``convert_otel_span_to_observation_span``), and the
 # copies the adapters keep of the provider and the request parameters. Those
@@ -877,6 +901,137 @@ def _is_column_source_key(path: str) -> bool:
     letter case."""
     lower = path.lower()
     return lower in _COLUMN_SOURCE_KEYS or lower.startswith(_COLUMN_SOURCE_KEY_PREFIXES)
+
+
+def _is_uuid_link_value(value: Any) -> bool:
+    """Whether *value* is a UUID accepted by ``canonical_call_id``."""
+    if isinstance(value, uuid.UUID):
+        return True
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text:
+        return False
+    try:
+        uuid.UUID(text)
+    except ValueError:
+        return False
+    return True
+
+
+def is_metadata_link_id(key: str, value: Any) -> bool:
+    """Whether *key*/*value* is a valid UUID under a recording-gate link key."""
+    return key in _METADATA_LINK_ID_KEYS and _is_uuid_link_value(value)
+
+
+def _scrub_dict_preserving_exempt(
+    mapping: dict[Any, Any],
+    strict: bool,
+    cache: _ScrubCache | None,
+    *,
+    exempt_uuid_keys: frozenset[str] = frozenset(),
+    nested_scrubber: Callable[[str, Any], Any] | None = None,
+) -> dict[Any, Any]:
+    """Scrub *mapping* whole like ``_scrub_value``, keeping valid UUID values
+    under *exempt_uuid_keys* and delegating matched keys to *nested_scrubber*."""
+    scrubbed: dict[Any, Any] = {}
+    next_suffix: dict[str, int] = {}
+    for key, item in mapping.items():
+        if (
+            isinstance(key, str)
+            and key in exempt_uuid_keys
+            and _is_uuid_link_value(item)
+        ):
+            scrubbed[key] = item
+            continue
+        if isinstance(key, str) and nested_scrubber is not None:
+            handled = nested_scrubber(key, item)
+            if handled is not _UNHANDLED:
+                scrubbed[key] = handled
+                continue
+        name = key
+        if isinstance(key, str):
+            base = _scrub_text(key, strict, cache)
+            name = base
+            if base != key:
+                # Reserve original names even if their turn comes later.
+                suffix = next_suffix.get(base, 2)
+                while name in mapping or name in scrubbed:
+                    name = f"{base}_{suffix}"
+                    suffix += 1
+                next_suffix[base] = suffix
+        scrubbed[name] = _scrub_value(item, strict, cache)
+    return scrubbed
+
+
+def _scrub_metadata_dict(
+    mapping: dict[Any, Any], strict: bool, cache: _ScrubCache | None
+) -> dict[Any, Any]:
+    """Scrub a metadata object whole while keeping valid UUID call/run links."""
+
+    def scrub_fi_child(child_key: str, child_item: Any) -> Any:
+        exempt = _METADATA_NESTED_LINK_ID_KEYS.get(child_key)
+        if exempt is not None and isinstance(child_item, dict):
+            return _scrub_dict_preserving_exempt(
+                child_item, strict, cache, exempt_uuid_keys=exempt
+            )
+        return _UNHANDLED
+
+    def scrub_fi(top_key: str, top_item: Any) -> Any:
+        if top_key == "fi" and isinstance(top_item, dict):
+            return _scrub_dict_preserving_exempt(
+                top_item, strict, cache, nested_scrubber=scrub_fi_child
+            )
+        return _UNHANDLED
+
+    return _scrub_dict_preserving_exempt(
+        mapping,
+        strict,
+        cache,
+        exempt_uuid_keys=_METADATA_LINK_ID_KEYS,
+        nested_scrubber=scrub_fi,
+    )
+
+
+def _scrub_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
+    """Scrub span or trace metadata whole while exempting valid UUID link ids.
+
+    Handles dicts, JSON-encoded dicts, and double-encoded JSON dicts (matching
+    ``simulation_recordings._decoded_object``). Every other value takes
+    ``_scrub_value`` unchanged.
+    """
+    if isinstance(value, dict):
+        return _scrub_metadata_dict(value, strict, cache)
+    if isinstance(value, str) and _media_payload_start(value) is None:
+        try:
+            parsed, repeated_keys = _loads_json(value)
+            if isinstance(parsed, dict):
+                scrubbed = _scrub_metadata_dict(parsed, strict, cache)
+                if scrubbed == parsed and not repeated_keys:
+                    return value
+                return _dumps_json(scrubbed)
+            if isinstance(parsed, str):
+                inner_parsed, inner_repeated = _loads_json(parsed)
+                if isinstance(inner_parsed, dict):
+                    scrubbed_inner = _scrub_metadata_dict(inner_parsed, strict, cache)
+                    if scrubbed_inner == inner_parsed and not inner_repeated:
+                        return value
+                    return _dumps_json(_dumps_json(scrubbed_inner))
+        except (json.JSONDecodeError, TypeError):
+            pass  # not JSON metadata: fall through to _scrub_value
+        except (ValueError, RecursionError):
+            if strict:
+                return UNSCANNABLE_VALUE
+            return _scrub_text(value, strict, cache)
+    return _scrub_value(value, strict, cache)
+
+
+def scrub_pii_in_metadata(
+    value: Any, *, strict: bool = False, cache: ScrubCache | None = None
+) -> Any:
+    """Recursively scrub PII from span or trace metadata *value*, keeping valid
+    UUID call/run link ids under the keys read by the recording gates."""
+    return _scrub_metadata(value, strict, cache)
 
 
 def scrub_pii_in_value(
@@ -1015,6 +1170,8 @@ def _scrub_attributes(
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
         elif key == LANGFUSE_SKILLS:
             scrubbed[key] = _scrub_skill_metadata(value, strict, cache)
+        elif str(key).lower() in _METADATA_KEYS:
+            scrubbed[key] = _scrub_metadata(value, strict, cache)
         elif (
             _is_content_key(key)
             or str(key).lower() in _WHOLE_VALUE_KEYS

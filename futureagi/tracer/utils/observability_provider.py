@@ -1343,11 +1343,12 @@ _PII_ENGINES_UNAVAILABLE = (
 # The scrubber's token for a phone number.
 _PHONE_TOKEN = "<PHONE_NUMBER>"
 # Span attributes that carry call content but that the scrubber's content-key
-# rule skips (raw_log has its own step, _scrub_raw_log).
+# rule skips (raw_log has its own step, _scrub_raw_log; ``metadata`` is
+# scrubbed by ``scrub_span_attributes`` via ``_scrub_metadata`` so call links
+# survive).
 _VOICE_PII_KEYS = frozenset(
     {
         "provider_transcript",
-        "metadata",  # Retell: the customer's own call metadata
         "call_logs",  # Vapi
         ConversationAttributes.PROVIDER_LOG_ISSUES,
     }
