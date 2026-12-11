@@ -404,7 +404,7 @@ describe("LaunchFixDialog", () => {
     ).toBeInTheDocument();
     expect(
       within(alert).getByText(
-        "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 15 variations (3 each) first, spending builder credits and time. At least 7 of 15 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best and opens a draft pull request, even if it reaches 12.",
+        "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 20 variations (4 each) first, spending builder credits and time. At least 7 of 20 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best and opens a draft pull request, even if it reaches 12.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
