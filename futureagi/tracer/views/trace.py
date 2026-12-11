@@ -2432,6 +2432,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="unavailable",
                 error_code=exc.code,
             )
+            if exc.code == "project_scope_too_large":
+                # A fixed scope limit never clears on retry, so do not signal
+                # a transient outage; tell the caller how to narrow the read.
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    "Too many readable projects to search for this trace. "
+                    "Pass project_id to look it up.",
+                    code="project_scope_too_large",
+                )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Trace details are temporarily unavailable. Please retry.",
