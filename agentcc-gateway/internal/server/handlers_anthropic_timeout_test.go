@@ -142,17 +142,16 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 
 // Errors that are not timeouts keep the types they had.
 func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
-	// An upstream 429, per route, as dev already answers it: a native response
-	// is forwarded as the upstream sent it; a native stream that cannot start
-	// is the gateway's 502; a translated request is the gateway's 429.
+	// Native responses report provider refusals in the gateway's own words.
+	// A stream refused at startup keeps its gateway error status.
 	rejections := []struct {
 		route      streamRoute
 		wantStatus int
 		wantType   string
-		wantBody   string // the whole body, when it must pass through untouched
+		wantCode   string
 	}{
-		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", anthropicUpstreamRejection},
-		{nativeRoute, http.StatusBadGateway, "api_error", ""},
+		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
+		{nativeRoute, http.StatusBadGateway, "api_error", "provider_429"},
 		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", ""},
 		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", ""},
 	}
@@ -166,11 +165,17 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 			if resp.StatusCode != tc.wantStatus {
 				t.Errorf("status = %d, want %d\n%s", resp.StatusCode, tc.wantStatus, body)
 			}
-			if payload := decodeAnthropicError(t, body); payload.Error.Type != tc.wantType {
+			payload := decodeAnthropicError(t, body)
+			if payload.Error.Type != tc.wantType {
 				t.Errorf("error.type = %q, want %q\n%s", payload.Error.Type, tc.wantType, body)
 			}
-			if tc.wantBody != "" && body != tc.wantBody {
-				t.Errorf("body = %s, want the upstream's own %s", body, tc.wantBody)
+			if tc.wantCode != "" {
+				if payload.Error.Code == nil || *payload.Error.Code != tc.wantCode {
+					t.Errorf("body = %s, want code %q", body, tc.wantCode)
+				}
+				if strings.Contains(body, "slow down") {
+					t.Errorf("body contains the provider's text: %s", body)
+				}
 			}
 		})
 	}
