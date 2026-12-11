@@ -169,11 +169,8 @@ export function getThrottledMessage(error) {
     error?.detail,
   ).trim();
   const showable =
-    Boolean(message) &&
-    message.length <= 240 &&
-    !/[\r\n]/.test(message) &&
-    !INTERNAL_ERROR_MARKERS.test(message) &&
-    !SQL_QUERY_MARKER.test(message);
+    isShowableShape(message, { maxLength: 240 }) &&
+    hasNoInternalDetail(message);
   return showable ? message : withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
 }
 
