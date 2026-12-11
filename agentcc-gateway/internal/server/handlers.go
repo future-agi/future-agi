@@ -369,6 +369,25 @@ func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.
 	return orgID, orgCfg
 }
 
+// unbuiltOrgError refuses to resolve a provider for rc while its org's config
+// is one the control plane could not build (tenant.OrgConfig.Unbuilt). Such an
+// org has no providers, and the gateway's configured providers do not serve
+// its requests in their place either, whatever the key type: the request is
+// answered with a retryable 503 until a config that could be built arrives.
+// orgCfg is the config the caller resolved, or nil; the store is read as well,
+// for callers that resolved none. It returns nil for any other request.
+func (h *Handlers) unbuiltOrgError(rc *models.RequestContext, orgCfg *tenant.OrgConfig) error {
+	if !orgCfg.Unbuilt() {
+		if h.tenantStore == nil {
+			return nil
+		}
+		if _, current := h.tenantStore.ResolveOrgConfig(rc.Metadata); !current.Unbuilt() {
+			return nil
+		}
+	}
+	return models.ErrProvidersUnavailable("your organization's provider configuration is temporarily unavailable; retry shortly")
+}
+
 // lookupRequestKey returns the API key the request presented, or nil. It does
 // not authenticate and writes nothing.
 func (h *Handlers) lookupRequestKey(rc *models.RequestContext) *authpkg.APIKey {
@@ -1518,7 +1537,12 @@ func (h *Handlers) configuredProvidersBarred(ctx context.Context, rc *models.Req
 // provider, built with the org's credentials, when the org has enabled
 // credentials for it. Without them a managed key gets the configured provider
 // and any other such key is refused. Internal keys get the configured provider.
+// No key gets either while its org's config could not be built
+// (unbuiltOrgError).
 func (h *Handlers) resolveLockedProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, lockTarget string) (providers.Provider, error) {
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if h.orgProvidersOnly(ctx, rc) {
 		if p := h.applyOrgProviderOverride(orgID, orgCfg, lockTarget, nil); p != nil {
 			return p, nil
@@ -1560,6 +1584,11 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 }
 
 func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.RequestContext, model string, orgCfg *tenant.OrgConfig) (providers.Provider, string, error) {
+	// An org whose config could not be built is served by no provider, for
+	// any key type, so this runs before every other path below.
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, "", err
+	}
 	// Non-internal keys must not resolve to global (FutureAGI-credentialed) providers.
 	// This guard runs first so no code path (model map, conditional routes, registry)
 	// can bypass it for user keys.

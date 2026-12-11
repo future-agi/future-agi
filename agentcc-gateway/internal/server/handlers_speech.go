@@ -292,6 +292,11 @@ func (h *Handlers) resolveSpeechRelayProvider(
 		}
 	}
 
+	// The org's own providers are the only ones left to try. While its config
+	// is one that could not be built it has none, and the refusal says so.
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, "", false, err
+	}
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		candidates := h.orgSpeechProviderCandidates(orgCfg, vendor)
 		if len(candidates) > 0 {

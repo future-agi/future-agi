@@ -62,8 +62,10 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 	}
 
 	// Build set of all org IDs in the response, including those that fail to
-	// parse here and those the control plane could not build. MergeBulk keeps
-	// the stored entry of every org in this set that has no parsed config.
+	// parse here and those the control plane could not build, so that none of
+	// them is removed. An org that fails to parse here keeps its stored entry
+	// as it is; one the control plane could not build keeps its other
+	// settings, without its providers (mergeBulk).
 	allOrgIDs := make(map[string]struct{}, len(envelope.Result)+len(envelope.UnbuiltOrgIDs))
 	for _, orgID := range envelope.UnbuiltOrgIDs {
 		allOrgIDs[orgID] = struct{}{}
@@ -84,9 +86,9 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		configs[orgID] = &cfg
 	}
 
-	store.MergeBulk(configs, allOrgIDs)
+	store.mergeBulk(configs, allOrgIDs, envelope.UnbuiltOrgIDs)
 	if len(envelope.UnbuiltOrgIDs) > 0 {
-		slog.Warn("control plane sync: control plane could not build some org configs, keeping existing entries",
+		slog.Warn("control plane sync: control plane could not build some org configs, suspending their providers",
 			"org_ids", envelope.UnbuiltOrgIDs,
 		)
 	}

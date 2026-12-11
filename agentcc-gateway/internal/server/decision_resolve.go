@@ -51,7 +51,8 @@ type decisionCandidate struct {
 //     and name the vendor as the model prefix. That key is used for this one
 //     call; config.yaml's key for the same vendor never is.
 //  4. Any other key resolves to its org's own providers only, and may not send
-//     x-agentcc-provider-key.
+//     x-agentcc-provider-key. While the org's config is one the control plane
+//     could not build, it resolves to none (unbuiltOrgError).
 func (h *Handlers) resolveDecision(ctx context.Context, header http.Header, rc *models.RequestContext, req *models.DecisionRequest, providerKey string, hasProviderKey bool, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
 	if middleware.IsLicenseAuthorized(ctx) || rc.Metadata["auth_type"] == "license" {
 		return nil, errBYOKRequired("Decision models run only on your own provider key; a managed service token cannot call them.")
@@ -130,6 +131,9 @@ func (h *Handlers) orgDecisionProviderEnabled(id string, cfg *tenant.ProviderCon
 // When none does but one holds the model's vendor key, the refusal says to add
 // the model to it, not to add a key the org already has.
 func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID == "" || orgCfg == nil || h.orgProviderCache == nil {
 		return nil, errDecisionNotConfigured(req.Model)
 	}
