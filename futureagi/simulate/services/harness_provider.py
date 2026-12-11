@@ -4082,7 +4082,10 @@ class HostedHarnessProvider:
             )
         except InsufficientSandboxResourcesError as exc:
             # The caller's own sizing is the cause, not a platform outage.
-            return Response({"detail": str(exc)}, status=400)
+            return Response(
+                build_error_envelope(str(exc), status_code=400),
+                status=400,
+            )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=503)
         from simulate.services.hosted_sandbox import sandbox_provider_name
