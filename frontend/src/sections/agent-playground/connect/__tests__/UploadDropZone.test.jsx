@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import UploadDropZone from "../UploadDropZone";
 
 const mockUpload = vi.fn();
@@ -210,10 +217,15 @@ describe("UploadDropZone", () => {
     act(() => finish());
 
     expect(onScanned).not.toHaveBeenCalled();
-    // Not "read" until the scan has actually finished.
-    expect(await screen.findByTestId("connect-upload-ready")).toHaveTextContent(
-      "Finding agents",
-    );
+    // Before the first poll nothing is claimed; not "read" until the scan has finished.
+    const ready = await screen.findByTestId("connect-upload-ready");
+    expect(
+      within(ready).getByTestId("draft-status-loading"),
+    ).toBeInTheDocument();
+    expect(ready).not.toHaveTextContent("Finding agents");
+    mockScan.mockReturnValue({ data: { status: "running" }, isError: false });
+    rerender(<UploadDropZone onScanned={onScanned} />);
+    expect(ready).toHaveTextContent("Finding agents");
     mockScan.mockReturnValue({ data: { status: "completed" }, isError: false });
     rerender(<UploadDropZone onScanned={onScanned} />);
     expect(screen.getByTestId("connect-upload-ready")).toHaveTextContent(

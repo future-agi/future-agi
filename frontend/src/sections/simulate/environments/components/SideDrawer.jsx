@@ -42,6 +42,7 @@ export default function SideDrawer({
   keepMounted = false,
   hideClose = false,
   closeDisabled = false,
+  onExited,
   beside = false,
   overlay = false,
   children,
@@ -68,6 +69,7 @@ export default function SideDrawer({
       open={Boolean(open) && (!beside || Boolean(host))}
       onClose={onClose}
       transitionDuration={reduce ? 0 : undefined}
+      SlideProps={onExited ? { onExited } : undefined}
       sx={{
         "&& .MuiDrawer-paper": {
           width,
@@ -141,6 +143,7 @@ SideDrawer.propTypes = {
   hideClose: PropTypes.bool,
   // Greys the close button while work in the drawer can't be left; the caller still ignores Escape.
   closeDisabled: PropTypes.bool,
+  onExited: PropTypes.func,
   beside: PropTypes.bool,
   // Slide over the current drawer while keeping it visible underneath.
   overlay: PropTypes.bool,

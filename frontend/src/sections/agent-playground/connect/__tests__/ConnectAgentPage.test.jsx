@@ -657,7 +657,6 @@ describe("ConnectAgentPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     const strip = await screen.findByTestId("draft-strip");
     expect(within(strip).getByText("support-agent")).toBeInTheDocument();
-    expect(within(strip).getByText("Finding agents")).toBeInTheDocument();
     expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
 
     fireEvent.click(within(strip).getByRole("button", { name: "Open" }));

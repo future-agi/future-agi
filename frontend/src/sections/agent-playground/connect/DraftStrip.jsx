@@ -5,6 +5,7 @@ import {
   Collapse,
   IconButton,
   LinearProgress,
+  Skeleton,
   Stack,
   Typography,
   useMediaQuery,
@@ -36,14 +37,18 @@ export function DraftRow({
   const scan = useAgentScan(scanId);
   const failed =
     !!scanId && (scan.isError || FAILED.includes(scan.data?.status));
-  const running = !!scanId && !failed && scanOpen(scan.data);
-  const status = failed
-    ? "Couldn't find the agents"
-    : running
-      ? "Finding agents"
-      : scanId
-        ? doneLabel
-        : idleLabel;
+  // Until the first poll lands the scan's state is unknown: a bar, not "Finding agents".
+  const loading = !!scanId && !failed && !scan.data;
+  const running = !!scanId && !failed && !loading && scanOpen(scan.data);
+  const status = loading
+    ? ""
+    : failed
+      ? "Couldn't find the agents"
+      : running
+        ? "Finding agents"
+        : scanId
+          ? doneLabel
+          : idleLabel;
   return (
     <Box data-testid={testId}>
       <Stack direction="row" alignItems="center" spacing={1.25}>
@@ -56,11 +61,23 @@ export function DraftRow({
           <Typography noWrap sx={{ typography: "s1", fontWeight: 500 }}>
             {name}
           </Typography>
-          {(status || details) && (
+          {(loading || status || details) && (
             <Typography
               noWrap
               sx={{ typography: "s3", color: "text.secondary" }}
             >
+              {loading && (
+                <Skeleton
+                  data-testid="draft-status-loading"
+                  component="span"
+                  width={110}
+                  sx={{
+                    display: "inline-block",
+                    verticalAlign: "middle",
+                    bgcolor: "divider",
+                  }}
+                />
+              )}
               {status && (
                 <Box
                   component="span"
@@ -69,7 +86,7 @@ export function DraftRow({
                   {status}
                 </Box>
               )}
-              {status && details ? " · " : ""}
+              {(loading || status) && details ? " · " : ""}
               {details}
             </Typography>
           )}

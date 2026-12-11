@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -243,16 +244,26 @@ export default function BuildEnvironmentDrawer({
     backRef.current?.focus({ preventScroll: true });
   }, [topAt, count]);
 
-  const finish = () => {
+  // Reset once the drawer has slid shut, so it doesn't flip to the catalog on the way out.
+  const resetPending = useRef(false);
+  const reset = () => {
+    resetPending.current = false;
     setLayers([]);
     setView("catalog");
     setSamples([]);
     setAgentWay(null);
     setResumeFrom(null);
-    setConfirmDiscard(false);
     typedIn.current.clear();
+  };
+  const finish = () => {
+    resetPending.current = true;
+    setConfirmDiscard(false);
     onClose();
   };
+  // Reopened mid-slide, the slide never finishes: reset before the new open paints.
+  useLayoutEffect(() => {
+    if (open && resetPending.current) reset();
+  }, [open]);
   const requestClose = () => {
     if (busy) return;
     if (live.some((l) => typedIn.current.has(l.at))) setConfirmDiscard(true);
@@ -621,6 +632,9 @@ export default function BuildEnvironmentDrawer({
       open={open}
       onClose={(_event, reason) => {
         if (reason !== "backdropClick") close();
+      }}
+      onExited={() => {
+        if (resetPending.current) reset();
       }}
       width={DRAWER_WIDTH}
       hideClose

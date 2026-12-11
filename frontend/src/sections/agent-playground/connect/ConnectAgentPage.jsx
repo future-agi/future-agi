@@ -57,11 +57,18 @@ export default function ConnectAgentPage() {
     ...(prefillProjectName ? { projectName: prefillProjectName } : {}),
     ...next,
   });
-  const onGitHub = source === GITHUB_SOURCE;
-  const onUpload = source === UPLOAD_SOURCE;
-  const onPlatform = PLATFORM_SOURCES.includes(source);
-  const drawerOpen = onGitHub || onUpload || onPlatform;
-  const opened = drawerOpen ? connectItemOf(source) : null;
+  const drawerOpen = [
+    GITHUB_SOURCE,
+    UPLOAD_SOURCE,
+    ...PLATFORM_SOURCES,
+  ].includes(source);
+  // The drawer keeps showing its source while it slides shut; MUI unmounts it after.
+  const [lastShown, setLastShown] = useState(drawerOpen ? source : null);
+  if (drawerOpen && lastShown !== source) setLastShown(source);
+  const shown = drawerOpen ? source : lastShown;
+  const onUpload = shown === UPLOAD_SOURCE;
+  const onPlatform = PLATFORM_SOURCES.includes(shown);
+  const opened = shown ? connectItemOf(shown) : null;
   const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   // An upload in flight dies if its drawer or this page goes, so both stay put.
   const [uploading, reportUpload] = useUploadLock();
@@ -162,7 +169,7 @@ export default function ConnectAgentPage() {
           width={960}
           beside
         >
-          {drawerOpen && (
+          {shown && (
             <Box
               sx={{
                 height: "100%",
@@ -196,8 +203,8 @@ export default function ConnectAgentPage() {
               <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
                 {onPlatform ? (
                   <PlatformConnectFlow
-                    key={source}
-                    platform={source}
+                    key={shown}
+                    platform={shown}
                     prefillProjectId={prefillProjectId}
                     prefillProjectName={prefillProjectName}
                   />

@@ -635,7 +635,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Build from scratch" }));
+    // This parent never closes it, so the setup stays (it resets only once slid shut).
     const [field] = await screen.findAllByRole("textbox");
     fireEvent.change(field, { target: { value: "A support desk" } });
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
