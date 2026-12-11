@@ -2,12 +2,14 @@
 
 import datetime
 import uuid
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -21,7 +23,9 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 
+LOGIN_PATH = "/accounts/token/"
 PROVIDERS_PATH = "/agentcc/gateways/default/providers/"
+TEST_PASSWORD = "testpassword123"
 
 pytestmark = pytest.mark.django_db
 
@@ -416,3 +420,366 @@ def test_foreign_org_workspace_on_request_reads_zero_traffic(
     assert stats["shared-openai"]["request_count"] == 0
     assert stats["shared-openai"]["avg_latency"] == 0
     assert stats["shared-openai"]["error_rate"] == 0
+
+
+def _login_jwt_token(
+    client: APIClient,
+    email: str,
+    password: str = TEST_PASSWORD,
+) -> str:
+    clear_workspace_context()
+    response = client.post(
+        LOGIN_PATH,
+        {"email": email, "password": password},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    access_token = response.json()["access"]
+    assert isinstance(access_token, str) and access_token
+    return access_token
+
+
+def _http_get_providers(
+    client: APIClient,
+    access_token: str | None = None,
+    *,
+    workspace: Workspace | None = None,
+) -> Any:
+    clear_workspace_context()
+    headers: dict[str, Any] = {}
+    if access_token is not None:
+        headers["HTTP_AUTHORIZATION"] = f"Bearer {access_token}"
+    if workspace is not None:
+        headers["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
+    mock_client = MagicMock()
+    mock_client.provider_health.return_value = {"providers": []}
+    with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+        return client.get(PROVIDERS_PATH, **headers)
+
+
+def _http_providers_by_name(
+    client: APIClient,
+    access_token: str,
+    *,
+    workspace: Workspace | None = None,
+) -> dict[str, dict[str, Any]]:
+    response = _http_get_providers(client, access_token, workspace=workspace)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    payload = response.json()
+    assert payload["status"] is True
+    providers: list[dict[str, Any]] = payload["result"]["providers"]
+    return {str(item["name"]): item for item in providers}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestGatewayProvidersSummaryRealHttpAuth:
+    """Real HTTP + /accounts/token/ JWT + X-Workspace-Id integration tests."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_auth_cache(self):
+        cache.clear()
+        clear_workspace_context()
+        yield
+        cache.clear()
+        clear_workspace_context()
+
+    def test_jwt_workspace_members_see_isolated_metrics_and_cannot_cross_workspaces(
+        self, organization, provider_workspaces
+    ):
+        default_ws, ws_a, ws_b, other_org, other_org_ws = provider_workspaces
+        member_a = _org_user(
+            organization,
+            Level.MEMBER,
+            OrganizationRoles.MEMBER,
+            (ws_a,),
+        )
+        member_b = _org_user(
+            organization,
+            Level.MEMBER,
+            OrganizationRoles.MEMBER,
+            (ws_b,),
+        )
+
+        _provider(organization, "shared-openai", workspace=None)
+        _provider(organization, "ws-a-provider", workspace=ws_a)
+        _provider(organization, "ws-b-provider", workspace=ws_b)
+
+        stale = timezone.now() - datetime.timedelta(hours=30)
+        _log(organization, workspace=ws_a, provider="shared-openai", latency_ms=100)
+        _log(
+            organization,
+            workspace=ws_a,
+            provider="shared-openai",
+            latency_ms=200,
+            is_error=True,
+        )
+        _log(
+            organization,
+            workspace=ws_a,
+            provider="shared-openai",
+            latency_ms=999,
+            is_error=True,
+            deleted=True,
+        )
+        _log(
+            organization,
+            workspace=ws_a,
+            provider="shared-openai",
+            latency_ms=999,
+            is_error=True,
+            started_at=stale,
+        )
+        _log(organization, workspace=ws_b, provider="shared-openai", latency_ms=500)
+        _log(organization, workspace=ws_b, provider="shared-openai", latency_ms=700)
+        _log(organization, workspace=ws_b, provider="shared-openai", latency_ms=600)
+        _log(
+            organization,
+            workspace=default_ws,
+            provider="shared-openai",
+            latency_ms=800,
+        )
+        _log(organization, workspace=None, provider="shared-openai", latency_ms=900)
+        _log(
+            other_org,
+            workspace=other_org_ws,
+            provider="shared-openai",
+            latency_ms=1000,
+        )
+
+        _log(organization, workspace=ws_a, provider="ws-a-provider", latency_ms=120)
+        _log(
+            organization,
+            workspace=ws_b,
+            provider="ws-a-provider",
+            latency_ms=900,
+            is_error=True,
+        )
+        _log(organization, workspace=ws_b, provider="ws-b-provider", latency_ms=300)
+        _log(
+            organization,
+            workspace=ws_a,
+            provider="ws-b-provider",
+            latency_ms=400,
+            is_error=True,
+        )
+
+        client = APIClient()
+        token_a = _login_jwt_token(client, member_a.email)
+        token_b = _login_jwt_token(client, member_b.email)
+
+        stats_a = _http_providers_by_name(client, token_a, workspace=ws_a)
+        assert stats_a["shared-openai"]["request_count"] == 2
+        assert stats_a["shared-openai"]["avg_latency"] == 150.0
+        assert stats_a["shared-openai"]["error_rate"] == 50.0
+        assert stats_a["ws-a-provider"]["request_count"] == 1
+        assert stats_a["ws-a-provider"]["avg_latency"] == 120.0
+        assert stats_a["ws-a-provider"]["error_rate"] == 0.0
+        if "ws-b-provider" in stats_a:
+            assert stats_a["ws-b-provider"]["request_count"] == 0
+            assert stats_a["ws-b-provider"]["avg_latency"] == 0
+            assert stats_a["ws-b-provider"]["error_rate"] == 0
+
+        # Omitting X-Workspace-Id resolves member_a's sole seated workspace via auth.
+        implicit_a = _http_providers_by_name(client, token_a)
+        assert implicit_a["shared-openai"]["request_count"] == 2
+        assert implicit_a["shared-openai"]["avg_latency"] == 150.0
+        assert implicit_a["shared-openai"]["error_rate"] == 50.0
+        assert implicit_a["ws-a-provider"]["request_count"] == 1
+
+        stats_b = _http_providers_by_name(client, token_b, workspace=ws_b)
+        assert stats_b["shared-openai"]["request_count"] == 3
+        assert stats_b["shared-openai"]["avg_latency"] == 600.0
+        assert stats_b["shared-openai"]["error_rate"] == 0.0
+        assert stats_b["ws-b-provider"]["request_count"] == 1
+        assert stats_b["ws-b-provider"]["avg_latency"] == 300.0
+        assert stats_b["ws-b-provider"]["error_rate"] == 0.0
+        if "ws-a-provider" in stats_b:
+            assert stats_b["ws-a-provider"]["request_count"] == 0
+            assert stats_b["ws-a-provider"]["avg_latency"] == 0
+            assert stats_b["ws-a-provider"]["error_rate"] == 0
+
+        sibling_resp = _http_get_providers(client, token_a, workspace=ws_b)
+        assert sibling_resp.status_code == status.HTTP_403_FORBIDDEN
+
+        foreign_resp = _http_get_providers(client, token_a, workspace=other_org_ws)
+        assert foreign_resp.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_jwt_default_workspace_includes_legacy_null_logs_and_excludes_siblings(
+        self, organization, provider_workspaces
+    ):
+        default_ws, ws_a, _ws_b, _other_org, _other_org_ws = provider_workspaces
+        default_member = _org_user(
+            organization,
+            Level.MEMBER,
+            OrganizationRoles.MEMBER,
+            (default_ws,),
+        )
+        member_a = _org_user(
+            organization,
+            Level.MEMBER,
+            OrganizationRoles.MEMBER,
+            (ws_a,),
+        )
+
+        _provider(organization, "shared-openai", workspace=None)
+        _provider(organization, "default-provider", workspace=default_ws)
+
+        _log(
+            organization,
+            workspace=default_ws,
+            provider="shared-openai",
+            latency_ms=100,
+        )
+        _log(
+            organization,
+            workspace=None,
+            provider="shared-openai",
+            latency_ms=300,
+            is_error=True,
+        )
+        _log(organization, workspace=ws_a, provider="shared-openai", latency_ms=900)
+
+        _log(
+            organization,
+            workspace=default_ws,
+            provider="default-provider",
+            latency_ms=200,
+        )
+        _log(organization, workspace=None, provider="default-provider", latency_ms=400)
+        _log(
+            organization,
+            workspace=ws_a,
+            provider="default-provider",
+            latency_ms=950,
+            is_error=True,
+        )
+
+        client = APIClient()
+        default_token = _login_jwt_token(client, default_member.email)
+        token_a = _login_jwt_token(client, member_a.email)
+
+        default_stats = _http_providers_by_name(
+            client,
+            default_token,
+            workspace=default_ws,
+        )
+        assert default_stats["shared-openai"]["request_count"] == 2
+        assert default_stats["shared-openai"]["avg_latency"] == 200.0
+        assert default_stats["shared-openai"]["error_rate"] == 50.0
+        assert default_stats["default-provider"]["request_count"] == 2
+        assert default_stats["default-provider"]["avg_latency"] == 300.0
+        assert default_stats["default-provider"]["error_rate"] == 0.0
+
+        ws_a_stats = _http_providers_by_name(client, token_a, workspace=ws_a)
+        assert ws_a_stats["shared-openai"]["request_count"] == 1
+        assert ws_a_stats["shared-openai"]["avg_latency"] == 900.0
+        assert ws_a_stats["shared-openai"]["error_rate"] == 0.0
+        if "default-provider" in ws_a_stats:
+            assert ws_a_stats["default-provider"]["request_count"] == 0
+            assert ws_a_stats["default-provider"]["avg_latency"] == 0
+            assert ws_a_stats["default-provider"]["error_rate"] == 0
+
+    def test_jwt_workspace_switch_unseated_member_and_unauthenticated_boundaries(
+        self, organization, provider_workspaces
+    ):
+        default_ws, ws_a, ws_b, other_org, other_org_ws = provider_workspaces
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+        unseated_member = _org_user(
+            organization,
+            Level.MEMBER,
+            OrganizationRoles.MEMBER,
+        )
+
+        _provider(organization, "shared-openai", workspace=None)
+        _provider(organization, "ws-a-provider", workspace=ws_a)
+        _provider(organization, "default-provider", workspace=default_ws)
+
+        _log(organization, workspace=ws_a, provider="shared-openai", latency_ms=100)
+        _log(organization, workspace=ws_b, provider="shared-openai", latency_ms=500)
+        _log(
+            organization,
+            workspace=default_ws,
+            provider="shared-openai",
+            latency_ms=200,
+        )
+        _log(
+            organization,
+            workspace=None,
+            provider="shared-openai",
+            latency_ms=300,
+            is_error=True,
+        )
+        _log(
+            other_org,
+            workspace=other_org_ws,
+            provider="shared-openai",
+            latency_ms=1000,
+        )
+
+        _log(organization, workspace=ws_a, provider="ws-a-provider", latency_ms=150)
+        _log(
+            organization,
+            workspace=ws_b,
+            provider="ws-a-provider",
+            latency_ms=900,
+            is_error=True,
+        )
+        _log(
+            organization,
+            workspace=default_ws,
+            provider="default-provider",
+            latency_ms=100,
+        )
+        _log(organization, workspace=None, provider="default-provider", latency_ms=300)
+        _log(
+            organization,
+            workspace=ws_b,
+            provider="default-provider",
+            latency_ms=900,
+            is_error=True,
+        )
+
+        client = APIClient()
+
+        unauth_resp = _http_get_providers(client)
+        assert unauth_resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+        unseated_token = _login_jwt_token(client, unseated_member.email)
+        unseated_resp = _http_get_providers(client, unseated_token)
+        assert unseated_resp.status_code == status.HTTP_403_FORBIDDEN
+        assert unseated_resp.json()["code"] == "no_workspace_access"
+
+        admin_token = _login_jwt_token(client, admin.email)
+
+        admin_ws_a = _http_providers_by_name(client, admin_token, workspace=ws_a)
+        assert admin_ws_a["shared-openai"]["request_count"] == 1
+        assert admin_ws_a["shared-openai"]["avg_latency"] == 100.0
+        assert admin_ws_a["shared-openai"]["error_rate"] == 0.0
+        assert admin_ws_a["ws-a-provider"]["request_count"] == 1
+        assert admin_ws_a["ws-a-provider"]["avg_latency"] == 150.0
+        assert admin_ws_a["ws-a-provider"]["error_rate"] == 0.0
+        if "default-provider" in admin_ws_a:
+            assert admin_ws_a["default-provider"]["request_count"] == 0
+            assert admin_ws_a["default-provider"]["avg_latency"] == 0
+            assert admin_ws_a["default-provider"]["error_rate"] == 0
+
+        admin_default = _http_providers_by_name(
+            client,
+            admin_token,
+            workspace=default_ws,
+        )
+        assert admin_default["shared-openai"]["request_count"] == 2
+        assert admin_default["shared-openai"]["avg_latency"] == 250.0
+        assert admin_default["shared-openai"]["error_rate"] == 50.0
+        assert admin_default["default-provider"]["request_count"] == 2
+        assert admin_default["default-provider"]["avg_latency"] == 200.0
+        assert admin_default["default-provider"]["error_rate"] == 0.0
+        if "ws-a-provider" in admin_default:
+            assert admin_default["ws-a-provider"]["request_count"] == 0
+            assert admin_default["ws-a-provider"]["avg_latency"] == 0
+            assert admin_default["ws-a-provider"]["error_rate"] == 0
+
+        admin_foreign = _http_get_providers(client, admin_token, workspace=other_org_ws)
+        assert admin_foreign.status_code == status.HTTP_403_FORBIDDEN
+        assert admin_foreign.json()["code"] == "tenant_selection_unavailable"
