@@ -16,10 +16,10 @@ watchfiles==0.24.0
 
 # AI and ML libraries
 torch==2.6.0
-transformers==4.44.2
+transformers==4.57.1
 sentence-transformers==3.3.1
-tokenizers==0.19.1
-safetensors==0.4.4
+tokenizers==0.22.2
+safetensors==0.7.0
 scikit-learn==1.5.1
 scipy==1.14.1
 numpy==1.26.4
@@ -86,7 +86,7 @@ charset-normalizer==3.3.2
 click==8.1.7
 filelock==3.15.4
 fsspec==2024.6.1
-huggingface-hub==0.24.6
+huggingface-hub==0.36.0
 idna==3.8
 Jinja2==3.1.6
 joblib==1.4.2
