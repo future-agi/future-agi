@@ -466,6 +466,18 @@ class WarmExecViewAndWiringTest(unittest.TestCase):
             dockerfile,
         )
 
+        standalone_compose = (
+            BACKEND_DIR.parent / "docker-compose.standalone-e2e.yml"
+        ).read_text()
+        self.assertIn(
+            "./e2e/stack/backend/e2e_warm_exec_daemon.py:/app/backend/tfc/views/e2e_warm_exec_daemon.py:ro",
+            standalone_compose,
+        )
+        self.assertIn(
+            "./e2e/stack/backend/e2e_warm_exec.py:/app/backend/tfc/views/e2e_warm_exec.py:ro",
+            standalone_compose,
+        )
+
         urls = (BACKEND_DIR / "urls_e2e.py").read_text()
         self.assertIn('find_spec("tfc.views.e2e_warm_exec")', urls)
         self.assertIn('path("e2e/warm-exec/", E2EWarmExecView.as_view())', urls)
