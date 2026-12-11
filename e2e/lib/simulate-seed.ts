@@ -125,12 +125,14 @@ export function runSeedScript(
   scriptPath: string,
   name: string,
   env: Record<string, string>,
+  timeoutMs?: number,
 ): unknown {
   return runBackendPythonJson({
     scriptPath,
     filename: `/tmp/${name}`,
     env,
     container,
+    timeoutMs,
   });
 }
 
@@ -400,13 +402,14 @@ export function proveCandidates(opts: { environmentId: string }): { bundleId: st
   return runReviewSeed<{ bundleId: string }>('prove_candidates', { SEED_ENVIRONMENT_ID: opts.environmentId });
 }
 
-function runEpochSeed<T>(operation: string, importId: string): T {
+function runEpochSeed<T>(operation: string, importId: string, timeoutMs?: number): T {
   const suffix = seedSuffix();
   return runSeedScript(
     undefined,
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+    timeoutMs,
   ) as T;
 }
 
@@ -416,7 +419,8 @@ function runEpochSeed<T>(operation: string, importId: string): T {
  * case ids it drafted. See e2e/lib/evidence_epoch_seed.py.
  */
 export function landEvidenceBatch(opts: { importId: string }): { drafted: string[] } {
-  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
+  // evidence_epoch_seed.py polls up to 150 s waiting for the batch claim to settle.
+  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId, 240_000);
 }
 
 /** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */

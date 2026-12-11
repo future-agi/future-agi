@@ -8,6 +8,7 @@ wired only in e2e/stack/backend/urls_e2e.py. Rejects requests unless
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import subprocess
@@ -47,6 +48,12 @@ except ImportError:
 START_TIMEOUT_S = 35.0
 CONNECT_POLL_S = 0.05
 _START_LOCK = threading.Lock()
+_SPAWNED_DAEMONS: list[subprocess.Popen[Any]] = []
+
+
+def _reap_spawned_daemons() -> None:
+    """Reap any finished daemon starter processes (e.g. flock election losers)."""
+    _SPAWNED_DAEMONS[:] = [proc for proc in _SPAWNED_DAEMONS if proc.poll() is None]
 
 
 def _socket_path() -> str:
@@ -80,7 +87,7 @@ def _spawn_daemon(socket_path: str, extra_args: list[str] | None = None) -> None
         socket_path,
         *(extra_args or []),
     ]
-    subprocess.Popen(
+    proc = subprocess.Popen(
         cmd,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -89,6 +96,7 @@ def _spawn_daemon(socket_path: str, extra_args: list[str] | None = None) -> None
         start_new_session=True,
         close_fds=True,
     )
+    _SPAWNED_DAEMONS.append(proc)
 
 
 def ensure_daemon(
@@ -99,12 +107,16 @@ def ensure_daemon(
 ) -> socket.socket:
     """Return a connected UNIX socket to the warm-exec daemon, lazy-starting it once."""
     path = socket_path or _socket_path()
+    if _SPAWNED_DAEMONS:
+        with _START_LOCK:
+            _reap_spawned_daemons()
     try:
         return _connect_unix(path, 2.0)
     except OSError:
         pass
 
     with _START_LOCK:
+        _reap_spawned_daemons()
         try:
             return _connect_unix(path, 2.0)
         except OSError:
@@ -113,11 +125,13 @@ def ensure_daemon(
         deadline = time.monotonic() + start_timeout_s
         last_err: OSError | None = None
         while time.monotonic() < deadline:
+            _reap_spawned_daemons()
             try:
                 return _connect_unix(path, 2.0)
             except OSError as exc:
                 last_err = exc
                 time.sleep(CONNECT_POLL_S)
+        _reap_spawned_daemons()
         raise RuntimeError(
             f"e2e warm-exec daemon did not become ready at {path} within {start_timeout_s:.1f}s: {last_err}"
         )
@@ -136,12 +150,13 @@ def call_daemon(
     io_timeout = max(5.0, min(timeout_s, MAX_TIMEOUT_S) + 10.0)
 
     last_err: Exception | None = None
-    retryable = (
+    # Only retry pre-dispatch failures (stale socket / broken pipe before the
+    # daemon received the request). Never retry recv_frame failures (EOFError,
+    # ConnectionResetError, TimeoutError) where the script may already be running.
+    pre_dispatch_retryable = (
         ConnectionRefusedError,
         FileNotFoundError,
         BrokenPipeError,
-        ConnectionResetError,
-        EOFError,
     )
     for attempt in range(2):
         sock: socket.socket | None = None
@@ -150,9 +165,15 @@ def call_daemon(
                 path, start_timeout_s=start_timeout_s, extra_args=extra_args
             )
             sock.settimeout(io_timeout)
-            send_frame(sock, payload)
+            try:
+                send_frame(sock, payload)
+            except pre_dispatch_retryable as exc:
+                last_err = exc
+                if attempt == 0:
+                    continue
+                raise
             return recv_frame(sock, max_bytes=MAX_OUTPUT_BYTES * 2 + 65536)
-        except retryable as exc:
+        except (ConnectionRefusedError, FileNotFoundError) as exc:
             last_err = exc
             if attempt == 0:
                 continue
@@ -199,8 +220,13 @@ def _validate_payload(body: bytes) -> tuple[dict[str, Any] | None, str | None]:
         return None, "'cwd' must be a string or null"
 
     raw_timeout = data.get("timeout_s", DEFAULT_TIMEOUT_S)
-    if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
-        return None, "'timeout_s' must be a number"
+    if (
+        isinstance(raw_timeout, bool)
+        or not isinstance(raw_timeout, (int, float))
+        or not math.isfinite(raw_timeout)
+        or raw_timeout <= 0
+    ):
+        return None, "'timeout_s' must be a positive finite number"
     timeout_s = max(0.1, min(float(raw_timeout), MAX_TIMEOUT_S))
 
     return {

@@ -256,6 +256,104 @@ class WarmExecDaemonTest(unittest.TestCase):
         self.assertTrue(ping["ok"])
         self.assertEqual(ping["pid"], self.proc.pid)
 
+    def test_slow_and_fast_children_run_concurrently_without_hol_blocking(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            slow_fut = pool.submit(
+                lambda: (
+                    _call_unix(
+                        self.sock_path,
+                        {
+                            "code": "import time; time.sleep(1.2); print('slow')",
+                            "timeout_s": 5.0,
+                        },
+                        timeout_s=10.0,
+                    ),
+                    time.monotonic(),
+                )
+            )
+            time.sleep(0.15)
+            fast_start = time.monotonic()
+            fast_fut = pool.submit(
+                lambda: (
+                    _call_unix(
+                        self.sock_path,
+                        {"code": "print('fast')", "timeout_s": 5.0},
+                        timeout_s=5.0,
+                    ),
+                    time.monotonic(),
+                )
+            )
+            ping_fut = pool.submit(_call_unix, self.sock_path, {"ping": True}, 2.0)
+
+            fast_res, fast_done = fast_fut.result(timeout=5.0)
+            ping_res = ping_fut.result(timeout=2.0)
+            slow_res, slow_done = slow_fut.result(timeout=10.0)
+
+        self.assertEqual(fast_res["exit_code"], 0, fast_res["stderr"])
+        self.assertEqual(fast_res["stdout"].strip(), "fast")
+        self.assertTrue(ping_res["ok"])
+        self.assertEqual(slow_res["exit_code"], 0, slow_res["stderr"])
+        self.assertEqual(slow_res["stdout"].strip(), "slow")
+        self.assertLess(
+            fast_done,
+            slow_done - 0.4,
+            f"fast child was head-of-line blocked by slow child (fast={fast_done:.3f}, slow={slow_done:.3f})",
+        )
+        self.assertLess(fast_done - fast_start, 0.6)
+
+    def test_kill_child_falls_back_to_pid_when_killpg_raises_esrch(self):
+        with (
+            mock.patch.object(os, "killpg", side_effect=ProcessLookupError) as killpg_m,
+            mock.patch.object(os, "kill") as kill_m,
+        ):
+            daemon._kill_child(12345)
+        killpg_m.assert_called_once_with(12345, signal.SIGKILL)
+        kill_m.assert_called_once_with(12345, signal.SIGKILL)
+
+    def test_bootstrap_pins_blas_and_omp_threads_before_django_setup(self):
+        seen_env: dict[str, str | None] = {}
+        fake_django = types.ModuleType("django")
+
+        def _fake_setup() -> None:
+            for var in (
+                "OMP_NUM_THREADS",
+                "OPENBLAS_NUM_THREADS",
+                "MKL_NUM_THREADS",
+                "NUMEXPR_NUM_THREADS",
+                "E2E_DISABLE_DB_POOL",
+            ):
+                seen_env[var] = os.environ.get(var)
+
+        fake_django.setup = _fake_setup
+        fake_db = types.ModuleType("django.db")
+        fake_db.connections = types.SimpleNamespace(close_all=lambda: None)
+
+        env_patch = {
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "",
+        }
+        orig_ready = daemon._DJANGO_READY
+        try:
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=False),
+                mock.patch.dict(
+                    sys.modules, {"django": fake_django, "django.db": fake_db}
+                ),
+            ):
+                os.environ.pop("OPENBLAS_NUM_THREADS", None)
+                os.environ.pop("MKL_NUM_THREADS", None)
+                os.environ.pop("NUMEXPR_NUM_THREADS", None)
+                daemon._bootstrap_django()
+        finally:
+            daemon._DJANGO_READY = orig_ready
+
+        # setdefault preserves explicit caller value and pins unset ones to "1".
+        self.assertEqual(seen_env["OMP_NUM_THREADS"], "2")
+        self.assertEqual(seen_env["OPENBLAS_NUM_THREADS"], "1")
+        self.assertEqual(seen_env["MKL_NUM_THREADS"], "1")
+        self.assertEqual(seen_env["NUMEXPR_NUM_THREADS"], "1")
+        self.assertEqual(seen_env["E2E_DISABLE_DB_POOL"], "1")
+
 
 class WarmExecViewAndWiringTest(unittest.TestCase):
     def _import_view_with_fake_django(self, root_urlconf: str):
@@ -313,6 +411,11 @@ class WarmExecViewAndWiringTest(unittest.TestCase):
             b"{}",
             b'{"code": ""}',
             b'{"code": "x", "timeout_s": true}',
+            b'{"code": "x", "timeout_s": NaN}',
+            b'{"code": "x", "timeout_s": Infinity}',
+            b'{"code": "x", "timeout_s": -Infinity}',
+            b'{"code": "x", "timeout_s": 0}',
+            b'{"code": "x", "timeout_s": -5}',
         ):
             r = view_e2e.post(types.SimpleNamespace(body=bad))
             self.assertEqual(r.status_code, 400, bad)
@@ -336,6 +439,21 @@ class WarmExecViewAndWiringTest(unittest.TestCase):
         ):
             unavail = view_e2e.post(types.SimpleNamespace(body=b'{"code": "print(1)"}'))
         self.assertEqual(unavail.status_code, 503)
+
+    def test_reap_spawned_daemons_clears_finished_processes(self):
+        mod = self._import_view_with_fake_django("tfc.urls_e2e")
+        exited = mock.Mock()
+        exited.poll.return_value = 0
+        running = mock.Mock()
+        running.poll.return_value = None
+        mod._SPAWNED_DAEMONS[:] = [exited, running]
+        try:
+            mod._reap_spawned_daemons()
+            self.assertEqual(mod._SPAWNED_DAEMONS, [running])
+            exited.poll.assert_called_once()
+            running.poll.assert_called_once()
+        finally:
+            mod._SPAWNED_DAEMONS.clear()
 
     def test_dockerfile_urls_and_settings_pool_wiring(self):
         dockerfile = (BACKEND_DIR / "Dockerfile").read_text()

@@ -42,7 +42,8 @@ const CONTAINER_FORMAT =
   '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
 const MAX_BUFFER = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 60_000;
-const DAEMON_START_HEADROOM_S = 40;
+const DAEMON_START_HEADROOM_S = 60;
+const CURL_EXIT_COULDNT_CONNECT = 7;
 
 const unavailableWarmExecUrls = new Set<string>();
 
@@ -96,9 +97,9 @@ export function resetWarmExecCacheForTest(): void {
   unavailableWarmExecUrls.clear();
 }
 
-function shouldUseWarmExec(apiUrl: string): boolean {
+function shouldUseWarmExec(apiUrl: string, explicitContainer?: string): boolean {
   if (process.env.E2E_WARM_EXEC === '0') return false;
-  if (process.env.SIMULATE_SEED_CONTAINER && process.env.E2E_WARM_EXEC !== '1') return false;
+  if (explicitContainer || process.env.SIMULATE_SEED_CONTAINER) return false;
   if (unavailableWarmExecUrls.has(apiUrl)) return false;
   return true;
 }
@@ -123,7 +124,7 @@ function tryWarmExec(
   },
 ): BackendPythonResult | null {
   const endpoint = `${apiUrl}/e2e/warm-exec/`;
-  const maxTimeSec = Math.max(10, Math.ceil(payload.timeout_s) + DAEMON_START_HEADROOM_S);
+  const maxTimeSec = Math.max(15, Math.ceil(payload.timeout_s) + DAEMON_START_HEADROOM_S);
   let raw: string;
   try {
     raw = execFileSync(
@@ -144,16 +145,28 @@ function tryWarmExec(
         input: JSON.stringify(payload),
         encoding: 'utf-8',
         maxBuffer: MAX_BUFFER,
+        timeout: (maxTimeSec + 10) * 1000,
       },
     );
   } catch (err) {
+    const status = (err as { status?: number | null }).status;
+    // Only CURLE_COULDNT_CONNECT (exit 7) guarantees zero bytes were sent to
+    // the backend. Any post-connect failure (timeout 28, reset, ENOBUFS) must
+    // throw instead of falling back and risking double-executing a mutation.
+    if (status === CURL_EXIT_COULDNT_CONNECT) {
+      process.stderr.write(
+        `backend-python: could not connect to ${endpoint} (curl exit 7); falling back to docker exec\n`,
+      );
+      return null;
+    }
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`backend-python: warm-exec transport failed (${msg}); falling back to docker exec\n`);
-    return null;
+    throw new Error(`backend-python (${payload.filename}) warm-exec transport failed: ${msg}`);
   }
 
   const sep = raw.lastIndexOf('\n');
-  if (sep < 0) return null;
+  if (sep < 0) {
+    throw new Error(`backend-python (${payload.filename}): warm-exec returned malformed response`);
+  }
   const body = raw.slice(0, sep);
   const status = Number(raw.slice(sep + 1).trim());
 
@@ -162,22 +175,19 @@ function tryWarmExec(
     return null;
   }
   if (status !== 200) {
-    process.stderr.write(
-      `backend-python: warm-exec returned HTTP ${status} (${body.slice(0, 200)}); falling back to docker exec\n`,
+    throw new Error(
+      `backend-python (${payload.filename}): warm-exec returned HTTP ${status}: ${body.slice(0, 300)}`,
     );
-    return null;
   }
 
   let parsed: WarmExecResponse;
   try {
     parsed = JSON.parse(body) as WarmExecResponse;
   } catch {
-    process.stderr.write('backend-python: warm-exec returned non-JSON body; falling back to docker exec\n');
-    return null;
+    throw new Error(`backend-python (${payload.filename}): warm-exec returned non-JSON body`);
   }
   if (typeof parsed.exit_code !== 'number') {
-    process.stderr.write('backend-python: warm-exec returned malformed envelope; falling back to docker exec\n');
-    return null;
+    throw new Error(`backend-python (${payload.filename}): warm-exec returned malformed envelope`);
   }
   if (parsed.exit_code !== 0) {
     const detail = [parsed.stderr, parsed.stdout].filter(Boolean).join('\n').trim();
@@ -247,9 +257,11 @@ function runDockerExec(
  * Runs a Python script in the E2E backend environment.
  *
  * Uses the pre-forked warm Django runner (`POST /e2e/warm-exec/`) when
- * available (~50-300 ms) and falls back to `docker exec` if disabled via
- * `E2E_WARM_EXEC=0`, if the target does not expose the test-image-only route
- * (404/405), or if the warm endpoint is unavailable.
+ * available (~50-300 ms) and falls back to `docker exec` only when disabled via
+ * `E2E_WARM_EXEC=0`, when an explicit container (`container` /
+ * `SIMULATE_SEED_CONTAINER`) is targeted, when the route is not mounted
+ * (404/405), or when `curl` cannot connect (exit 7). Post-dispatch errors throw
+ * instead of falling back to avoid double-executing mutations.
  */
 export function runBackendPython(opts: BackendPythonOptions): BackendPythonResult {
   const code = opts.code ?? (opts.scriptPath ? readFileSync(opts.scriptPath, 'utf-8') : '');
@@ -263,7 +275,7 @@ export function runBackendPython(opts: BackendPythonOptions): BackendPythonResul
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const apiUrl = (opts.apiUrl ?? E2E.apiUrl).replace(/\/$/, '');
 
-  if (shouldUseWarmExec(apiUrl)) {
+  if (shouldUseWarmExec(apiUrl, opts.container)) {
     const warm = tryWarmExec(apiUrl, {
       code,
       filename,

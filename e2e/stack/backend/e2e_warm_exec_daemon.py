@@ -5,24 +5,29 @@ Never copied into production images (only e2e/stack/backend/Dockerfile).
 Lifecycle:
 1. Acquire an exclusive non-blocking flock on ``<socket>.lock`` so concurrent
    lazy starters from multiple Granian workers elect exactly one daemon.
-2. Force ``E2E_DISABLE_DB_POOL=1`` so psycopg_pool spawns zero background
-   threads before ``os.fork()``, run ``django.setup()`` once, and close all
-   Django database connections.
-3. Bind a UNIX domain socket at ``<socket>`` and serve length-prefixed JSON
-   requests sequentially in a single-threaded parent process.
-4. For each request, ``os.fork()`` an isolated child process that applies
-   ``env``/``argv``/``cwd``, executes ``code`` with ``__name__ == "__main__"``,
-   flushes stdio, closes DB connections, and exits via ``os._exit(code)`` so
-   neither parent state nor native library shutdown hooks can interfere.
+2. Pin BLAS/OMP threads to 1 and force ``E2E_DISABLE_DB_POOL=1`` so native
+   libraries and psycopg_pool do not spawn worker threads before ``os.fork()``,
+   run ``django.setup()`` once, and close all Django database connections.
+3. Bind a UNIX domain socket at ``<socket>`` and multiplex up to
+   ``MAX_CONCURRENT_CHILDREN`` forked children concurrently inside one
+   single-threaded ``selectors.DefaultSelector`` loop (100% POSIX fork-safe,
+   zero head-of-line blocking).
+4. Each forked child runs in its own session (``os.setsid()``), closes all
+   daemon and sibling FDs, applies ``env``/``argv``/``cwd``, executes ``code``
+   with ``__name__ == "__main__"``, flushes stdio, closes DB connections, and
+   exits via ``os._exit(code)``.
 """
 
 from __future__ import annotations
 
 import argparse
 import builtins
+import collections
+import dataclasses
 import errno
 import fcntl
 import json
+import math
 import os
 import selectors
 import signal
@@ -39,6 +44,8 @@ DEFAULT_TIMEOUT_S = 60.0
 MAX_TIMEOUT_S = 300.0
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_CONCURRENT_CHILDREN = 4
+MAX_PENDING_CLIENTS = 64
 CLIENT_IO_TIMEOUT_S = 5.0
 HEADER_STRUCT = struct.Struct("!I")
 
@@ -76,6 +83,20 @@ def recv_frame(
     return data
 
 
+def _send_and_close(conn: socket.socket, payload: dict[str, Any]) -> None:
+    try:
+        conn.setblocking(True)
+        conn.settimeout(CLIENT_IO_TIMEOUT_S)
+        send_frame(conn, payload)
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
 def _close_django_connections() -> None:
     if not _DJANGO_READY:
         return
@@ -106,6 +127,13 @@ def _install_noop_django_setup() -> None:
 
 def _bootstrap_django() -> None:
     global _DJANGO_READY
+    for var in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    ):
+        os.environ.setdefault(var, "1")
     os.environ["E2E_DISABLE_DB_POOL"] = "1"
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.e2e")
     if os.path.isdir("/app/backend") and "/app/backend" not in sys.path:
@@ -117,17 +145,28 @@ def _bootstrap_django() -> None:
     _close_django_connections()
 
 
+def _kill_child(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def _run_child(
     req: dict[str, Any],
     stdin_r: int,
     stdout_w: int,
     stderr_w: int,
-    close_fds: list[int],
+    close_fds: set[int],
 ) -> None:
     exit_code = 0
     try:
         os.setsid()
-        for fd in close_fds:
+        keep = {0, 1, 2, stdin_r, stdout_w, stderr_w}
+        for fd in close_fds - keep:
             try:
                 os.close(fd)
             except OSError:
@@ -212,9 +251,36 @@ def _run_child(
         os._exit(exit_code)
 
 
-def _execute_request(
-    req: dict[str, Any], parent_close_in_child: list[int]
-) -> dict[str, Any]:
+@dataclasses.dataclass
+class _ClientReader:
+    conn: socket.socket
+    deadline: float
+    buf: bytearray = dataclasses.field(default_factory=bytearray)
+    expected_len: int | None = None
+
+
+@dataclasses.dataclass
+class _ActiveChild:
+    pid: int
+    conn: socket.socket
+    stdin_w: int | None
+    stdout_r: int | None
+    stderr_r: int | None
+    stdin_bytes: bytes
+    deadline: float
+    stdin_offset: int = 0
+    stdout_buf: bytearray = dataclasses.field(default_factory=bytearray)
+    stderr_buf: bytearray = dataclasses.field(default_factory=bytearray)
+    timed_out: bool = False
+    killed: bool = False
+
+
+def _spawn_child(
+    conn: socket.socket,
+    req: dict[str, Any],
+    parent_close_fds: set[int],
+) -> _ActiveChild | dict[str, Any]:
+    """Fork one child for ``req``, or return an immediate error response dict."""
     if not isinstance(req.get("code"), str):
         return {
             "exit_code": 2,
@@ -235,7 +301,10 @@ def _execute_request(
 
     raw_timeout = req.get("timeout_s", DEFAULT_TIMEOUT_S)
     try:
-        timeout_s = max(0.1, min(float(raw_timeout), MAX_TIMEOUT_S))
+        parsed_timeout = float(raw_timeout)
+        if not math.isfinite(parsed_timeout) or parsed_timeout <= 0:
+            raise ValueError("timeout must be positive and finite")
+        timeout_s = max(0.1, min(parsed_timeout, MAX_TIMEOUT_S))
     except (TypeError, ValueError):
         timeout_s = DEFAULT_TIMEOUT_S
 
@@ -245,112 +314,57 @@ def _execute_request(
     sys.stdout.flush()
     sys.stderr.flush()
 
-    stdin_r, stdin_w = os.pipe()
-    stdout_r, stdout_w = os.pipe()
-    stderr_r, stderr_w = os.pipe()
-
-    pid = os.fork()
-    if pid == 0:
-        child_close = [*parent_close_in_child, stdin_w, stdout_r, stderr_r]
-        _run_child(req, stdin_r, stdout_w, stderr_w, child_close)
-        os._exit(1)
-
-    os.close(stdin_r)
-    os.close(stdout_w)
-    os.close(stderr_w)
-
-    stdout_buf = bytearray()
-    stderr_buf = bytearray()
-    stdin_offset = 0
-    timed_out = False
-
-    selector = selectors.DefaultSelector()
-    open_fds: set[int] = set()
-
-    def _register(fd: int, events: int, tag: str) -> None:
-        os.set_blocking(fd, False)
-        selector.register(fd, events, tag)
-        open_fds.add(fd)
-
-    def _close_fd(fd: int) -> None:
-        if fd in open_fds:
-            open_fds.remove(fd)
-            try:
-                selector.unregister(fd)
-            except (KeyError, ValueError):
-                pass
+    created_fds: list[int] = []
+    try:
+        stdin_r, stdin_w = os.pipe()
+        created_fds.extend((stdin_r, stdin_w))
+        stdout_r, stdout_w = os.pipe()
+        created_fds.extend((stdout_r, stdout_w))
+        stderr_r, stderr_w = os.pipe()
+        created_fds.extend((stderr_r, stderr_w))
+        pid = os.fork()
+    except OSError as exc:
+        for fd in created_fds:
             try:
                 os.close(fd)
             except OSError:
                 pass
+        return {
+            "exit_code": 2,
+            "stdout": "",
+            "stderr": f"warm-exec: fork/pipe failed: {exc}\n",
+            "timed_out": False,
+        }
 
-    try:
-        if stdin_bytes:
-            _register(stdin_w, selectors.EVENT_WRITE, "stdin")
-        else:
+    if pid == 0:
+        child_close = parent_close_fds | {conn.fileno(), stdin_w, stdout_r, stderr_r}
+        _run_child(req, stdin_r, stdout_w, stderr_w, child_close)
+        os._exit(1)
+
+    for fd in (stdin_r, stdout_w, stderr_w):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    if not stdin_bytes:
+        try:
             os.close(stdin_w)
-        _register(stdout_r, selectors.EVENT_READ, "stdout")
-        _register(stderr_r, selectors.EVENT_READ, "stderr")
-
-        deadline = time.monotonic() + timeout_s
-        while stdout_r in open_fds or stderr_r in open_fds:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                timed_out = True
-                try:
-                    os.killpg(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                break
-            events = selector.select(timeout=min(remaining, 0.25))
-            for key, _ in events:
-                fd = key.fd
-                tag = key.data
-                if tag == "stdin":
-                    try:
-                        written = os.write(
-                            fd, stdin_bytes[stdin_offset : stdin_offset + 65536]
-                        )
-                        stdin_offset += written
-                        if stdin_offset >= len(stdin_bytes):
-                            _close_fd(fd)
-                    except (BrokenPipeError, OSError):
-                        _close_fd(fd)
-                else:
-                    try:
-                        chunk = os.read(fd, 65536)
-                    except BlockingIOError:
-                        continue
-                    except OSError:
-                        chunk = b""
-                    if not chunk:
-                        _close_fd(fd)
-                        continue
-                    target = stdout_buf if tag == "stdout" else stderr_buf
-                    room = MAX_OUTPUT_BYTES - len(target)
-                    if room > 0:
-                        target.extend(chunk[:room])
-    finally:
-        for fd in list(open_fds):
-            _close_fd(fd)
-        selector.close()
-
-    _, status = os.waitpid(pid, 0)
-    if timed_out:
-        exit_code = 124
-    elif os.WIFEXITED(status):
-        exit_code = os.WEXITSTATUS(status)
-    elif os.WIFSIGNALED(status):
-        exit_code = 128 + os.WTERMSIG(status)
+        except OSError:
+            pass
+        stdin_w_opt: int | None = None
     else:
-        exit_code = 1
+        stdin_w_opt = stdin_w
 
-    return {
-        "exit_code": exit_code,
-        "stdout": stdout_buf.decode("utf-8", errors="replace"),
-        "stderr": stderr_buf.decode("utf-8", errors="replace"),
-        "timed_out": timed_out,
-    }
+    return _ActiveChild(
+        pid=pid,
+        conn=conn,
+        stdin_w=stdin_w_opt,
+        stdout_r=stdout_r,
+        stderr_r=stderr_r,
+        stdin_bytes=stdin_bytes,
+        deadline=time.monotonic() + timeout_s,
+    )
 
 
 def _bind_unix_socket(socket_path: str) -> socket.socket:
@@ -373,11 +387,10 @@ def _bind_unix_socket(socket_path: str) -> socket.socket:
             os.replace(bind_path, socket_path)
     except BaseException:
         srv.close()
-        for path in (bind_path,):
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
+        try:
+            os.unlink(bind_path)
+        except FileNotFoundError:
+            pass
         raise
     return srv
 
@@ -406,46 +419,303 @@ def serve(socket_path: str, *, load_django: bool = True) -> int:
         _bootstrap_django()
 
     srv = _bind_unix_socket(socket_path)
-    srv.settimeout(0.5)
+    srv.setblocking(False)
+
+    selector = selectors.DefaultSelector()
+    selector.register(srv, selectors.EVENT_READ, ("server", None))
+    server_registered = True
+
+    readers: dict[int, _ClientReader] = {}
+    pending: collections.deque[tuple[socket.socket, dict[str, Any]]] = (
+        collections.deque()
+    )
+    children: dict[int, _ActiveChild] = {}
+
+    def _sync_server_registration() -> None:
+        nonlocal server_registered
+        want = len(readers) + len(pending) < MAX_PENDING_CLIENTS
+        if want and not server_registered:
+            selector.register(srv, selectors.EVENT_READ, ("server", None))
+            server_registered = True
+        elif not want and server_registered:
+            _unregister_fd(srv.fileno())
+            server_registered = False
+
+    def _unregister_fd(fd: int) -> None:
+        try:
+            selector.unregister(fd)
+        except (KeyError, ValueError):
+            pass
+
+    def _close_reader(fd: int, error_msg: str | None = None) -> None:
+        reader = readers.pop(fd, None)
+        if reader is None:
+            return
+        _unregister_fd(fd)
+        if error_msg is not None:
+            _send_and_close(
+                reader.conn,
+                {
+                    "exit_code": 2,
+                    "stdout": "",
+                    "stderr": error_msg,
+                    "timed_out": False,
+                },
+            )
+        else:
+            try:
+                reader.conn.close()
+            except OSError:
+                pass
+
+    def _close_child_pipe(child: _ActiveChild, which: str) -> None:
+        attr = f"{which}_w" if which == "stdin" else f"{which}_r"
+        fd = getattr(child, attr)
+        if fd is None:
+            return
+        setattr(child, attr, None)
+        _unregister_fd(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def _parent_fds() -> set[int]:
+        fds = {srv.fileno(), lock_fd}
+        inner_sel = getattr(selector, "_selector", None)
+        if inner_sel is not None and hasattr(inner_sel, "fileno"):
+            try:
+                sel_fd = inner_sel.fileno()
+                if isinstance(sel_fd, int) and sel_fd >= 0:
+                    fds.add(sel_fd)
+            except (OSError, ValueError):
+                pass
+        fds.update(readers.keys())
+        for qconn, _ in pending:
+            fds.add(qconn.fileno())
+        for ch in children.values():
+            fds.add(ch.conn.fileno())
+            for fd in (ch.stdin_w, ch.stdout_r, ch.stderr_r):
+                if fd is not None:
+                    fds.add(fd)
+        return fds
+
+    def _launch_pending() -> None:
+        while pending and len(children) < MAX_CONCURRENT_CHILDREN:
+            conn, req = pending.popleft()
+            started = _spawn_child(conn, req, _parent_fds())
+            if isinstance(started, dict):
+                _send_and_close(conn, started)
+                continue
+            children[started.pid] = started
+            if started.stdin_w is not None:
+                os.set_blocking(started.stdin_w, False)
+                selector.register(
+                    started.stdin_w, selectors.EVENT_WRITE, ("stdin", started)
+                )
+            for tag, fd in (("stdout", started.stdout_r), ("stderr", started.stderr_r)):
+                if fd is not None:
+                    os.set_blocking(fd, False)
+                    selector.register(fd, selectors.EVENT_READ, (tag, started))
+
+    def _handle_client_read(reader: _ClientReader) -> None:
+        fd = reader.conn.fileno()
+        try:
+            chunk = reader.conn.recv(65536)
+        except BlockingIOError:
+            return
+        except OSError as exc:
+            _close_reader(fd, f"warm-exec daemon read error: {exc}\n")
+            return
+        if not chunk:
+            _close_reader(fd)
+            return
+        reader.buf.extend(chunk)
+        if reader.expected_len is None and len(reader.buf) >= HEADER_STRUCT.size:
+            (length,) = HEADER_STRUCT.unpack_from(reader.buf, 0)
+            if length > MAX_REQUEST_BYTES:
+                _close_reader(
+                    fd,
+                    f"warm-exec daemon error: frame length {length} exceeds maximum {MAX_REQUEST_BYTES}\n",
+                )
+                return
+            reader.expected_len = length
+        if (
+            reader.expected_len is not None
+            and len(reader.buf) >= HEADER_STRUCT.size + reader.expected_len
+        ):
+            raw = bytes(
+                reader.buf[
+                    HEADER_STRUCT.size : HEADER_STRUCT.size + reader.expected_len
+                ]
+            )
+            readers.pop(fd, None)
+            _unregister_fd(fd)
+            try:
+                req = json.loads(raw.decode("utf-8"))
+                if not isinstance(req, dict):
+                    raise ValueError("warm-exec frame payload must be a JSON object")
+            except Exception as exc:
+                _send_and_close(
+                    reader.conn,
+                    {
+                        "exit_code": 2,
+                        "stdout": "",
+                        "stderr": f"warm-exec daemon error: {exc}\n",
+                        "timed_out": False,
+                    },
+                )
+                return
+            if req.get("ping") is True:
+                _send_and_close(reader.conn, {"ok": True, "pid": os.getpid()})
+                return
+            pending.append((reader.conn, req))
+
+    def _finish_child(child: _ActiveChild, status: int) -> None:
+        for which in ("stdin", "stdout", "stderr"):
+            _close_child_pipe(child, which)
+        children.pop(child.pid, None)
+        if child.timed_out:
+            exit_code = 124
+        elif os.WIFEXITED(status):
+            exit_code = os.WEXITSTATUS(status)
+        elif os.WIFSIGNALED(status):
+            exit_code = 128 + os.WTERMSIG(status)
+        else:
+            exit_code = 1
+        _send_and_close(
+            child.conn,
+            {
+                "exit_code": exit_code,
+                "stdout": child.stdout_buf.decode("utf-8", errors="replace"),
+                "stderr": child.stderr_buf.decode("utf-8", errors="replace"),
+                "timed_out": child.timed_out,
+            },
+        )
+
     try:
         while not stop:
+            _launch_pending()
+            _sync_server_registration()
+
+            now = time.monotonic()
+            next_wake = 0.25
+            for r in readers.values():
+                next_wake = min(next_wake, max(0.0, r.deadline - now))
+            for ch in children.values():
+                if not ch.killed:
+                    next_wake = min(next_wake, max(0.0, ch.deadline - now))
+                if ch.stdout_r is None and ch.stderr_r is None:
+                    next_wake = min(next_wake, 0.02)
+
             try:
-                conn, _ = srv.accept()
-            except TimeoutError:
-                continue
+                events = selector.select(timeout=next_wake)
             except OSError as exc:
                 if exc.errno == errno.EINTR:
                     continue
-                if stop:
-                    break
                 raise
 
-            try:
-                conn.settimeout(CLIENT_IO_TIMEOUT_S)
-                req = recv_frame(conn)
-                if req.get("ping") is True:
-                    send_frame(conn, {"ok": True, "pid": os.getpid()})
+            for key, _ in events:
+                kind, obj = key.data
+                if kind == "server":
+                    while len(readers) + len(pending) < MAX_PENDING_CLIENTS:
+                        try:
+                            conn, _ = srv.accept()
+                        except BlockingIOError:
+                            break
+                        except OSError as exc:
+                            if exc.errno == errno.EINTR:
+                                continue
+                            break
+                        conn.setblocking(False)
+                        r = _ClientReader(
+                            conn=conn,
+                            deadline=time.monotonic() + CLIENT_IO_TIMEOUT_S,
+                        )
+                        readers[conn.fileno()] = r
+                        selector.register(conn, selectors.EVENT_READ, ("client", r))
+                elif kind == "client":
+                    _handle_client_read(obj)
+                elif kind == "stdin":
+                    ch = obj
+                    fd = ch.stdin_w
+                    if fd is None:
+                        continue
+                    try:
+                        written = os.write(
+                            fd,
+                            ch.stdin_bytes[ch.stdin_offset : ch.stdin_offset + 65536],
+                        )
+                    except BlockingIOError:
+                        continue
+                    except (BrokenPipeError, OSError):
+                        _close_child_pipe(ch, "stdin")
+                    else:
+                        ch.stdin_offset += written
+                        if ch.stdin_offset >= len(ch.stdin_bytes):
+                            _close_child_pipe(ch, "stdin")
                 else:
-                    result = _execute_request(
-                        req, [srv.fileno(), conn.fileno(), lock_fd]
-                    )
-                    send_frame(conn, result)
-            except Exception as exc:
-                try:
-                    send_frame(
-                        conn,
-                        {
-                            "exit_code": 2,
-                            "stdout": "",
-                            "stderr": f"warm-exec daemon error: {exc}\n",
-                            "timed_out": False,
-                        },
-                    )
-                except Exception:
-                    pass
-            finally:
-                conn.close()
+                    ch = obj
+                    fd = ch.stdout_r if kind == "stdout" else ch.stderr_r
+                    if fd is None:
+                        continue
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        _close_child_pipe(ch, kind)
+                        continue
+                    target = ch.stdout_buf if kind == "stdout" else ch.stderr_buf
+                    room = MAX_OUTPUT_BYTES - len(target)
+                    if room > 0:
+                        target.extend(chunk[:room])
+
+            now = time.monotonic()
+            for fd in [r_fd for r_fd, r in readers.items() if now >= r.deadline]:
+                _close_reader(fd, "warm-exec daemon error: timed out reading request\n")
+
+            for ch in list(children.values()):
+                if not ch.killed and now >= ch.deadline:
+                    ch.timed_out = True
+                    ch.killed = True
+                    _kill_child(ch.pid)
+                    for which in ("stdin", "stdout", "stderr"):
+                        _close_child_pipe(ch, which)
+
+                if ch.stdout_r is None and ch.stderr_r is None:
+                    try:
+                        wpid, status = os.waitpid(ch.pid, os.WNOHANG)
+                    except ChildProcessError:
+                        wpid, status = ch.pid, 0
+                    if wpid == ch.pid:
+                        _finish_child(ch, status)
     finally:
+        for ch in list(children.values()):
+            _kill_child(ch.pid)
+            for which in ("stdin", "stdout", "stderr"):
+                _close_child_pipe(ch, which)
+            try:
+                os.waitpid(ch.pid, 0)
+            except ChildProcessError:
+                pass
+            try:
+                ch.conn.close()
+            except OSError:
+                pass
+        children.clear()
+        for fd in list(readers.keys()):
+            _close_reader(fd)
+        while pending:
+            qconn, _ = pending.popleft()
+            try:
+                qconn.close()
+            except OSError:
+                pass
+        _unregister_fd(srv.fileno())
+        selector.close()
         srv.close()
         try:
             os.unlink(socket_path)
