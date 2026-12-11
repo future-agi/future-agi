@@ -380,6 +380,13 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                   <Typography variant="body2" color="text.secondary">
                     Click or drag images here to upload
                   </Typography>
+                  <Typography
+                    variant="caption"
+                    color="text.disabled"
+                    sx={{ display: "block", mt: 0.5 }}
+                  >
+                    Supported formats: JPEG, PNG, WebP, BMP, TIFF
+                  </Typography>
                 </Box>
               </Box>
             </Box>
