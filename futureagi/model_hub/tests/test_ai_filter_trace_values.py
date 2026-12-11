@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -495,3 +496,425 @@ def test_smart_agent_does_not_alias_same_native_field_across_properties(monkeypa
             "value": "Approved",
         }
     ]
+
+
+# --- One evidence read for the fields of a turn --------------------------------------
+
+
+def _selector_capturing(monkeypatch, *, metadata):
+    """Stand in for the selector: records each construction's kwargs and
+    returns a read with ``metadata`` that holds one value."""
+    built = []
+
+    class _Selector:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+
+        def read_values(self, *args, **kwargs):
+            return AttributeValueRead(
+                rows=(AttributeValueRow("Aprobado", "string", 7),),
+                metadata=metadata,
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.attribute_reads.AttributeReadSelector",
+        _Selector,
+    )
+    return built
+
+
+def test_a_collecting_fetch_hands_the_selector_the_sink_and_refuses_nothing(
+    monkeypatch,
+):
+    # Fails where the sink is not handed to the selector, or where an
+    # incomplete read is refused in the collecting pass (the read that follows
+    # says so).
+    built = _selector_capturing(
+        monkeypatch,
+        metadata=_attribute_metadata(complete=False, error_code="sample_limit"),
+    )
+    sink: set = set()
+
+    values = _fetch_trace_field_values(
+        [PROJECT_ID],
+        "final_status",
+        "custom_attribute",
+        search_query="apro",
+        deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+        recording_memo={},
+        recording_keys_sink=sink,
+    )
+
+    assert values == []
+    (kwargs,) = built
+    assert kwargs["recording_keys_sink"] is sink
+
+
+def test_a_collecting_fetch_reads_nothing_without_the_callers_wall_and_memo(
+    monkeypatch,
+):
+    # The union pass is only with a caller deadline (and the request's memo):
+    # no selector is built on the path with none, nor for a system metric.
+    built = _selector_capturing(
+        monkeypatch, metadata=_attribute_metadata(complete=True)
+    )
+    deadline = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+
+    for kwargs in (
+        {"recording_memo": {}},
+        {"deadline": deadline},
+        {"deadline": deadline, "recording_memo": {}, "metric_type": "system_metric"},
+    ):
+        metric_type = kwargs.pop("metric_type", "custom_attribute")
+        assert (
+            _fetch_trace_field_values(
+                [PROJECT_ID],
+                "final_status",
+                metric_type,
+                search_query="apro",
+                recording_keys_sink=set(),
+                **kwargs,
+            )
+            == []
+        )
+
+    assert built == []
+
+
+def test_a_fetch_with_no_sink_hands_the_selector_none(monkeypatch):
+    # The read that follows the union read is the one it was: no sink.
+    built = _selector_capturing(
+        monkeypatch, metadata=_attribute_metadata(complete=True)
+    )
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID],
+        "final_status",
+        "custom_attribute",
+        search_query="apro",
+        deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+        recording_memo={},
+    ) == ["Aprobado"]
+    (kwargs,) = built
+    assert "recording_keys_sink" not in kwargs
+
+
+class _UnionRead:
+    """Stands in for the collecting fetch and the evidence read of the union
+    read. Each field adds its keys to the sink; ``evidence`` records what the
+    one evidence read was asked."""
+
+    def __init__(self, monkeypatch, keys_by_field, *, error=None):
+        from tracer.services import simulation_recordings
+
+        self.fetched = []
+        self.evidence = []
+        keys_by_field = dict(keys_by_field)
+
+        def fetch(project_ids, metric_name, metric_type, **kwargs):
+            self.fetched.append((metric_name, metric_type, kwargs["search_query"]))
+            kwargs["recording_keys_sink"].update(keys_by_field.get(metric_name, ()))
+            return []
+
+        def read_trace_evidence(keys, *, execute, deadline, memo):
+            self.evidence.append(
+                {
+                    "keys": list(keys),
+                    "execute": execute,
+                    "deadline": deadline,
+                    "memo": memo,
+                }
+            )
+            if error is not None:
+                raise error
+
+        monkeypatch.setattr(ai_filter, "_fetch_trace_field_values", fetch)
+        monkeypatch.setattr(
+            simulation_recordings, "read_trace_evidence", read_trace_evidence
+        )
+        self.recordings = simulation_recordings
+
+
+def _union(reads, *, deadline, memo, monkeypatch, keys_by_field, error=None):
+    fake = _UnionRead(monkeypatch, keys_by_field, error=error)
+    ai_filter._read_union_recording_evidence(
+        [PROJECT_ID],
+        reads,
+        deadline=deadline,
+        organization=None,
+        recording_memo=memo,
+    )
+    return fake
+
+
+TWO_ATTRIBUTES = [
+    ("final_status", "custom_attribute", "apro"),
+    ("review_status", "custom_attribute", "apro"),
+]
+KEYS = {
+    "final_status": {("p", "t1"), ("p", "t2")},
+    "review_status": {("p", "t2"), ("p", "t3")},
+}
+
+
+def test_the_union_read_sends_one_evidence_read_over_every_fields_keys(monkeypatch):
+    # Fails where each field reads its own keys (two reads), or the union is not
+    # read into the request's memo with the evidence executor.
+    memo: dict = {}
+    deadline = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+
+    fake = _union(
+        TWO_ATTRIBUTES,
+        deadline=deadline,
+        memo=memo,
+        monkeypatch=monkeypatch,
+        keys_by_field=KEYS,
+    )
+
+    assert [read[0] for read in fake.fetched] == ["final_status", "review_status"]
+    (read,) = fake.evidence
+    assert read["keys"] == [("p", "t1"), ("p", "t2"), ("p", "t3")]
+    assert read["memo"] is memo
+    assert read["execute"] is fake.recordings.evidence_execute
+    # What is left of the request wall less the reserve, never more.
+    assert (
+        0
+        < read["deadline"].total_ms
+        <= ai_filter.SMART_FILTER_REQUEST_WALL_MS
+        - ai_filter.SMART_FILTER_RECORDING_CHECK_RESERVE_MS
+    )
+
+
+def test_a_failed_union_read_refuses_the_request_as_unavailable(monkeypatch):
+    from tracer.services import simulation_recordings
+
+    for error in (
+        simulation_recordings.TraceEvidenceUnavailable("unavailable"),
+        simulation_recordings.RecordingLookupUnavailable("lookup"),
+    ):
+        with pytest.raises(SmartFilterGroundingError) as refusal:
+            _union(
+                TWO_ATTRIBUTES,
+                deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+                memo={},
+                monkeypatch=monkeypatch,
+                keys_by_field=KEYS,
+                error=error,
+            )
+        assert refusal.value.status_code == 503
+        assert refusal.value.code == "ai_filter_grounding_unavailable"
+
+
+def test_the_union_read_is_unavailable_where_the_wall_leaves_less_than_the_floor(
+    monkeypatch,
+):
+    # The request wall is spent but for the reserve and a few ms: no read.
+    reserve = ai_filter.SMART_FILTER_RECORDING_CHECK_RESERVE_MS
+    deadline = ReadDeadline.start(reserve + 5)
+    fake = _UnionRead(monkeypatch, KEYS)
+
+    with pytest.raises(SmartFilterGroundingError) as refusal:
+        ai_filter._read_union_recording_evidence(
+            [PROJECT_ID],
+            TWO_ATTRIBUTES,
+            deadline=deadline,
+            organization=None,
+            recording_memo={},
+        )
+    assert refusal.value.code == "ai_filter_grounding_unavailable"
+    assert fake.evidence == []
+
+
+def test_the_union_read_is_left_out_where_it_would_not_save_a_statement(monkeypatch):
+    deadline = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+    cases = {
+        # One custom attribute, the same one twice, or one beside a system
+        # metric: no second statement to save.
+        "one": [TWO_ATTRIBUTES[0]],
+        "same": [TWO_ATTRIBUTES[0], TWO_ATTRIBUTES[0]],
+        "system": [TWO_ATTRIBUTES[0], ("model", "system_metric", "gpt")],
+    }
+    for name, reads in cases.items():
+        fake = _union(
+            reads,
+            deadline=deadline,
+            memo={},
+            monkeypatch=monkeypatch,
+            keys_by_field=KEYS,
+        )
+        assert fake.fetched == [], name
+        assert fake.evidence == [], name
+    # No caller wall, or no memo: the path of the stub, unchanged.
+    for wall, memo in ((None, {}), (deadline, None)):
+        fake = _union(
+            TWO_ATTRIBUTES,
+            deadline=wall,
+            memo=memo,
+            monkeypatch=monkeypatch,
+            keys_by_field=KEYS,
+        )
+        assert fake.fetched == []
+        assert fake.evidence == []
+
+
+def test_the_union_read_reads_nothing_where_no_field_would_read_evidence(
+    monkeypatch,
+):
+    fake = _union(
+        TWO_ATTRIBUTES,
+        deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+        memo={},
+        monkeypatch=monkeypatch,
+        keys_by_field={},
+    )
+
+    assert len(fake.fetched) == 2
+    assert fake.evidence == []
+
+
+def test_a_collecting_read_that_fails_is_left_to_the_read_that_follows(monkeypatch):
+    # A field whose collecting read raises adds no keys and refuses nothing
+    # here; the other field's keys are still read.
+    from tracer.services import simulation_recordings
+
+    evidence = []
+
+    def fetch(project_ids, metric_name, metric_type, **kwargs):
+        if metric_name == "final_status":
+            raise SmartFilterGroundingError(
+                status_code=503,
+                code="ai_filter_grounding_unavailable",
+                public_message="unavailable",
+            )
+        kwargs["recording_keys_sink"].update(KEYS[metric_name])
+        return []
+
+    monkeypatch.setattr(ai_filter, "_fetch_trace_field_values", fetch)
+    monkeypatch.setattr(
+        simulation_recordings,
+        "read_trace_evidence",
+        lambda keys, **kwargs: evidence.append(list(keys)),
+    )
+
+    ai_filter._read_union_recording_evidence(
+        [PROJECT_ID],
+        TWO_ATTRIBUTES,
+        deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+        organization=None,
+        recording_memo={},
+    )
+
+    assert evidence == [[("p", "t2"), ("p", "t3")]]
+
+
+def _tool_call(call_id, name, **arguments):
+    return SimpleNamespace(
+        id=call_id,
+        function=SimpleNamespace(name=name, arguments=json.dumps(arguments)),
+    )
+
+
+def _lookup(call_id, field_id, search_query):
+    return _tool_call(
+        call_id, "get_field_values", field_id=field_id, search_query=search_query
+    )
+
+
+def _turn(*tool_calls):
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(message=SimpleNamespace(content="", tool_calls=tool_calls))
+        ]
+    )
+
+
+class _Recorded(ai_filter._ValueFetcher):
+    """A fetcher that records the order of its prepare and fetches."""
+
+    def __init__(self, events):
+        self.events = events
+        super().__init__(self._fetch_one, self._prepare_all)
+
+    def _fetch_one(self, property_id, *, search_query):
+        self.events.append(("fetch", property_id, search_query))
+        return ["v"]
+
+    def _prepare_all(self, asked):
+        self.events.append(("prepare", list(asked)))
+
+
+def _run_agent_over(monkeypatch, turns, fetch_values):
+    class _LLM:
+        def __init__(self, **kwargs):
+            self.turns = iter(turns)
+
+        def _get_completion_with_tools(self, *args, **kwargs):
+            return next(self.turns)
+
+    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM", _LLM)
+    schema = [
+        {"field": "alpha", "type": "string"},
+        {"field": "beta", "type": "string"},
+        {"field": "gamma", "type": "string", "choices": ["x"]},
+    ]
+    return _run_smart_agent("find it", schema, fetch_values)
+
+
+SUBMIT = _tool_call("submit", "submit_filter", filters=[])
+
+
+def test_the_agent_prepares_the_lookups_of_a_turn_together_before_reading_them(
+    monkeypatch,
+):
+    # Fails where the agent never prepares (the fields are read one by one, each
+    # sending its own evidence statement), or prepares after a read.
+    events: list = []
+
+    _run_agent_over(
+        monkeypatch,
+        [
+            _turn(
+                _lookup("1", "alpha", "a"),
+                _lookup("2", "beta", "b"),
+                # The same lookup again, and one answered from the field's
+                # configured choices: neither is prepared.
+                _lookup("3", "alpha", "a"),
+                _lookup("4", "gamma", "x"),
+            ),
+            _turn(SUBMIT),
+        ],
+        _Recorded(events),
+    )
+
+    assert events[0] == ("prepare", [("alpha", "a"), ("beta", "b")])
+    assert [event[0] for event in events] == ["prepare", "fetch", "fetch", "fetch"]
+
+
+def test_the_agent_prepares_nothing_for_a_turn_that_asks_for_one_lookup(
+    monkeypatch,
+):
+    events: list = []
+
+    _run_agent_over(
+        monkeypatch,
+        [_turn(_lookup("1", "alpha", "a")), _turn(SUBMIT)],
+        _Recorded(events),
+    )
+
+    assert events == [("fetch", "alpha", "a")]
+
+
+def test_the_agent_reads_with_a_plain_fetcher_as_before(monkeypatch):
+    fetched: list = []
+
+    def fetch(property_id, *, search_query):
+        fetched.append((property_id, search_query))
+        return ["v"]
+
+    _run_agent_over(
+        monkeypatch,
+        [_turn(_lookup("1", "alpha", "a"), _lookup("2", "beta", "b")), _turn(SUBMIT)],
+        fetch,
+    )
+
+    assert fetched == [("alpha", "a"), ("beta", "b")]

@@ -251,3 +251,90 @@ def test_recording_check_asks_and_reads_with_the_given_memo(monkeypatch):
     assert withheld is None
     assert len(seen) == 2
     assert all(item is memo for item in seen)
+
+
+# --- The collecting recording check (``recording_keys_sink``) ------------------------
+
+
+def stand_in_recordings(
+    monkeypatch: pytest.MonkeyPatch, *, links_a_call: bool
+) -> list[Any]:
+    """Stand in for the organization check and the evidence read; returns the
+    list the evidence reads are recorded in (each read then fails)."""
+    reads: list[Any] = []
+
+    def read_trace_evidence(keys: Any, *, execute: Any, deadline: Any, memo: Any):
+        reads.append(list(keys))
+        raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
+
+    monkeypatch.setattr(
+        simulation_recordings,
+        "spans_may_link_a_call",
+        lambda *args, **kwargs: links_a_call,
+    )
+    monkeypatch.setattr(
+        simulation_recordings, "read_trace_evidence", read_trace_evidence
+    )
+    return reads
+
+
+def test_a_selector_with_a_sink_collects_the_keys_it_would_read_and_reads_none(
+    monkeypatch,
+):
+    # Fails where the sink is not filled, evidence is read, a verdict is
+    # recorded as missing (the read would then be reported incomplete), or a
+    # row is served that holds a URL.
+    reads = stand_in_recordings(monkeypatch, links_a_call=True)
+    sink: set[tuple[str, str]] = set()
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(), wall_timeout_ms=4000, recording_keys_sink=sink
+    )
+    selector._begin_operation()
+    deadline = selector._deadline
+
+    withheld = selector._withheld_trace_keys(
+        [{"key": "a"}, {"key": "b"}, {"key": "c"}],
+        [("project", "one"), ("project", "two"), None],
+    )
+
+    assert sink == {("project", "one"), ("project", "two")}
+    # Every row is withheld, the one with no trace included: no URL is served.
+    assert withheld == {("project", "one"), ("project", "two"), None}
+    assert reads == []
+    assert selector._values_unverified is False
+    assert selector._deadline == deadline
+    assert selector.recording_keys_sink is sink
+
+
+def test_a_selector_with_a_sink_collects_nothing_where_no_check_would_read(
+    monkeypatch,
+):
+    # Where the organization has no call and no value names one, the check does
+    # not run, with or without a sink: every value is served.
+    reads = stand_in_recordings(monkeypatch, links_a_call=False)
+    sink: set[tuple[str, str]] = set()
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(), wall_timeout_ms=4000, recording_keys_sink=sink
+    )
+    selector._begin_operation()
+
+    withheld = selector._withheld_trace_keys([{"key": "a"}], [("project", "one")])
+
+    assert withheld == set()
+    assert sink == set()
+    assert reads == []
+
+
+def test_a_selector_with_no_sink_reads_its_evidence_as_before(monkeypatch):
+    # The default is unchanged: no sink, and the check reads the evidence of its
+    # keys (here it fails, so no verdict: the values are unverified).
+    reads = stand_in_recordings(monkeypatch, links_a_call=True)
+    selector = AttributeReadSelector(executor=SimpleNamespace(), wall_timeout_ms=4000)
+    selector._begin_operation()
+
+    withheld = selector._withheld_trace_keys([{"key": "a"}], [("project", "one")])
+
+    assert selector.recording_keys_sink is None
+    assert reads == [[("project", "one")]]
+    assert withheld is None
+    assert selector._values_unverified is True

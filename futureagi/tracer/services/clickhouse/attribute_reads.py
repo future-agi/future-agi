@@ -1297,6 +1297,15 @@ class AttributeReadSelector:
     the selectors of the same request (one organization): an entry is a fact
     that was read, or a trace served in strict mode (withheld); a read that
     fails stores nothing, so it is asked again.
+
+    A caller that grounds several fields in one request may ask one evidence
+    read for all of them (``recording_keys_sink``): a selector given a set
+    reads its values as usual, but where its recording check would read
+    evidence it adds the trace keys it would ask to the set and reads none; it
+    reaches no verdict and every value that holds a URL is left out, so what
+    it returns is for the caller to discard. The caller then reads the
+    evidence of the collected keys once, into the shared memo, and reads the
+    values again with selectors that were not given a set.
     """
 
     def __init__(
@@ -1314,6 +1323,7 @@ class AttributeReadSelector:
         recording_check_deadline: ReadDeadline | None = None,
         recording_check_reserve_ms: int = 0,
         recording_memo: dict[Any, Any] | None = None,
+        recording_keys_sink: set[tuple[str, str]] | None = None,
     ):
         if not isinstance(application_read, bool):
             raise TypeError("Application read mode must be bool")
@@ -1345,6 +1355,10 @@ class AttributeReadSelector:
         self._recording_memo: dict[Any, Any] = (
             {} if recording_memo is None else recording_memo
         )
+        # Where given, the recording check of a value read only collects the
+        # trace keys it would read evidence for (see the class docstring);
+        # unset, it reads them.
+        self._recording_keys_sink = recording_keys_sink
         # Set by a value read for its own operation: whether replayed values
         # pass the recording gate, and whether a verdict was not reached.
         self._gates_values = False
@@ -1373,6 +1387,10 @@ class AttributeReadSelector:
     @property
     def executor(self) -> V2AttributeQueryExecutor:
         return self._executor
+
+    @property
+    def recording_keys_sink(self) -> set[tuple[str, str]] | None:
+        return self._recording_keys_sink
 
     @property
     def query_count(self) -> int:
@@ -1555,7 +1573,12 @@ class AttributeReadSelector:
         """Which of ``keys`` (each row's trace) the recording gate withholds,
         given ``values`` (each row's value under its key); ``None`` where no
         verdict is reached. Where the read runs, a row with no trace key
-        cannot be checked and is withheld; where it does not, none is."""
+        cannot be checked and is withheld; where it does not, none is.
+
+        A selector given ``recording_keys_sink`` reads no evidence where the
+        read would run: it adds ``trace_keys`` to the sink and withholds every
+        row, with no verdict, so that the rows it hands back hold no URL. Its
+        wall and ``_values_unverified`` are left as they are."""
 
         from tracer.services import simulation_recordings as recordings
 
@@ -1569,6 +1592,10 @@ class AttributeReadSelector:
             ):
                 return set()
             if not trace_keys:
+                return withheld
+            if self._recording_keys_sink is not None:
+                self._recording_keys_sink.update(trace_keys)
+                withheld.update(trace_keys)
                 return withheld
             assert self._deadline is not None
             check_deadline = self._recording_check_deadline
