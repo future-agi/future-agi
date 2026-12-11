@@ -150,10 +150,6 @@ func TestAdaptiveLegacyCompletionAttemptHealth(t *testing.T) {
 						want = models.ErrGuardrailBlocked("", "").Status
 					} else if scenario == "local-rate-limit" && i == 1 {
 						want = http.StatusTooManyRequests
-					} else if scenario == "cache-hit" && mode == "native" && i == 1 {
-						// Existing native cache response bug: no nativeResp is built on a hit.
-						// Even this local response error must not become an upstream sample.
-						want = http.StatusInternalServerError
 					}
 					if status != want {
 						t.Fatalf("status=%d want=%d", status, want)
