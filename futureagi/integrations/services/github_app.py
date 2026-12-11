@@ -3,6 +3,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
 from uuid import UUID
@@ -14,12 +15,14 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from integrations.models import (
     ConnectionStatus,
+    GitHubInstallRequest,
     IntegrationConnection,
     IntegrationPlatform,
 )
@@ -41,9 +44,7 @@ HOST_URL = "https://github.com"
 STATE_TTL_SECONDS = 600
 STATE_SALT = "integrations.github.install.v1"
 STATE_CACHE_PREFIX = "github-install-state"
-REQUEST_CACHE_PREFIX = "github-install-request"
-REQUEST_ORG_CACHE_PREFIX = "github-install-request-org"
-REQUEST_TTL_SECONDS = 14 * 24 * 60 * 60
+REQUEST_TTL = timedelta(days=14)
 LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
@@ -577,66 +578,28 @@ def _consume(state: str) -> None:
     )
 
 
-def _request_key(github_user_id: int) -> str:
-    return f"{REQUEST_CACHE_PREFIX}:{github_user_id}"
+def _pending_requests() -> QuerySet[GitHubInstallRequest]:
+    return GitHubInstallRequest.objects.filter(
+        requested_at__gte=timezone.now() - REQUEST_TTL
+    )
 
 
-def _org_request_key(organization_id: Any) -> str:
-    return f"{REQUEST_ORG_CACHE_PREFIX}:{organization_id}"
-
-
-def pending_install_request(organization: Organization) -> str | None:
+def pending_install_request(organization: Organization) -> datetime | None:
     if IntegrationConnection.no_workspace_objects.filter(
         organization=organization, platform=IntegrationPlatform.GITHUB
     ).exists():
         return None
-    pending = cache.get(_org_request_key(organization.pk))
-    return pending.get("requested_at") if isinstance(pending, dict) else None
-
-
-def _org_requesters(organization_id: str) -> list[int]:
-    pending = cache.get(_org_request_key(organization_id))
-    ids = pending.get("github_user_ids") if isinstance(pending, dict) else None
-    return [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else []
-
-
-def _requested_for(github_user_id: int, organization_id: str) -> bool:
-    requested = cache.get(_request_key(github_user_id))
     return (
-        isinstance(requested, dict)
-        and requested.get("organization_id") == organization_id
-    )
-
-
-def _forget_requester(github_user_id: int, organization_id: str) -> None:
-    if _requested_for(github_user_id, organization_id):
-        cache.delete(_request_key(github_user_id))
-    org_key = _org_request_key(organization_id)
-    pending = cache.get(org_key)
-    remaining = [i for i in _org_requesters(organization_id) if i != github_user_id]
-    if isinstance(pending, dict) and remaining:
-        cache.set(
-            org_key,
-            {**pending, "github_user_ids": remaining},
-            timeout=REQUEST_TTL_SECONDS,
-        )
-    else:
-        cache.delete(org_key)
-
-
-def _forget_org_requests(organization_id: str) -> None:
-    cache.delete_many(
-        [_org_request_key(organization_id)]
-        + [
-            _request_key(github_user_id)
-            for github_user_id in _org_requesters(organization_id)
-            if _requested_for(github_user_id, organization_id)
-        ]
+        _pending_requests()
+        .filter(organization=organization)
+        .order_by("-requested_at")
+        .values_list("requested_at", flat=True)
+        .first()
     )
 
 
 def cancel_install_request(organization: Organization) -> None:
-    _forget_org_requests(str(organization.pk))
+    GitHubInstallRequest.objects.filter(organization=organization).delete()
     logger.info("github_install_request_canceled", organization_id=str(organization.pk))
 
 
@@ -647,30 +610,14 @@ def _remember_request(
     organization: Organization,
     workspace: Workspace | None,
 ) -> None:
-    organization_id = str(organization.pk)
-    previous = cache.get(_request_key(github_user_id))
-    previous_org = (
-        previous.get("organization_id") if isinstance(previous, dict) else None
-    )
-    if previous_org and previous_org != organization_id:
-        _forget_requester(github_user_id, previous_org)
-    cache.set(
-        _request_key(github_user_id),
-        {
-            "user_id": str(user.pk),
-            "organization_id": organization_id,
-            "workspace_id": str(workspace.pk) if workspace is not None else None,
+    GitHubInstallRequest.objects.update_or_create(
+        github_user_id=github_user_id,
+        defaults={
+            "organization": organization,
+            "requested_by": user,
+            "workspace": workspace,
+            "requested_at": timezone.now(),
         },
-        timeout=REQUEST_TTL_SECONDS,
-    )
-    requesters = [i for i in _org_requesters(organization_id) if i != github_user_id]
-    cache.set(
-        _org_request_key(organization_id),
-        {
-            "github_user_ids": [*requesters, github_user_id],
-            "requested_at": timezone.now().isoformat(),
-        },
-        timeout=REQUEST_TTL_SECONDS,
     )
     logger.info(
         "github_install_request_kept",
@@ -680,52 +627,44 @@ def _remember_request(
 
 
 def link_requested_installation(*, installation_id: str, requester_id: int) -> None:
-    key = _request_key(requester_id)
-    pending = cache.get(key)
-    if not isinstance(pending, dict):
+    request = (
+        _pending_requests()
+        .select_related("organization", "requested_by", "workspace")
+        .filter(github_user_id=requester_id)
+        .first()
+    )
+    if request is None:
         return
-    user_id = pending.get("user_id")
-    organization_id = pending.get("organization_id")
-    if (
-        not isinstance(user_id, str)
-        or not isinstance(organization_id, str)
-        or not isinstance(cache.get(_org_request_key(organization_id)), dict)
-    ):
-        cache.delete(key)
-        logger.info(
-            "github_install_request_canceled_before_approval",
-            installation_id=installation_id,
-            organization_id=organization_id,
-        )
-        return
-    user = get_user_model().objects.filter(pk=user_id).first()
-    organization = Organization.objects.filter(pk=organization_id).first()
-    if organization is None or not can_manage_org_github(user, organization):
-        _forget_requester(requester_id, organization_id)
+    organization = request.organization
+    user = request.requested_by
+    if not can_manage_org_github(user, organization):
+        request.delete()
         logger.warning(
             "github_install_request_dropped",
             installation_id=installation_id,
-            organization_id=organization_id,
+            organization_id=str(organization.pk),
         )
         return
-    workspace_id = pending.get("workspace_id")
-    workspace = (
-        Workspace.objects.filter(
-            pk=workspace_id, organization=organization, is_active=True
-        ).first()
-        if workspace_id
-        else None
-    )
+    workspace = request.workspace
+    if workspace is not None and not workspace.is_active:
+        workspace = None
     account, suspended = _installation_account(installation_id)
-    result = _save_connection(
-        organization=organization,
-        workspace=workspace,
-        user=user,
-        installation_id=installation_id,
-        account=account,
-        suspended=suspended,
-    )
-    _forget_org_requests(str(organization.pk))
+    with transaction.atomic():
+        if (
+            not GitHubInstallRequest.objects.select_for_update()
+            .filter(pk=request.pk)
+            .exists()
+        ):
+            return
+        result = _save_connection(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            installation_id=installation_id,
+            account=account,
+            suspended=suspended,
+        )
+        GitHubInstallRequest.objects.filter(organization=organization).delete()
     logger.info(
         "github_install_request_linked",
         installation_id=installation_id,
