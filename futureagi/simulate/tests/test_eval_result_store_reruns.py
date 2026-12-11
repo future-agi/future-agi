@@ -188,29 +188,17 @@ def test_a_call_whose_rerun_fails_part_way_keeps_no_row_and_lends_none_to_the_ne
         metadata=dict(CLOSED),
         eval_outputs={str(config.id): dict(VERDICT, output="Failed")},
     )
-    from simulate.views import run_test as views
-
-    real_stamp = views.stamp_eval_queued
+    failing.call_metadata = {**(failing.call_metadata or {}), "_fail_stamp": True}
+    failing.save(update_fields=["call_metadata"])
+    real_stamp = call_rerun.stamp_eval_queued
 
     def stamp(metadata, *args, **kwargs):
-        if metadata is failing_metadata[0]:
+        if metadata.get("_fail_stamp"):
             raise RuntimeError("stamp failed")
         return real_stamp(metadata, *args, **kwargs)
 
-    failing_metadata = [None]
-    real_save_snapshot = views.CallExecutionRerunView._save_eval_snapshot
-
-    def save_snapshot(self, call_execution):
-        if call_execution.id == failing.id:
-            call_execution.call_metadata = call_execution.call_metadata or {}
-            failing_metadata[0] = call_execution.call_metadata
-        return real_save_snapshot(self, call_execution)
-
     with (
-        patch.object(views, "stamp_eval_queued", stamp),
-        patch.object(
-            views.CallExecutionRerunView, "_save_eval_snapshot", save_snapshot
-        ),
+        patch.object(call_rerun, "stamp_eval_queued", stamp),
         patch(
             "simulate.temporal.client.rerun_call_executions",
             return_value={"workflow_id": "kept-partial", "merged": False},
@@ -338,11 +326,11 @@ def test_one_bulk_rerun_of_two_runs_keeps_their_verdicts_under_one_replacement(
 @pytest.mark.django_db
 def test_a_put_back_keeps_the_rows_of_calls_it_restored(run_test, eval_template):
     from simulate.services.eval_result_store import ClearedVerdicts
-    from simulate.views import run_test as views
 
     _, _, execution, restored = _graded_call(run_test, eval_template)
     no_snapshot = _call(execution, metadata=dict(CLOSED), eval_outputs={"k": VERDICT})
-    views.eval_snapshot(restored).save()
+    snap = call_rerun.eval_snapshot(restored)
+    snap.save()
     cleared = ClearedVerdicts()
     for call in (restored, no_snapshot):
         cleared.add(call)
@@ -351,7 +339,9 @@ def test_a_put_back_keeps_the_rows_of_calls_it_restored(run_test, eval_template)
     cleared.keep()
 
     restore_eval_only_rerun_state(
-        [str(restored.id), str(no_snapshot.id)], "temporal is down"
+        [str(restored.id), str(no_snapshot.id)],
+        "temporal is down",
+        snapshot_ids={str(restored.id): snap.id},
     )
 
     restored.refresh_from_db()
@@ -414,7 +404,7 @@ def test_a_verdict_stored_after_the_calls_were_loaded_is_kept_not_lost(
     url, body = _eval_only_rerun(route, run_test, execution)
 
     with (
-        patch("simulate.views.run_test.reread_under_lock", wrapped),
+        patch("simulate.services.call_rerun.reread_under_lock", wrapped),
         patch(
             "simulate.temporal.client.rerun_call_executions",
             return_value={"workflow_id": "kept-rerun", "merged": False},
@@ -462,12 +452,11 @@ def test_a_call_that_cannot_be_snapshotted_is_left_as_it_was_and_the_others_are_
     auth_client, run_test, eval_template
 ):
     from simulate.models import CallExecutionSnapshot
-    from simulate.views import run_test as views
 
     config, _, execution, good = _graded_call(run_test, eval_template)
     stored = {str(config.id): dict(VERDICT, output="Failed")}
     bad = _call(execution, metadata=dict(CLOSED), eval_outputs=stored)
-    real_snapshot = views.eval_snapshot
+    real_snapshot = call_rerun.eval_snapshot
 
     def snapshot(call):
         if call.id == bad.id:
@@ -481,7 +470,7 @@ def test_a_call_that_cannot_be_snapshotted_is_left_as_it_was_and_the_others_are_
         return {"workflow_id": "kept-bulk", "merged": False}
 
     with (
-        patch("simulate.views.run_test.eval_snapshot", side_effect=snapshot),
+        patch("simulate.services.call_rerun.eval_snapshot", side_effect=snapshot),
         patch("simulate.temporal.client.rerun_call_executions", side_effect=dispatch),
     ):
         response = auth_client.post(
