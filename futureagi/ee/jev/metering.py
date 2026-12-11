@@ -55,7 +55,7 @@ def _existing_legacy_charge_event_id(
             UsageEventLog.objects.filter(
                 event_id__in=legacy_ids,
                 event_type=BillingEventType.JEV_EVALUATOR.value,
-                quantity__gt=0,
+                amount_raw__gt=0,
             )
             .values_list("event_id", flat=True)
             .first()
