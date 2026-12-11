@@ -305,6 +305,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 // ─── Native pass-through helpers ─────────────────────────────────────────────
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
+	prepareTextInspection(rc, "genai.generate_content")
 	var respBody []byte
 	var statusCode int
 
@@ -395,6 +396,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	ttft := newFirstTokenWatch(rc, genaiFirstToken)
 
 	// Post-plugins wait for the closing chunk, where the counts arrive.
+	prepareTextInspection(rc, "genai.generate_content")
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
 		// The body after the checks on the request, with any rewrite of
@@ -668,6 +670,13 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // canonical form, but still go through the pipeline: without it the key is
 // never authenticated, and the call is neither rate-limited nor logged.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+	op := "genai.embed_content"
+	reason := "embeddings return numeric vectors, not text output"
+	if rc.EndpointType == "genai_count_tokens" {
+		op = "genai.count_tokens"
+		reason = "token counting returns counts, not text output"
+	}
+	prepareInputOnlyInspection(rc, op, reason)
 	var respBody []byte
 	var statusCode int
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
@@ -730,6 +739,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 ) {
 	// Without this the pipeline sees a nil rc.Request.
 	rc.Request = canonicalReq
+	prepareTextInspection(rc, "genai.generate_content")
 
 	var canonicalResp *models.ChatCompletionResponse
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
@@ -740,6 +750,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 		}
 		recordServedBy(rc, provider)
 		rc.Response = canonicalResp
+		completeOutputInspection(rc)
 		return nil
 	})
 	// An output check that withheld the answer is refused like a pre-stage
@@ -839,6 +850,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	canonicalReq *models.ChatCompletionRequest,
 ) {
 	rc.Request = canonicalReq
+	prepareTextInspection(rc, "genai.generate_content")
 	ctx, cancel := context.WithCancel(ctx)
 	var rawChunkCh <-chan models.StreamChunk
 	var errCh <-chan error

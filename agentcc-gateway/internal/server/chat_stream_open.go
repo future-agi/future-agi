@@ -18,6 +18,7 @@ type routedChatStream = routedStream
 // and Messages. CAT2's opener owns the sole fallback plan and every attempt;
 // retries remain explicitly configured, never implicit on Messages.
 func (h *Handlers) openRoutedChatStream(ctx context.Context, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) (*routedChatStream, error) {
+	prepareTextInspection(rc, chatOperationFor(rc))
 	var opened *routedStream
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var err error

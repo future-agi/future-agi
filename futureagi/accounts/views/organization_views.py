@@ -32,6 +32,20 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
+def _provision_default_subscription(organization):
+    """Ensure a newly created organization has a default Free/Developer
+    OrganizationSubscription row so billing/upgrade/add-card endpoints work.
+    No-op when ``ee`` is absent.
+    """
+    try:
+        from ee.usage.utils.usage_entries import (
+            create_organization_subscription_if_not_exists,
+        )
+    except ImportError:
+        return None
+    return create_organization_subscription_if_not_exists(organization)
+
+
 @allows_no_organization
 class OrganizationCreateAPIView(APIView):
     """
@@ -109,6 +123,8 @@ class OrganizationCreateAPIView(APIView):
                 selected_organization_id=str(organization.id),
                 currentOrganizationId=str(organization.id),
             )
+
+        _provision_default_subscription(organization)
 
         # 8. Trigger post-registration onboarding.
         # Password is None since the user already has an account — the signup
@@ -316,6 +332,8 @@ class CreateAdditionalOrganizationView(APIView):
             workspace = provision_default_workspace(
                 organization, user, organization_membership=org_membership
             )
+
+        _provision_default_subscription(organization)
 
         if not is_superuser and rate_limit_per_hour > 0:
             try:

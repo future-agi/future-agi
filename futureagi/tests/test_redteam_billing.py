@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import nullcontext
-from datetime import date, datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -57,9 +57,13 @@ from ee.usage.models.retention_policy import (
 from ee.usage.models.usage import OrganizationSubscription
 from ee.usage.services import (
     managed_credits,
-    retention_policy as retention_svc,
-    scoped_credits as scoped_credits_svc,
     tool_credit_settlement,
+)
+from ee.usage.services import (
+    retention_policy as retention_svc,
+)
+from ee.usage.services import (
+    scoped_credits as scoped_credits_svc,
 )
 from ee.usage.services.entitlements import Entitlements
 from ee.usage.services.retention_policy import (
@@ -432,7 +436,8 @@ class TestRetentionIntegrityP1_2:
             patch.dict("sys.modules", {"ee.cloud.billing.billing_v2_views": fake_bvv}),
         ):
             # Also attach billing_v2_views onto ee.cloud.billing if present
-            import sys, types
+            import sys
+            import types
 
             ee_cloud = sys.modules.setdefault("ee.cloud", types.ModuleType("ee.cloud"))
             ee_cloud_billing = sys.modules.setdefault(
@@ -561,6 +566,7 @@ class TestCreditFarmingDefensesP2_3:
         fake_ws = SimpleNamespace(
             id=uuid.uuid4(), name="Default", display_name="Default", is_default=True
         )
+        provision_sub = MagicMock()
         with (
             patch.object(organization_views, "lifecycle_lock", return_value=nullcontext()),
             patch.object(organization_views, "_exists"),
@@ -568,12 +574,70 @@ class TestCreditFarmingDefensesP2_3:
             patch.object(Organization, "save", _capture_save),
             patch.object(organization_views, "issue_membership", return_value=MagicMock()),
             patch.object(organization_views, "provision_default_workspace", return_value=fake_ws),
+            patch.object(organization_views, "_provision_default_subscription", provision_sub),
         ):
             resp_ok = CreateAdditionalOrganizationView.as_view()(req_ok)
         assert resp_ok.status_code == 201
         assert len(saved_orgs) == 1
         assert getattr(saved_orgs[0], "_skip_signup_credit", False) is True
         assert getattr(saved_orgs[0], "_created_by_user_id", None) == str(user.pk)
+        provision_sub.assert_called_once_with(saved_orgs[0])
+
+    def test_additional_org_subscription_provisioned_with_zero_wallet_and_findable_for_upgrade(self):
+        """Additional orgs receive a valid default OrganizationSubscription
+        (deleted=False) with wallet_balance=0 so upgrade/add-card flows never
+        fail with 400 'No subscription found' while preserving anti-farming.
+        """
+        from ee.usage.utils import usage_entries
+
+        extra_org = _fake_org("Extra Org")
+        extra_org._skip_signup_credit = True
+
+        fake_tier = SimpleNamespace(name="Free", wallet_refill_amount=5)
+        captured_defaults = {}
+        created_sub = SimpleNamespace(
+            organization=extra_org,
+            subscription_tier=fake_tier,
+            plan="free",
+            deleted=False,
+            wallet_balance=0,
+        )
+
+        def _fake_update_or_create(*, organization, defaults):
+            captured_defaults["organization"] = organization
+            captured_defaults["defaults"] = dict(defaults)
+            return created_sub, True
+
+        fake_sub_objects = MagicMock()
+        fake_sub_objects.filter.return_value.first.return_value = None
+        fake_sub_all_objects = MagicMock()
+        fake_sub_all_objects.update_or_create.side_effect = _fake_update_or_create
+        fake_tier_objects = MagicMock()
+        fake_tier_objects.get_or_create.return_value = (fake_tier, False)
+
+        with (
+            patch.object(usage_entries.OrganizationSubscription, "objects", fake_sub_objects),
+            patch.object(usage_entries.OrganizationSubscription, "all_objects", fake_sub_all_objects),
+            patch.object(usage_entries.SubscriptionTier, "objects", fake_tier_objects),
+        ):
+            sub = usage_entries.create_organization_subscription_if_not_exists(extra_org)
+
+        assert sub is created_sub
+        assert captured_defaults["organization"] is extra_org
+        assert captured_defaults["defaults"]["subscription_tier"] is fake_tier
+        assert captured_defaults["defaults"]["wallet_balance"] == 0
+        assert captured_defaults["defaults"]["deleted"] is False
+
+        # Primary org (without _skip_signup_credit) still receives the tier's refill amount.
+        primary_org = _fake_org("Primary Org")
+        captured_defaults.clear()
+        with (
+            patch.object(usage_entries.OrganizationSubscription, "objects", fake_sub_objects),
+            patch.object(usage_entries.OrganizationSubscription, "all_objects", fake_sub_all_objects),
+            patch.object(usage_entries.SubscriptionTier, "objects", fake_tier_objects),
+        ):
+            usage_entries.create_organization_subscription_if_not_exists(primary_org)
+        assert captured_defaults["defaults"]["wallet_balance"] == 5
 
     @override_settings(MAX_ORGANIZATIONS_PER_USER=10, ORG_CREATE_RATE_LIMIT_PER_HOUR=1)
     def test_additional_org_creation_enforces_rate_limit_429(self):
@@ -700,10 +764,10 @@ class TestCustomContractDefaultsAndExpiryP3_6:
             patch.object(OrganizationBillingContract, "invoices", fake_invoices, create=True),
         ):
             active_summary = scoped_credits_svc.get_org_custom_billing_summary(
-                org, now=datetime(2026, 6, 15, tzinfo=dt_timezone.utc)
+                org, now=datetime(2026, 6, 15, tzinfo=UTC)
             )
             expired_summary = scoped_credits_svc.get_org_custom_billing_summary(
-                org, now=datetime(2026, 7, 1, tzinfo=dt_timezone.utc)
+                org, now=datetime(2026, 7, 1, tzinfo=UTC)
             )
 
         assert active_summary["custom_contract"]["active"] is True

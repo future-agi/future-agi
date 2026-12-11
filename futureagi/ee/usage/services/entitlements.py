@@ -368,8 +368,29 @@ def invalidate_plan_caches(org_id: str) -> None:
     Entitlements.invalidate_cache(str(org_id))
 
 
+_SECURITY_PACK_FEATURES = frozenset(
+    {
+        "has_custom_roles",
+        "custom_roles",
+        "has_saml_sso",
+        "saml_sso",
+        "has_audit_logs",
+        "audit_logs",
+        "has_data_masking",
+        "data_masking",
+        "has_hipaa_baa",
+        "hipaa_baa",
+    }
+)
+
+
 def _find_upgrade_cta(org_id: str, feature: str) -> UpgradeCTA | None:
     """Find the next plan that has a higher limit for this feature."""
+    if feature in _SECURITY_PACK_FEATURES:
+        return UpgradeCTA(
+            text="Add Security Pack",
+            plan="business",
+        )
     plan = _get_cached_plan(org_id)
     config = BillingConfig.get()
 

@@ -370,6 +370,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
+	prepareTextInspection(rc, "responses.create")
 	processErr := h.engine.Process(ctx, rc, providerCall)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	if err := pipelineErr(rc, processErr); err != nil {
@@ -512,6 +513,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	}
 
 	// A cache hit an output check withheld is refused like a pre-stage block.
+	prepareTextInspection(rc, "responses.create")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		postComplete = true
 		models.WriteErrorFromError(w, providerFailure(rc, err))
@@ -871,11 +873,13 @@ func (h *Handlers) checkRefreshedAnswer(r *http.Request, orgID string, body []by
 	}
 	setAuthMetadataFromRequest(rc, r)
 	readGuardrailPolicyHeader(rc, r)
+	prepareOutputOnlyInspection(rc, "responses.get", "stored response retrieval has no prompt input")
 	if apiErr := h.engine.RunRequestPlugins(r.Context(), rc, "auth"); apiErr != nil {
 		return apiErr
 	}
 	if answer, err := openai.ResponsesAnswer(body); err == nil {
 		rc.Response = answer
+		completeOutputInspection(rc)
 	} else {
 		markAnswerUnreadable(rc)
 	}

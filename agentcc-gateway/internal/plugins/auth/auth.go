@@ -185,6 +185,22 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 	writeKeyAuthority(rc, apiKey, metadata)
 
+	// Bind the authenticated principal onto the request's inspection state so
+	// key-scoped guardrail policies see a verified org/key identity rather than
+	// mutable caller metadata.
+	if rc.Inspection == nil {
+		rc.Inspection = models.InspectionFromContext(ctx)
+	}
+	if rc.Inspection != nil {
+		orgID := metadata["org_id"]
+		_, boundKey := rc.Inspection.Principal()
+		if orgID != "" || boundKey != "" {
+			if !rc.Inspection.BindPrincipal(orgID, apiKey.ID) {
+				return pipeline.ResultError(models.ErrForbidden("Inspection principal does not match authenticated caller"))
+			}
+		}
+	}
+
 	// Set user ID from key owner if not already set.
 	if rc.UserID == "" {
 		rc.UserID = apiKey.Owner

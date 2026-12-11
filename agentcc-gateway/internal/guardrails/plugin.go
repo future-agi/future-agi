@@ -118,6 +118,16 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	}
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
+	if p.SelectsKeyPolicies(rc) && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest == nil && rc.PassThrough != nil {
+		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
+			rc.GuardrailInputUnsupported = reason
+		} else if req != nil {
+			rc.SelectedGuardrailRequest = req
+			if rc.Inspection != nil && rc.Inspection.Contract().Input == models.InspectionSupported {
+				rc.Inspection.Complete(models.InspectionInput, req)
+			}
+		}
+	}
 	preserveSelectedProjection(rc, StagePre)
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 

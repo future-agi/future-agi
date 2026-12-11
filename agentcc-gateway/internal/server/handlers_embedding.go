@@ -161,6 +161,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		return h.embedOnce(ctx, rc, ep)
 	}
 
+	prepareInputOnlyInspection(rc, "embeddings", "embeddings return numeric vectors, not text output")
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return

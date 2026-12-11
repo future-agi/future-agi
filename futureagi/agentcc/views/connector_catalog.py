@@ -848,10 +848,11 @@ class ConnectorToolRouterView(_CatalogView):
     def get(self, request):
         serializer = ConnectorToolRouterQuerySerializer(data=request.query_params)
         if not serializer.is_valid():
-            return GeneralMethods.error_response(
-                status=400,
-                message="Invalid tool router parameters.",
-                data={"errors": serializer.errors},
+            return self._gm.bad_request(
+                {
+                    "message": "Invalid tool router parameters.",
+                    "errors": serializer.errors,
+                }
             )
         params = serializer.validated_data
         result = tool_router.get_connector_tool_router().route(
@@ -860,21 +861,15 @@ class ConnectorToolRouterView(_CatalogView):
             vertical=params.get("vertical"),
             read_only_only=params.get("read_only") == "true",
         )
-        return GeneralMethods.success_response(
-            status=200,
-            message="Routed connector tools.",
-            data=result,
-        )
+        return self._gm.success_response(result)
 
 
 class ConnectorParitySummaryView(_CatalogView):
     """Return catalog scale and category breakdown across all enterprise connectors."""
 
     def get(self, request):
-        return GeneralMethods.success_response(
-            status=200,
-            message="Connector catalog summary.",
-            data=tool_router.get_connector_tool_router().parity_summary(),
+        return self._gm.success_response(
+            tool_router.get_connector_tool_router().parity_summary()
         )
 
 
@@ -929,10 +924,8 @@ class ConnectorVirtualBundleView(_CatalogView):
         org = getattr(request, "organization", None)
         if org is None:
             return self._no_org()
-        return GeneralMethods.success_response(
-            status=200,
-            message="Virtual MCP bundles.",
-            data={"bundles": catalog.list_virtual_bundles(org)},
+        return self._gm.success_response(
+            {"bundles": catalog.list_virtual_bundles(org)}
         )
 
     @validated_request(

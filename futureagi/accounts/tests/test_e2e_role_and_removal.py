@@ -3663,9 +3663,8 @@ class TestMemberRoleSubAdminLimits:
     def test_route_closed_over_http_with_custom_roles_off(
         self, organization, workspace, monkeypatch
     ):
-        # Route-closed check only: with the entitlement off the view refuses
-        # the request before the service runs, so this does not exercise the
-        # limits below org Admin. The service tests below cover that mode.
+        # With custom_roles off, built-in role changes are NOT gated by 402;
+        # the sub-admin ceiling (403) still refuses assigning >= actor level.
         _deny_custom_roles(monkeypatch)
         actor = self._ws_admin_org_member(
             organization, workspace, "sublim-closed-actor@x.com"
@@ -3679,7 +3678,7 @@ class TestMemberRoleSubAdminLimits:
             _make_client(actor, workspace), target, workspace, Level.WORKSPACE_ADMIN
         )
 
-        assert resp.status_code == status.HTTP_402_PAYMENT_REQUIRED, resp.json()
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
         assert self._ws_rows(target, organization) == before
 
     def test_ws_viewer_actor_cannot_set_ws_level(

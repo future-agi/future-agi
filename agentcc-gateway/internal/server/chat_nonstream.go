@@ -86,6 +86,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			h.pinPromptCacheProvider(rc, rc.Model, rc.Provider)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
+			completeOutputInspection(rc)
 			return nil
 		}
 
@@ -118,6 +119,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = originalModel
 				rc.Metadata["fallback_model"] = resolvedModel
+				completeOutputInspection(rc)
 				return nil
 			}
 		}
@@ -125,6 +127,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		return chainError(rc, skipsBefore, err, lastErr)
 	}
 
+	prepareTextInspection(rc, chatOperationFor(rc))
 	err := h.engine.Process(ctx, rc, providerCall)
 	h.recordAccountPoolOutcome(rc, err)
 	return servingProvider, err
@@ -341,6 +344,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			recordServedBy(rc, p)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
+			completeOutputInspection(rc)
 			return nil
 		}
 		modelFor := func(modelOverride string) string {
@@ -406,6 +410,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = originalModel
 					rc.Metadata["fallback_model"] = resolvedModel
+					completeOutputInspection(rc)
 					return nil
 				}
 			}
@@ -428,6 +433,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		return nil
 	}
 
+	prepareTextInspection(rc, chatOperationFor(rc))
 	err := h.engine.Process(ctx, rc, providerCall)
 	h.recordAccountPoolOutcome(rc, err)
 	return servingProvider, err

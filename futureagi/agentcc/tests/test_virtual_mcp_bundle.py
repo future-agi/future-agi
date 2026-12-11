@@ -7,15 +7,17 @@ from unittest.mock import patch
 
 import pytest
 from django.urls import resolve
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc.serializers.org_config import (
     CONNECTOR_SERVER_NOT_OWN_VIRTUAL_SERVER,
     ConnectorConfigRefused,
-    connector_virtual_bundle,
     refuse_connector_changes,
 )
 from agentcc.services import connector_catalog as catalog
 from agentcc.views.connector_catalog import (
+    ConnectorParitySummaryView,
+    ConnectorToolRouterView,
     ConnectorVirtualBundleRequestSerializer,
     ConnectorVirtualBundleResultSerializer,
     ConnectorVirtualBundleView,
@@ -174,3 +176,74 @@ def test_save_virtual_bundle_refuses_unconnected_connectors_and_slug_conflicts()
         }
     )
     assert req_ser.is_valid(), req_ser.errors
+
+
+def _authenticated_user():
+    return SimpleNamespace(
+        pk="00000000-0000-0000-0000-000000000002",
+        is_authenticated=True,
+        is_active=True,
+    )
+
+
+def test_connector_tool_router_get_returns_200_json_and_400_on_invalid_params():
+    factory = APIRequestFactory()
+    user = _authenticated_user()
+    view = ConnectorToolRouterView.as_view()
+
+    for query in ("post a Slack message", "create a GitHub pull request"):
+        request = factory.get("/agentcc/connectors/router/", {"q": query, "top_k": 5})
+        force_authenticate(request, user=user)
+        response = view(request)
+        assert response.status_code == 200
+        assert response.data["status"] is True
+        result = response.data["result"]
+        assert result["query"] == query
+        assert isinstance(result.get("matches"), list)
+        assert len(result["matches"]) > 0
+
+    bad_request = factory.get("/agentcc/connectors/router/")
+    force_authenticate(bad_request, user=user)
+    bad_response = view(bad_request)
+    assert bad_response.status_code == 400
+    assert bad_response.data["status"] is False
+
+
+def test_connector_parity_summary_get_returns_200_json():
+    factory = APIRequestFactory()
+    user = _authenticated_user()
+    request = factory.get("/agentcc/connectors/parity-summary/")
+    force_authenticate(request, user=user)
+
+    response = ConnectorParitySummaryView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data["status"] is True
+    assert isinstance(response.data["result"], dict)
+
+
+def test_connector_virtual_bundles_get_returns_200_json_with_saved_bundles():
+    factory = APIRequestFactory()
+    user = _authenticated_user()
+    fake_org = SimpleNamespace(pk="00000000-0000-0000-0000-000000000001")
+    mcp = _sample_mcp()
+    mcp["virtual_servers"]["sec-ops"] = {
+        "id": "vs-sec-ops",
+        "members": ["shopify", "okta"],
+        "approval": {"require": "write", "validity": "once"},
+    }
+
+    request = factory.get("/agentcc/connectors/virtual-bundles/")
+    request.organization = fake_org
+    force_authenticate(request, user=user)
+
+    with patch.object(catalog, "_active_mcp", return_value=mcp):
+        response = ConnectorVirtualBundleView.as_view()(request)
+
+    assert response.status_code == 200
+    assert response.data["status"] is True
+    bundles = response.data["result"]["bundles"]
+    assert isinstance(bundles, list)
+    row = next((b for b in bundles if b["slug"] == "sec-ops"), None)
+    assert row is not None
+    assert row["members"] == ["shopify", "okta"]
+    assert row["require_approval_for_write"] is True

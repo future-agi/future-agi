@@ -267,11 +267,13 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		nativeResp = resp
 		rc.Response = chatAnswerFromCompletion(resp)
 		rc.ResolvedModel = resp.Model
+		completeOutputInspection(rc)
 		return nil
 	}
 
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and nativeResp is never served.
+	prepareTextInspection(rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
@@ -341,11 +343,13 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 		recordServedBy(rc, provider)
 		rc.Response = resp
 		rc.ResolvedModel = resp.Model
+		completeOutputInspection(rc)
 		return nil
 	}
 
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, not answered 500 for the response it dropped.
+	prepareTextInspection(rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
@@ -427,6 +431,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// 401), as on every other surface; it used to be answered 500, which
 	// SDKs retry. A cache hit an output check withheld is refused the same
 	// way.
+	prepareTextInspection(rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))

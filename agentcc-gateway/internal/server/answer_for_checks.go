@@ -69,6 +69,7 @@ func giveChecksTheAnswer(rc *models.RequestContext, answer *models.ChatCompletio
 	}
 	answer.Model, answer.Usage = model, usage
 	rc.Response = answer
+	completeOutputInspection(rc)
 }
 
 // giveChecksTheStreamedAnswer puts the answer a stream sent, as capture
@@ -86,6 +87,7 @@ func giveChecksTheStreamedAnswer(rc *models.RequestContext, capture *streamCaptu
 		rc.Response = &models.ChatCompletionResponse{Object: "chat.completion", Model: model}
 	}
 	capture.applyTo(rc.Response)
+	completeOutputInspection(rc)
 }
 
 // maxSSELineBytes bounds one line of a relayed stream that sseAnswer holds

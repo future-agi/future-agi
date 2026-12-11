@@ -377,6 +377,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		// called, and a check's rewrite reaches the provider.
 		passThrough := requestview.AnthropicCountTokens(body)
 		rc.PassThrough = passThrough
+		prepareInputOnlyInspection(rc, "anthropic.count_tokens", "token counting returns counts, not text output")
 		var respBody []byte
 		var statusCode int
 		if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
@@ -431,6 +432,7 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, req models.NativeBody, headers map[string]string) {
+	prepareTextInspection(rc, "anthropic.messages")
 	var respBody []byte
 	var statusCode int
 
@@ -641,6 +643,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	ttft := newFirstTokenWatch(rc, anthropicFirstToken)
 
 	// Post-plugins wait for the close, when the counts are known.
+	prepareTextInspection(rc, "anthropic.messages")
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
 		// The body after the checks on the request, with any rewrite of
