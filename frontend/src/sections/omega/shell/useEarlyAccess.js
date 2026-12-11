@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 
-const EARLY_ACCESS_PATH = ["", "omega-rollout", "early-access", ""].join("/");
+const EARLY_ACCESS_PATH = "/omega-rollout/early-access/";
 
 import { isOmegaConsoleEnabled } from "./flags";
 

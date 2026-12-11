@@ -24,7 +24,7 @@ vi.mock("src/utils/axios", () => ({ default: http }));
 const DOC = "AAECAwQFBgcICQoLDA0ODw";
 const ATTESTATION =
   "eyJhbGciOiJSUzI1NiIsInR5cCI6Im9tZWdhLW1vZGVscytqd3QifQ.eyJzdWIiOiJ1In0.c2lnbmF0dXJl";
-const TOKEN = ["fe1r", "c2VudGluZWwtY2Fub25pY2Fs", "c2VudGluZWwtbWFj"].join(".");
+const TOKEN = "test-run-auth-sentinel";
 
 const row = (model, extra = {}) => ({
   model,

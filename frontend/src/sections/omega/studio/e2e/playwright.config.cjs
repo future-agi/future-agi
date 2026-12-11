@@ -21,7 +21,9 @@ module.exports = {
   reporter: [["list"]],
   use: {
     serviceWorkers: "block",
-    trace: "retain-on-failure",
+    // Keep Playwright tracing off so Studio #connect=<url>&t=<token> links are
+    // never written into failure trace archives.
+    trace: "off",
     viewport: { width: 1280, height: 800 },
   },
   projects: [

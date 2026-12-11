@@ -14,7 +14,7 @@ import { LoadingScreen } from "src/components/loading-screen";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import axios from "src/utils/axios";
 
-const EARLY_ACCESS_PATH = ["", "omega-rollout", "early-access", ""].join("/");
+const EARLY_ACCESS_PATH = "/omega-rollout/early-access/";
 
 import DeploymentPreviewNotice from "../deployments/components/DeploymentPreviewNotice";
 import { OmegaIcon } from "./icons";

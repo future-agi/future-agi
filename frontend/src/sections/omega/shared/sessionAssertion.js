@@ -15,13 +15,7 @@ import { customerCopy, retryAfterSeconds } from "./omegaReasons";
  * calling closure; it is never stored, logged or put in a URL.
  */
 export const OMEGA_AUDIENCE = "omega-squad";
-export const SESSION_EXCHANGE_PATH = [
-  "",
-  "accounts",
-  "omega",
-  "session-exchange",
-  "",
-].join("/");
+export const SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange/";
 
 /**
  * Status, body and headers of a failed exchange, whichever way it was thrown.

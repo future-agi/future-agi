@@ -20,7 +20,7 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 const CHILD = "http://127.0.0.1:4191";
 const DOC_A = "AAECAwQFBgcICQoLDA0ODw";
 const ATTESTATION = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2lnbmF0dXJl";
-const TOKEN = ["fe1r", "c2VudGluZWwtY2Fub25pY2Fs", "c2VudGluZWwtbWFj"].join(".");
+const TOKEN = "test-run-auth-sentinel";
 const ROWS = [{ model: "gpt-4o", name: "GPT-4o", provider: "openai" }];
 
 const renderSurface = (props = {}) =>

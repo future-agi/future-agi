@@ -25,6 +25,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { isUsableKey } from "./curl";
 
 let held = null;
+let sessionEpoch = 0;
 const listeners = new Set();
 
 function emit() {
@@ -69,8 +70,9 @@ export function holdKey({
   return next;
 }
 
-/** Drop the key from this tab. It stays valid in Settings > API keys until disabled there. */
+/** Drop the key from this tab and invalidate any in-flight key creation. */
 export function forgetKey() {
+  sessionEpoch += 1;
   if (held === null) return;
   held = null;
   emit();
@@ -131,10 +133,16 @@ export async function createPanelKey({
     throw new TypeError(
       "No key is made for an unknown person or organization.",
     );
+  const startedEpoch = sessionEpoch;
   const name = panelKeyName(now);
   const response = await post(endpoints.keys.generateSecretKey, {
     key_name: name,
   });
+  // If sign-out or forgetKey ran while the request was in flight, discard the
+  // newly minted secret rather than holding it for the next session.
+  if (sessionEpoch !== startedEpoch) {
+    return null;
+  }
   const result = response?.data?.result ?? {};
   return holdKey({
     keyId: result.key_id ?? result.keyId,

@@ -32,7 +32,7 @@ const HARNESS_ENV = {
   VITE_SENTRY_DSN:
     "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/1",
   VITE_SENTRY_TRACES_SAMPLE_RATE: "1",
-  VITE_NEWRELIC_LICENSE_KEY: ["NRJS", "0000000000000000000"].join("-"),
+  VITE_NEWRELIC_LICENSE_KEY: "test-newrelic-license-placeholder",
   VITE_NEWRELIC_ACCOUNT_ID: "1",
   VITE_NEWRELIC_DEV_APP_ID: "1",
 };

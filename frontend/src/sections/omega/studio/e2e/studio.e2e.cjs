@@ -57,9 +57,15 @@ test.afterAll(async () => {
 });
 
 test("omega dev prints the Future AGI link only for the origin it was given", () => {
-  expect(embedded.futureAgiLink).toBe(
-    `${PARENT}/dashboard/studio#connect=${embedded.url}&t=${embedded.token}`,
+  expect(typeof embedded.futureAgiLink).toBe("string");
+  const parsed = new URL(embedded.futureAgiLink);
+  const hashParams = new URLSearchParams(parsed.hash.slice(1));
+  expect(`${parsed.origin}${parsed.pathname}`).toBe(
+    `${PARENT}/dashboard/studio`,
   );
+  expect(hashParams.get("connect")).toBe(embedded.url);
+  // Compare as a boolean so a failed assertion never prints the ephemeral key.
+  expect(hashParams.get("t") === embedded.token).toBe(true);
   expect(plain.futureAgiLink).toBeNull();
 });
 
