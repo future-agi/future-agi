@@ -18,6 +18,8 @@ from tfc.utils.evaluation_denials import (
     raise_if_evaluation_denied,
 )
 
+from .direct_evaluator import ExecutionModelCallFailed
+
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -39,7 +41,6 @@ from ee.agent_opt.types import (
     average_score,
 )
 
-from .direct_evaluator import ExecutionModelCallFailed
 from .transcript_simulator import TranscriptSimulator
 import time
 from model_hub.utils.evals import evals_template
