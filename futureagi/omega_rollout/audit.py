@@ -89,6 +89,6 @@ def _target_id(organization, workspace_id, product) -> uuid.UUID:
     if workspace_id:
         return uuid.UUID(str(workspace_id))
     if organization is not None:
-        return organization.pk
+        return uuid.UUID(str(organization.pk))
     # A product-wide change has no row with a UUID; a stable name-based id stands for the product.
     return uuid.uuid5(uuid.NAMESPACE_URL, f"omega-rollout:{product}")

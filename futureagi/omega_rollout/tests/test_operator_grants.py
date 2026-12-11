@@ -28,9 +28,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def approver():
-    user = User.objects.create_superuser(
-        email="approver@example.com", name="Approver"
-    )
+    user = User.objects.create_superuser(email="approver@example.com", name="Approver")
     assert home_organization(user) is None
     return user
 
@@ -51,9 +49,12 @@ def run_command(*args):
 def operator_args(action, person, approver, reason="approved for rollout duty"):
     return [
         action,
-        "--email", person.email,
-        "--by", approver.email,
-        "--reason", reason,
+        "--email",
+        person.email,
+        "--by",
+        approver.email,
+        "--reason",
+        reason,
     ]
 
 
@@ -376,11 +377,11 @@ def test_audit_names_person_approver_reason_and_person_organization(
     assert log.organization_id == tenants.a.organization.pk
     assert log.scope == AuditScope.ORGANIZATION
     assert log.target_id == tenants.a.organization.pk
-    assert log.changes == {
-        "product": "", "before": event.before, "after": event.after
-    }
+    assert log.changes == {"product": "", "before": event.before, "after": event.after}
     assert log.metadata == {
-        "reason": reason, "rollout_event_id": str(event.pk), "epoch": 0
+        "reason": reason,
+        "rollout_event_id": str(event.pk),
+        "epoch": 0,
     }
 
 
@@ -500,8 +501,13 @@ def test_existing_status_and_stage_argument_handling_is_unchanged(tenants):
         run_command("stage", p.CONSOLE, "S1", "--reason", "test")
 
     out, err = run_command(
-        "stage", p.CONSOLE, "S1", "--actor", tenants.operator.email,
-        "--reason", "existing rollout action",
+        "stage",
+        p.CONSOLE,
+        "S1",
+        "--actor",
+        tenants.operator.email,
+        "--reason",
+        "existing rollout action",
     )
     assert json.loads(out)["products"][p.CONSOLE]["stage"] == p.S1
     assert err == ""
@@ -513,7 +519,12 @@ def test_existing_status_and_stage_argument_handling_is_unchanged(tenants):
 def test_unknown_audit_actions_are_still_refused(tenants):
     with pytest.raises(ValueError, match="undeclared rollout audit action"):
         audit.record(
-            action="operator.unknown", product="", actor=tenants.operator.user,
-            before={}, after={}, reason="test", epoch=0,
+            action="operator.unknown",
+            product="",
+            actor=tenants.operator.user,
+            before={},
+            after={},
+            reason="test",
+            epoch=0,
         )
     assert not RolloutAuditEvent.objects.exists()

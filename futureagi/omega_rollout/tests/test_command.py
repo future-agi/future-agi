@@ -23,7 +23,9 @@ def run(*args):
 
 def test_a_change_needs_a_staff_actor(tenants):
     for actor in (None, tenants.a.email, "nobody@example.invalid"):
-        args = ["stage", p.CONSOLE, "S1", "--reason", "r"] + (["--actor", actor] if actor else [])
+        args = ["stage", p.CONSOLE, "S1", "--reason", "r"] + (
+            ["--actor", actor] if actor else []
+        )
         with pytest.raises(CommandError):
             run(*args)
     assert RolloutAuditEvent.objects.count() == 0
@@ -32,12 +34,25 @@ def test_a_change_needs_a_staff_actor(tenants):
 def test_allow_all_and_kill_restore_through_the_cli(tenants):
     op = tenants.operator.email
     org = str(tenants.a.organization.pk)
-    run("allow", "all", "--org", org, "--cohort", "staff", "--actor", op, "--reason", "staff org")
+    run(
+        "allow",
+        "all",
+        "--org",
+        org,
+        "--cohort",
+        "staff",
+        "--actor",
+        op,
+        "--reason",
+        "staff org",
+    )
     claims = service.claim_set(org, tenants.a.workspace.pk)
     assert claims.products == dict.fromkeys(p.HOSTED_PRODUCTS, "active")
     status = run("kill", p.SANDBOXES, "--actor", op, "--reason", "drill")
     assert status["products"][p.SANDBOXES]["paused"] is True
-    assert service.claim_set(org, tenants.a.workspace.pk).products[p.SANDBOXES] == "paused"
+    assert (
+        service.claim_set(org, tenants.a.workspace.pk).products[p.SANDBOXES] == "paused"
+    )
     run("restore", p.SANDBOXES, "--actor", op, "--reason", "done")
     assert RolloutAuditEvent.objects.filter(actor=tenants.operator.user).count() == 7
     with pytest.raises(CommandError, match="not_paused"):
@@ -59,7 +74,9 @@ def test_production_startup_guard_allows_create_user_and_omega_rollout_without_s
     monkeypatch.setenv("ENV_TYPE", "production")
     monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
 
-    assert guarded_management_command(["manage.py", "create_user", "--superuser"]) is None
+    assert (
+        guarded_management_command(["manage.py", "create_user", "--superuser"]) is None
+    )
     assert guarded_management_command(["manage.py", "omega_rollout", "status"]) is None
     assert guarded_management_command(["manage.py", "shell"]) == "shell"
     assert explicit_management_mutation_authorized(["manage.py", "shell"]) is False
@@ -121,4 +138,3 @@ def test_production_startup_guard_allows_create_user_and_omega_rollout_without_s
         "admit org without sql",
     )
     assert status["products"][p.CONSOLE]["allow"] >= 1
-

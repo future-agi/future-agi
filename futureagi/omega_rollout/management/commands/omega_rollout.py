@@ -55,7 +55,9 @@ class Command(BaseCommand):
             "--actor", help="email of the staff operator making the change"
         )
         parser.add_argument("--email", help="person whose operator grant changes")
-        parser.add_argument("--by", help="active superuser approving the operator change")
+        parser.add_argument(
+            "--by", help="active superuser approving the operator change"
+        )
         parser.add_argument("--reason", default="")
         parser.add_argument("--pause-installs", action="store_true")
 
@@ -167,7 +169,9 @@ class Command(BaseCommand):
             "user_id": str(person.pk),
             "email": person.email,
             "is_staff": person.is_staff,
-            "operate_rollout": person.user_permissions.filter(pk=permission.pk).exists(),
+            "operate_rollout": person.user_permissions.filter(
+                pk=permission.pk
+            ).exists(),
             "operator": is_operator(person),
         }
 
@@ -215,16 +219,17 @@ class Command(BaseCommand):
         from omega_rollout.models import ProductAccess, ProductRollout, RolloutEpoch
 
         rows = {row.product: row for row in ProductRollout.objects.all()}
-        out = {
+        products: dict[str, dict[str, object]] = {}
+        out: dict[str, object] = {
             "epoch": RolloutEpoch.objects.filter(pk=1)
             .values_list("epoch", flat=True)
             .first()
             or 0,
-            "products": {},
+            "products": products,
         }
         for product in p.HOSTED_PRODUCTS:
             row = rows.get(product) or ProductRollout(product=product)
-            out["products"][product] = {
+            products[product] = {
                 "stage": row.stage,
                 "percentage": row.percentage,
                 "paused": row.paused,
