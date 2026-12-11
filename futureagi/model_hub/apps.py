@@ -12,6 +12,8 @@ logger = structlog.get_logger(__name__)
 STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
     {
         "check",
+        # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
+        "check_billing_v2_env",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -69,6 +71,17 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "register_harness_release",
         "register_temporal_schedules",
         "seed_system_evals",
+        # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
+        "backfill_usage_summary",
+        "create_stripe_products",
+        "generate_invoices",
+        "grandfather_autoreload_consent",
+        "provision_billing_v2_stripe",
+        "reconcile_usage_from_event_log",
+        "run_contract_invoicing",
+        "start_usage_consumer",
+        "sync_v2_retention",
+        "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
         "purge_sql_results",
