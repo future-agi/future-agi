@@ -79,6 +79,7 @@ from simulate.services.code_archives import (
     store_commit_archive,
     stored_commit_archive,
 )
+from simulate.services.harness_alk_features import alk_features
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -5771,6 +5772,11 @@ class HostedHarnessGateway:
             dispatch_payload["metadata"] = with_design_attempt(
                 dispatch_payload["metadata"], attempt.id
             )
+        if features := alk_features(job):
+            dispatch_payload["metadata"] = {
+                **dispatch_payload["metadata"],
+                "alk_features": features,
+            }
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
         dispatch_runtime = dict(dispatch_payload["runtime"])
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
@@ -11048,6 +11054,8 @@ _SERVER_ONLY_METADATA = (
     "input_requests",
     "authoring_uncertified",
     "resume_point",
+    # Platform-controlled per-org ALK feature flags; stripped from guest documents and set only by the server.
+    "alk_features",
 )
 
 
