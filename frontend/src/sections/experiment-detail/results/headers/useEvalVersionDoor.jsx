@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import EvalVersionChangesDialog from "./EvalVersionChangesDialog";
 import { olderRunsOf } from "./evalVersionText";
@@ -88,9 +88,13 @@ export function useEvalVersionDoor({
           ...confirmation,
           posts: [
             {
-              url: apiPath("/model-hub/experiment-runs/{run_id}/evaluate/", {
-                run_id: runId,
-              }),
+              url: (() => {
+                const tmpl = "/model-hub/experiment-runs/{run_id}/evaluate/";
+                if (!isContractedApiPath(tmpl)) {
+                  throw new Error("Experiment run evaluation is not available on this server version.");
+                }
+                return tmpl.replace("{run_id}", encodeURIComponent(String(runId)));
+              })(),
               body: {
                 run_id: crypto.randomUUID(),
                 evaluator_metric_id: uem,

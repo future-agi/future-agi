@@ -14,7 +14,7 @@ import {
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useQueries } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { NOT_IN_RELEASE } from "src/components/NotInRelease/notInRelease";
 import { claimedResultSurfaceShown } from "../../resultSurfaceGate";
@@ -74,13 +74,15 @@ const EvalVersionChangesContent = ({
       queryFn: () =>
         axios
           .get(
-            apiPath(
-              "/model-hub/eval-templates/{template_id}/versions/{version}/preview/",
-              {
-                template_id: def.template_id,
-                version: latest,
-              },
-            ),
+            (() => {
+              const tmpl = "/model-hub/eval-templates/{template_id}/versions/{version}/preview/";
+              if (!isContractedApiPath(tmpl)) {
+                throw new Error("Eval template version preview is not available on this server version.");
+              }
+              return tmpl
+                .replace("{template_id}", encodeURIComponent(String(def.template_id)))
+                .replace("{version}", encodeURIComponent(String(latest)));
+            })(),
             {
               params: {
                 run_id: r.runId,
