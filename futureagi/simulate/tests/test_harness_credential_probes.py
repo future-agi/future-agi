@@ -1010,6 +1010,170 @@ def test_a_failure_names_the_variable_at_fault(
     assert result.aliases == at_fault
 
 
+ELEVENLABS_NO_USER_READ = {
+    "detail": {
+        "status": "missing_permissions",
+        "message": "The API key you used is missing the permission user_read",
+    }
+}
+OPENAI_NO_MODEL_READ = {
+    "error": {
+        "message": "Insufficient permissions. Missing scopes: api.model.read.",
+        "type": "invalid_request_error",
+    }
+}
+DEEPGRAM_NO_PROJECT_READ = {
+    "err_code": "FORBIDDEN",
+    "err_msg": "Insufficient permissions.",
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "status", "body"),
+    [
+        ("elevenlabs", "ELEVENLABS_API_KEY", 401, ELEVENLABS_NO_USER_READ),
+        ("openai", "OPENAI_API_KEY", 401, OPENAI_NO_MODEL_READ),
+        ("openai", "OPENAI_API_KEY", 403, OPENAI_NO_MODEL_READ),
+        ("deepgram", "DEEPGRAM_API_KEY", 403, DEEPGRAM_NO_PROJECT_READ),
+    ],
+)
+def test_a_scope_limited_key_is_not_reported_as_rejected(
+    provider_request, provider, alias, status, body
+):
+    provider_request.return_value = Mock(
+        status_code=status, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is True
+    assert "rejected" not in result.message
+    assert f"lacks permission for this check (HTTP {status})" in result.message
+
+
+OPENAI_WRONG_KEY = {"error": {"message": "Incorrect API key provided."}}
+OFFICIAL_HOSTS = {
+    "api.openai.com": "162.159.140.245",
+    "api.openai.com.example.com": "93.184.215.14",
+    "gateway.example.com": "93.184.215.14",
+}
+
+
+@pytest.fixture
+def official_dns():
+    def resolve(host, *_args, **_kwargs):
+        if host not in OFFICIAL_HOSTS:
+            raise socket.gaierror(socket.EAI_NONAME, "no such host")
+        address = OFFICIAL_HOSTS[host]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    with patch("agentcc.services.url_safety.socket.getaddrinfo", resolve):
+        yield
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize("alias", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
+@pytest.mark.parametrize(
+    "base", ["https://api.openai.com/v1", "https://api.openai.com/v1/"]
+)
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    ("body", "ok"), [(OPENAI_NO_MODEL_READ, True), (OPENAI_WRONG_KEY, False)]
+)
+def test_the_official_openai_base_set_explicitly_is_checked_as_when_unset(
+    alias, base, status, body, ok
+):
+    refusal = Mock(status_code=status, content=jsonlib.dumps(body).encode())
+    with (
+        patch(
+            "simulate.services.harness_credential_probes.requests.request",
+            return_value=refusal,
+        ) as direct,
+        patch(FETCH) as fetch,
+    ):
+        unset = probe("openai", {"OPENAI_API_KEY": "k"})
+        direct.reset_mock()
+        result = probe("openai", {"OPENAI_API_KEY": "k", alias: base})
+
+    # Sent to the provider's own address the way an unset base is, so a
+    # scope-only refusal keeps the body that says so.
+    fetch.assert_not_called()
+    assert direct.call_args.args[:2] == ("GET", "https://api.openai.com/v1/models")
+    assert (result.ok, result.rejected) == (unset.ok, unset.rejected)
+    assert result.ok is ok
+    # Only a 401 refuses the key: a restricted key also gets 403 on the list.
+    assert result.rejected is (not ok and status == 401)
+    if ok:
+        assert f"lacks permission for this check (HTTP {status})" in result.message
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize("alias", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://gateway.example.com/v1",
+        "https://api.openai.com.example.com/v1",
+        "https://api.openai.com/v2",
+    ],
+)
+def test_any_other_openai_base_is_still_sent_to_its_checked_address(alias, base):
+    with (
+        patch("simulate.services.harness_credential_probes.requests.request") as direct,
+        patch(FETCH, return_value=Mock(status_code=200)) as fetch,
+    ):
+        probe("openai", {"OPENAI_API_KEY": "k", alias: base})
+
+    direct.assert_not_called()
+    fetch.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "body"),
+    [
+        (
+            "elevenlabs",
+            "ELEVENLABS_API_KEY",
+            {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}},
+        ),
+        ("openai", "OPENAI_API_KEY", {"error": {"code": "invalid_api_key"}}),
+        (
+            "deepgram",
+            "DEEPGRAM_API_KEY",
+            {"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."},
+        ),
+    ],
+)
+def test_an_invalid_key_is_still_rejected(provider_request, provider, alias, body):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is False
+    assert result.message.endswith(f"rejected {alias} (HTTP 401)")
+
+
+def test_a_scope_limited_key_passes_the_credentials_check(provider_request):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(ELEVENLABS_NO_USER_READ).encode()
+    )
+    payload = {
+        "source": {"kind": "github"},
+        "agent": {"connector": "auto", "config": {}},
+        "credential_values": {"ELEVENLABS_API_KEY": "k"},
+    }
+
+    probe_results = _preflight_credential_probe(payload)
+    checks = {
+        check["id"]: check
+        for check in _preflight_checks("github", None, 3, [], [], probe_results)
+    }
+
+    assert checks["credentials_valid"]["status"] == "passed"
+
+
 NUMBER = "+14844815043"
 CALLER = "+13125557682"
 ROUTING_VALUES = {**LIVEKIT_VALUES, "LIVEKIT_AGENT_NAME": "Morgan-467"}

@@ -993,6 +993,394 @@ def test_dashboard_worker_accepts_legacy_null_project_in_default_workspace_scope
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("source", ["traces", "simulation"])
+def test_trace_query_reads_labels_only_for_trace_annotation_filter(
+    workspace, observe_project, sample_query_config, source
+):
+    project_id = str(observe_project.id)
+    label_id = uuid.uuid4()
+    sample_query_config["project_ids"] = [project_id]
+    sample_query_config["time_range"] = {
+        "custom_start": "2025-01-01T00:00:00.123456Z",
+        "custom_end": "2025-01-02T00:00:00Z",
+    }
+    view = DashboardWidgetViewSet()
+    with (
+        patch("tracer.views.dashboard._run_filter_value_pg_read") as labels,
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            return_value=None,
+        ),
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows",
+            return_value=[],
+        ) as read,
+    ):
+        labels.side_effect = AssertionError("This query needs no annotation labels")
+        baseline = view._execute_ch_query_config(sample_query_config, workspace)
+        assert baseline.status_code == 200
+        assert baseline.data["result"]["query_complete"] is True
+        if source == "traces":
+            labels.side_effect = None
+            labels.return_value = {project_id: [SimpleNamespace(id=label_id)]}
+        sample_query_config["metrics"][0]["filters"] = [
+            {
+                "column_id": "has_annotation",
+                "source": source,
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "boolean",
+                    "filter_op": "equals",
+                    "filter_value": True,
+                },
+            }
+        ]
+        response = view._execute_ch_query_config(sample_query_config, workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["query_complete"] is True
+    unfiltered, filtered = read.call_args_list
+    assert unfiltered.kwargs["params"]["start_date"].microsecond == 123456
+    assert "annotation_presence" not in unfiltered.kwargs["sql"]
+    sql = filtered.kwargs["sql"]
+    params = filtered.kwargs["params"]
+    if source == "traces":
+        labels.assert_called_once()
+        assert "annotation_presence.label_id IN %(annotation_presence_labels_0)s" in sql
+        assert params["annotation_presence_labels_0"] == (str(label_id),)
+    else:
+        labels.assert_not_called()
+        assert sql == unfiltered.kwargs["sql"]
+        assert params == unfiltered.kwargs["params"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+def test_trace_refresh_freezes_labels_for_null_annotation_presence(
+    workspace, observe_project, sample_query_config, per_metric
+):
+    from tracer.services.exact_aggregation_cache import normalized_snapshot_identity
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    project_id = str(observe_project.id)
+    label_id = uuid.uuid4()
+    sample_query_config["project_ids"] = [project_id]
+    selection = sample_query_config["metrics"][0] if per_metric else sample_query_config
+    selection["filters"] = [
+        {
+            "column_id": "has_annotation",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "boolean",
+                "filter_op": "is_null",
+            },
+        }
+    ]
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, {"query_refreshing": True}],
+        ) as schedule,
+        patch(
+            "tracer.views.dashboard._run_filter_value_pg_read",
+            return_value={project_id: [SimpleNamespace(id=label_id)]},
+        ) as labels,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]
+        ) as read,
+    ):
+        refresh = DashboardWidgetViewSet()._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert refresh.status_code == 200
+        probe, dispatch = schedule.call_args_list
+        assert probe.args == dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        namespace, identity = dispatch.args
+        assert namespace == "dashboard-query"
+        identity = normalized_snapshot_identity(identity)
+        assert identity["query_config"]["annotation_label_ids_by_project"] == {
+            project_id: [str(label_id)]
+        }
+        assert _load_exact_payload(namespace, identity)["query_complete"] is True
+
+    labels.assert_called_once()
+    read.assert_called_once()
+    assert "0 = 1" in read.call_args.kwargs["sql"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+def test_trace_refresh_with_simulation_annotation_filter_waits_for_ready_workers(
+    workspace, observe_project, sample_query_config, settings, per_metric
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = False
+    sample_query_config["project_ids"] = [str(observe_project.id)]
+    sample_query_config["time_range"] = {
+        "custom_start": "2025-01-01T00:00:00Z",
+        "custom_end": "2025-01-02T00:00:00Z",
+    }
+    selection = sample_query_config["metrics"][0] if per_metric else sample_query_config
+    selection["filters"] = [
+        {
+            "column_id": "has_annotation",
+            "source": "simulation",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        }
+    ]
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ),
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        # No worker is dispatched while the versioned workers are not ready.
+        enqueue.assert_not_called()
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        refresh = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert refresh.status_code == 200
+        enqueue.assert_called_once()
+        job = enqueue.call_args.kwargs["kwargs"]
+        assert job["namespace"] == "dashboard-query-source-scoped-v1"
+
+
+@pytest.mark.django_db
+def test_dashboard_refresh_preserves_ordered_attribute_selections(
+    workspace, observe_project
+):
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    attribute = {
+        "name": "duration_ms",
+        "attribute_key": "duration_ms",
+        "type": "custom_attribute",
+        "aggregation": "avg",
+    }
+    simulation = {**attribute, "source": "simulation"}
+    traces = {**attribute, "source": "traces"}
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        },
+        "metrics": [simulation, {**traces, "aggregation": "max"}, traces, simulation],
+    }
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot", return_value=None
+        ) as probe,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = DashboardWidgetViewSet()._execute_ch_query_config(config, workspace)
+        assert inline.status_code == 200
+        namespace, identity = probe.call_args.args
+        selections = identity["query_config"]["metrics"]
+        assert [m["source"] for m in selections] == ["simulation", "traces", "traces"]
+        replay = _load_exact_payload(namespace, identity)
+
+    inline_metrics = inline.data["result"]["metrics"]
+    assert [m["aggregation"] for m in inline_metrics] == ["avg", "max", "avg"]
+    assert replay["metrics"] == inline_metrics
+
+
+@pytest.mark.django_db
+def test_dashboard_refresh_preserves_skill_filter_groups(
+    workspace, observe_project, sample_query_config, settings
+):
+    from tracer.services.exact_aggregation_cache import normalized_snapshot_identity
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+    from tracer.tests.test_skill_filters import SKILL, skill
+
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+    skill_id = skill("id", SKILL)
+    agent = skill("agent", "support")
+    metric = sample_query_config["metrics"][0]
+    together = {**metric, "filters": [skill_id, agent]}
+    separate = {**metric, "filters": [skill_id, {**agent, "group": 1}]}
+    config = {
+        **sample_query_config,
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        },
+        "metrics": [separate, together, separate],
+    }
+
+    def rows_for_groups(*, sql, params, **_kwargs):
+        assert SKILL in params.values() and "support" in params.values()
+        assert "skill_id = " in sql and "agent_name = " in sql
+        groups = sql.count("skill_load_keys AS (")
+        return [{"time_bucket": params["start_date"], "value": groups}]
+
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, None, {"query_refreshing": True}],
+        ) as schedule,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", rows_for_groups),
+    ):
+        inline = view._execute_ch_query_config(config, workspace)
+        refresh = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert inline.status_code == refresh.status_code == 200
+        inline_probe, refresh_probe, dispatch = schedule.call_args_list
+        assert inline_probe.args == refresh_probe.args == dispatch.args
+        namespace, identity = dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        assert namespace == "dashboard-query-filter-groups-v1"
+        replay = _load_exact_payload(namespace, normalized_snapshot_identity(identity))
+
+    for result in (inline.data["result"], replay):
+        assert [
+            item["series"][0]["data"][0]["value"] for item in result["metrics"]
+        ] == [2, 1]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_dataset", [True, False], ids=["populated", "empty"])
+def test_mixed_metric_refresh_preserves_first_selection_order(
+    workspace, user, observe_project, with_dataset, settings
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import (
+        _load_exact_payload,
+        refresh_exact_aggregation_snapshot,
+    )
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = False
+    row_count = {
+        "id": "row_count",
+        "name": "row_count",
+        "type": "system_metric",
+        "source": "datasets",
+        "aggregation": "count",
+    }
+    latency = {
+        "id": "latency",
+        "name": "latency",
+        "type": "system_metric",
+        "source": "traces",
+        "aggregation": "avg",
+    }
+    if with_dataset:
+        Dataset.no_workspace_objects.create(
+            name="Daily counts",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+        )
+        metrics = [row_count, latency, row_count]
+        expected_ids = ["row_count", "latency"]
+    else:
+        metrics = [latency, row_count, latency]
+        expected_ids = ["latency", "row_count"]
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {"preset": "7D"},
+        "metrics": metrics,
+    }
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ) as schedule,
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.AnalyticsQueryService"),
+        patch("tracer.views.dashboard.get_clickhouse_client"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]
+        ) as read,
+    ):
+        inline = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        enqueue.assert_not_called()
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        refresh = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert refresh.status_code == 200
+        inline_probe, refresh_probe, dispatch = schedule.call_args_list
+        assert inline_probe.args == refresh_probe.args == dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        enqueue.assert_called_once()
+        assert enqueue.call_args.kwargs["queue"] == "exact_aggregation"
+        job = enqueue.call_args.kwargs["kwargs"]
+        namespace, identity = job["namespace"], job["identity"]
+        assert namespace == "dashboard-query-selection-order-v1"
+        assert snapshot_cache_key(namespace, identity) == snapshot_cache_key(
+            *dispatch.args
+        )
+        assert snapshot_cache_key(namespace, identity) not in {
+            snapshot_cache_key("dashboard-query", identity),
+            snapshot_cache_key("dashboard-query-source-scoped-v1", identity),
+        }
+        replay = _load_exact_payload(namespace, identity)
+
+    assert [m["id"] for m in inline.data["result"]["metrics"]] == expected_ids
+    assert [m["id"] for m in replay["metrics"]] == expected_ids
+    assert read.call_count == (4 if with_dataset else 2)
+
+
+@pytest.mark.django_db
+def test_dashboard_worker_requires_a_result_for_each_selection(
+    workspace, observe_project, sample_query_config
+):
+    sample_query_config["project_ids"] = [str(observe_project.id)]
+    metric = sample_query_config["metrics"][0]
+    sample_query_config["metrics"] = [metric, {**metric, "aggregation": "max"}]
+    with (
+        patch.object(
+            DashboardQueryBuilderV2,
+            "group_prepared_metric_queries",
+            return_value=[((0,), None)],
+        ),
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+        pytest.raises(DashboardExactReadError, match="missing selected metric result"),
+    ):
+        DashboardWidgetViewSet()._execute_ch_query_config(
+            sample_query_config, workspace, _exact_worker=True
+        )
+
+
+@pytest.mark.django_db
 def test_dashboard_worker_keeps_frozen_empty_project_scope_after_project_added(
     organization,
     workspace,
@@ -8992,6 +9380,72 @@ class TestDashboardMetricSourceNormalization:
 
 class TestWidgetQueryExecution:
     @pytest.mark.django_db
+    def test_saved_dataset_filter_with_null_source_inherits_workflow(
+        self, auth_client, dashboard_widget, workspace, user
+    ):
+        Dataset.no_workspace_objects.create(
+            name="Daily counts",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+        )
+        widget = dashboard_widget
+        widget.query_config = {
+            "workflow": "dataset",
+            "time_range": {"preset": "7D"},
+            "metrics": [
+                {
+                    "name": "row_count",
+                    "type": "system_metric",
+                    "source": "datasets",
+                    "aggregation": "count",
+                    "filters": [
+                        {
+                            "metric_name": "cell_status",
+                            "metric_type": "system_metric",
+                            "operator": "contains",
+                            "value": ["error"],
+                            "source": None,
+                        }
+                    ],
+                }
+            ],
+        }
+        widget.save(update_fields=["query_config"])
+        with (
+            patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
+            patch("tracer.views.dashboard.get_clickhouse_client"),
+            patch("tracer.views.dashboard.AnalyticsQueryService"),
+            patch(
+                "tracer.views.dashboard._read_dashboard_rollup_fast_path",
+                return_value=None,
+            ),
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+            patch(
+                "tracer.views.dashboard._fetch_exact_dashboard_rows",
+                return_value=[],
+            ) as read,
+        ):
+            response = auth_client.post(
+                f"/tracer/dashboard/{widget.dashboard_id}/widgets/{widget.id}/query/",
+                {},
+                format="json",
+            )
+
+        assert response.status_code == 200
+        assert response.json()["result"]["query_complete"] is True
+        read.assert_called_once()
+        assert "c.status IN %(df_0_val)s" in read.call_args.kwargs["sql"]
+        assert read.call_args.kwargs["params"]["df_0_val"] == ["error"]
+        query = DashboardWidgetSerializer(widget).data["query_config"]
+        assert "source" not in query["metrics"][0]["filters"][0]
+        widget.refresh_from_db()
+        assert widget.query_config["metrics"][0]["filters"][0]["source"] is None
+
+    @pytest.mark.django_db
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=False)
     def test_execute_query_clickhouse_disabled(
         self, mock_enabled, auth_client, dashboard, dashboard_widget
@@ -9892,6 +10346,111 @@ class TestDashboardQuerySerializer:
         opted_in = DashboardQuerySerializer(data={**data, "allow_sampled": True})
         assert opted_in.is_valid(), opted_in.errors
         assert opted_in.validated_data["allow_sampled"] is True
+
+    @pytest.mark.django_db
+    def test_reversed_custom_range_is_rejected(self, auth_client, sample_query_config):
+        sample_query_config["time_range"] = {
+            "custom_start": "2025-01-02T00:00:00Z",
+            "custom_end": "2025-01-01T00:00:00Z",
+        }
+        with patch.object(
+            DashboardWidgetViewSet, "_execute_ch_query_config"
+        ) as execute:
+            response = auth_client.post(
+                "/tracer/dashboard/query/", sample_query_config, format="json"
+            )
+        assert response.status_code == 400
+        assert "custom_start must not be after custom_end" in response.content.decode()
+        execute.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "aggregations, expected",
+        [(["avg", "avg"], ["avg"]), (["max", "avg", "max"], ["max", "avg"])],
+    )
+    def test_exact_duplicate_metric_runs_once(self, aggregations, expected):
+        metric = {
+            "id": "response_time",
+            "name": "response_time",
+            "type": "system_metric",
+            "source": "datasets",
+        }
+        serializer = DashboardReadQuerySerializer(
+            data={
+                "workflow": "dataset",
+                "time_range": {"preset": "7D"},
+                "metrics": [{**metric, "aggregation": agg} for agg in aggregations],
+            }
+        )
+        assert serializer.is_valid(), serializer.errors
+        builder = DatasetQueryBuilder(serializer.validated_data)
+        fetch = MagicMock(return_value=[])
+        rows = DashboardViewSet._run_metric_queries(builder, "datasets", fetch)
+        metrics = builder.format_results(rows)["metrics"]
+
+        assert fetch.call_count == len(expected)
+        assert [item["aggregation"] for item in metrics] == expected
+        assert all(len(item["series"]) == 1 for item in metrics)
+
+    @pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+    def test_trace_status_filter_respects_source(self, sample_query_config, per_metric):
+        sample_query_config["time_range"] = {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        }
+        owner = sample_query_config["metrics"][0] if per_metric else sample_query_config
+
+        def query():
+            serializer = DashboardReadQuerySerializer(data=sample_query_config)
+            assert serializer.is_valid(), serializer.errors
+            config = _normalize_dashboard_query_filters(serializer.validated_data)
+            sql, params, _ = _build_v2_metric_for_snapshot_mode(
+                config, latest_state=True
+            )
+            return sql, params
+
+        baseline = query()
+        item = {
+            "column_id": "status",
+            "source": "prompts",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "ERROR",
+            },
+        }
+        owner["filters"] = [item]
+        assert query() == baseline
+        owner["filters"] = [{**item, "source": "traces"}]
+        sql, params = query()
+        assert "status = %(f_0_val)s" in sql
+        assert params["f_0_val"] == "ERROR"
+
+    def test_metric_identity_includes_filters(self, sample_query_config):
+        metric = sample_query_config["metrics"][0]
+        sample_query_config["metrics"] = [
+            {
+                **metric,
+                "filters": [
+                    {
+                        "column_id": "status",
+                        "filter_config": {
+                            "filter_type": "text",
+                            "filter_op": "equals",
+                            "filter_value": value,
+                            "col_type": "SYSTEM_METRIC",
+                        },
+                    }
+                ],
+            }
+            for value in ("OK", "ERROR", "OK")
+        ]
+        serializer = DashboardReadQuerySerializer(data=sample_query_config)
+        assert serializer.is_valid(), serializer.errors
+        assert [
+            item["filters"][0]["filter_config"]["filter_value"]
+            for item in serializer.validated_data["metrics"]
+        ] == ["OK", "ERROR"]
 
     def test_numeric_custom_metric_infers_number_when_frontend_omits_type(self):
         data = {
@@ -12641,20 +13200,22 @@ class TestDashboardWorkspaceIsolation:
     ):
         other = self._other_ws_dashboard(organization, user)
         response = auth_client.get(f"/tracer/dashboard/{other.id}/")
-        assert response.status_code == 400
+        assert response.status_code == 404
         assert "Other WS Dashboard" not in response.content.decode()
 
     @pytest.mark.django_db
+    @pytest.mark.parametrize("method", ("put", "patch"))
     def test_update_other_workspace_dashboard_is_blocked(
-        self, auth_client, organization, user
+        self, auth_client, organization, user, method
     ):
         other = self._other_ws_dashboard(organization, user)
-        response = auth_client.put(
+        response = getattr(auth_client, method)(
             f"/tracer/dashboard/{other.id}/",
             {"name": "Hijacked"},
             format="json",
         )
-        assert response.status_code == 400
+        assert response.status_code == 404
+        assert other.name not in response.content.decode()
         other.refresh_from_db()
         assert other.name == "Other WS Dashboard"
 
@@ -12664,9 +13225,22 @@ class TestDashboardWorkspaceIsolation:
     ):
         other = self._other_ws_dashboard(organization, user)
         response = auth_client.delete(f"/tracer/dashboard/{other.id}/")
-        assert response.status_code == 400
+        assert response.status_code == 404
+        assert other.name not in response.content.decode()
         other.refresh_from_db()
         assert other.deleted is False
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("method", ("get", "put", "patch", "delete"))
+    def test_missing_dashboard_returns_not_found(self, auth_client, method):
+        url = f"/tracer/dashboard/{uuid.uuid4()}/"
+        request = getattr(auth_client, method)
+        if method in ("put", "patch"):
+            response = request(url, {"name": "Updated"}, format="json")
+        else:
+            response = request(url)
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
 
 
 class TestWidgetConfigPersistence:
@@ -14503,9 +15077,8 @@ class TestWidgetWriteIsolation:
         resp = auth_client.post(
             f"/tracer/dashboard/{dash.id}/widgets/{widget.id}/duplicate/"
         )
-        # 400 rather than 404: duplicate_widget catches the queryset's Http404
-        # and re-emits it as 400. Isolation still holds — no copy is created.
-        assert resp.status_code == 400
+        assert resp.status_code == 404
+        assert widget.name not in resp.content.decode()
         assert DashboardWidget.objects.filter(dashboard=dash).count() == before
 
 
@@ -14592,7 +15165,7 @@ class TestWidgetMutationErrorBranches:
         resp = auth_client.post(
             f"/tracer/dashboard/{dashboard.id}/widgets/{uuid.uuid4()}/duplicate/"
         )
-        assert resp.status_code == 400
+        assert resp.status_code == 404
         assert DashboardWidget.objects.filter(dashboard=dashboard).count() == before
 
 

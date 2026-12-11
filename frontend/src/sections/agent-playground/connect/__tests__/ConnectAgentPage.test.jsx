@@ -140,12 +140,12 @@ describe("ConnectAgentPage", () => {
   it("opens on Code: GitHub, cloud SDK/CLI boilerplate, 9 supported + 10 coming-soon frameworks, and folder drop", () => {
     renderPage();
 
-    expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 2" }),
+      screen.getByRole("tab", { name: "Other ways 3" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -184,9 +184,7 @@ describe("ConnectAgentPage", () => {
         "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Nothing runs on your machine\./),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/nothing runs locally\./)).toBeInTheDocument();
     expect(screen.getByText(/--dry-run/)).toBeInTheDocument();
     expect(screen.getByText(/My environments/)).toBeInTheDocument();
     expect(screen.getByText(/billed to your workspace/)).toBeInTheDocument();
@@ -234,10 +232,13 @@ describe("ConnectAgentPage", () => {
     }
     expect(within(supportedGroup).queryByLabelText("Coming soon")).toBeNull();
 
+    // Coming soon starts closed; open it to see the list.
+    expect(screen.queryByRole("group", { name: "Coming soon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     expect(
       within(soonGroup).getAllByLabelText("Coming soon", { selector: "span" }),
-    ).toHaveLength(10);
+    ).toHaveLength(14);
     for (const name of ["Pipecat", "Mastra", "DSPy"]) {
       expect(
         within(soonGroup).getByRole("button", { name: new RegExp(`^${name}`) }),
@@ -250,7 +251,7 @@ describe("ConnectAgentPage", () => {
     expect(screen.queryByText(/No agent yet/)).toBeNull();
   });
 
-  it("partitions frameworks into 9 live and 10 coming-soon in exact order with no em-dashes", () => {
+  it("partitions frameworks into 9 live and 14 coming-soon in exact order with no em-dashes", () => {
     const liveIds = LIVE_FRAMEWORKS.map((item) => item.id);
     const soonIds = COMING_SOON_FRAMEWORKS.map((item) => item.id);
 
@@ -266,6 +267,10 @@ describe("ConnectAgentPage", () => {
       "fw-deepagents",
     ]);
     expect(soonIds).toEqual([
+      "fw-playwright",
+      "fw-browser-use",
+      "fw-claude-computer-use",
+      "fw-openai-cua",
       "fw-pipecat",
       "fw-mastra",
       "fw-vercel-ai",
@@ -385,7 +390,7 @@ describe("ConnectAgentPage", () => {
     const offNote =
       "Code connections are unavailable because agent reading is turned off.";
     const gridNote = `${offNote} SDK and CLI builds above still work.`;
-    expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
     expect(screen.getByText(gridNote)).toBeInTheDocument();
     expect(row("GitHub")).toBeDisabled();
     expect(within(row("GitHub")).getByText(offNote)).toBeInTheDocument();
@@ -456,13 +461,13 @@ describe("ConnectAgentPage", () => {
       "Code connections are unavailable because agent reading could not be verified.",
     ],
   ])(
-    "keeps Code 21 stable and disables code connections in grid and search while availability is %s",
+    "keeps Code 25 stable and disables code connections in grid and search while availability is %s",
     (_label, availabilityState, expectedNote) => {
       mockAvailability.mockReturnValue(availabilityState);
       const { container } = renderPage();
 
       const gridNote = `${expectedNote} SDK and CLI builds above still work.`;
-      expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Code 25" })).toBeInTheDocument();
       expect(screen.getByText(gridNote)).toBeInTheDocument();
       expect(row("GitHub")).toBeDisabled();
       expect(
@@ -806,6 +811,7 @@ describe("ConnectAgentPage", () => {
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Coming soon/ }));
     const soonGroup = screen.getByRole("group", { name: "Coming soon" });
     const collectCss = (rules) =>
       Array.from(rules || [])

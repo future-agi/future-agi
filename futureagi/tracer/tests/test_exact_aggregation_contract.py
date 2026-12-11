@@ -1393,6 +1393,38 @@ def test_exact_refresh_defaults_to_existing_xl_queue_without_dedicated_worker():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "namespace",
+    [
+        "dashboard-query-selection-order-v1",
+        "dashboard-query-source-scoped-v1",
+        "dashboard-query-filter-groups-v1",
+    ],
+)
+@override_settings(
+    EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation",
+    DASHBOARD_V1_REFRESH_WORKERS_READY=False,
+)
+def test_versioned_dashboard_refresh_waits_for_compatible_workers(namespace):
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    cache.clear()
+    identity = {"workspace_id": "w", "query_config": {}}
+    with patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue:
+        result = read_or_schedule_exact_snapshot(
+            namespace,
+            identity,
+            refresh=True,
+            pending_payload={"query_status": "pending"},
+        )
+
+    enqueue.assert_not_called()
+    assert exact_refresh_state(namespace, identity) is None
+    assert result["query_refreshing"] is False
+    assert result["query_refresh_failed"] is True
+
+
+@pytest.mark.unit
 @override_settings(EXACT_AGGREGATION_TASK_QUEUE="typo_unpolled_queue")
 def test_invalid_exact_refresh_queue_fails_closed_without_claim_or_dispatch():
     from tracer.services import exact_aggregation_cache as cache_module
