@@ -1264,6 +1264,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1. Model access group alias resolution and access check.
+	callerModel := rc.Model
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
@@ -1358,6 +1359,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			models.WriteErrorFromError(w, err)
 			return
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 
 	if refusal := scheduledScopeRefusal(ctx, rc); refusal != nil {
