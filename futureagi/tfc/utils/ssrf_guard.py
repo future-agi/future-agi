@@ -12,7 +12,7 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
@@ -21,6 +21,8 @@ from urllib.parse import urljoin, urlparse, urlsplit
 import certifi
 import urllib3
 
+from tfc.utils.path_redaction import redact_url_for_label, redact_urls_in_text
+
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
 # pass follow_redirects=False and get any 3xx back as the response.
@@ -28,6 +30,8 @@ _REDIRECTABLE_METHODS = frozenset({"HEAD", "GET"})
 _METHODS = _REDIRECTABLE_METHODS | {"POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _DEFAULT_TIMEOUT_SECONDS = 5
 _DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
+_SPAN_PATH_MAX_LEN = 40
+_HTTP_CONNECTION_POOL_CLS = urllib3.HTTPConnectionPool
 _monotonic = time.monotonic
 
 
@@ -426,6 +430,88 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None)
     )
 
 
+def _current_otel_span() -> Any:
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        return None
+    return trace.get_current_span()
+
+
+def _redact_client_span(span: Any, method: str, url: str) -> None:
+    """Redact URL attributes and span name on an active urllib3 client span.
+
+    Scoping redaction to the active span avoids installing a global
+    ``URLLib3Instrumentor`` ``url_filter`` that would alter URLs before
+    query-based tracing exclusions run, while still masking credentials,
+    tokens, and signature query parameters on every hop (including redirects).
+    """
+    if span is None or not span.is_recording():
+        return
+    redacted_url = redact_url_for_label(url)
+    try:
+        parts = urlsplit(redacted_url)
+    except ValueError:
+        host = "unknown"
+        redacted_path = "/"
+    else:
+        host = parts.netloc or "unknown"
+        redacted_path = parts.path or "/"
+    span_path = (
+        redacted_path[: _SPAN_PATH_MAX_LEN - 3] + "..."
+        if len(redacted_path) > _SPAN_PATH_MAX_LEN
+        else redacted_path
+    )
+    span.update_name(f"{method} {host}{span_path}")
+
+    attrs = getattr(span, "attributes", None)
+    if not isinstance(attrs, Mapping):
+        span.set_attribute("http.url", redacted_url)
+        return
+    if "http.url" in attrs:
+        span.set_attribute("http.url", redacted_url)
+    if "url.full" in attrs:
+        span.set_attribute("url.full", redacted_url)
+    if "http.target" in attrs:
+        span.set_attribute("http.target", redacted_path)
+    if "url.path" in attrs:
+        span.set_attribute("url.path", redacted_path)
+    if "url.query" in attrs:
+        span.set_attribute("url.query", "")
+
+
+def _install_span_redaction(pool: Any, method: str, url: str, parent: Any) -> None:
+    """Hook the pinned pool so the child urllib3 span is redacted before I/O."""
+    if not isinstance(pool, _HTTP_CONNECTION_POOL_CLS):
+        return
+    redacted = False
+
+    def _redact_once() -> None:
+        nonlocal redacted
+        if redacted:
+            return
+        span = _current_otel_span()
+        if span is None or span is parent or not span.is_recording():
+            return
+        redacted = True
+        _redact_client_span(span, method, url)
+
+    orig_is_same_host = pool.is_same_host
+
+    def _wrapped_is_same_host(*args: Any, **kwargs: Any) -> bool:
+        _redact_once()
+        return bool(orig_is_same_host(*args, **kwargs))
+
+    orig_get_timeout = pool._get_timeout
+
+    def _wrapped_get_timeout(*args: Any, **kwargs: Any) -> Any:
+        _redact_once()
+        return orig_get_timeout(*args, **kwargs)
+
+    setattr(pool, "is_same_host", _wrapped_is_same_host)
+    setattr(pool, "_get_timeout", _wrapped_get_timeout)
+
+
 def _exchange(
     open_pool: Callable[[], Any],
     scheme: str,
@@ -449,6 +535,7 @@ def _exchange(
                 else _DeadlineHTTPConnection
             )
             pool.conn_kw["deadline"] = deadline
+        _install_span_redaction(pool, method, url, _current_otel_span())
         body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
         response = pool.request(
             method,
@@ -485,7 +572,8 @@ def _exchange(
     except urllib3.exceptions.HTTPError as e:
         if deadline is not None:
             _remaining(deadline)
-        raise ValueError(f"Cannot access URL: {e}") from None
+        safe_error = redact_urls_in_text(str(e), raw_url=url, raw_path=path)
+        raise ValueError(f"Cannot access URL: {safe_error}") from None
     finally:
         if response is not None:
             response.close()
