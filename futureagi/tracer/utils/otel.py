@@ -54,6 +54,12 @@ from tracer.utils.semantic_conventions import (
     detect_semconv,
     get_attribute,
 )
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+    drop_skill_read_markers,
+)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_resource_request
@@ -754,6 +760,22 @@ class AttributeDecoder:
             return data
 
     @classmethod
+    def parse_span_attributes(cls, attributes: dict) -> dict:
+        """Decode legacy JSON fields without interpreting opaque identifiers."""
+        parsed = {}
+        for key, value in attributes.items():
+            if key == READ_NAME:
+                parsed[key] = value
+            elif key == LANGFUSE_SKILLS and isinstance(value, dict):
+                parsed[key] = {
+                    k: v if k == NATIVE_AVAILABILITY else cls.parse_nested_json(v)
+                    for k, v in value.items()
+                }
+            else:
+                parsed[key] = cls.parse_nested_json(value)
+        return parsed
+
+    @classmethod
     def decode_messages(
         cls, attributes: dict[str, Any], prefix: str
     ) -> list[dict[str, Any]]:
@@ -885,11 +907,11 @@ _LINK_ID_KEYS = ("trace_id", "span_id")
 
 
 def _parse_attributes(attributes: dict[str, Any]) -> Any:
-    """*attributes* with JSON text parsed (``parse_nested_json``), except the ids
-    of the links ``store_details`` stored, which are kept as sent: a link names
+    """*attributes* with JSON text parsed (``parse_span_attributes``), except the
+    ids of the links ``store_details`` stored, which are kept as sent: a link names
     its trace and span by their ids as text, and an id of decimal digits only
     would parse as a number."""
-    parsed = AttributeDecoder.parse_nested_json(attributes)
+    parsed = AttributeDecoder.parse_span_attributes(attributes)
     links = attributes.get(_LINKS_ATTRIBUTE)
     parsed_links = parsed.get(_LINKS_ATTRIBUTE) if isinstance(parsed, dict) else None
     if not isinstance(links, list) or not isinstance(parsed_links, list):
@@ -922,6 +944,8 @@ def convert_otel_span_to_observation_span(
         # Before anything reads the events, for every project.
         _check_events(otel_span)
         normalize_span(otel_span)
+        # This path runs no adapter, so any skill-read marker was sent with it.
+        drop_skill_read_markers(otel_span["attributes"])
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
         store_details(otel_span)

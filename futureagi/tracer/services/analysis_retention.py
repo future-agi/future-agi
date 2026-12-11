@@ -401,6 +401,48 @@ def retire_instant_tasks_for_spans(
 
 
 @primary_required
+def end_instant_runs(task_ids) -> list[str]:
+    """End the Instant eval runs of eval tasks a user is deleting.
+
+    ``task_ids`` are tasks the caller has already scoped to the request; call
+    this in the transaction that deletes them, before the task rows change.
+    As in retirement, each run is marked cancelled (an earlier cancel keeps
+    its time) and its cached answers go stale, so no read serves them again.
+    A run still pending or running has its workflow told to pause once the
+    deletion commits; a finished or cancelled run has none left reading. Rows
+    and answers stay, reachable only through the deleted task.
+
+    Returns the ids of the tasks whose workflows are told to pause."""
+    ids = _uuids(task_ids)
+    if not ids:
+        return []
+    with transaction.atomic():
+        # Lock the runs before the tasks change, as retirement does.
+        runs = list(
+            InstantEvalRun.objects.select_for_update(of=("self",))
+            .filter(eval_task_id__in=ids)
+            .order_by("pk")
+            .values_list("pk", "eval_task_id", "cancelled_at")
+        )
+        if not runs:
+            return []
+        ended = InstantEvalRun.objects.filter(pk__in=[run[0] for run in runs])
+        ended.filter(cancelled_at__isnull=True).update(cancelled_at=timezone.now())
+        ended.update(answers_version=F("answers_version") + 1)
+        live = [task_id for _, task_id, cancelled_at in runs if cancelled_at is None]
+        active = EvalTask._base_manager.filter(
+            pk__in=live,
+            status__in=(EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING),
+        )
+        paused = [str(task_id) for task_id in active.values_list("pk", flat=True)]
+        if paused:
+            from tracer.services.project_deletion import _pause_eval_task_workflows
+
+            transaction.on_commit(partial(_pause_eval_task_workflows, paused))
+    return paused
+
+
+@primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
     """Use the same source cutoff as trace retention; None preserves unlimited."""
     counts = {"instant_eval_runs": 0, "insight_runs": 0}
