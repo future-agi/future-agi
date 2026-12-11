@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
@@ -27,6 +28,13 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action == "create":
+            # A session support started for the user may not mint a gateway key.
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         """

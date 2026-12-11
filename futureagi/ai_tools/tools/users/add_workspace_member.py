@@ -44,9 +44,16 @@ class AddWorkspaceMemberTool(BaseTool):
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
-        from ai_tools.tools.users._membership import org_member_user_ids
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user

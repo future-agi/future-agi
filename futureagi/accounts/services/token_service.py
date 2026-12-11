@@ -8,6 +8,7 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
@@ -59,10 +60,11 @@ def accept_pending_invites(user):
             )
 
 
-def _mint(user, token_type, timeout):
+def _mint(user, token_type, timeout, auth_origin=None):
     row = AuthToken.objects.create(
         user=user,
         auth_type=token_type.value,
+        auth_origin=auth_origin,
         last_used_at=timezone.now(),
         is_active=True,
     )
@@ -101,13 +103,23 @@ def issue_tokens(
 
 @transaction.atomic
 def issue_sos_tokens(user):
-    """Issue a support pair without changing other sessions or pending invites."""
+    """Issue a support pair without changing other sessions or pending invites.
+
+    Both rows carry ``SOS_ORIGIN``, so the session is never taken for the
+    user's own sign-in.
+    """
     user = lock_current_user(user)
     return {
         "refresh": _mint(
-            user, AuthTokenType.REFRESH, REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS
+            user,
+            AuthTokenType.REFRESH,
+            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            auth_origin=SOS_ORIGIN,
         ),
         "access": _mint(
-            user, AuthTokenType.ACCESS, AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60
+            user,
+            AuthTokenType.ACCESS,
+            AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            auth_origin=SOS_ORIGIN,
         ),
     }

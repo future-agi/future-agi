@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from accounts.permissions import RequiresUserSignIn
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
@@ -72,7 +72,7 @@ class SlackChannelsResponseSerializer(serializers.Serializer):
 
 class SlackInstallView(APIView):
     # Linking an outside workspace needs the user's own sign-in.
-    permission_classes = [IsAuthenticated, RequiresUserSignIn]
+    permission_classes = [IsAuthenticated, RequiresUserSignIn, RefusesSupportSession]
 
     @validated_request(
         SlackInstallSerializer, responses={200: SlackInstallResponseSerializer}

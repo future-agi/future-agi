@@ -990,6 +990,52 @@ class TestAgentccAPIKeyAPI:
         assert data["status"] is True
         assert "key" in data["result"]  # Raw key only on creation
 
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_create_an_api_key(
+        self, mock_bridge, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        now = timezone.now()
+        created = AgentccAPIKey(
+            gateway_key_id="gw-key-own",
+            key_prefix="pk-own",
+            name="own-key",
+            owner="",
+            status="active",
+            allowed_models=[],
+            allowed_providers=[],
+            metadata={},
+            organization=organization,
+            workspace=workspace,
+        )
+        created.created_at = now
+        created.updated_at = now
+        mock_bridge.provision_key.return_value = (created, "pk-own-full-key")
+        body = {"name": "own-key"}
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = support.post("/agentcc/api-keys/", body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.provision_key.assert_not_called()
+
+        own = password_sign_in(user, workspace).post(
+            "/agentcc/api-keys/", body, format="json"
+        )
+
+        assert own.status_code == status.HTTP_201_CREATED, own.content
+        mock_bridge.provision_key.assert_called_once()
+
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
             "/agentcc/api-keys/",
