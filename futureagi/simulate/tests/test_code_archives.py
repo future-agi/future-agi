@@ -9,6 +9,11 @@ from minio.error import S3Error
 from structlog.testing import capture_logs
 
 from simulate.models import CodeArchive
+from simulate.services.agent_fix_tree_counts import (
+    TreeSize,
+    archive_size_key,
+    kept_size,
+)
 from simulate.services.code_archives import (
     store_commit_archive,
     stored_commit_archive,
@@ -131,6 +136,9 @@ def test_first_clone_is_stored_and_later_acquires_reuse_it(
         len(first),
     )
     assert row.sha256 == hashlib.sha256(first).hexdigest()
+    assert kept_size(archive_size_key(row.object_key)) == TreeSize(
+        files=1, size=len(b"print('agent')"), entries=2, complete=True
+    )
 
 
 @pytest.mark.django_db
@@ -357,6 +365,7 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         1,
         [],
         [],
+        [],
     )
     # GitHub connections are org-level, so any workspace (or org-level check)
     # within the same organization can use the connected installation.
@@ -364,6 +373,7 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         [],
         [],
         1,
+        [],
         [],
         [],
     )

@@ -78,6 +78,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete window.__FUTURE_AGI_CONFIG__;
   setInsightsHubOverride(null);
   vi.unstubAllEnvs();
   vi.useRealTimers();
@@ -88,14 +89,53 @@ describe("insightsHub flag", () => {
     expect(isInsightsHubEnabled()).toBe(false);
   });
 
-  it.each(["on", "true", "1", " ON "])("is on when the build sets %j", (value) => {
-    vi.stubEnv("VITE_INSIGHTS_HUB", value);
-    expect(isInsightsHubEnabled()).toBe(true);
-  });
+  it.each(["on", "true", "1", " ON "])(
+    "is on when the build sets %j",
+    (value) => {
+      vi.stubEnv("VITE_INSIGHTS_HUB", value);
+      expect(isInsightsHubEnabled()).toBe(true);
+    },
+  );
 
   it.each(["off", "", "no"])("stays off when the build sets %j", (value) => {
     vi.stubEnv("VITE_INSIGHTS_HUB", value);
     expect(isInsightsHubEnabled()).toBe(false);
+  });
+
+  it.each(["on", "true", "1", " ON "])(
+    "turns on from runtime config %j even when the build sets off",
+    (value) => {
+      vi.stubEnv("VITE_INSIGHTS_HUB", "off");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_INSIGHTS_HUB: value };
+      expect(isInsightsHubEnabled()).toBe(true);
+    },
+  );
+
+  it.each(["off", "false", "0", "no"])(
+    "lets non-empty falsy runtime config %j override a build-time on",
+    (value) => {
+      vi.stubEnv("VITE_INSIGHTS_HUB", "on");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_INSIGHTS_HUB: value };
+      expect(isInsightsHubEnabled()).toBe(false);
+    },
+  );
+
+  it.each(["", "   ", undefined, null])(
+    "falls back to the build setting when runtime config is %j",
+    (value) => {
+      // docker-entrypoint.sh writes "" for a variable that is not set.
+      vi.stubEnv("VITE_INSIGHTS_HUB", "on");
+      window.__FUTURE_AGI_CONFIG__ = { VITE_INSIGHTS_HUB: value };
+      expect(isInsightsHubEnabled()).toBe(true);
+    },
+  );
+
+  it("lets the override win over runtime config and null restore it", () => {
+    window.__FUTURE_AGI_CONFIG__ = { VITE_INSIGHTS_HUB: "on" };
+    setInsightsHubOverride(false);
+    expect(isInsightsHubEnabled()).toBe(false);
+    setInsightsHubOverride(null);
+    expect(isInsightsHubEnabled()).toBe(true);
   });
 
   it("follows the PostHog flag once PostHog is running", () => {
@@ -156,6 +196,14 @@ describe("InsightsHubGate", () => {
     setInsightsHubOverride(true);
     renderGate();
     expect(screen.getByText("hub content")).toBeInTheDocument();
+  });
+
+  it("renders the hub immediately when runtime config turns the flag on", () => {
+    ph.__loaded = true;
+    window.__FUTURE_AGI_CONFIG__ = { VITE_INSIGHTS_HUB: "on" };
+    renderGate();
+    expect(screen.getByText("hub content")).toBeInTheDocument();
+    expect(screen.queryByText("loading hub")).toBeNull();
   });
 
   it("waits for the organization's PostHog flags before deciding", () => {

@@ -690,7 +690,9 @@ def test_i15_nondefault_workspace_cannot_read_other_workspace(
 
 
 @pytest.mark.parametrize(
-    "project_workspace", ["null", "another_default"], ids=["i16", "i17"]
+    ("project_workspace", "expected"),
+    [("null", "ready"), ("another_default", "unavailable")],
+    ids=["i16", "i17"],
 )
 def test_default_workspace_compatibility(
     auth_client,
@@ -700,8 +702,13 @@ def test_default_workspace_compatibility(
     project,
     fake_reader,
     project_workspace,
+    expected,
     monkeypatch,
 ):
+    """A project with no workspace belongs to the default workspace the
+    caller is in. A project in the workspace that is the default now is read
+    only by a request in that workspace, as the trace view that navigation
+    opens reads the request's own workspace."""
     log = log_factory()
     # A null log workspace avoids contradicting the explicit consistency fence.
     APICallLog.no_workspace_objects.filter(pk=log.pk).update(workspace=None)
@@ -712,14 +719,19 @@ def test_default_workspace_compatibility(
     )
     Project.no_workspace_objects.filter(id=project.id).update(workspace=target)
     fake_reader(log)
-    _nav(_get(auth_client, log))
+    _nav(_get(auth_client, log), expected)
+    if expected != "ready":
+        fake_reader.reader.assert_not_called()
 
 
 def test_i18_log_project_workspace_consistency(
     auth_client, log_factory, user, workspace, project, fake_reader, monkeypatch
 ):
     log = log_factory()
-    Project.no_workspace_objects.filter(id=project.id).update(
+    # The log is in the workspace that is the default now, which the request
+    # still reads as a default; its recorded project is in the request's
+    # workspace.
+    APICallLog.no_workspace_objects.filter(pk=log.pk).update(
         workspace=_another_default_workspace(user, workspace, monkeypatch, auth_client)
     )
     fake_reader(log)
@@ -818,11 +830,13 @@ def test_i25_bounded_pg_and_ch_queries(
     log = _tree_log(log_factory, collector_tree)
     # Warm URL imports before measuring; the API fixture adds one workspace read.
     _get(auth_client, log, None)
-    with django_assert_num_queries(4), CaptureQueriesContext(connection) as pg:
+    with django_assert_num_queries(8), CaptureQueriesContext(connection) as pg:
         _nav(_get(auth_client, log))
-    # workspace injection + log + localizer + the recorded project's scope
-    # check; no eval config read and no organization-wide project list
-    assert len(pg) == 4
+    # workspace binding + log + localizer, the caller's current access to
+    # the workspace (workspace, account and two membership reads) and the
+    # recorded project's read; no eval config read and no organization-wide
+    # project list
+    assert len(pg) == 8
     assert not any("tracer_custom_eval_config" in q["sql"] for q in pg.captured_queries)
     assert clickhouse_queries.call_count == 2
     assert all(
@@ -843,7 +857,7 @@ def test_i25b_older_log_reads_no_project_and_no_trace(
     _get(auth_client, log, None)
     with django_assert_num_queries(3), CaptureQueriesContext(connection) as pg:
         _nav(_get(auth_client, log), NOT_RECORDED)
-    # workspace injection + log + localizer only
+    # workspace binding + log + localizer only
     assert not any("tracer_project" in q["sql"] for q in pg.captured_queries)
     clickhouse_queries.assert_not_called()
 

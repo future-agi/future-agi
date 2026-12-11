@@ -18,6 +18,9 @@ from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
     apply_edits_to_contract,
     build_proposal,
+    detect_untestable_rules,
+    merge_untestable_rules,
+    normalize_untestable_rule,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -734,11 +737,88 @@ def _with_ids(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def extract_runtime_untestable_rules(
+    job: HostedHarnessJob,
+    rules: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect untestable_rules emitted in ALK's stage_outputs artifacts."""
+    rule_list = rules or []
+    rules_by_id = {str(rule["id"]): rule for rule in rule_list if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in rule_list
+        if str(rule.get("text") or "").strip()
+    }
+    found: list[dict[str, Any]] = []
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict):
+            continue
+        data = output.get("data")
+        candidates = []
+        if isinstance(data, dict) and isinstance(data.get("untestable_rules"), list):
+            candidates.extend(data["untestable_rules"])
+        elif isinstance(output.get("untestable_rules"), list):
+            candidates.extend(output["untestable_rules"])
+        for raw in candidates:
+            entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+            if entry is not None:
+                found.append(entry)
+    return found
+
+
+def _merge_untestable_rules(
+    view: dict[str, Any],
+    runtime_entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    all_rules = view.get("rules") or []
+    kept_rules = [rule for rule in all_rules if not rule.get("removed")]
+    removed_tools = {
+        tool["id"] for tool in view.get("tools") or [] if tool.get("removed")
+    }
+    removed_tables = {
+        table["id"] for table in view.get("tables") or [] if table.get("removed")
+    }
+    rules_by_id = {str(rule["id"]): rule for rule in all_rules if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in all_rules
+        if str(rule.get("text") or "").strip()
+    }
+    explicit_entries: list[dict[str, Any]] = []
+    for entry in view.get("untestable_rules") or []:
+        if not isinstance(entry, dict):
+            continue
+        kept_reasons = [
+            part.strip()
+            for part in str(entry.get("reason") or "").split(";")
+            if part.strip()
+            and not part.strip().startswith(
+                ("References unsupported tool ", "References removed ")
+            )
+        ]
+        if kept_reasons:
+            explicit_entries.append({**entry, "reason": "; ".join(kept_reasons)})
+
+    dynamic_entries = detect_untestable_rules(
+        kept_rules,
+        view.get("unsupported") or [],
+        removed_tools=removed_tools,
+        removed_tables=removed_tables,
+    )
+    return merge_untestable_rules(
+        [*explicit_entries, *dynamic_entries, *runtime_entries],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+        include_removed=True,
+    )
+
+
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     review = review_for(job)
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
     removed_tools = {tool["id"] for tool in view.get("tools") or [] if tool["removed"]}
+    runtime_untestable = extract_runtime_untestable_rules(job, view.get("rules") or [])
     return {
         "environment_id": str(job.id),
         "status": review.get("status") or AWAITING_APPROVAL,
@@ -760,6 +840,7 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
             {**one, "removed": one["tool"] in removed_tools}
             for one in view.get("unsupported") or []
         ],
+        "untestable_rules": _merge_untestable_rules(view, runtime_untestable),
         "edits": _with_ids(edits),
         "revision": review_revision(review),
         "created_at": review.get("created_at"),
@@ -1231,6 +1312,7 @@ def approve(
     build could not be started. A design read with picked sources accepts them in the
     same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
+    from simulate.services.harness_agent_versions import _side_row, browser_gate
     from simulate.services.harness_designs import AWAITING_REVIEW
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -1244,6 +1326,8 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
+    # The reading may have found a browser agent; refused before the build starts.
+    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""

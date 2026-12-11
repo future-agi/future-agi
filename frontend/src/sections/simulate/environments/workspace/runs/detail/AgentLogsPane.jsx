@@ -23,6 +23,8 @@ export default function AgentLogsPane({
   onDownload,
   onLoadMore = null,
   loadingMore = false,
+  onRetry = null,
+  retrying = false,
 }) {
   const host = trialLog?.host || null;
   const note = host ? HOST_NOTE[host.kind]?.(host) : null;
@@ -59,6 +61,8 @@ export default function AgentLogsPane({
         onDownload={onDownload}
         onLoadMore={onLoadMore}
         loadingMore={loadingMore}
+        onRetry={onRetry}
+        retrying={retrying}
       />
     </Stack>
   );
@@ -74,4 +78,6 @@ AgentLogsPane.propTypes = {
   onDownload: PropTypes.func,
   onLoadMore: PropTypes.func,
   loadingMore: PropTypes.bool,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };

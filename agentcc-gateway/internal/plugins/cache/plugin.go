@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -302,6 +303,10 @@ func orgScope(rc *models.RequestContext) string {
 func (p *Plugin) resolveTTL(rc *models.RequestContext) time.Duration {
 	// 1. Per-request TTL override (from x-agentcc-cache-ttl header).
 	if v, ok := rc.Metadata["cache_ttl"]; ok {
+		const maxSeconds = math.MaxInt64 / uint64(time.Second)
+		if seconds, err := strconv.ParseUint(v, 10, 64); err == nil && seconds > 0 && seconds <= maxSeconds {
+			return time.Duration(seconds) * time.Second
+		}
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}

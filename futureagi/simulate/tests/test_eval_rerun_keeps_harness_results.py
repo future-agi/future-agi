@@ -29,7 +29,6 @@ from simulate.utils.verdicts import (
     pending_placeholder,
     store_eval_row,
 )
-from simulate.views.run_test import _rerun_call_executions
 
 HARNESS = {
     "name": "refund_outcome_communicated",
@@ -187,6 +186,21 @@ def _keep_the_test_connection():
         yield
 
 
+def _rerun_evals_only(auth_client, call):
+    """An evaluations-only rerun of the one call through the chosen-calls route; returns the patched dispatch."""
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": "harness-rerun", "merged": False},
+    ) as dispatch:
+        response = auth_client.post(
+            f"/simulate/test-executions/{call.test_execution_id}/rerun-calls/",
+            {"rerun_type": "eval_only", "call_execution_ids": [str(call.id)]},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    return dispatch
+
+
 def _reloaded(call):
     return CallExecution.objects.select_related("test_execution__run_test").get(
         id=call.id
@@ -196,34 +210,33 @@ def _reloaded(call):
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform_evals(
-    organization, workspace
+    auth_client, organization, workspace
 ):
     call, column = _call(organization, workspace)
 
-    with patch("simulate.views.run_test._run_simulate_evaluations_task") as task:
-        ok, failed, _calls, pending_evals = _rerun_call_executions([call], "eval_only")
+    dispatch = _rerun_evals_only(auth_client, call)
 
     call.refresh_from_db()
-    assert (ok, failed, pending_evals) == ([str(call.id)], [], True)
     assert call.eval_outputs == {
         "h1": HARNESS,
         "h2": CHECKPOINT,
         str(column.id): HARNESS,
     }
     assert call.call_metadata["eval_completed"] is False
-    task.apply_async.assert_called_once_with(args=(str(call.id),))
+    dispatch.assert_called_once()
+    assert dispatch.call_args.kwargs["call_execution_ids"] == [str(call.id)]
+    assert dispatch.call_args.kwargs["eval_only"] is True
 
 
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_the_evaluation_task_keeps_a_harness_verdict_filed_under_its_result_column(
-    organization, workspace
+    auth_client, organization, workspace
 ):
     # The single-call path's task grades every live config of the run, the harness's result columns included.
     # With no transcript it marks the batch skipped; it must not mark the harness's own verdict skipped.
     call, column = _call(organization, workspace)
-    with patch("simulate.views.run_test._run_simulate_evaluations_task"):
-        _rerun_call_executions([call], "eval_only")
+    _rerun_evals_only(auth_client, call)
 
     with patch(
         "simulate.services.test_executor.is_harness_run_test", return_value=True
@@ -524,7 +537,10 @@ def test_queueing_a_finished_run_for_grading_holds_an_unsealed_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()
@@ -563,7 +579,10 @@ def test_queueing_over_a_stuck_regrade_placeholder_keeps_the_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()

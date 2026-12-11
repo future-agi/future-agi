@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import defaultdict
 from contextlib import nullcontext
 from copy import copy
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
 
+import structlog
 from django.db import transaction
 from django.db.models import Case, CharField, Value, When
 from django.utils import timezone
@@ -29,9 +31,12 @@ from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.cursor_policy import CONTINUOUS_CURSOR_OVERLAP
 from tracer.services.eval_tasks.entries import (
     materialize_pending,
+    tallying_materialize,
 )
 from tracer.services.eval_tasks.recalculate import drop_pending_entries
 from tracer.services.eval_tasks.running_task import locked_running_task
+
+logger = structlog.get_logger(__name__)
 
 # How far behind "now" the continuous cursor is parked after each pass: the
 # window each reconcile re-scans to catch late CH arrivals and version changes.
@@ -49,6 +54,45 @@ class ReconcileResult:
     created: int = 0
     requeued: int = 0
     dropped: int = 0
+    # Desired row ids that produced no entry (see ``MaterializeTally``).
+    skipped: int = 0
+
+
+def log_continuous_pass(
+    task: object,
+    *,
+    candidates: int,
+    matched: int,
+    result: ReconcileResult,
+    window_floor: datetime | None,
+    covered_through: datetime | None,
+    started: float,
+    sampled: bool = False,
+) -> None:
+    """Emit the one summary line of a continuous reconcile pass.
+
+    Counts only: no row ids and no row content. ``candidates`` is what
+    discovery returned before classification, ``matched`` what the classifier
+    (or sampling) kept, ``created`` the entries written, ``skipped`` the
+    matched ids that produced no entry.
+    """
+    if getattr(task, "run_type", None) != RunType.CONTINUOUS:
+        return
+    task_id = getattr(task, "id", None)
+    logger.info(
+        "eval_task_continuous_pass",
+        task_id=str(task_id) if task_id is not None else None,
+        sampled=sampled,
+        candidates=candidates,
+        matched=matched,
+        created=result.created,
+        skipped=result.skipped,
+        requeued=result.requeued,
+        dropped=result.dropped,
+        window_floor=window_floor.isoformat() if window_floor else None,
+        covered_through=covered_through.isoformat() if covered_through else None,
+        duration_ms=int((time.monotonic() - started) * 1_000),
+    )
 
 
 @primary_required
@@ -70,6 +114,7 @@ def reconcile(task: EvalTask, *, require_running: bool = False) -> ReconcileResu
     read, also keeps the revision taken before the lock and the one taken
     under it on the same database, so they can only differ on a real edit.
     """
+    started = time.monotonic()
     # Refresh after the activity's license check. Most of the pass is a CH
     # read; never hold the task lock around it. A continuous baseline stamp
     # can itself be a write if an edit removed the policy and converted the
@@ -101,23 +146,34 @@ def reconcile(task: EvalTask, *, require_running: bool = False) -> ReconcileResu
 
     if not isinstance(task, EvalTask):
         # Narrow unit-test compatibility; production always receives EvalTask.
-        return _apply_resolved(task, resolved=resolved, now=now)
-
-    with transaction.atomic():
-        locked = (
-            locked_running_task(task.id)
-            if require_running
-            else EvalTask.objects.select_for_update().get(id=task.id)
-        )
-        # Lock configs while materialization stamps their hashes. This makes an
-        # independent config edit wait for this transaction instead of landing
-        # midway through a reconcile pass.
-        list(locked.evals.select_for_update().all())
-        if _task_revision(locked) != revision:
-            raise EvalTaskRevisionChanged(
-                "Evaluation task changed while its row set was being resolved."
+        result = _apply_resolved(task, resolved=resolved, now=now)
+    else:
+        with transaction.atomic():
+            locked = (
+                locked_running_task(task.id)
+                if require_running
+                else EvalTask.objects.select_for_update().get(id=task.id)
             )
-        return _apply_resolved(locked, resolved=resolved, now=now)
+            # Lock configs while materialization stamps their hashes. This
+            # makes an independent config edit wait for this transaction
+            # instead of landing midway through a reconcile pass.
+            list(locked.evals.select_for_update().all())
+            if _task_revision(locked) != revision:
+                raise EvalTaskRevisionChanged(
+                    "Evaluation task changed while its row set was being resolved."
+                )
+            result = _apply_resolved(locked, resolved=resolved, now=now)
+    # After the commit, so the line describes work that is durable.
+    log_continuous_pass(
+        task,
+        candidates=len(resolved.candidate_ids),
+        matched=len(resolved.matched_ids),
+        result=result,
+        window_floor=getattr(resolved, "window_floor", None),
+        covered_through=resolved.covered_through or now,
+        started=started,
+    )
+    return result
 
 
 class EvalTaskRevisionChanged(RuntimeError):
@@ -131,20 +187,26 @@ def _apply_resolved(
     now: datetime,
 ) -> ReconcileResult:
     before = _live_count(task)
-    if resolved.trace_filter_witnesses:
-        materialize_pending(
-            task,
-            resolved.matched_ids,
-            trace_filter_witnesses=resolved.trace_filter_witnesses,
-        )
-    else:
-        materialize_pending(task, resolved.matched_ids)
+    with tallying_materialize() as tally:
+        if resolved.trace_filter_witnesses:
+            materialize_pending(
+                task,
+                resolved.matched_ids,
+                trace_filter_witnesses=resolved.trace_filter_witnesses,
+            )
+        else:
+            materialize_pending(task, resolved.matched_ids)
     created = _live_count(task) - before
     if before == 0:
-        result = ReconcileResult(created=created)
+        result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
         requeued, dropped = _requeue_and_drop(task, resolved=resolved)
-        result = ReconcileResult(created=created, requeued=requeued, dropped=dropped)
+        result = ReconcileResult(
+            created=created,
+            requeued=requeued,
+            dropped=dropped,
+            skipped=tally.skipped,
+        )
     if result.created or result.requeued:
         _stamp_last_run(task, now)
     # Candidate overflow catch-up may prove only a strict prefix of the frozen

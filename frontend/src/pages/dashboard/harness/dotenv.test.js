@@ -20,12 +20,21 @@ describe("parseDotEnv", () => {
     });
   });
 
-  it("rejects malformed assignments", () => {
+  it("rejects malformed assignments and binary content", () => {
     expect(() => parseDotEnv("NOT-VALID=value")).toThrow(
       "Invalid environment name",
     );
     expect(() => parseDotEnv('TOKEN="not closed')).toThrow(
       "Unclosed double quote",
     );
+    expect(() => parseDotEnv("PNG\u0000binary")).toThrow(
+      "Choose a plain text .env file.",
+    );
+  });
+
+  it("parses lowercase and variant .env keys such as anthropic_key", () => {
+    expect(parseDotEnv("anthropic_key=sk-ant-dev\n")).toEqual({
+      anthropic_key: "sk-ant-dev",
+    });
   });
 });

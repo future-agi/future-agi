@@ -15,6 +15,10 @@ from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 logger = structlog.get_logger(__name__)
 
 
+class AttemptRefused(Exception):
+    """A pre-send check refused an outbound attempt; its text is the answer."""
+
+
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
@@ -85,44 +89,55 @@ class MCPConnectorProxy:
                 unique.append(u)
         return unique
 
-    def _parse_response(self, response):
-        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC."""
-        content_type = response.headers.get("content-type", "")
+    @staticmethod
+    def _parse_body(content_type, body):
+        """Parse an MCP response body — JSON or SSE-wrapped JSON-RPC."""
         if "text/event-stream" in content_type:
             # SSE response — extract JSON-RPC from event data
-            for line in response.text.splitlines():
+            for line in body.decode("utf-8", errors="replace").splitlines():
                 if line.startswith("data: "):
                     try:
                         return json.loads(line[6:])
                     except json.JSONDecodeError:
                         continue
             raise ValueError("No valid JSON-RPC found in SSE response")
-        return response.json()
+        return json.loads(body)
 
     def _post_jsonrpc(self, url, payload, headers, timeout=None):
         """POST a JSON-RPC request and return the parsed response.
 
-        Raises on HTTP errors or non-JSON responses.
+        Raises on HTTP errors or non-JSON responses. The body is read only up
+        to ``outbound.MAX_RESPONSE_BYTES``; past that it raises
+        ``outbound.ResponseTooLarge``, and the body of an error status is not
+        read at all.
         """
         timeout = timeout or self.TIMEOUT
         with outbound.client(timeout) as client:
-            response = client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return self._parse_response(response)
+            with client.stream("POST", url, json=payload, headers=headers) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = outbound.read_body(response)
+        return self._parse_body(content_type, body)
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
-        """Async version of _post_jsonrpc."""
+        """Async version of _post_jsonrpc, with the same bounded read."""
         timeout = timeout or self.TIMEOUT
         async with outbound.async_client(timeout) as client:
-            response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return self._parse_response(response)
+            async with client.stream(
+                "POST", url, json=payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = await outbound.aread_body(response)
+        return self._parse_body(content_type, body)
 
-    def _initialize_session(self, url, headers, timeout=None):
+    def _initialize_session(self, url, headers, timeout=None, before_send=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
 
         MCP streamable HTTP requires: initialize → initialized notification → ready.
         Returns session_id string or None if server doesn't use sessions.
+        Only the status and headers of both replies are used; neither body
+        is read. ``before_send`` runs again before the notification.
         """
         timeout = timeout or self.TIMEOUT
         init_payload = {
@@ -136,10 +151,14 @@ class MCPConnectorProxy:
             },
         }
         with outbound.client(timeout) as client:
-            response = client.post(url, json=init_payload, headers=headers)
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+            with client.stream(
+                "POST", url, json=init_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
+            if before_send:
+                before_send()
             # Send initialized notification (no id = notification)
             notif_payload = {
                 "jsonrpc": "2.0",
@@ -148,12 +167,15 @@ class MCPConnectorProxy:
             notif_headers = {**headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
-            client.post(url, json=notif_payload, headers=notif_headers)
+            with client.stream("POST", url, json=notif_payload, headers=notif_headers):
+                pass
 
         return session_id
 
-    async def _async_initialize_session(self, url, headers, timeout=None):
-        """Async version of _initialize_session."""
+    async def _async_initialize_session(
+        self, url, headers, timeout=None, before_send=None
+    ):
+        """Async version of _initialize_session; neither body is read."""
         timeout = timeout or self.TIMEOUT
         init_payload = {
             "jsonrpc": "2.0",
@@ -166,10 +188,14 @@ class MCPConnectorProxy:
             },
         }
         async with outbound.async_client(timeout) as client:
-            response = await client.post(url, json=init_payload, headers=headers)
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+            async with client.stream(
+                "POST", url, json=init_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
+            if before_send:
+                await before_send()
             notif_payload = {
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized",
@@ -177,7 +203,10 @@ class MCPConnectorProxy:
             notif_headers = {**headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
-            await client.post(url, json=notif_payload, headers=notif_headers)
+            async with client.stream(
+                "POST", url, json=notif_payload, headers=notif_headers
+            ):
+                pass
 
             return session_id
 
@@ -256,15 +285,21 @@ class MCPConnectorProxy:
         if cache_key is not None:
             self._session_cache.pop(cache_key, None)
 
-    def _post_with_fallback(self, connector, payload, headers, timeout=None):
+    def _post_with_fallback(
+        self, connector, payload, headers, timeout=None, before_send=None
+    ):
         """Try posting to each candidate URL, returning first success.
 
         Uses cached sessions when available to skip re-initialization.
         Returns (url, data) tuple on success, raises last exception on failure.
+        ``before_send`` runs before every outbound request and may raise
+        ``AttemptRefused``.
         """
         # Try cached session first
         cached_sid, cached_url = self._get_cached_session(connector)
         if cached_sid and cached_url:
+            if before_send:
+                before_send()
             try:
                 sess_headers = {**headers, "Mcp-Session-Id": cached_sid}
                 data = self._post_jsonrpc(cached_url, payload, sess_headers, timeout)
@@ -281,6 +316,8 @@ class MCPConnectorProxy:
         urls = self._get_endpoint_urls(connector)
         last_error = None
         for url in urls:
+            if before_send:
+                before_send()
             try:
                 data = self._post_jsonrpc(url, payload, headers, timeout)
                 logger.debug("mcp_endpoint_success", url=url, connector=connector.name)
@@ -288,10 +325,16 @@ class MCPConnectorProxy:
             except httpx.HTTPStatusError as e:
                 if e.response.status_code in (400, 405):
                     try:
-                        session_id = self._initialize_session(url, headers, timeout)
+                        if before_send:
+                            before_send()
+                        session_id = self._initialize_session(
+                            url, headers, timeout, before_send
+                        )
                         sess_headers = {**headers}
                         if session_id:
                             sess_headers["Mcp-Session-Id"] = session_id
+                        if before_send:
+                            before_send()
                         data = self._post_jsonrpc(url, payload, sess_headers, timeout)
                         logger.debug(
                             "mcp_endpoint_success", url=url, connector=connector.name
@@ -299,6 +342,8 @@ class MCPConnectorProxy:
                         # Cache this session for future calls
                         self._cache_session(connector, session_id, url)
                         return url, data
+                    except AttemptRefused:
+                        raise
                     except Exception as init_err:
                         logger.debug(
                             "mcp_init_then_request_failed", url=url, error=str(init_err)
@@ -313,12 +358,17 @@ class MCPConnectorProxy:
         raise last_error
 
     async def _async_post_with_fallback(
-        self, connector, payload, headers, timeout=None
+        self, connector, payload, headers, timeout=None, before_send=None
     ):
-        """Async version of _post_with_fallback with session caching."""
+        """Async version of _post_with_fallback with session caching.
+
+        ``before_send`` is awaited before every outbound request.
+        """
         # Try cached session first
         cached_sid, cached_url = self._get_cached_session(connector)
         if cached_sid and cached_url:
+            if before_send:
+                await before_send()
             try:
                 sess_headers = {**headers, "Mcp-Session-Id": cached_sid}
                 data = await self._async_post_jsonrpc(
@@ -334,6 +384,8 @@ class MCPConnectorProxy:
         urls = self._get_endpoint_urls(connector)
         last_error = None
         for url in urls:
+            if before_send:
+                await before_send()
             try:
                 data = await self._async_post_jsonrpc(url, payload, headers, timeout)
                 logger.debug("mcp_endpoint_success", url=url, connector=connector.name)
@@ -341,12 +393,16 @@ class MCPConnectorProxy:
             except httpx.HTTPStatusError as e:
                 if e.response.status_code in (400, 405):
                     try:
+                        if before_send:
+                            await before_send()
                         session_id = await self._async_initialize_session(
-                            url, headers, timeout
+                            url, headers, timeout, before_send
                         )
                         sess_headers = {**headers}
                         if session_id:
                             sess_headers["Mcp-Session-Id"] = session_id
+                        if before_send:
+                            await before_send()
                         data = await self._async_post_jsonrpc(
                             url, payload, sess_headers, timeout
                         )
@@ -355,6 +411,8 @@ class MCPConnectorProxy:
                         )
                         self._cache_session(connector, session_id, url)
                         return url, data
+                    except AttemptRefused:
+                        raise
                     except Exception as init_err:
                         logger.debug(
                             "mcp_init_then_request_failed", url=url, error=str(init_err)
@@ -444,11 +502,13 @@ class MCPConnectorProxy:
             self._save_error(connector, message, loaded_target)
             return {"success": False, "error": message}
 
-    async def execute_tool(self, connector, tool_name, params):
+    async def execute_tool(self, connector, tool_name, params, before_send=None):
         """Execute a tool on an external MCP server.
 
         Returns a ToolResult-like dict with content and is_error.
         Tries streamable HTTP first, falls back to SSE endpoint.
+        ``before_send`` is awaited before every outbound request, retries
+        and fallbacks included; ``AttemptRefused`` ends the call unsent.
         """
         try:
             headers = self._build_headers(connector)
@@ -465,7 +525,7 @@ class MCPConnectorProxy:
             for attempt in range(3):
                 try:
                     url, data = await self._async_post_with_fallback(
-                        connector, payload, headers
+                        connector, payload, headers, before_send=before_send
                     )
 
                     result = data.get("result", {})
@@ -498,6 +558,8 @@ class MCPConnectorProxy:
                     await asyncio.sleep(1)
         except ConnectorChanged:
             return self._connector_changed_tool_result(connector, tool_name)
+        except AttemptRefused as refused:
+            return {"content": str(refused), "is_error": True}
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -513,7 +575,7 @@ class MCPConnectorProxy:
                 "is_error": True,
             }
 
-    def execute_tool_sync(self, connector, tool_name, params):
+    def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
         try:
             headers = self._build_headers(connector)
@@ -529,7 +591,9 @@ class MCPConnectorProxy:
 
             for attempt in range(3):
                 try:
-                    url, data = self._post_with_fallback(connector, payload, headers)
+                    url, data = self._post_with_fallback(
+                        connector, payload, headers, before_send=before_send
+                    )
 
                     result = data.get("result", {})
                     content_blocks = result.get("content", [])
@@ -560,6 +624,8 @@ class MCPConnectorProxy:
                     time.sleep(1)
         except ConnectorChanged:
             return self._connector_changed_tool_result(connector, tool_name)
+        except AttemptRefused as refused:
+            return {"content": str(refused), "is_error": True}
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -624,6 +690,7 @@ class MCPConnectorProxy:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "Accept-Encoding": "identity",
         }
         if connector.auth_type == "api_key":
             if outbound.header_name_allowed(connector.auth_header_name):

@@ -4,6 +4,7 @@ version fails, and leaves the environment's suite, drafts and dataset as they we
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -14,12 +15,14 @@ from django.utils import timezone
 from model_hub.models.develop_dataset import Row
 from simulate.models import (
     AgentFixRun,
+    CallExecution,
     HarnessEnvironmentVersion,
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessConversationEvent,
     HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
@@ -35,8 +38,10 @@ from simulate.selectors.agent_fix import (
     engine_brief,
     fix_deadline,
     inventory,
+    preload_variations_progress,
     variations_blocker,
     variations_minutes,
+    variations_progress,
 )
 from simulate.services import agent_fix_runs
 from simulate.services import agent_fix_variations as variations
@@ -245,20 +250,61 @@ class TestTheBuilderMessage:
         command = _command(fix_run)
 
         assert command.payload["from_platform"] is True
+        assert command.payload["land_on_turn_complete"] is True
         assert command.payload["_origin"] == "fix"
         assert command.payload["_fix_run_id"] == str(fix_run.id)
         assert f"1. {PARENT}: refunded" in command.content
         assert "<parent key>-var1, <parent key>-var2, <parent key>-var3" in (
             command.content
         )
+        assert "Write every variation in this turn" not in command.content
         # The builder's memory outlives its workspace: it must not answer from it.
-        assert "even if you remember writing variations before" in command.content
-        # ALK refuses a scenario whose coverage and sub-goals both equal another's, so
-        # a variation keeps the failure's levels and moves to a cell of its own.
+        assert (
+            "even if you remember writing variations before: none of them is in this workspace"
+            in command.content
+        )
+        assert 'read_skill("write-variations")' in command.content
+        assert "load `write-scenarios` only if `write-variations` is unavailable" in (
+            command.content
+        )
+        assert "scenario_writer" in command.content
+        assert "setup.py" in command.content
+        assert "ready.py" in command.content
+        assert "do not call `save_changes`" in command.content
+        # Calls aim_for with variations=True and asked_for before briefing parallel
+        # writers, prefers unused cells when available, and reuses cells on a narrow grid.
+        assert "aim_for" in command.content
+        assert "variations=True" in command.content
+        assert "every `aim_for` call" in command.content
+        assert "aim_for(axes=...)" in command.content
+        assert "asked_for" in command.content
+        assert '{"task": [...], "disposition": [...]}' in command.content
+        assert "not to call `aim_for`" in command.content
+        assert "narrow-grid cell-reuse rule" in command.content
+        assert command.content.index('read_skill("write-variations")') < (
+            command.content.index("`aim_for`")
+        )
+        assert command.content.index("`aim_for`") < (
+            command.content.index("`scenario_writer`")
+        )
         assert "coverage cell of its own" in command.content
         assert "interface, interaction or counterparty" in command.content
+        assert "reuse a cell with a distinct caller" in command.content
+        assert "instead of refusing for grid capacity limits" in command.content
+        assert (
+            "whose coverage and sub-goals both equal another scenario's."
+            not in command.content
+        )
         assert "sub_goals, use_case, max_turns" in command.content
         assert "sub_goals, use_case, coverage" not in command.content
+        lines = command.content.splitlines()
+        header = lines.index(f"1. {PARENT}: refunded")
+        inlined = json.loads(lines[header + 1])
+        assert inlined == {
+            "name": NAMES[0],
+            "sub_goals": ["refunded"],
+            "instruction": f"call about {NAMES[0]}",
+        }
         assert fix_run.step == FixStep.VARIATIONS
         builder.assert_called_once()
         # Asked once, however often the step is looked at.
@@ -268,6 +314,220 @@ class TestTheBuilderMessage:
                 client_request_id=command.client_request_id
             ).count()
             == 1
+        )
+
+    def test_inlines_compact_parent_authoring_fields_without_reading_storage(
+        self, source_run, user
+    ):
+        rich_parent = {
+            "scenario_key": PARENT,
+            "name": "Refund Damaged Item",
+            "folder": f"scenarios/{PARENT}",
+            "use_case": "refunds",
+            "max_turns": 12,
+            "keywords": ["refund", "damaged"],
+            "sub_goals": ["refunded"],
+            "coverage": {"task": "refund", "interface": "phone"},
+            "persona": {"name": "Asha", "tone": "direct"},
+            "instruction": "Ask for a refund on damaged item ORD-42.",
+            "solution": [{"tool": "issue_refund"}],
+            "fixture": {"order_id": "ORD-42"},
+            "setup_code": "def setup(world):\n    world.add_order('ORD-42')\n",
+            "ready_code": "def ready(world):\n    return True\n",
+            "negative_controls": ["never refund without verifying order"],
+            "surface_task": {"kind": "voice"},
+            "actors": [{"role": "caller", "id": "asha"}],
+            "faults": [{"tool": "lookup_order", "mode": "timeout"}],
+            "starts_with": "caller",
+            "pre_run": [{"role": "user", "content": "hi"}],
+            "background_noise": False,
+            "call_direction": "inbound",
+            "caller_awareness": "aware",
+            "answered_by": "agent",
+            "voicemail_style": "none",
+            "limits": {"max_calls": 1},
+            "variables": {"currency": "USD"},
+            # Empty or non-authoring fields are omitted.
+            "empty_text": "",
+            "empty_list": [],
+            "empty_dict": {},
+            "empty_none": None,
+            "tests": "legacy test summary",
+            "unexpected_blob": "ignored",
+        }
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            **(suite_version.documents or {}),
+            "scenarios": [rich_parent],
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        with (
+            patch.object(
+                archives, "get_archive", side_effect=AssertionError("storage read")
+            ),
+            patch.object(
+                drafts, "piece_files", side_effect=AssertionError("storage read")
+            ),
+        ):
+            assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+
+        lines = _command(fix_run).content.splitlines()
+        header = lines.index(f"1. {PARENT}: refunded")
+        inlined = json.loads(lines[header + 1])
+        assert inlined["instruction"] == rich_parent["instruction"]
+        assert inlined["persona"] == rich_parent["persona"]
+        assert inlined["sub_goals"] == ["refunded"]
+        assert inlined["solution"] == rich_parent["solution"]
+        assert inlined["setup_code"] == rich_parent["setup_code"]
+        assert inlined["ready_code"] == rich_parent["ready_code"]
+        assert inlined["negative_controls"] == rich_parent["negative_controls"]
+        assert inlined["background_noise"] is False
+        assert inlined["variables"] == {"currency": "USD"}
+        assert set(inlined) == {
+            "name",
+            "folder",
+            "use_case",
+            "max_turns",
+            "keywords",
+            "sub_goals",
+            "coverage",
+            "persona",
+            "instruction",
+            "solution",
+            "fixture",
+            "setup_code",
+            "ready_code",
+            "negative_controls",
+            "surface_task",
+            "actors",
+            "faults",
+            "starts_with",
+            "pre_run",
+            "background_noise",
+            "call_direction",
+            "caller_awareness",
+            "answered_by",
+            "voicemail_style",
+            "limits",
+            "variables",
+        }
+
+    def test_parent_documents_indexes_token_fallback_and_caps_oversized_blobs(
+        self, source_run, user
+    ):
+        real_instruction = "Verify order ORD-99 before issuing a refund."
+        real_setup = "def setup(world):\n    world.seed_orders(3)\n"
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            **(suite_version.documents or {}),
+            "scenarios": [
+                {
+                    "name": "Refund Case",
+                    "instruction": real_instruction,
+                    "setup_code": real_setup,
+                    "sub_goals": ["refunded"],
+                    "fixture": {
+                        "screenshot": "data:image/png;base64," + "A" * 25_000,
+                        "blob": "X" * 25_000,
+                    },
+                },
+                {
+                    "name": "Display Title",
+                    "folder": "scenarios/Folder-Only",
+                    "instruction": "Matched via folder slug.",
+                },
+            ],
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        docs = variations._parent_documents(fix_run)
+        assert "refund_case" in docs
+        assert "refund case" in docs
+        assert docs["folder_only"]["instruction"] == "Matched via folder slug."
+        assert docs["refund_case"]["instruction"] == real_instruction
+        assert docs["refund_case"]["setup_code"] == real_setup
+        assert "omitted base64 data URI" in docs["refund_case"]["fixture"]["screenshot"]
+        assert len(variations._parent_json(docs["refund_case"])) <= (
+            variations._MAX_PARENT_DOCUMENT_CHARS
+        )
+
+        message = variations._message({"refund-case": ["refunded"]}, documents=docs)
+        lines = message.splitlines()
+        header = lines.index("1. refund-case: refunded")
+        assert json.loads(lines[header + 1])["instruction"] == real_instruction
+
+        oversized_core = variations._compact_parent_document(
+            {
+                "name": "Huge",
+                "keywords": ["refund"],
+                "sub_goals": ["refunded"],
+                "ready_code": "R" * 400,
+                "setup_code": "B" * 400,
+                "instruction": "A" * 400,
+            },
+            max_chars=650,
+        )
+        assert oversized_core["name"] == "Huge"
+        assert oversized_core["keywords"] == ["refund"]
+        assert oversized_core["sub_goals"] == ["refunded"]
+        assert "omitted:" in oversized_core["ready_code"]
+        assert "omitted:" in oversized_core["setup_code"]
+        assert oversized_core["instruction"].startswith("A" * 100)
+        assert len(variations._parent_json(oversized_core)) <= 650
+
+    def test_falls_back_cleanly_when_suite_version_or_documents_lacks_parent(
+        self, source_run, user
+    ):
+        suite_version = source_run.suite_version
+        suite_version.documents = {
+            "scenarios": [{"scenario_key": "other-case", "instruction": "other"}]
+        }
+        suite_version.save(update_fields=["documents"])
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        content = _command(fix_run).content
+        assert content.endswith(
+            f"Parents (key: the sub-goals that did not hold):\n1. {PARENT}: refunded"
+        )
+        assert "other-case" not in content
+
+        assert variations._parent_documents(SimpleNamespace(source_run=None)) == {}
+        assert (
+            variations._parent_documents(
+                SimpleNamespace(source_run=SimpleNamespace(suite_version=None))
+            )
+            == {}
+        )
+        assert variations._message({PARENT: ["refunded"]}, documents={}).endswith(
+            f"Parents (key: the sub-goals that did not hold):\n1. {PARENT}: refunded"
         )
 
     def test_a_builder_turn_that_failed_ends_the_fix_with_its_reason(self, fix_run):
@@ -281,6 +541,19 @@ class TestTheBuilderMessage:
             digest="sha256:" + "e" * 64,
             emitted_at=timezone.now(),
         )
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+        fix_run.refresh_from_db()
+        assert (fix_run.state, fix_run.failure["code"]) == (
+            AgentFixRun.State.FAILED,
+            "fix_variations_failed",
+        )
+
+    def test_a_builder_command_that_failed_ends_the_fix_as_failed(self, fix_run):
+        command = _command(fix_run)
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.FAILED)
 
         assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
         fix_run.refresh_from_db()
@@ -594,10 +867,44 @@ class TestThePrivateSuite:
 
         fix_run.refresh_from_db()
         assert (fix_run.state, fix_run.failure["code"], fix_run.suite_version_id) == (
-            AgentFixRun.State.FAILED,
-            "fix_variations_failed",
+            AgentFixRun.State.TOO_FEW_CASES,
+            "fix_variations_none",
             None,
         )
+        assert fix_run.failure["message"] == (
+            "The run had 1 failing case. The builder wrote no usable variations of"
+            " them, and an epoch needs 4."
+        )
+        assert fix_run.request["variations_pending"] is False
+        assert fix_run.request["variation_parents"] == {}
+
+    def test_end_zero_variations_is_atomic_when_close_fails(self, fix_run):
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
+
+        with patch.object(variations, "_end", side_effect=RuntimeError("db blip")):
+            with pytest.raises(RuntimeError, match="db blip"):
+                variations._end_zero_variations(fix_run)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
+
+    def test_end_zero_variations_returns_writing_when_suite_already_landed(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.suite_version_id is not None
+
+        assert variations._end_zero_variations(fix_run) == VariationsStep.WRITING
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.RUNNING
+        assert fix_run.request["variations_pending"] is True
 
 
 class TestTheStepsTime:
@@ -1362,3 +1669,183 @@ class TestACaseWithoutVariations:
             " builder wrote 3 variations of them, and 1 failed on the current version:"
             " 3 failing cases, and an epoch needs 4."
         )
+
+
+class TestVariationsProgress:
+    def test_returns_none_once_step_moves_past_variations_or_ends(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        _finish(_base_run(fix_run), failed=[_named(fix_run, 1)])
+        assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.TOO_FEW_CASES
+        assert variations_progress(fix_run) is None
+
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            state=AgentFixRun.State.RUNNING, step=FixStep.SEARCH
+        )
+        fix_run.refresh_from_db()
+        assert variations_progress(fix_run) is None
+
+    def test_counts_bounded_submit_scenario_events_and_elapsed_during_writing(
+        self, fix_run
+    ):
+        # Before turn_started: writing phase has 0 drafted and counts elapsed from start.
+        early = timezone.now() - timedelta(minutes=2)
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(started_at=early)
+        fix_run.refresh_from_db()
+        initial = variations_progress(fix_run)
+        assert initial is not None
+        assert initial.phase == "writing"
+        assert initial.target_count == 3
+        assert initial.submitted_count == 0
+        assert initial.written_count == 0
+        assert initial.check_total == 0
+        assert initial.checked_count == 0
+        assert initial.elapsed_seconds >= 115
+
+        command = _command(fix_run)
+        conv = command.conversation
+        turn_at = timezone.now() - timedelta(seconds=185)
+        events = [
+            # Prior turn event must be excluded by start sequence boundary.
+            (
+                1,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at - timedelta(minutes=5),
+            ),
+            # Variations turn begins at sequence 5.
+            (5, "turn_started", {"command_message_id": str(command.id)}, turn_at),
+            (6, "tool_started", {"tool": "read_file"}, turn_at + timedelta(seconds=5)),
+            (
+                7,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=10),
+            ),
+            (
+                8,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=20),
+            ),
+            # Turn boundary closes counting before sequence 12.
+            (
+                10,
+                "turn_completed",
+                {"command_message_id": str(command.id), "outcome": "success"},
+                turn_at + timedelta(seconds=30),
+            ),
+            (
+                12,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=40),
+            ),
+        ]
+        for seq, kind, payload, emitted_at in events:
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"var-prog-{fix_run.id}-{seq}",
+                conversation=conv,
+                sequence=seq,
+                kind=kind,
+                payload=payload,
+                digest="sha256:" + f"{seq:064d}",
+                emitted_at=emitted_at,
+            )
+
+        during = variations_progress(fix_run)
+        assert during is not None
+        assert during.phase == "writing"
+        assert during.target_count == 3
+        assert during.submitted_count == 2
+        assert 180 <= during.elapsed_seconds <= 200
+
+    def test_clamps_submitted_count_to_target_count_on_retries(self, fix_run):
+        command = _command(fix_run)
+        conv = command.conversation
+        turn_at = timezone.now() - timedelta(seconds=30)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"var-clamp-{fix_run.id}-start",
+            conversation=conv,
+            sequence=1,
+            kind="turn_started",
+            payload={"command_message_id": str(command.id)},
+            digest="sha256:" + f"{1:064d}",
+            emitted_at=turn_at,
+        )
+        for seq in range(2, 7):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"var-clamp-{fix_run.id}-tool-{seq}",
+                conversation=conv,
+                sequence=seq,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq:064d}",
+                emitted_at=turn_at + timedelta(seconds=seq),
+            )
+        progress = variations_progress(fix_run)
+        assert progress is not None
+        assert progress.target_count == 3
+        assert progress.submitted_count == 3
+
+    def test_tracks_checking_progress_and_handles_deleted_source_run(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        check_run = _base_run(fix_run)
+        fix_run.refresh_from_db()
+
+        before = variations_progress(fix_run)
+        assert before is not None
+        assert before.phase == "checking"
+        assert before.target_count == 3
+        assert before.written_count == 3
+        assert before.submitted_count == 0
+        assert before.check_total == check_run.scenario_count
+        assert before.checked_count == 0
+
+        execs = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=check_run)
+            .select_related("call_execution")
+            .order_by("id")
+        )
+        assert len(execs) >= 2
+        CallExecution.objects.filter(id=execs[0].call_execution_id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        CallExecution.objects.filter(id=execs[1].call_execution_id).update(
+            status=CallExecution.CallStatus.FAILED
+        )
+
+        mid = variations_progress(fix_run)
+        assert mid is not None
+        assert mid.phase == "checking"
+        assert mid.checked_count == 2
+        assert mid.check_total == check_run.scenario_count
+
+        # Deleting source_run must fall back to original target count without failing.
+        HostedHarnessJob.no_workspace_objects.filter(id=fix_run.source_run_id).update(
+            deleted=True
+        )
+        preloaded = preload_variations_progress(
+            [AgentFixRun.no_workspace_objects.get(id=fix_run.id)]
+        )
+        after_delete = preloaded[fix_run.id]
+        assert after_delete is not None
+        assert after_delete.target_count == 3
+        assert after_delete.checked_count == 2
+
+
+def test_budget_stops_variations_before_starting_the_engine(fix_run):
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(spent_usd=5)
+
+    assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.OUT_OF_BUDGET
+    assert fix_run.failure["code"] == "fix_budget_exhausted"
+    assert fix_run.sandbox_attempt == 0
+    assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
