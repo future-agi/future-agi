@@ -6,7 +6,7 @@ and a failed reading waits for an explicit retry.
 """
 
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.db import transaction
 from django.utils import timezone
@@ -124,7 +124,7 @@ def finish_ready_agent_reading(
     with transaction.atomic():
         runtime = (
             HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
-            .filter(agent_version_id=version_id)
+            .filter(agent_version_id=UUID(version_id))
             .first()
         )
         if runtime is None:
