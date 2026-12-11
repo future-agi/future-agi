@@ -301,6 +301,42 @@ def active_bundle_identity(
     return str(digest), (data if isinstance(data, dict) else None)
 
 
+def pair_unserved(
+    job: Any, environment_version: Any, suite_version: Any
+) -> frozenset[str]:
+    """The scenario keys the pair's sealed bundle says a trainer's sandbox cannot serve, as
+    its build listed them (``rl_certify_data``), for the environment's own agent.
+
+    Read before a lock exists, so a lock can split only what will be played. Empty for a
+    pair that is not built from an agent, has no READY bundle, or whose build listed none:
+    such a pair locks as before. No archive is read."""
+    kinds = (
+        getattr(environment_version, "hash_kind", None),
+        getattr(suite_version, "hash_kind", None),
+    )
+    if kinds != (HashKind.TREE_V1, HashKind.TREE_V1):
+        return frozenset()
+    runtime = _agent_runtime(job)
+    if runtime is None:
+        return frozenset()
+    from simulate.models.harness_versioning import HarnessAssembledBundle
+
+    key = assembly.bundle_key(runtime, environment_version, suite_version)
+    data = (
+        HarnessAssembledBundle._base_manager.filter(
+            job_id=job.id,
+            assembly_key=key,
+            state=HarnessAssembledBundle.State.READY,
+            deleted=False,
+        )
+        .order_by("-updated_at")
+        .values_list("rl_certify_data", flat=True)
+        .first()
+    )
+    unserved = data.get("unserved") if isinstance(data, dict) else None
+    return frozenset(map(str, unserved)) if isinstance(unserved, dict) else frozenset()
+
+
 def _filter_unserved_to_lock(
     lock: HarnessLockedVersion, raw: Mapping[str, Any]
 ) -> dict[str, str]:
