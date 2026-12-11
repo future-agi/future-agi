@@ -17,13 +17,14 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import {
   fetchAllAudit,
   useAuditInfinite,
 } from "src/api/develop/dataset-access";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { toCsv } from "src/sections/common/export/writers";
 import { fToNow } from "src/utils/format-time";
 import {
   actionChoices,
@@ -40,21 +41,8 @@ import {
 
 const AUDIT_DRAWER_WIDTH = 720;
 
-function escapeCsvCell(value) {
-  const s = value == null ? "" : String(value);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-function serializeCsv(rows, columns) {
-  const header = columns.map(escapeCsvCell).join(",");
-  const body = rows.map((row) =>
-    columns.map((col) => escapeCsvCell(row?.[col])).join(","),
-  );
-  return [header, ...body].join("\n");
-}
-
 function downloadCsvFile(data, name) {
-  const blob = new Blob([data], { type: "text/csv" });
+  const blob = new Blob([data], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -63,6 +51,7 @@ function downloadCsvFile(data, name) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+  return blob;
 }
 
 function PanelTitle({ title, onClose }) {
@@ -232,6 +221,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
   );
   const {
     data,
+    error,
     isLoading,
     isError,
     isSuccess,
@@ -243,10 +233,26 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
   } = useAuditInfinite(params, {
     enabled: enabled && Boolean(scope),
   });
-  const pages = data?.pages?.map((p) => p.data) ?? [];
+  const errorStatus = Number(
+    error?.response?.status ?? error?.statusCode ?? error?.status,
+  );
+  // On 403/404 authorization refusal, clear previously cached history/facets
+  // and disable export so revoked readers cannot view or export stale entries.
+  const isAuthDenied = isError && (errorStatus === 403 || errorStatus === 404);
+  useEffect(() => {
+    if (isAuthDenied) {
+      setFacets((prev) =>
+        prev.groups.length || prev.actors.length
+          ? { groups: [], actors: [] }
+          : prev,
+      );
+    }
+  }, [isAuthDenied]);
+  const pages = isAuthDenied ? [] : (data?.pages?.map((p) => p.data) ?? []);
   const first = pages[0];
   const incomplete = first?.coverage?.complete === false;
   if (
+    !isAuthDenied &&
     first &&
     (first.groups !== facets.groups || first.actors !== facets.actors) &&
     groupKey === "all" &&
@@ -259,11 +265,14 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
     setExporting(true);
     try {
       const all = await fetchAllAudit(params);
+      if (!Array.isArray(all) || all.length === 0) {
+        enqueueSnackbar("No audit entries to export.", { variant: "info" });
+        return;
+      }
+      const rows = auditCsvRows(all);
+      const csv = toCsv(rows, AUDIT_CSV_COLUMNS);
       const name = `${incomplete ? "recorded-" : ""}${auditCsvName(title)}`;
-      downloadCsvFile(
-        serializeCsv(auditCsvRows(all), AUDIT_CSV_COLUMNS),
-        name,
-      );
+      downloadCsvFile(csv, name);
       enqueueSnackbar(
         `Saved ${name} · ${all.length} entries${incomplete ? " · incomplete history" : ""}`,
         { variant: incomplete ? "warning" : "success" },
@@ -331,7 +340,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
         <Button
           size="small"
           startIcon={<Iconify icon="mdi:download-outline" width={16} />}
-          disabled={!first?.total || exporting}
+          disabled={!first?.total || exporting || isAuthDenied}
           onClick={exportCsv}
           data-testid="audit-export-csv"
         >
