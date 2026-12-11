@@ -617,7 +617,9 @@ def claim_due_investigations(
     )
     # Claim interactive simulation runs before background Observe backlogs so a
     # user waiting on Debug failures is not serialized behind Observe queues,
-    # while still reserving one slot for Observe when limit > 1.
+    # while still reserving one slot for Observe when limit > 1. The reserved
+    # slot is not handed back if the trajectory read-state gate below then
+    # holds every Observe candidate; while the store ships off nothing is held.
     has_due_observe = limit > 1 and observe_candidates_qs.exists()
     simulation_claim_limit = limit - 1 if has_due_observe else limit
     claims = []
