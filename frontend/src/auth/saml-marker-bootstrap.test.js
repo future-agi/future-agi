@@ -5,14 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const axios = vi.hoisted(() => ({ defaults: { headers: { common: {} } } }));
 vi.mock("src/utils/axios", () => ({ default: axios }));
 
-import * as samlBootstrap from "./saml-bootstrap";
-
-// Run every function the SAML module exports, the way a start-up hook would.
-function runSamlModuleAtStartup() {
-  Object.values(samlBootstrap)
-    .filter((value) => typeof value === "function")
-    .forEach((fn) => fn());
-}
+import { bootstrapSamlSession } from "./saml-bootstrap";
 
 const html = readFileSync("index.html", "utf8");
 const initial =
@@ -32,7 +25,7 @@ function installGuards() {
   runInNewContext(late, context);
 }
 
-describe("callback markers and a stored session", () => {
+describe("callback markers before the SAML session bootstrap", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -66,8 +59,8 @@ describe("callback markers and a stored session", () => {
         `/auth/jwt/login?auth=saml&sso_token=other-access${marker}`,
       );
       installGuards();
-      runSamlModuleAtStartup();
 
+      expect(bootstrapSamlSession()).toBe(false);
       expect(window.location.search).toBe("");
       expect(window.location.hash).toBe("");
       expect(window.history.state).toEqual({ retained: true });
@@ -81,22 +74,23 @@ describe("callback markers and a stored session", () => {
     },
   );
 
-  it("retains the stored session for an unmarked URL session with the history guards installed", () => {
+  it("retains the unmarked session bootstrap with the history guards installed", () => {
     window.history.replaceState(
       null,
       "",
       "/auth/jwt/login?auth=saml&sso_token=new-access&next=%2Fdashboard%2Fobserve",
     );
     installGuards();
-    runSamlModuleAtStartup();
 
-    expect(localStorage.getItem("accessToken")).toBe("existing-access");
-    expect(localStorage.getItem("refreshToken")).toBe("existing-refresh");
-    expect(sessionStorage.getItem("organizationId")).toBe("existing-org");
-    expect(sessionStorage.getItem("workspaceId")).toBe("existing-workspace");
-    expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
+    expect(bootstrapSamlSession()).toBe(true);
+    expect(localStorage.getItem("accessToken")).toBe("new-access");
+    expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(sessionStorage.getItem("organizationId")).toBeNull();
+    expect(sessionStorage.getItem("workspaceId")).toBeNull();
+    expect(sessionStorage.getItem("fai_saml_next")).toBe("/dashboard/observe");
     expect(axios.defaults.headers.common.Authorization).toBe(
-      "Bearer existing-access",
+      "Bearer new-access",
     );
+    expect(window.location.search).toBe("");
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toCsv } from "../writers";
 
-describe("Wave-2 DSX P1-1: CSV formula injection neutralization", () => {
+describe("CSV formula injection neutralization (OME-1854)", () => {
   it("neutralizes OWASP spreadsheet formula triggers (=, +, -, @, tab, CR, leading whitespace)", () => {
     const rows = [
       {
@@ -10,36 +10,43 @@ describe("Wave-2 DSX P1-1: CSV formula injection neutralization", () => {
         plus: "+1+1",
         at: "@SUM(1+1)*cmd|' /C calc'!A0",
         minus: "-2+3",
-        tab: "\t=HYPERLINK(\"http://evil.com\",\"click\")",
+        tab: '\t=HYPERLINK("http://evil.com","click")',
         cr: "\r=1+1",
         spaced: "   =2+2",
         negNum: -42.5,
+        obj: { level: "edit" },
         safe: "normal text",
       },
     ];
     const cols = [
-      "id",
-      "cmd",
-      "plus",
-      "at",
-      "minus",
-      "tab",
-      "cr",
-      "spaced",
-      "negNum",
-      "safe",
+      { key: "id", label: "ID" },
+      { key: "cmd", label: "Cmd" },
+      { key: "plus", label: "Plus" },
+      { key: "at", label: "At" },
+      { key: "minus", label: "Minus" },
+      { key: "tab", label: "Tab" },
+      { key: "cr", label: "CR" },
+      { key: "spaced", label: "Spaced" },
+      { key: "negNum", label: "NegNum" },
+      { key: "obj", label: "Obj" },
+      { key: "safe", label: "Safe" },
     ];
     const csv = toCsv(rows, cols);
-    const dataLine = csv.split("\r\n")[1];
+    const [headerLine, dataLine] = csv.split("\r\n");
 
+    expect(headerLine).toBe("ID,Cmd,Plus,At,Minus,Tab,CR,Spaced,NegNum,Obj,Safe");
     expect(dataLine).toContain("'=CMD|' /C calc'!A0");
     expect(dataLine).toContain("'+1+1");
     expect(dataLine).toContain("'@SUM(1+1)*cmd|' /C calc'!A0");
     expect(dataLine).toContain("'-2+3");
-    expect(dataLine).toContain("\"'\\t=HYPERLINK(\"\"http://evil.com\"\",\"\"click\"\")\"".replace("\\t", "\t"));
+    expect(dataLine).toContain(
+      "\"'\t=HYPERLINK(\"\"http://evil.com\"\",\"\"click\"\")\"",
+    );
     expect(dataLine).toContain("'\r=1+1");
     expect(dataLine).toContain("'   =2+2");
+    expect(dataLine).toContain('"{""level"":""edit""}"');
     // Pure numeric negative literal and benign string remain untouched.
-    expect(dataLine).toContain(",-42.5,normal text");
+    expect(dataLine).toContain(",-42.5,");
+    expect(dataLine).toContain(",normal text");
   });
 });

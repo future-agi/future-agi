@@ -5,6 +5,7 @@ import Iconify from "src/components/iconify";
 import { KeyCap } from "src/sections/common/ux/KeyCap";
 import { shortcutAllowed } from "./useShortcuts";
 import CopyButton from "./CopyButton";
+import { isLaunchBuild, isSurfaceShown } from "src/utils/launchVisibility";
 
 const reasonOf = (error) => {
   if (!error) return null;
@@ -70,7 +71,7 @@ export default function ErrorState({
   const rid =
     requestId ??
     headers?.["x-request-id"] ??
-    error?.requestId ??
+    (isLaunchBuild() ? null : error?.requestId) ??
     null;
   const reason = detail ?? reasonOf(error);
   return (
@@ -131,7 +132,7 @@ export default function ErrorState({
             {retryLabel}
           </Button>
         )}
-        {rid && (
+        {isSurfaceShown("errors.requestId") && rid && (
           <Stack direction="row" alignItems="center" gap={0.25}>
             <Typography typography="s3" color="text.secondary">
               Request id

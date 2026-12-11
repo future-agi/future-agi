@@ -1,7 +1,16 @@
 import React from "react";
+import { Helmet } from "react-helmet-async";
 import RequestExplorerSection from "src/sections/gateway/logs/RequestExplorerSection";
 
-// The page frame sets the browser-tab title.
-const GatewayLogs = () => <RequestExplorerSection />;
+const GatewayLogs = () => {
+  return (
+    <>
+      <Helmet>
+        <title>Request Logs | Gateway</title>
+      </Helmet>
+      <RequestExplorerSection />
+    </>
+  );
+};
 
 export default GatewayLogs;

@@ -133,7 +133,8 @@ export function denialLine(body) {
 /** Toasts after a change. */
 export function grantToast(name, levelKey, levels) {
   if (!levelKey) return `${name} no longer has their own access`;
-  if (levelKey === "none") return `${name} can't open this dataset now`;
+  if (levelKey === "none")
+    return `${name}'s explicit dataset grant was set to no access`;
   return `${name} can now ${levelLabel(levelKey, levels).toLowerCase()}`;
 }
 export function workspaceToast(workspace, levelKey, levels) {

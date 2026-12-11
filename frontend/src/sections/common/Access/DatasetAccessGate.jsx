@@ -18,16 +18,24 @@ export default function DatasetAccessGate({ datasetId, children }) {
   const { dataset } = useParams();
   const id = datasetId ?? dataset;
   const { error, isLoading } = useDatasetAccessQuery(id, { retry: false });
-  // A refetch (after "Request view access") clears the error while it
-  // runs; keep the page the reader is on instead of blanking it.
-  const shown = useRef(null);
+  // A refetch for the SAME dataset (after "Request view access") clears the
+  // error while it runs; keep the denial screen only for that dataset id so
+  // navigating to another dataset never shows a stale denial or requests
+  // access for the previous dataset.
+  const shown = useRef({ id: null, denial: null });
+  if (shown.current.id !== id) {
+    shown.current = { id, denial: null };
+  }
   const fresh = viewDenialOf(error);
-  if (fresh) shown.current = fresh;
-  else if (!isLoading) shown.current = null;
+  if (fresh && (!fresh.dataset_id || fresh.dataset_id === id)) {
+    shown.current = { id, denial: fresh };
+  } else if (!isLoading) {
+    shown.current = { id, denial: null };
+  }
   if (!id) return children;
-  const denial = shown.current;
+  const denial = shown.current.denial;
   if (!denial) return children;
-  return <DatasetDeniedPage denial={denial} />;
+  return <DatasetDeniedPage key={id} denial={denial} />;
 }
 
 DatasetAccessGate.propTypes = {

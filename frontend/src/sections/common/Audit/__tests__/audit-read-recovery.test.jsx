@@ -226,4 +226,31 @@ describe("audit read recovery", () => {
     expect(screen.queryByText(EMPTY_MESSAGE)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it.each([403, 404])(
+    "clears cached entries, hides actor facets, and disables export when a refresh returns HTTP %s (OME-1855)",
+    async (status) => {
+      get.mockResolvedValueOnce(page([ENTRY]));
+      renderPanel();
+      expect(await screen.findByTestId("audit-entry")).toHaveTextContent(
+        "Maya Chen changed access",
+      );
+      expect(screen.getByTestId("audit-export-csv")).toBeEnabled();
+
+      get.mockRejectedValueOnce(readError(status));
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ["audit"] });
+      });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't load the audit log.",
+      );
+      expect(screen.queryByTestId("audit-entry")).not.toBeInTheDocument();
+      expect(screen.getByTestId("audit-export-csv")).toBeDisabled();
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Person" }));
+      expect(
+        screen.queryByRole("option", { name: PERSON.name }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });

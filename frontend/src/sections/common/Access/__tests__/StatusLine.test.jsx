@@ -18,6 +18,13 @@ vi.mock("src/api/develop/dataset-access", () => ({
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useOrgMembers: () => ({ data: [] }),
+  useOrgMembersInfinite: () => ({
+    data: [],
+    isLoading: false,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+    isFetchingNextPage: false,
+  }),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ currentOrganizationId: "org-1" }),
@@ -36,7 +43,7 @@ const LEVELS = [
   { key: "view", label: "View", perms: ["view"] },
   { key: "none", label: "No access", perms: [] },
 ];
-const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@acme.ai" };
+const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@example.com" };
 const view = {
   dataset_id: "ds",
   dataset_name: "Golden",

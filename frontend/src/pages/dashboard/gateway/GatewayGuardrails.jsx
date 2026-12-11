@@ -1,7 +1,14 @@
 import React from "react";
+import { Helmet } from "react-helmet-async";
 import GuardrailManagementSection from "src/sections/gateway/guardrails/GuardrailManagementSection";
 
-// The page frame sets the browser-tab title.
-const GatewayGuardrails = () => <GuardrailManagementSection />;
+const GatewayGuardrails = () => (
+  <>
+    <Helmet>
+      <title>Gateway Guardrails | Future AGI</title>
+    </Helmet>
+    <GuardrailManagementSection />
+  </>
+);
 
 export default GatewayGuardrails;

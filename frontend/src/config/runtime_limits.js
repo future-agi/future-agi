@@ -174,9 +174,13 @@ export const OBSERVE_LIST_CELL_PREVIEW_MAX_CHARS = readBoundedRuntimeInteger(
   { minimum: 1_024, maximum: 1024 * 1024 },
 );
 
+// How long a lazy route chunk may stay pending before it is treated as hung.
+// A slow network or a slow edge (Cloudflare Access) can take well over 10 s to
+// deliver a chunk that is still downloading; giving up early crashes the page
+// even though the browser would finish the download moments later.
 export const CHUNK_IMPORT_TIMEOUT_MS = readBoundedRuntimeInteger(
   "VITE_CHUNK_IMPORT_TIMEOUT_MS",
-  25_000,
+  60_000,
   { minimum: 1_000, maximum: 120_000 },
 );
 
