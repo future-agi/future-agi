@@ -58,6 +58,18 @@ export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
+  // Sealing an automatic adaptation and recording its run are separate writes.
+  // Keep its durable preparation page live through that gap, including after reload.
+  const metadata = data?.job?.metadata;
+  const result = metadata?.adaptation_result;
+  if (
+    metadata?.adaptation?.mode === "run" &&
+    (data?.status?.state || data?.status?.stage) === "completed" &&
+    !result?.run &&
+    !result?.run_failure &&
+    !result?.compose
+  )
+    return REFETCH_MS;
   const conversationId = data?.conversation?.conversation_id;
   if (conversationInFlight(data?.conversation)) {
     if (conversationId) lastBusyAt.set(conversationId, now);

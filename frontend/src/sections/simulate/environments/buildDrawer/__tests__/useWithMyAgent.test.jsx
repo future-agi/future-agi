@@ -350,37 +350,20 @@ describe("Use with my agent", () => {
     ).toBeNull();
   });
 
-  it("runs the measurable cases straight away, then opens the run", async () => {
+  it("opens preparation immediately for an automatic run", async () => {
     createHarnessAdaptation.mockResolvedValue({ job: { job_id: "run-job" } });
     render();
-
     fireEvent.click(run());
-
-    expect(
-      await screen.findByRole("status", { name: "Preparing your run" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/run-job",
+      ),
+    );
     expect(createHarnessAdaptation).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "run", pairing: PAIRED }),
     );
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(navigate.mock.calls[0][0]).toMatch(/env-1.*rt-1.*te-1/);
-  });
-
-  it("says why preparing the run failed and lets the person try again", async () => {
-    createHarnessAdaptation.mockResolvedValue({ job: { job_id: "lost-job" } });
-    render();
-
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "provider sandbox disappeared before terminal delivery",
-      ),
-    ).toBeInTheDocument();
     expect(
       screen.queryByRole("status", { name: "Preparing your run" }),
     ).toBeNull();
-    expect(run()).toBeEnabled();
-    expect(navigate).not.toHaveBeenCalled();
   });
 });

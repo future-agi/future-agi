@@ -991,6 +991,45 @@ describe("jobRefetchInterval", () => {
     conversation,
   });
 
+  it("keeps polling until an automatic adaptation records its run outcome", () => {
+    const pending = {
+      status: { state: "completed", stage: "completed" },
+      job: {
+        metadata: {
+          adaptation: { mode: "run" },
+          adaptation_result: { composition_id: "env-1" },
+        },
+      },
+    };
+    expect(jobRefetchInterval(pending)).toBe(2000);
+    for (const outcome of [
+      { run: { run_test_id: "rt-1", test_execution_id: "te-1" } },
+      { run_failure: { code: "usage_limit_reached" } },
+      { compose: { message: "no matching tools" } },
+    ]) {
+      expect(
+        jobRefetchInterval({
+          ...pending,
+          job: {
+            metadata: {
+              ...pending.job.metadata,
+              adaptation_result: {
+                ...pending.job.metadata.adaptation_result,
+                ...outcome,
+              },
+            },
+          },
+        }),
+      ).toBe(false);
+    }
+    expect(
+      jobRefetchInterval({
+        ...pending,
+        status: { state: "failed", stage: "failed" },
+      }),
+    ).toBe(false);
+  });
+
   it("polls fast while a chat turn is in flight", () => {
     const busy = completed({ conversation_id: "c-busy", state: "responding" });
     expect(jobRefetchInterval(busy, 0)).toBe(1000);

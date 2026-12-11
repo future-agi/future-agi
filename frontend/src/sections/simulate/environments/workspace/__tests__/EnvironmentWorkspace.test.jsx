@@ -251,6 +251,64 @@ describe("EnvironmentWorkspace route shell", () => {
     });
   });
 
+  it("resumes automatic run preparation on a direct link without opening approval", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...COMPLETED_JOB,
+      job: {
+        ...COMPLETED_JOB.job,
+        metadata: {
+          name: "Internal knowledge · Shadow",
+          adaptation: { mode: "run" },
+          adaptation_result: { composition_id: "ready-env" },
+        },
+      },
+      status: { state: "completed", stage: "completed" },
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    expect(
+      await screen.findByRole("status", { name: "Preparing your run" }),
+    ).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-done",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    expect(screen.getByText("Starting the run")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+  });
+
+  it("opens the execution instead of the composition workspace when the automatic run arrives", async () => {
+    getHarnessJob.mockImplementation((id) =>
+      Promise.resolve(
+        id === "job-build"
+          ? {
+              ...BUILDING_JOB,
+              job: {
+                ...BUILDING_JOB.job,
+                metadata: {
+                  adaptation: { mode: "run" },
+                  adaptation_result: {
+                    composition_id: "job-done",
+                    run: { run_test_id: "rt1", test_execution_id: "ex1" },
+                  },
+                },
+              },
+              status: { state: "completed", stage: "completed" },
+            }
+          : COMPLETED_JOB,
+      ),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-done/runs/rt1/ex1",
+      ),
+    );
+  });
+
   it("renders a seeded client env: name, Live pill and its tabs, without Runs before a run", async () => {
     seedClientEnv(TEMPLATE, {
       ...emptyEnvState(),

@@ -67,6 +67,7 @@ import { subscribeScenarioSelection } from "../buildEnvironment/console/scenario
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
 import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
+import PreparingRun from "./adaptation/PreparingRun";
 import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
 import DesignReviewStage from "./designReview/DesignReviewStage";
@@ -634,15 +635,16 @@ export default function EnvironmentWorkspace() {
   const usageLimit = jobQuery.data?.usage_limit;
   // An adaptation is followed here as a job; once it finishes, the environment is the
   // composition it made, so the page moves there (the job itself has no details to load).
+  const automaticRun = jobQuery.data?.job?.metadata?.adaptation?.mode === "run";
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
   useEffect(() => {
-    if (compositionId && compositionId !== envId) {
+    if (!automaticRun && compositionId && compositionId !== envId) {
       navigate(paths.dashboard.simulate.environments.detail(compositionId), {
         replace: true,
       });
     }
-  }, [compositionId, envId, navigate]);
+  }, [automaticRun, compositionId, envId, navigate]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -675,6 +677,19 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
+  // Run mode is preparation for an execution, not a design awaiting approval.
+  // It stays here even after the composition is ready, until its run is recorded.
+  if (automaticRun) {
+    return (
+      <PreparingRun
+        key={envId}
+        jobId={envId}
+        job={jobQuery.data}
+        error={jobQuery.error}
+        onRefresh={jobQuery.refetch}
+      />
+    );
+  }
   // Adapt to my agent opens its design at once, before the job has anything else to show;
   // nothing is built until it's approved, so the build stage never shows.
   if (
