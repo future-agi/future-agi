@@ -29,6 +29,7 @@ from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.prompt_template import PromptTemplateSerializer
 from model_hub.utils.workspace_scope import (
     request_organization,
+    request_workspace,
     scoped_ai_model_queryset,
     scoped_column_config_for_identifier,
     scoped_column_queryset,
@@ -196,6 +197,18 @@ class TestRequestOrganizationHelper:
         # Non-request code (request=None) keeps reading the ambient context.
         assert request_organization(None) == org_a
 
+        denied_ws_req = SimpleNamespace(
+            user=revoked_user, organization=org_b, workspace=None
+        )
+        active_ws_req = SimpleNamespace(
+            user=revoked_user, organization=org_b, workspace=ws_b
+        )
+        assert request_workspace(denied_ws_req) is None
+        assert request_workspace(denied_scope_req) is None
+        assert request_workspace(active_scope_req) == ws_b
+        assert request_workspace(active_ws_req) == ws_b
+        assert request_workspace(None) == ws_a
+
     def test_drf_request_honours_explicit_none_and_unset_over_legacy_fk(
         self, tenant_setup
     ):
@@ -357,6 +370,21 @@ class TestDirectRequestOrganizationCallersFailClosed:
             user=tenant_setup.revoked_user,
             organization=None,
             workspace=tenant_setup.ws_a,
+            query_params={},
+        )
+
+    def _allowed_request(self, tenant_setup):
+        # Ambient context and legacy user.organization both point at Org A,
+        # while the authenticated request is bound to Org B / ws_b.
+        set_workspace_context(
+            organization=tenant_setup.org_a,
+            workspace=tenant_setup.ws_a,
+        )
+        return SimpleNamespace(
+            user=tenant_setup.revoked_user,
+            organization=tenant_setup.org_b,
+            workspace=tenant_setup.ws_b,
+            query_params={},
         )
 
     def test_derived_variables_prompt_version_queryset_fails_closed(self, tenant_setup):
@@ -367,6 +395,15 @@ class TestDirectRequestOrganizationCallersFailClosed:
         )
         PromptVersion.no_workspace_objects.create(
             original_template=org_template,
+            template_version="v1",
+        )
+        org_b_template = PromptTemplate.no_workspace_objects.create(
+            name="Org B Prompt",
+            organization=tenant_setup.org_b,
+            workspace=tenant_setup.ws_b,
+        )
+        org_b_version = PromptVersion.no_workspace_objects.create(
+            original_template=org_b_template,
             template_version="v1",
         )
         sample_template = PromptTemplate.no_workspace_objects.create(
@@ -383,6 +420,12 @@ class TestDirectRequestOrganizationCallersFailClosed:
         assert list(_prompt_version_queryset(denied_request, org_template.id)) == []
         assert list(_prompt_version_queryset(denied_request, sample_template.id)) == []
 
+        allowed_request = self._allowed_request(tenant_setup)
+        assert _ids(_prompt_version_queryset(allowed_request, org_b_template.id)) == {
+            org_b_version.id
+        }
+        assert list(_prompt_version_queryset(allowed_request, org_template.id)) == []
+
     def test_prompt_folder_viewset_and_serializer_fail_closed(self, tenant_setup):
         org_folder = PromptFolder.no_workspace_objects.create(
             name="Org A Folder",
@@ -390,7 +433,13 @@ class TestDirectRequestOrganizationCallersFailClosed:
             workspace=tenant_setup.ws_a,
             is_sample=False,
         )
-        PromptFolder.no_workspace_objects.create(
+        org_b_folder = PromptFolder.no_workspace_objects.create(
+            name="Org B Folder",
+            organization=tenant_setup.org_b,
+            workspace=tenant_setup.ws_b,
+            is_sample=False,
+        )
+        sample_folder = PromptFolder.no_workspace_objects.create(
             name="Sample Folder",
             organization=None,
             workspace=None,
@@ -406,10 +455,24 @@ class TestDirectRequestOrganizationCallersFailClosed:
         with pytest.raises(drf_serializers.ValidationError):
             serializer.validate_prompt_folder(org_folder)
 
+        allowed_request = self._allowed_request(tenant_setup)
+        view.request = allowed_request
+        allowed_folder_ids = _ids(view.get_queryset())
+        assert org_b_folder.id in allowed_folder_ids
+        assert sample_folder.id in allowed_folder_ids
+        assert org_folder.id not in allowed_folder_ids
+
+        allowed_serializer = PromptTemplateSerializer(
+            context={"request": allowed_request}
+        )
+        assert allowed_serializer.validate_prompt_folder(org_b_folder) == org_b_folder
+        with pytest.raises(drf_serializers.ValidationError):
+            allowed_serializer.validate_prompt_folder(org_folder)
+
     def test_simulator_agent_queryset_and_serializer_create_fail_closed(
         self, tenant_setup
     ):
-        SimulatorAgent.no_workspace_objects.create(
+        org_a_agent = SimulatorAgent.no_workspace_objects.create(
             name="Org A Simulator",
             prompt="Be helpful",
             voice_provider="openai",
@@ -417,6 +480,15 @@ class TestDirectRequestOrganizationCallersFailClosed:
             model="gpt-4o-mini",
             organization=tenant_setup.org_a,
             workspace=tenant_setup.ws_a,
+        )
+        org_b_agent = SimulatorAgent.no_workspace_objects.create(
+            name="Org B Simulator",
+            prompt="Be helpful in B",
+            voice_provider="openai",
+            voice_name="alloy",
+            model="gpt-4o-mini",
+            organization=tenant_setup.org_b,
+            workspace=tenant_setup.ws_b,
         )
 
         denied_request = self._denied_request(tenant_setup)
@@ -438,6 +510,26 @@ class TestDirectRequestOrganizationCallersFailClosed:
         assert not SimulatorAgent.no_workspace_objects.filter(
             name="Blocked Simulator"
         ).exists()
+
+        allowed_request = self._allowed_request(tenant_setup)
+        allowed_ids = _ids(simulator_agent_queryset(allowed_request))
+        assert allowed_ids == {org_b_agent.id}
+        assert org_a_agent.id not in allowed_ids
+
+        allowed_serializer = SimulatorAgentSerializer(
+            data={
+                "name": "Allowed Org B Simulator",
+                "prompt": "Saved in Org B",
+                "voice_provider": "openai",
+                "voice_name": "alloy",
+                "model": "gpt-4o-mini",
+            },
+            context={"request": allowed_request},
+        )
+        assert allowed_serializer.is_valid(), allowed_serializer.errors
+        created = allowed_serializer.save()
+        assert created.organization_id == tenant_setup.org_b.id
+        assert created.workspace_id == tenant_setup.ws_b.id
 
     def test_agent_prompt_optimiser_serializer_and_viewset_fail_closed(
         self, tenant_setup
@@ -466,11 +558,35 @@ class TestDirectRequestOrganizationCallersFailClosed:
             completed_calls=1,
             agent_optimiser=agent_optimiser,
         )
-        AgentPromptOptimiserRun.no_workspace_objects.create(
+        org_a_run = AgentPromptOptimiserRun.no_workspace_objects.create(
             name="Org A Prompt Optimiser",
             agent_optimiser=agent_optimiser,
             agent_optimiser_run=agent_optimiser_run,
             test_execution=test_execution,
+            optimiser_type=AgentPromptOptimiserRun.OptimiserType.PROTEGI,
+            model="gpt-4o-mini",
+            status=AgentPromptOptimiserRun.Status.COMPLETED,
+            result={},
+            configuration={},
+        )
+        run_test_b = RunTest.no_workspace_objects.create(
+            name="Org B RunTest",
+            organization=tenant_setup.org_b,
+            workspace=tenant_setup.ws_b,
+        )
+        test_execution_b = TestExecution.no_workspace_objects.create(
+            run_test=run_test_b,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_scenarios=1,
+            total_calls=1,
+            completed_calls=1,
+            agent_optimiser=agent_optimiser,
+        )
+        org_b_run = AgentPromptOptimiserRun.no_workspace_objects.create(
+            name="Org B Prompt Optimiser",
+            agent_optimiser=agent_optimiser,
+            agent_optimiser_run=agent_optimiser_run,
+            test_execution=test_execution_b,
             optimiser_type=AgentPromptOptimiserRun.OptimiserType.PROTEGI,
             model="gpt-4o-mini",
             status=AgentPromptOptimiserRun.Status.COMPLETED,
@@ -484,5 +600,19 @@ class TestDirectRequestOrganizationCallersFailClosed:
         assert list(serializer._test_execution_queryset()) == []
 
         view = AgentPromptOptimiserRunViewSet()
+        view.action = "retrieve"
         view.request = denied_request
         assert list(view.get_queryset()) == []
+
+        allowed_request = self._allowed_request(tenant_setup)
+        allowed_serializer = AgentPromptOptimiserRunCreateSerializer(
+            context={"request": allowed_request}
+        )
+        assert _ids(allowed_serializer._test_execution_queryset()) == {
+            test_execution_b.id
+        }
+
+        view.request = allowed_request
+        allowed_run_ids = _ids(view.get_queryset())
+        assert allowed_run_ids == {org_b_run.id}
+        assert org_a_run.id not in allowed_run_ids

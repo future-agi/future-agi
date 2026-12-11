@@ -43,10 +43,29 @@ def request_organization(request=None):
     return None if organization is _UNSET else organization
 
 
+def _authenticated_request_workspace(request):
+    """Return the workspace bound on ``request``, or ``_UNSET``."""
+    workspace = getattr(request, "workspace", _UNSET)
+    if workspace is not _UNSET:
+        return workspace
+    for target in (request, getattr(request, "_request", None)):
+        scope = getattr(target, "_authenticated_request_scope", _UNSET)
+        if isinstance(scope, tuple) and len(scope) > 1:
+            return scope[1]
+    return _UNSET
+
+
 def request_workspace(request=None):
+    """Return the workspace for ``request``.
+
+    When ``request`` carries a bound ``workspace`` attribute or
+    ``_authenticated_request_scope`` (including explicit ``None``), return it
+    without consulting the ambient context. Unbound requests and non-request
+    callers (``request=None``) continue reading ``get_current_workspace()``.
+    """
     if request is not None:
-        workspace = getattr(request, "workspace", None)
-        if workspace is not None:
+        workspace = _authenticated_request_workspace(request)
+        if workspace is not _UNSET:
             return workspace
     return get_current_workspace()
 
