@@ -296,4 +296,27 @@ describe("AgentReadingState", () => {
       "Check failed for v1: Couldn't reach this agent on the provider.",
     );
   });
+
+  it("shows call counts and offers Retry read when v1 hits agent_reading_call_limit", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "agent_reading_call_limit",
+        message: "We stopped reading this agent because it was taking too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
+      },
+    });
+    show(new QueryClient());
+
+    const banner = screen.getByTestId("agent-reading-state");
+    expect(banner).toHaveTextContent("Couldn't read v1:");
+    expect(banner).toHaveTextContent("(61/60 model calls)");
+    fireEvent.click(screen.getByRole("button", { name: "Retry read" }));
+    expect(retryMutate).toHaveBeenCalledWith(
+      { versionId: "v1" },
+      expect.any(Object),
+    );
+  });
 });

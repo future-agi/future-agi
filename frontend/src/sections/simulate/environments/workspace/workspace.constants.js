@@ -233,6 +233,8 @@ export const WORKSPACE_COPY = {
     suitePrefix: "scenarios",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
+    noSubject: "None yet",
+    untilAgent: "Versions start once you connect an agent.",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
@@ -949,6 +951,10 @@ export const agentDiffersTag = (agentLabel, envLabel) => {
     ? `${agent} differs from ${env}`
     : "Agent differs from its environment version";
 };
+export const agentDiffersHint = (agentLabel, envLabel) =>
+  agentLabel && envLabel
+    ? `This run used agent ${agentLabel}. Environment ${envLabel} was built from a different agent version, so compare its results with older runs carefully.`
+    : "This run used a different agent version than the one its environment version was built from, so compare its results with older runs carefully.";
 
 // The review of unsaved changes, before they become a version.
 const SAVE_KIND = {

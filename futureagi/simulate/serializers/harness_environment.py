@@ -10,7 +10,9 @@ from model_hub.serializers.contracts import JsonObjectRequestField
 from simulate.constants.harness_environment import (
     ACTORS_TABS,
     ADAPTATION_STATES,
+    AGENT_TYPE_BROWSER,
     AGENT_TYPE_CHAT,
+    AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
     RUN_KIND_ENVIRONMENT,
@@ -121,7 +123,13 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
         ),
     )
     agent_type = serializers.ChoiceField(
-        required=False, choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT)
+        required=False,
+        choices=(
+            AGENT_TYPE_VOICE,
+            AGENT_TYPE_CHAT,
+            AGENT_TYPE_BROWSER,
+            AGENT_TYPE_COMPUTER,
+        ),
     )
 
 
@@ -135,6 +143,35 @@ class HarnessEnvironmentDetailQuerySerializer(serializers.Serializer):
     def to_internal_value(self, data):
         # QueryDict otherwise treats an explicitly blank optional selector as absent.
         return super().to_internal_value(dict(data.items()))
+
+
+class HarnessEnvironmentSurfaceSitesSerializer(serializers.Serializer):
+    """Editable Browser/CUA surface settings (stored separately from immutable build provenance)."""
+
+    browser_allowed_sites = serializers.ListField(
+        child=serializers.CharField(), required=False, allow_empty=True
+    )
+    browser_host_overrides = serializers.DictField(
+        child=serializers.CharField(), required=False
+    )
+    browser_first_page = serializers.CharField(required=False, allow_blank=True)
+    browser_viewport = serializers.DictField(required=False)
+    browser_local_world = serializers.BooleanField(required=False)
+    browser_read_only_writes = serializers.BooleanField(required=False)
+    surface_works_by = serializers.ChoiceField(
+        choices=["page", "screen"], required=False
+    )
+    simulated_sites = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True
+    )
+    action_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    max_parallel_browsers = serializers.IntegerField(
+        required=False, min_value=1, max_value=100
+    )
+
+
+class HarnessEnvironmentSurfaceSitesResponseSerializer(serializers.Serializer):
+    surface = serializers.DictField(allow_null=True)
 
 
 class HarnessEnvironmentRenameSerializer(serializers.Serializer):
@@ -177,7 +214,13 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     domain = serializers.CharField(allow_null=True)
     source_kind = serializers.CharField()
     agent_type = serializers.ChoiceField(
-        choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT), allow_null=True
+        choices=(
+            AGENT_TYPE_VOICE,
+            AGENT_TYPE_CHAT,
+            AGENT_TYPE_BROWSER,
+            AGENT_TYPE_COMPUTER,
+        ),
+        allow_null=True,
     )
     status = serializers.ChoiceField(
         choices=(
@@ -674,8 +717,9 @@ class HarnessEnvironmentToolStatusSerializer(serializers.Serializer):
 
     tool = serializers.CharField()
     status = serializers.ChoiceField(
-        choices=("simulated", "in_process", "unsupported", "unknown"),
+        choices=("simulated", "in_process", "surface", "unsupported", "unknown"),
         help_text="simulated: the world's door stands in front of it; in_process: it runs inside the agent; "
+        "surface: it drives the simulated browser or desktop surface; "
         "unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
     )
     status_label = serializers.CharField(
@@ -1126,6 +1170,11 @@ class HarnessEnvironmentWorldSerializer(serializers.Serializer):
     stores = HarnessEnvironmentStoreSerializer(many=True)
     tables = HarnessEnvironmentWorldTableSerializer(many=True)
     total_rows = serializers.IntegerField(help_text="The seeded rows across `tables`.")
+    surface = serializers.DictField(
+        required=False,
+        allow_null=True,
+        help_text="Browser/desktop surface configuration when present.",
+    )
 
 
 class HarnessEnvironmentSubGoalSerializer(serializers.Serializer):
@@ -1159,6 +1208,9 @@ class HarnessEnvironmentScenarioSerializer(serializers.Serializer):
     outcome = serializers.CharField(allow_null=True)
     status = serializers.CharField()
     call_execution_id = serializers.UUIDField(allow_null=True)
+    surface_task = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, allow_null=True
+    )
 
 
 class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSerializer):
@@ -1641,6 +1693,12 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
     keywords = serializers.ListField(child=serializers.CharField())
     background_noise = serializers.CharField(allow_blank=True, allow_null=True)
     max_turns = serializers.IntegerField(allow_null=True)
+    surface_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    surface_task = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
     status = serializers.CharField(
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )

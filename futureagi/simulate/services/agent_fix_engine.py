@@ -13,13 +13,14 @@ import subprocess
 import tarfile
 import tempfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, NamedTuple
 
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -40,18 +41,20 @@ from simulate.pydantic_schemas.agent_fix import (
     FailureOwner,
 )
 from simulate.selectors.agent_fix import (
+    VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
     committed_usd,
+    effective_usd_per_execution,
     fix_lineage,
     graded_check_runs,
     is_graded_label,
     is_outside_attempt,
     runs_lacking_verdicts,
-    worst_case_usd_per_execution,
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_usage import require_harness_call_usage
@@ -63,6 +66,10 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.websocket_notifications import (
+    notify_epoch_update,
+    schedule_epoch_update,
+)
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -73,6 +80,7 @@ _ENDING_STATES = {
     Ending.NO_IMPROVEMENT: AgentFixRun.State.NO_IMPROVEMENT,
     Ending.NOT_REPRODUCED: AgentFixRun.State.NOT_REPRODUCED,
     Ending.OUT_OF_BUDGET: AgentFixRun.State.OUT_OF_BUDGET,
+    Ending.OUT_OF_TIME: AgentFixRun.State.OUT_OF_TIME,
     Ending.FAILED: AgentFixRun.State.FAILED,
 }
 MAX_PATCH_BYTES = 2 * 1024 * 1024
@@ -346,6 +354,7 @@ def add_candidate(
                     attempt=attempt,
                     agent_version=str(candidate.agent_version_id),
                 )
+                schedule_epoch_update(locked, event="stage_changed")
     if candidate.patch_object_key != patch_key and not (
         _has_legacy_key(candidate) and _checked_files(candidate) == files
     ):
@@ -486,9 +495,8 @@ def archive_files(body: bytes) -> dict[str, bytes]:
     or ".." part.
 
     The headers are read one at a time, and reading stops at the first over the limit: a
-    small gzip of a huge number of entries, files, folders or links, is never expanded."""
-    max_bytes = settings.AGENT_FIX_MAX_TREE_BYTES
-    max_files = settings.AGENT_FIX_MAX_TREE_FILES
+    small gzip of a huge number of entries, files, folders or links, is never expanded.
+    A launch checks the agent's repository against the same limits (agent_fix_tree)."""
     too_large = HostedHarnessError(
         "fix_tree_too_large",
         "the candidate's tree is over the size limit",
@@ -503,13 +511,7 @@ def archive_files(body: bytes) -> dict[str, bytes]:
                 if member.isfile():
                     size += member.size
                     members.append(member)
-                # A folder or link is an entry too. A tree has fewer of them than files,
-                # so twice the file limit bounds the entries of every kind.
-                if (
-                    len(members) > max_files
-                    or entries > 2 * max_files
-                    or size > max_bytes
-                ):
+                if over_tree_limits(len(members), size, entries):
                     raise too_large
             files = {}
             for member in members:
@@ -556,17 +558,45 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
         )
     environment = fix_run.environment
     kind = agent_kind(environment)
-    parallelism = check_run_parallelism(fix_run)
-    finished = _finished_earlier(
-        fix_run, request, kind.run_options(fix_run, version_id), parallelism
+    is_variations = request.label == VARIATIONS_LABEL
+    options = kind.run_options(fix_run, version_id)
+    parallelism = (
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+        if is_variations
+        else check_run_parallelism(fix_run)
     )
-    idempotency_key = f"fix:{fix_run.id}:{request.label}"
+    finished = _finished_earlier(
+        fix_run,
+        request,
+        options,
+        None if is_variations else parallelism,
+    )
+    canceled_q = Q(
+        state__in=(
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.CLEANING_UP,
+        )
+    ) | Q(cancel_requested_at__isnull=False)
+    canceled_count = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run=fix_run, fix_label=request.label, deleted=False
+        )
+        .filter(canceled_q)
+        .count()
+    )
+    idempotency_key = (
+        f"fix:{fix_run.id}:{request.label}:r{canceled_count}"
+        if canceled_count > 0
+        else f"fix:{fix_run.id}:{request.label}"
+    )
     replay = (
         finished is not None
         or HostedHarnessJob.no_workspace_objects.filter(
             environment=environment,
             idempotency_key=run_idempotency_key(environment, idempotency_key),
-        ).exists()
+        )
+        .exclude(canceled_q)
+        .exists()
     )
     executions = len(request.scenario_keys) * request.trials
     if not replay:
@@ -575,7 +605,15 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
         require_harness_call_usage(environment)
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        if not is_variations:
+            locked_parallelism = check_run_parallelism(locked)
+            if locked_parallelism != parallelism:
+                parallelism = locked_parallelism
+                finished = _finished_earlier(locked, request, options, parallelism)
         if finished is not None:
+            if not is_variations:
+                _latch_parallelism(locked, parallelism)
+                fix_run.engine_notes = locked.engine_notes
             # Read under the fix's lock: the same request, sent twice at once, adopts once.
             adopted_by, graded_at = (
                 HostedHarnessJob.no_workspace_objects.filter(id=finished.id)
@@ -596,7 +634,10 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
                 )
                 finished.graded_for = locked
             return finished
-        if not replay:
+        if not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment,
+            idempotency_key=run_idempotency_key(environment, idempotency_key),
+        ).exists():
             _require_budget(locked, executions)
         run, created = create_selected_harness_run(
             environment,
@@ -619,6 +660,19 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     return run
 
 
+def _latch_parallelism(locked: AgentFixRun, parallelism: int) -> None:
+    """Pin a fix's reused baseline parallelism on its own row so a mid-run snapshot
+    upgrade cannot split later repeats or candidates onto a higher parallelism."""
+    notes = (
+        dict(locked.engine_notes) if isinstance(locked.engine_notes, Mapping) else {}
+    )
+    if notes.get("check_run_parallelism") == parallelism:
+        return
+    notes["check_run_parallelism"] = parallelism
+    locked.engine_notes = notes
+    locked.save(update_fields=["engine_notes", "updated_at"])
+
+
 def _repeat_seed(fix_run: AgentFixRun, repeat: int) -> int:
     """One seed for a repeat, in both arms: the arms stay paired and the repeats differ. A
     retry keeps the seeds of the fix it retries, so it pairs with what it reuses."""
@@ -630,12 +684,12 @@ def _finished_earlier(
     fix_run: AgentFixRun,
     request: CheckRunRequest,
     options: dict[str, Any],
-    parallelism: int,
+    parallelism: int | None,
 ) -> HostedHarnessJob | None:
     """The same check, finished by a failed fix this one retries: the user paid for it
     once, so it is read again instead of run again. Same label (or the label the engine asked
-    again under), versions, scenarios, trials and parallelism; a run that failed or was
-    canceled is run again."""
+    again under), versions, scenarios, trials, parallelism, and usable trial results; a run
+    that failed, was canceled, or ended with too many errored trials is run again."""
     earlier = fix_lineage(fix_run)[1:]
     picks = options.get("picks")
     if not earlier or picks is None:
@@ -696,8 +750,8 @@ def _fail_unscheduled(run: HostedHarnessJob) -> None:
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
     budget = Decimal(str(fix_run.request["budget_usd"]))
-    worst = worst_case_usd_per_execution()
-    needed = committed_usd(fix_run) + executions * worst
+    worst = effective_usd_per_execution(fix_run)
+    needed = committed_usd(fix_run, per_execution_usd=worst) + executions * worst
     if needed > budget:
         raise HostedHarnessError(
             "fix_budget_exhausted",
@@ -771,12 +825,18 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         # winner. The dispatch runs once the report commits, so the claim comes after it.
         if any(one["queued"] or one["skipped_existing"] for one in counts.values()):
             transaction.on_commit(
-                _graded_once_dispatched(run.id, [str(one.id) for one in configs]),
+                _graded_once_dispatched(
+                    run.id,
+                    [str(one.id) for one in configs],
+                    fix_run_id=fix_run.id,
+                ),
                 robust=True,
             )
 
 
-def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], None]:
+def _graded_once_dispatched(
+    run_id: Any, config_ids: list[str], *, fix_run_id: Any = None
+) -> Callable[[], None]:
     def mark() -> None:
         """Claim the run once its grading reached a call: the winner's Epoch then pays
         for its evals and keeps its read. Whether a finished call still lacks a verdict
@@ -790,6 +850,22 @@ def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], 
             return
         HostedHarnessJob.no_workspace_objects.filter(id=run_id).update(
             graded_at=timezone.now()
+        )
+        target_id = fix_run_id or run.graded_for_id or run.fix_run_id
+        if target_id is None:
+            return
+        target = AgentFixRun.no_workspace_objects.filter(id=target_id).first()
+        if target is None:
+            return
+        notify_epoch_update(
+            fix_run_id=target.id,
+            organization_id=target.organization_id,
+            environment_id=target.environment_id,
+            workspace_id=target.workspace_id,
+            event="eval_grading_updated",
+            state=str(target.state),
+            stage=str(target.stage or ""),
+            step=str(target.step or ""),
         )
 
     return mark
@@ -827,6 +903,23 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        prev_stage = locked.stage
+        prev_step = locked.step
+        prev_plan = locked.plan
+        prev_diagnosis = locked.diagnosis
+        track_candidates = report.ending is None and bool(
+            report.candidates or report.winner_candidate_id
+        )
+        prev_candidates = (
+            {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            if track_candidates
+            else None
+        )
         locked.stage = report.stage
         locked.heartbeat_at = timezone.now()
         # An engine that does not send them keeps what an earlier report said.
@@ -836,7 +929,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             locked.plan = report.plan.model_dump(mode="json")
         if report.diagnosis is not None:
             locked.diagnosis = report.diagnosis.model_dump(mode="json")
-        if report.lost_models or report.last_error:
+        if report.lost_models or report.last_error or report.checkpoint is not None:
             locked.engine_notes = _engine_notes(locked.engine_notes, report)
         if report.ending is not None:
             exclude = {
@@ -846,6 +939,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 "diagnosis",
                 "lost_models",
                 "last_error",
+                "checkpoint",
             }
             if report.stopped_at_budget is None:
                 exclude.add("stopped_at_budget")
@@ -863,9 +957,12 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             ]
         )
         for update in report.candidates:
-            AgentFixCandidate.no_workspace_objects.filter(
+            candidate_qs = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=update.candidate_id
-            ).update(
+            )
+            if update.outcome != CandidateOutcome.WINNER:
+                candidate_qs = candidate_qs.exclude(outcome=CandidateOutcome.WINNER)
+            candidate_qs.update(
                 outcome=update.outcome,
                 verdict=update.verdict.model_dump(mode="json")
                 if update.verdict
@@ -873,17 +970,45 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 updated_at=timezone.now(),
             )
         if report.winner_candidate_id:
-            AgentFixCandidate.no_workspace_objects.filter(
+            now_winner = timezone.now()
+            promoted = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=report.winner_candidate_id
-            ).update(outcome=CandidateOutcome.WINNER, updated_at=timezone.now())
+            ).update(outcome=CandidateOutcome.WINNER, updated_at=now_winner)
+            if promoted:
+                AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked, outcome=CandidateOutcome.WINNER
+                ).exclude(id=report.winner_candidate_id).update(
+                    outcome=CandidateOutcome.FINALIST, updated_at=now_winner
+                )
             _grade_winner(locked, report.winner_candidate_id)
-        if report.ending is not None:
+        if report.ending is not None and report.ending not in (
+            Ending.OUT_OF_BUDGET,
+            Ending.OUT_OF_TIME,
+        ):
             # A launch that died left candidates no later report names: none of them won.
             AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, outcome=CandidateOutcome.PENDING
             ).exclude(id__in=[one.candidate_id for one in report.candidates]).update(
                 outcome=CandidateOutcome.REJECTED, updated_at=timezone.now()
             )
+        candidates_changed = False
+        if track_candidates:
+            curr_candidates = {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            candidates_changed = curr_candidates != prev_candidates
+        meaningful_change = (
+            locked.stage != prev_stage
+            or locked.step != prev_step
+            or locked.plan != prev_plan
+            or locked.diagnosis != prev_diagnosis
+            or candidates_changed
+        )
+        if report.ending is None and meaningful_change:
+            schedule_epoch_update(locked, event="stage_changed")
     if report.ending is None:
         return locked
     return close_fix_run(
@@ -908,12 +1033,15 @@ def _engine_notes(
     lost = dict(stored.get("lost_models") or {})
     for model in report.lost_models:
         lost.setdefault(model, now)
-    return {
+    notes = {
         **stored,  # Preserve server-owned accounting when updating report fields.
         "lost_models": lost,
         "last_error": (report.last_error or "")[:LAST_ERROR_CHARS]
         or stored.get("last_error"),
     }
+    if report.checkpoint is not None:
+        notes["_checkpoint"] = report.checkpoint
+    return notes
 
 
 def _ending_failure(

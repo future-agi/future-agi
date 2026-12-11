@@ -104,7 +104,7 @@
     "attr-noncontent-01": {
       "scrubbed": {
         "input.mime_type": "user@example.com",
-        "llm.model_name": "user@example.com",
+        "llm.model_name": "<EMAIL_ADDRESS>",
         "openinference.span.kind": "LLM",
         "service.name": "user@example.com"
       }

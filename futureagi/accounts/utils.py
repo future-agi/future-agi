@@ -164,18 +164,20 @@ def lock_owner_memberships(organization, target_membership_id):
     return target, active_owner_count
 
 
-def lock_account_and_membership(organization, target_user):
+def lock_account_and_membership(organization, target_user, *, no_key=False):
     """Lock ``target_user``'s account row, then their membership row in
     ``organization``, and return that row (active or not) or ``None``.
 
     For callers that read neither the Owner rows nor the legacy role: nothing
     else is locked, so two of them working on different members never wait on
     each other's rows. The order, account row then membership, is the one
-    ``lock_account_and_owner_memberships`` takes.
+    ``lock_account_and_owner_memberships`` takes. With ``no_key=True``,
+    concurrent grants can reference the membership while its role and active
+    state remain stable.
     """
     target_user.lock_row()
     return (
-        OrganizationMembership.no_workspace_objects.select_for_update()
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
         .filter(user=target_user, organization=organization)
         .order_by("pk")
         .first()
@@ -469,7 +471,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")
     # UserSignupSerializer trims the password before it validates and stores it.
-    validate_password(password.strip())
+    validate_password(password.strip(), user=User(email=email, name=full_name))
     signup_data = {
         "email": email,
         "full_name": full_name,
@@ -509,6 +511,43 @@ def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
     return False
 
 
+def removed_membership_refusal(user, organization, email):
+    """The error code for inviting ``user`` back into ``organization``, if any.
+
+    A membership row in the organization that was removed or deactivated comes
+    back only through Reactivate or an organization Admin's invite, which check
+    who may restore it and at what level. Returns ``INVITE_PENDING_EXPIRED``
+    when the account has never been active and every invite still pending for
+    ``email`` has expired, ``INVITE_MEMBERSHIP_REMOVED`` for any other such row,
+    and ``None`` for a current member, an account with no membership row here,
+    or one that has never been active and holds an invite it can still accept.
+    """
+    org_memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=organization
+    )
+    if not org_memberships.exists():
+        return None
+    live_membership = org_memberships.filter(deleted=False).first()
+    if live_membership is not None and live_membership.is_active:
+        return None
+    # Only an account that has never been active is still waiting to join;
+    # any other inactive row was removed or deactivated, whatever invite was
+    # left open. The invite must also be one that can still be accepted.
+    if live_membership is not None and not user.is_active and not user.ever_activated:
+        pending_invites = list(
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=email,
+                status=InviteStatus.PENDING,
+            )
+        )
+        if any(not invite.is_expired for invite in pending_invites):
+            return None
+        if pending_invites:
+            return "INVITE_PENDING_EXPIRED"
+    return "INVITE_MEMBERSHIP_REMOVED"
+
+
 def persist_pending_org_invite(
     organization,
     target_email,
@@ -529,7 +568,8 @@ def persist_pending_org_invite(
     unique_pending_invite_per_org_email constraint. org_role may be None for
     workspace-only invites (falls back to Level.VIEWER). workspace_access,
     when given, is written as is instead of workspace_role in each of
-    workspaces. Returns the invite.
+    workspaces. An existing pending invite also gets a fresh expiry, so the
+    new email has a full validity period. Returns the invite.
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
     if workspace_access is None:
@@ -537,7 +577,7 @@ def persist_pending_org_invite(
         workspace_access = [
             {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
         ]
-    invite, _created = OrganizationInvite.objects.update_or_create(
+    invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
@@ -547,6 +587,8 @@ def persist_pending_org_invite(
             "invited_by": invited_by,
         },
     )
+    if not created:
+        invite.refresh_expiration()
     return invite
 
 

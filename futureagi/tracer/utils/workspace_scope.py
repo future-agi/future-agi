@@ -1,5 +1,6 @@
 from django.db.models import Q
 
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.project import Project
 
 
@@ -10,12 +11,19 @@ def get_request_organization(request):
 
 
 def project_workspace_scope_q(request, project_prefix="project__"):
+    """Rows whose project lies in the request's organization and workspace.
+
+    With no workspace the scope is the organization, except for a request that
+    reads no workspace rows (``withholds_workspace_rows``), which matches none.
+    """
     organization = get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
 
     workspace = getattr(request, "workspace", None) or getattr(
         getattr(request, "user", None), "workspace", None
     )
+    if not workspace and withholds_workspace_rows(request):
+        return no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (

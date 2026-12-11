@@ -1140,6 +1140,113 @@ def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
 
 
 @pytest.mark.django_db
+def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    original_config = _synthetic_create_payload(
+        "Limited Synthetic Dataset",
+        columns=[
+            {
+                "name": "question",
+                "data_type": "text",
+                "description": "Question",
+                "property": "question",
+            },
+            {
+                "name": "answer",
+                "data_type": "text",
+                "description": "Answer",
+                "property": "answer",
+            },
+        ],
+    )
+    dataset = Dataset.objects.create(
+        name="Limited Synthetic Dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        synthetic_dataset_config=original_config,
+        column_order=[],
+        column_config={},
+    )
+    question = Column.objects.create(
+        name="question",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    answer = Column.objects.create(
+        name="answer",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    column_order = [str(question.id), str(answer.id)]
+    dataset.column_order = column_order
+    dataset.column_config = {
+        col_id: {"is_visible": True, "is_frozen": None} for col_id in column_order
+    }
+    dataset.save(update_fields=["column_order", "column_config"])
+    for i in range(10):
+        row = Row.objects.create(dataset=dataset, order=i)
+        Cell.objects.create(dataset=dataset, column=question, row=row, value=f"q{i}")
+        Cell.objects.create(dataset=dataset, column=answer, row=row, value=f"a{i}")
+    original_column_config = dict(dataset.column_config)
+
+    usage_calls = []
+
+    class _LimitReachedCallLog:
+        status = "resource_limit"
+
+        def save(self):
+            return None
+
+    def refuse_usage(*args, **kwargs):
+        usage_calls.append((args, kwargs))
+        return _LimitReachedCallLog()
+
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic."
+        "log_and_deduct_cost_for_resource_request",
+        refuse_usage,
+    )
+    queued_tasks = []
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic.generate_new_rows.delay",
+        lambda *args, **kwargs: queued_tasks.append((args, kwargs)),
+    )
+
+    response = auth_client.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        _synthetic_create_payload(
+            "Renamed Synthetic Dataset",
+            num_rows=31,
+            columns=[original_config["columns"][0]],
+            regenerate=False,
+        ),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert len(usage_calls) == 1
+    assert queued_tasks == []
+    dataset.refresh_from_db()
+    assert dataset.name == "Limited Synthetic Dataset"
+    assert dataset.synthetic_dataset_config == original_config
+    assert dataset.column_order == column_order
+    assert dataset.column_config == original_column_config
+    assert Row.objects.filter(dataset=dataset, deleted=False).count() == 10
+    assert Column.objects.filter(dataset=dataset, deleted=False).count() == 2
+    answer.refresh_from_db()
+    assert answer.deleted is False
+    assert sorted(
+        Cell.objects.filter(column=answer, deleted=False).values_list(
+            "value", flat=True
+        )
+    ) == sorted(f"a{i}" for i in range(10))
+
+
+@pytest.mark.django_db
 def test_add_synthetic_data_accepts_columns_without_skip_or_is_new(
     auth_client, organization, workspace, user, monkeypatch
 ):

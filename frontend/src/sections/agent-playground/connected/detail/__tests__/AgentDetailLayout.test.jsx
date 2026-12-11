@@ -186,7 +186,7 @@ describe("AgentDetailLayout", () => {
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).toHaveTextContent(HOSTED.assistant_id);
     expect(subline).toHaveTextContent(/Connected \d+d ago/);
-    expect(subline).toHaveTextContent("No environment yet");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it.each([
@@ -371,7 +371,7 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
   });
 
-  it("shows the GitHub badge without repeating GitHub in the subline for a code agent", async () => {
+  it("shows the GitHub badge without repeating GitHub or an environment count in the subline for a code agent", async () => {
     serve(CODE);
     renderAt(`${base(CODE)}/overview`);
     expect(await screen.findByTestId("agent-source-badge")).toHaveTextContent(
@@ -379,7 +379,7 @@ describe("AgentDetailLayout", () => {
     );
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).not.toHaveTextContent("GitHub");
-    expect(subline).toHaveTextContent("1 environment");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it("keeps the header and tabs in place while the agent loads", async () => {

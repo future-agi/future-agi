@@ -482,12 +482,7 @@ class MCPConnectorAuthenticateView(APIView):
             from ee.falcon_ai import outbound
 
             try:
-                with outbound.redirecting_client(10) as client:
-                    resp = client.get(
-                        connector.server_url,
-                        headers={"Accept": "text/event-stream"},
-                    )
-                if resp.status_code == 401:
+                if outbound.status_of(connector.server_url, timeout=10) == 401:
                     # Server requires auth — check if it supports OAuth
                     connector.auth_type = "oauth"
                     if not connector.save_if_target_unchanged(

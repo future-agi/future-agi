@@ -466,6 +466,8 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
 
     if provider_transcript:
         for msg in provider_transcript:
+            if not isinstance(msg, dict):
+                continue
             role = msg.get("role", "")
             content = msg.get("content", "")
             if (
@@ -498,6 +500,8 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
         if raw_messages:
             from_raw = []
             for msg in raw_messages:
+                if not isinstance(msg, dict):
+                    continue
                 role = msg.get("role", "")
                 content = msg.get("message", "")
                 if (
