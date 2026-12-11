@@ -62,7 +62,58 @@ class HostedHarnessGatewayWorkflow:
                         ),
                         result_type=HostedHarnessLaunchOutput,
                     )
-                    attempt_id = launched.attempt_id
+                    if launched.attempt_id is None:
+                        wait_seconds = (
+                            launched.wait_seconds
+                            if launched.wait_seconds is not None
+                            else 5.0
+                        )
+                        try:
+                            await workflow.wait_condition(
+                                lambda: self.cancel_requested,
+                                timeout=timedelta(seconds=max(1.0, wait_seconds)),
+                            )
+                        except TimeoutError:
+                            pass
+                        if self.cancel_requested:
+                            recovery = await workflow.execute_activity(
+                                "record_hosted_harness_launch_failure",
+                                HostedHarnessLaunchFailureInput(
+                                    job_id=input.job_id,
+                                    code="launch_stopped",
+                                    message="canceled while waiting for bundle certification",
+                                    domain="environment",
+                                    retryable=False,
+                                ),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=1),
+                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                result_type=HostedHarnessLaunchRecoveryOutput,
+                            )
+                            if recovery.attempt_id is None:
+                                return HostedHarnessGatewayOutput(
+                                    job_id=input.job_id, state=recovery.state
+                                )
+                            attempt_id = recovery.attempt_id
+                        else:
+                            turns += 1
+                            if (
+                                turns >= _MAX_POLL_TURNS
+                                or workflow.info().is_continue_as_new_suggested()
+                            ):
+                                workflow.continue_as_new(
+                                    replace(
+                                        input,
+                                        checkpoint=HostedHarnessGatewayCheckpoint(
+                                            attempt_id=None,
+                                            backoff_seconds=backoff,
+                                            cancel_requested=self.cancel_requested,
+                                        ),
+                                    )
+                                )
+                            continue
+                    else:
+                        attempt_id = launched.attempt_id
             except ActivityError as exc:
                 if isinstance(exc.cause, CancelledError):
                     raise
