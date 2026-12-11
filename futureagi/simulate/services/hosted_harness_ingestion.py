@@ -6,8 +6,9 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
@@ -298,6 +299,20 @@ def _normalized_artifact_content_type(
     return supplied
 
 
+def _signal_terminal_best_effort(job_id: str, attempt_id: str) -> None:
+    from simulate.temporal.client import signal_hosted_harness_terminal
+
+    try:
+        signal_hosted_harness_terminal(job_id, attempt_id=attempt_id)
+    except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback poll reconciles DB
+        logger.warning(
+            "hosted harness terminal wake signal failed job=%s attempt=%s",
+            job_id,
+            attempt_id,
+            exc_info=True,
+        )
+
+
 def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -320,6 +335,7 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
+        was_terminal = attempt.terminal_event_received
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
@@ -341,6 +357,15 @@ def ingest_event_batch(
                 "updated_at",
             ]
         )
+        if not was_terminal and attempt.terminal_event_received:
+            transaction.on_commit(
+                partial(
+                    _signal_terminal_best_effort,
+                    str(attempt.job_id),
+                    str(attempt.id),
+                ),
+                robust=True,
+            )
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -774,6 +799,14 @@ def ingest_manifest(
         job.state = HostedHarnessJob.State.CLEANING_UP
         job.current_stage = "cleaning_up"
         job.save(update_fields=["state", "current_stage", "updated_at"])
+        transaction.on_commit(
+            partial(
+                _signal_terminal_best_effort,
+                str(attempt.job_id),
+                str(attempt.id),
+            ),
+            robust=True,
+        )
         return manifest, True
 
 
@@ -1710,6 +1743,9 @@ def sub_goal_result(goal: dict[str, Any]) -> str | None:
 # The checks of a trial's case its proof never verified on the run's versions, kept on the call (`unverified_checks`).
 UNVERIFIED_KEY = "harness_unverified_checks"
 UNVERIFIED_REASON = "This check was never verified for this scenario, so it does not count against the agent."
+# In-memory marker placed by `graded_sub_goals` on sub-goals masked from the suite proof's `excused` list
+# (stripped on raw/unmasked reads so readers distinguish proof excusal from unmeasured evidence structurally).
+PROOF_EXCUSED_KEY = "proof_excused"
 
 
 def case_key(allocation: Any) -> str:
@@ -1719,33 +1755,154 @@ def case_key(allocation: Any) -> str:
     return str(source.scenario_key if source is not None else allocation.scenario_key)
 
 
-def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
-    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
-    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
-    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
-    which checks it could verify."""
+def case_proofs_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Current proof entry per scenario key for ``(suite_version_id,
+    environment_version_id)`` in one query: ``agent_version_id``'s own entry when it has
+    one, else the case's entry; none without a proof."""
     from simulate.services.harness_starting_records import scenario_token
     from simulate.services.harness_versioning.versions import OTHER_AGENTS
 
-    if not (job.suite_version_id and job.environment_version_id):
-        return []
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys or not (suite_version_id and environment_version_id):
+        return {}
     proofs = (
         HarnessSuiteValidation.no_workspace_objects.filter(
-            suite_version_id=job.suite_version_id,
-            environment_version_id=job.environment_version_id,
+            suite_version_id=suite_version_id,
+            environment_version_id=environment_version_id,
         )
         .values_list("proofs", flat=True)
         .first()
     ) or {}
-    token = scenario_token(scenario_key)
-    entry = next(
-        (one for key, one in proofs.items() if scenario_token(key) == token), None
+    if not isinstance(proofs, Mapping) or not proofs:
+        return {}
+    by_token: dict[str, Any] = {}
+    for key, entry in proofs.items():
+        by_token.setdefault(scenario_token(key), entry)
+    agent_id = str(agent_version_id)
+    out: dict[str, dict[str, Any]] = {}
+    for key in keys:
+        entry = by_token.get(scenario_token(key))
+        if not isinstance(entry, dict):
+            continue
+        own = (entry.get(OTHER_AGENTS) or {}).get(agent_id)
+        out[key] = own if isinstance(own, dict) else entry
+    return out
+
+
+def never_verified(entry: Mapping[str, Any], *, calls_seen: bool = True) -> list[str]:
+    """A proof entry's `excused` checks, less each that reads the agent's calls alone (`evidence` is exactly
+    `tool_calls`) when a run sees those calls (`calls_seen`): it records them with their outcomes, so its verdict on
+    such a check is the agent's. One that reads the world, or whose evidence the proof does not name, stays
+    unverified."""
+    evidence = entry.get("evidence")
+    reads = evidence if isinstance(evidence, Mapping) else {}
+    return sorted(
+        str(one)
+        for one in entry.get("excused") or []
+        if not (
+            calls_seen
+            and isinstance(kinds := reads.get(one), list)
+            and {str(kind) for kind in kinds} == {"tool_calls"}
+        )
     )
-    if not isinstance(entry, dict):
-        return []
-    own = (entry.get(OTHER_AGENTS) or {}).get(str(job.agent_version_id))
-    entry = own if isinstance(own, dict) else entry
-    return sorted(str(one) for one in entry.get("excused") or [])
+
+
+def calls_seen(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    entries: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Whether a run of the pair sees the agent's tool calls: False when its `tool_routing` readiness reads Blocked or
+    Unavailable (`uncaptured`). Read only when a proof excuses a check and names what it reads."""
+    if not any(one.get("excused") and one.get("evidence") for one in entries.values()):
+        return True
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.services.harness_scenario_lifecycle import uncaptured
+
+    environment_version = (
+        HarnessEnvironmentVersion.no_workspace_objects.select_related("job")
+        .filter(id=environment_version_id)
+        .first()
+    )
+    suite_version = HarnessSuiteVersion.no_workspace_objects.filter(
+        id=suite_version_id
+    ).first()
+    if environment_version is None or suite_version is None:
+        return True
+    return "tool_calls" not in uncaptured(
+        environment_version.job, suite_version, environment_version, entries
+    )
+
+
+def unverified_checks_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, list[str]]:
+    """Current unverified checks (`never_verified`) per scenario key, from `case_proofs_for_versions`: one list for a
+    run's grading and for Epoch, so both read a trial the same way."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    seen = calls_seen(suite_version_id, environment_version_id, entries)
+    return {
+        key: names
+        for key, entry in entries.items()
+        if (names := never_verified(entry, calls_seen=seen))
+    }
+
+
+def unverified_checks_for_run(
+    job: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+) -> dict[str, list[str]]:
+    """Current proof-excused checks per scenario key for ``job``'s suite and environment
+    versions in one query."""
+    return unverified_checks_for_versions(
+        job.suite_version_id,
+        job.environment_version_id,
+        scenario_keys,
+        agent_version_id=getattr(job, "agent_version_id", None),
+    )
+
+
+def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
+    """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
+    run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
+    reference, not the agent, so another version's still says which checks it could verify."""
+    return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
+
+
+def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:
+    """Strip any stray ``PROOF_EXCUSED_KEY`` from a receipt's sub-goals without copying
+    when absent, so unverified checks can only be marked by ``graded_sub_goals``."""
+    raw_sub_goals = body.get("sub_goals")
+    if not isinstance(raw_sub_goals, list) or not any(
+        isinstance(one, dict) and PROOF_EXCUSED_KEY in one for one in raw_sub_goals
+    ):
+        return body
+    return {
+        **body,
+        "sub_goals": [
+            (
+                {k: v for k, v in one.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(one, dict) and PROOF_EXCUSED_KEY in one
+                else one
+            )
+            for one in raw_sub_goals
+        ],
+    }
 
 
 def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
@@ -1753,11 +1910,21 @@ def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
     what the proof never showed passes right behaviour and fails wrong behaviour is never the agent's pass or failure."""
     return [
         (
-            {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
+            {
+                **goal,
+                "held": None,
+                "verdict": "unmeasured",
+                "reason": UNVERIFIED_REASON,
+                PROOF_EXCUSED_KEY: True,
+            }
             if isinstance(goal, dict)
             and goal.get("name") in unverified
             and sub_goal_result(goal) in SUB_GOAL_PASSED
-            else goal
+            else (
+                {k: v for k, v in goal.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(goal, dict) and PROOF_EXCUSED_KEY in goal
+                else goal
+            )
         )
         for goal in sub_goals
     ]
@@ -1768,9 +1935,10 @@ def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any
     passed: it fails only on a verified check or an evaluation that failed, else it has no score. A trial that ended on
     a failure of the agent's keeps its status; one that ended on a failure of ours (any other domain) is errored, never
     the agent's failure."""
+    clean = _strip_proof_excused_marker(body)
     if not unverified:
-        return body
-    raw_sub_goals = list(body.get("sub_goals") or [])
+        return clean
+    raw_sub_goals = list(clean.get("sub_goals") or [])
     sub_goals = graded_sub_goals(raw_sub_goals, unverified)
     status = body.get("status")
     failure = body.get("failure") if isinstance(body.get("failure"), dict) else None
@@ -1813,10 +1981,12 @@ def graded_call_receipt(metadata: Any) -> Any:
         metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
     )
     unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(receipt, dict):
+        return receipt
     return (
         graded_receipt(receipt, unverified)
-        if isinstance(receipt, dict) and unverified
-        else receipt
+        if unverified
+        else _strip_proof_excused_marker(receipt)
     )
 
 

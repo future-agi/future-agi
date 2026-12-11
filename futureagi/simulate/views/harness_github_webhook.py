@@ -86,9 +86,11 @@ class HarnessGitHubWebhookView(APIView):
         if event == "installation_repositories":
             forget_repositories(installation_id)
         else:
+            requester = change.validated_data.get("requester")
             apply_installation_event(
                 installation_id=installation_id,
                 action=change.validated_data["action"],
+                requester_id=requester["id"] if requester else None,
             )
         if _DELIVERY.fullmatch(delivery):
             cache.add(seen_key, True, timeout=86_400)

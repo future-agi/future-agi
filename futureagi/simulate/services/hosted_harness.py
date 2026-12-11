@@ -4191,6 +4191,7 @@ TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"
+FIX_SIBLING_CANCEL_REASON = "fix_sibling_canceled"
 # How a pair check (harness_versioning.validation) stops its own job: a newer default
 # move replaced the one it was checking for, or it ran past its deadline.
 SUPERSEDED_MOVE_CANCEL_REASON = "superseded_move"
@@ -4313,11 +4314,15 @@ def _never_started(job: HostedHarnessJob) -> bool:
 
 
 def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
     from simulate.services.harness_design_review import close_open_review
 
     validate_cancellation_reason(reason)
     if close_open_review(job):
         _close_build_source_review(job)
+    clear_build_checkpoint_on_commit(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
     job.cancel_requested_at = now
@@ -4341,9 +4346,14 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
-    job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
+    job.save(update_fields=["deleted", "deleted_at", "updated_at", *checkpoint_fields])
     _hide_run_test(job)
 
 
@@ -4370,10 +4380,15 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
     """
     if job.cancel_reason != DELETE_CANCEL_REASON or job.deleted:
         return []
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
     _hide_run_test(job)
-    return ["deleted", "deleted_at"]
+    return ["deleted", "deleted_at", *checkpoint_fields]
 
 
 def validate_cancellation_reason(reason: str) -> None:
@@ -4384,6 +4399,7 @@ def validate_cancellation_reason(reason: str) -> None:
         "ttl_exceeded",
         DELETE_CANCEL_REASON,
         "fix_ended",
+        FIX_SIBLING_CANCEL_REASON,
         SUPERSEDED_MOVE_CANCEL_REASON,
         CHECK_TIMED_OUT_CANCEL_REASON,
         RL_KEY_REVOKED_CANCEL_REASON,
@@ -5411,6 +5427,7 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
+    from simulate.services.harness_build_checkpoint import build_parked
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
@@ -5477,11 +5494,12 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
+        # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
         if (
             adaptation_settled(job)
             or customization_settled(job)
             or benchmark_job_settled(job)
+            or (build_parked(job) and job.cancel_requested_at is None)
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
@@ -5629,17 +5647,33 @@ def _settle_job(
             "code": "authoring_snapshot_missing",
             "message": "Validated scenarios or their durable bundle are missing",
         }
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+        should_delete_build_checkpoint_on_terminal,
+    )
+
+    deferred_fields = finish_deferred_delete(job)
+    checkpoint_fields = (
+        clear_build_checkpoint_on_commit(job)
+        if should_delete_build_checkpoint_on_terminal(job)
+        else []
+    )
     job.content_updated_at = now
     job.save(
-        update_fields=[
-            "state",
-            "terminal_at",
-            "current_stage",
-            "failure",
-            "content_updated_at",
-            "updated_at",
-            *finish_deferred_delete(job),
-        ]
+        update_fields=list(
+            dict.fromkeys(
+                [
+                    "state",
+                    "terminal_at",
+                    "current_stage",
+                    "failure",
+                    "content_updated_at",
+                    "updated_at",
+                    *deferred_fields,
+                    *checkpoint_fields,
+                ]
+            )
+        )
     )
     if metadata.get("benchmark_job"):
         if job.state == HostedHarnessJob.State.COMPLETED:
@@ -5748,6 +5782,15 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     from simulate.services.harness_versioning.validation import on_terminal
 
     on_terminal(job)
+    if job.split == "train" and ((job.payload or {}).get("metadata") or {}).get(
+        "policy_endpoint"
+    ):
+        from simulate.services.rl_evaluations import start_hosted_auto_evaluation
+
+        try:
+            start_hosted_auto_evaluation(job)
+        except Exception:
+            logger.exception("rl_hosted_auto_eval_start_failed", job_id=str(job.id))
     if not job.test_execution_id:
         return
     failure = job.failure or {}

@@ -281,6 +281,29 @@ export const SOURCES_COPY = {
   },
 };
 
+// A Knowledge base file whose content the server can't find: trying again
+// fails the same way, so the way out is another file.
+// The source reviews API names it in `error`, as hosted harness refusals do.
+export const isKbFileMissing = (error) =>
+  [error?.error, error?.code].includes("source_content_unavailable");
+
+// `knowledge` is the picked items ({ selection: { kb_id }, name }); the error's
+// `details` names the file the server couldn't read, when it knows it.
+export const KB_FILE_MISSING_COPY = {
+  message: (knowledge = [], error) => {
+    const { kb_id: kbId, file_name: fileName } = error?.details ?? {};
+    const kbName = knowledge.find(
+      (item) => item.selection?.kb_id === kbId,
+    )?.name;
+    const names = knowledge.map((item) => item.name).filter(Boolean);
+    const from = kbName || names.join(", ") || "the Knowledge base";
+    const what = fileName ? `${fileName} from ${from}` : `a file from ${from}`;
+    return `Couldn't read ${what}. Upload it again in the Knowledge base, or pick another file.`;
+  },
+  chooseAnother: "Choose another",
+  dismiss: "Dismiss",
+};
+
 // One switch for every source in a review, shown next to them (not folded away)
 // because it changes what the agent under test can see.
 export const SOURCE_VISIBILITY_COPY = {
