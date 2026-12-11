@@ -375,7 +375,7 @@ class TestInvestigationFindingAdapter:
         page = selectors.search_cluster_scan_issues(
             str(cluster.id), all_traces, "RateLimitReached", 1
         )
-        assert len(page) == 2
+        assert len(page) == 1
         assert selectors.count_matching_scan_issues(
             str(cluster.id), all_traces, "RateLimitReached"
         ) == (3, 2)

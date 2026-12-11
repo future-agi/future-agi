@@ -1,16 +1,29 @@
-"""Pin the cluster-RCA span aliasing contract (no DB).
+"""Pin the cluster-RCA span aliasing and ClickHouse search contracts (no DB).
 
 The agent reads span dicts by key, so the raw-SQL (``_rows_to_dicts``) and
 CHSpan-folded (``_chspan_to_agent_dict``) paths must emit the identical key set
 — drift = a silently-dropped field.
+
+Also pins the query-layer search contract for ``search_spans_in_traces``,
+``search_trace_ids``, and ``search_sessions_in_traces``:
+- exact ``uniqExact`` counts over the same predicate and project scope as the
+  page query, with ``server_execution_cap_ms`` passed on the count call;
+- count-read failure (``[]`` on an ungrouped aggregate) maps to ``None`` while
+  preserving the fetched page;
+- page-read failure maps to ``(None, None)``, distinct from a real empty page
+  ``([], (0, 0))`` / ``([], 0)``;
+- shared text predicate including ``status_message`` across all three searches.
 """
 
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tracer.services.clickhouse.cluster_rca_spans import (
     _AGENT_SPAN_KEYS,
+    _SEARCH_COUNT_EXECUTION_CAP_MS,
     _chspan_to_agent_dict,
+    _execute_read,
     search_sessions_in_traces,
     search_spans_in_traces,
     search_trace_ids,
@@ -105,15 +118,42 @@ def _predicate_after_from(sql: str) -> str:
     return after_from.strip()
 
 
+def _query_result(columns: list[str], rows: list[dict]) -> SimpleNamespace:
+    return SimpleNamespace(columns=columns, data=rows)
+
+
+def test_execute_read_forwards_server_execution_cap_ms_and_none_on_error():
+    ok_res = _query_result(["c"], [{"c": 7}])
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        return_value=ok_res,
+    ) as mock_exec:
+        out = _execute_read(
+            "SELECT 7",
+            {"pid": "proj-1"},
+            server_execution_cap_ms=4321,
+        )
+
+    assert out == [(7,)]
+    assert mock_exec.call_args.kwargs["server_execution_cap_ms"] == 4321
+
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=RuntimeError("ch down"),
+    ):
+        assert _execute_read("SELECT 1", {}) == []
+        assert _execute_read("SELECT 1", {}, none_on_error=True) is None
+
+
 def test_search_spans_returns_uniq_exact_counts_over_same_predicate():
-    seen: list[tuple[str, dict]] = []
+    seen: list[tuple[str, dict, dict]] = []
     responses = [
         [_raw_span_row("sp-1", "tr-1"), _raw_span_row("sp-2", "tr-2")],
         [(47, 20)],
     ]
 
-    def _fake_read(sql: str, params: dict) -> list:
-        seen.append((sql, dict(params)))
+    def _fake_read(sql: str, params: dict, **kwargs) -> list:
+        seen.append((sql, dict(params), dict(kwargs)))
         return responses[len(seen) - 1]
 
     with (
@@ -131,9 +171,11 @@ def test_search_spans_returns_uniq_exact_counts_over_same_predicate():
             "proj-1", ["tr-1", "tr-2", "tr-3"], "429", limit=2
         )
 
+    assert rows is not None
     assert len(rows) == 2
     assert counts == (47, 20)
     assert len(seen) == 2
+    assert seen[0][2].get("none_on_error") is True
     assert "uniqExact(id), uniqExact(trace_id)" in seen[1][0]
     assert _predicate_after_from(seen[0][0]) == _predicate_after_from(seen[1][0])
     assert seen[1][1] == {
@@ -141,6 +183,8 @@ def test_search_spans_returns_uniq_exact_counts_over_same_predicate():
         "tids": ["tr-1", "tr-2", "tr-3"],
         "q": "429",
     }
+    cap = seen[1][2].get("server_execution_cap_ms")
+    assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
 
 
 def test_search_spans_maps_empty_count_read_to_none_not_zero():
@@ -163,6 +207,7 @@ def test_search_spans_maps_empty_count_read_to_none_not_zero():
     ):
         rows, counts = search_spans_in_traces("proj-1", ["tr-1", "tr-2"], "429")
 
+    assert rows is not None
     assert len(rows) == 2
     assert counts is None
 
@@ -170,8 +215,11 @@ def test_search_spans_maps_empty_count_read_to_none_not_zero():
 def test_search_spans_preserves_legitimate_zero_match_row():
     with (
         patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=[[], [(0, 0)]],
+            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+            side_effect=[
+                _query_result(list(_AGENT_SPAN_KEYS), []),
+                _query_result(["s", "t"], [{"s": 0, "t": 0}]),
+            ],
         ),
         patch(
             "tracer.services.clickhouse.v2.trajectory_hydration."
@@ -195,11 +243,11 @@ def test_search_spans_short_circuits_empty_input():
 
 
 def test_search_trace_ids_returns_uniq_exact_total_and_maps_failure_to_none():
-    seen: list[tuple[str, dict]] = []
+    seen: list[tuple[str, dict, dict]] = []
     responses = [[("tr-1",), ("tr-2",)], [(26,)]]
 
-    def _fake_read(sql: str, params: dict) -> list:
-        seen.append((sql, dict(params)))
+    def _fake_read(sql: str, params: dict, **kwargs) -> list:
+        seen.append((sql, dict(params), dict(kwargs)))
         return responses[len(seen) - 1]
 
     with patch(
@@ -210,8 +258,11 @@ def test_search_trace_ids_returns_uniq_exact_total_and_maps_failure_to_none():
 
     assert matched == ["tr-1", "tr-2"]
     assert total == 26
+    assert seen[0][2].get("none_on_error") is True
     assert "uniqExact(trace_id)" in seen[1][0]
     assert _predicate_after_from(seen[0][0]) == _predicate_after_from(seen[1][0])
+    cap = seen[1][2].get("server_execution_cap_ms")
+    assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
 
     with patch(
         "tracer.services.clickhouse.cluster_rca_spans._execute_read",
@@ -222,8 +273,11 @@ def test_search_trace_ids_returns_uniq_exact_total_and_maps_failure_to_none():
     assert total_fail is None
 
     with patch(
-        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-        side_effect=[[], [(0,)]],
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            _query_result(["trace_id"], []),
+            _query_result(["t"], [{"t": 0}]),
+        ],
     ):
         assert search_trace_ids("proj-1", ["tr-1"], "absent") == ([], 0)
 
@@ -231,11 +285,11 @@ def test_search_trace_ids_returns_uniq_exact_total_and_maps_failure_to_none():
 
 
 def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
-    seen: list[tuple[str, dict]] = []
+    seen: list[tuple[str, dict, dict]] = []
     responses = [[("sess-1",), ("sess-2",)], [(12, 45)]]
 
-    def _fake_read(sql: str, params: dict) -> list:
-        seen.append((sql, dict(params)))
+    def _fake_read(sql: str, params: dict, **kwargs) -> list:
+        seen.append((sql, dict(params), dict(kwargs)))
         return responses[len(seen) - 1]
 
     with patch(
@@ -248,9 +302,12 @@ def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
 
     assert sessions == ["sess-1", "sess-2"]
     assert counts == (12, 45)
+    assert seen[0][2].get("none_on_error") is True
     assert "uniqExact(toString(trace_session_id))" in seen[1][0]
     assert "uniqExact(trace_id)" in seen[1][0]
     assert _predicate_after_from(seen[0][0]) == _predicate_after_from(seen[1][0])
+    cap = seen[1][2].get("server_execution_cap_ms")
+    assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
 
     with patch(
         "tracer.services.clickhouse.cluster_rca_spans._execute_read",
@@ -263,9 +320,140 @@ def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
     assert counts_fail is None
 
     with patch(
-        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-        side_effect=[[], [(0, 0)]],
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            _query_result(["sid"], []),
+            _query_result(["s", "t"], [{"s": 0, "t": 0}]),
+        ],
     ):
         assert search_sessions_in_traces("proj-1", ["tr-1"], "absent") == ([], (0, 0))
 
     assert search_sessions_in_traces("proj-1", [], "429") == ([], (0, 0))
+
+
+def test_failed_page_read_returns_none_even_when_count_would_succeed():
+    """Each search distinguishes a failed page read from a real empty page."""
+    with (
+        patch(
+            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+            side_effect=[
+                RuntimeError("page read failed"),
+                _query_result(["s", "t"], [{"s": 10, "t": 5}]),
+            ],
+        ),
+        patch(
+            "tracer.services.clickhouse.v2.trajectory_hydration."
+            "is_trajectory_store_read_enabled",
+            return_value=False,
+        ),
+    ):
+        assert search_spans_in_traces("proj-1", ["tr-1"], "429") == (None, None)
+
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            RuntimeError("page read failed"),
+            _query_result(["t"], [{"t": 5}]),
+        ],
+    ):
+        assert search_trace_ids("proj-1", ["tr-1"], "429") == (None, None)
+
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
+        side_effect=[
+            RuntimeError("page read failed"),
+            _query_result(["s", "t"], [{"s": 3, "t": 5}]),
+        ],
+    ):
+        assert search_sessions_in_traces("proj-1", ["tr-1"], "429") == (None, None)
+
+
+def test_search_count_queries_pin_project_id_scope():
+    count_calls: list[tuple[str, dict]] = []
+
+    def _fake_read(sql: str, params: dict, **kwargs) -> list:
+        if "uniqExact(" in sql:
+            count_calls.append((sql, dict(params)))
+            if "uniqExact(id)" in sql or "trace_session_id" in sql:
+                return [(1, 1)]
+            return [(1,)]
+        return []
+
+    with (
+        patch(
+            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+            side_effect=_fake_read,
+        ),
+        patch(
+            "tracer.services.clickhouse.v2.trajectory_hydration."
+            "is_trajectory_store_read_enabled",
+            return_value=False,
+        ),
+    ):
+        search_spans_in_traces("proj-1", ["tr-1"], "429")
+        search_trace_ids("proj-1", ["tr-1"], "429")
+        search_sessions_in_traces("proj-1", ["tr-1"], "429")
+
+    assert len(count_calls) == 3
+    for sql, params in count_calls:
+        assert "project_id = %(pid)s" in sql
+        assert "is_deleted = 0" in sql
+        assert "toString(trace_id) IN %(tids)s" in sql
+        assert params["pid"] == "proj-1"
+
+
+def test_search_spans_traces_and_sessions_share_status_message_predicate():
+    """A status_message-only match yields identical matched_traces across searches."""
+    span = {
+        "span_id": "sp-1",
+        "trace_id": "tr-1",
+        "trace_session_id": "sess-1",
+        "input": "ordinary prompt",
+        "output": "ordinary reply",
+        "name": "tool.call",
+        "status_message": "QuotaExceeded only here",
+    }
+
+    def _eval_sql(sql: str, params: dict, **kwargs) -> list:
+        q = params["q"].lower()
+        checks_status = "status_message" in sql
+        matched = (
+            q in span["input"].lower()
+            or q in span["output"].lower()
+            or q in span["name"].lower()
+            or (checks_status and q in span["status_message"].lower())
+        )
+        if "uniqExact(id), uniqExact(trace_id)" in sql:
+            return [(1, 1)] if matched else [(0, 0)]
+        if "uniqExact(toString(trace_session_id)), uniqExact(trace_id)" in sql:
+            return [(1, 1)] if matched else [(0, 0)]
+        if "uniqExact(trace_id)" in sql:
+            return [(1,)] if matched else [(0,)]
+        if "SELECT DISTINCT toString(trace_session_id)" in sql:
+            return [(span["trace_session_id"],)] if matched else []
+        if "SELECT DISTINCT toString(trace_id)" in sql:
+            return [(span["trace_id"],)] if matched else []
+        return [_raw_span_row("sp-1", "tr-1")] if matched else []
+
+    with (
+        patch(
+            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+            side_effect=_eval_sql,
+        ),
+        patch(
+            "tracer.services.clickhouse.v2.trajectory_hydration."
+            "is_trajectory_store_read_enabled",
+            return_value=False,
+        ),
+    ):
+        _, span_counts = search_spans_in_traces("proj-1", ["tr-1"], "QuotaExceeded")
+        _, trace_total = search_trace_ids("proj-1", ["tr-1"], "QuotaExceeded")
+        _, session_counts = search_sessions_in_traces(
+            "proj-1",
+            ["tr-1"],
+            "QuotaExceeded",
+        )
+
+    assert span_counts == (1, 1)
+    assert trace_total == 1
+    assert session_counts == (1, 1)

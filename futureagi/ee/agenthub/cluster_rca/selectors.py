@@ -341,11 +341,11 @@ def search_cluster_scan_issues(
     cluster_uuid: str, trace_uuids: list[str], query: str, limit: int
 ) -> list[InvestigationIssue]:
     """[transitive] Scan issues matching ``query`` (brief / category / group),
-    capped at ``limit + 1`` for has_more."""
+    capped at ``limit``."""
     rows = (
         _matching_scan_issues(cluster_uuid, trace_uuids, query)
         .select_related("cluster", "report")
-        .order_by("-created_at", "-id")[: limit + 1]
+        .order_by("-created_at", "-id")[:limit]
     )
     return [_as_issue(f) for f in rows]
 

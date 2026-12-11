@@ -1,23 +1,20 @@
 """ClickHouse span reads for the cluster RCA agent.
 
-Scope (current): read a trace's spans, and read one span — the hot path
-(trace summarizer bundle + read(trace) skeleton + read(span)). CH ``spans``
-is the source of truth for tracing telemetry; the 656 GB PG table is the
-legacy mirror.
+Covers both single-trace reads (trace summarizer bundle, ``read(trace)``,
+``read(span)``) and cluster-wide span/trace/session reads (list, search,
+aggregate, timeline). CH ``spans`` is the source of truth for tracing
+telemetry; the PG table is the legacy mirror.
 
 Reads are project-scoped, dedup the ReplacingMergeTree via ``LIMIT 1 BY id``,
 and filter ``is_deleted = 0`` — mirroring the prod span_list builder.
 Returns are column-keyed dicts (the natural DB-row shape); the agent reshapes
 them into LLM-facing payloads with aliases.
-
-Cluster-wide span reads (list/search/aggregate across a trace set) still run
-on PG and migrate here when needed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal, overload
 
 import structlog
 
@@ -107,22 +104,66 @@ def _ids_list(trace_ids: Iterable[str]) -> list[str]:
 # raw-SQL reads share it instead of opening a fresh HTTP client per query.
 _analytics = AnalyticsQueryService()
 
-# Per-query CH timeout for the agent's aggregation reads (ms).
+# Legacy compatibility arg passed to AnalyticsQueryService.execute_ch_query
+# (not a ClickHouse statement deadline; pass server_execution_cap_ms for a real
+# server-side execution cap).
 _READ_TIMEOUT_MS = 10000
+# Real server-side ClickHouse max_execution_time cap (ms) for search count
+# aggregates, so a slow count degrades cleanly instead of discarding the page.
+_SEARCH_COUNT_EXECUTION_CAP_MS = 10000
+
+# Shared case-insensitive substring predicate for search(spans/traces/sessions).
+_SPAN_TEXT_MATCH_PRED = (
+    "(positionCaseInsensitive(input, %(q)s) > 0 "
+    "OR positionCaseInsensitive(output, %(q)s) > 0 "
+    "OR positionCaseInsensitive(name, %(q)s) > 0 "
+    "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
+)
 
 
-def _execute_read(query: str, params: dict) -> list:
+@overload
+def _execute_read(
+    query: str,
+    params: dict,
+    *,
+    server_execution_cap_ms: int | None = None,
+    none_on_error: Literal[False] = False,
+) -> list: ...
+
+
+@overload
+def _execute_read(
+    query: str,
+    params: dict,
+    *,
+    server_execution_cap_ms: int | None = None,
+    none_on_error: Literal[True],
+) -> list | None: ...
+
+
+def _execute_read(
+    query: str,
+    params: dict,
+    *,
+    server_execution_cap_ms: int | None = None,
+    none_on_error: bool = False,
+) -> list | None:
     # Route through AnalyticsQueryService (pooled clickhouse-driver). It returns
     # column-keyed dicts; re-tuple in driver column order so the positional
     # consumers in this file keep working unchanged. clickhouse-driver binds a
     # list directly for ``IN %(x)s``, so no tuple normalization is needed.
     try:
-        result = _analytics.execute_ch_query(query, params, timeout_ms=_READ_TIMEOUT_MS)
+        result = _analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            server_execution_cap_ms=server_execution_cap_ms,
+        )
         cols = result.columns or []
         return [tuple(row[c] for c in cols) for row in result.data]
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return []
+        return None if none_on_error else []
 
 
 def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
@@ -240,14 +281,15 @@ def search_spans_in_traces(
     query_text: str,
     *,
     limit: int = 20,
-) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+) -> tuple[list[dict[str, Any]] | None, tuple[int, int] | None]:
     """Case-insensitive substring search over span input/output/name/
     status_message within a trace set.
 
-    Returns ``(page, (total_spans, matched_traces))``. When the count query
-    fails (``_execute_read`` returns ``[]`` on an ungrouped aggregate), returns
-    ``(page, None)`` rather than ``(page, (0, 0))`` so callers can surface the
-    outage instead of pairing hits with zero matches.
+    Returns ``(page, (total_spans, matched_traces))``. Returns ``(None, None)``
+    when the page read itself fails (distinguishable from a real empty page
+    ``([], (0, 0))``). When only the capped count aggregate fails (returning
+    ``[]``), returns ``(page, None)`` so callers keep the page with null counts
+    instead of zero.
     """
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TRAJECTORY_SPAN_COLUMNS,
@@ -260,36 +302,32 @@ def search_spans_in_traces(
     include_traj = is_trajectory_store_read_enabled()
     query_cols = _SPAN_COLS + TRAJECTORY_SPAN_COLUMNS if include_traj else _SPAN_COLS
     cols = ", ".join(query_cols)
-    text_pred = (
-        "(positionCaseInsensitive(input, %(q)s) > 0 "
-        "OR positionCaseInsensitive(output, %(q)s) > 0 "
-        "OR positionCaseInsensitive(name, %(q)s) > 0 "
-        "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
-    )
     base = (
         "FROM spans "
         "WHERE project_id = %(pid)s AND is_deleted = 0 "
         "AND toString(trace_id) IN %(tids)s "
-        f"AND {text_pred}"
+        f"AND {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
         "tids": ids,
         "q": query_text,
     }
-    rows = _rows_to_dicts(
-        _execute_read(
-            f"SELECT {cols} {base} ORDER BY trace_id, start_time "
-            "LIMIT 1 BY id LIMIT %(limit)s",
-            {**count_params, "limit": limit},
-        ),
-        query_cols,
+    raw_rows = _execute_read(
+        f"SELECT {cols} {base} ORDER BY trace_id, start_time "
+        "LIMIT 1 BY id LIMIT %(limit)s",
+        {**count_params, "limit": limit},
+        none_on_error=True,
     )
+    if raw_rows is None:
+        return None, None
+    rows = _rows_to_dicts(raw_rows, query_cols)
     if include_traj:
         _hydrate_rca_rows(project_id, rows)
     count_rows = _execute_read(
         f"SELECT uniqExact(id), uniqExact(trace_id) {base}",
         count_params,
+        server_execution_cap_ms=_SEARCH_COUNT_EXECUTION_CAP_MS,
     )
     if not count_rows:
         return rows, None
@@ -521,10 +559,13 @@ def timeline_trace_counts(
 
 def search_trace_ids(
     project_id: str, trace_ids: Iterable[str], query_text: str, *, limit: int = 50
-) -> tuple[list[str], int | None]:
-    """Distinct trace_ids whose any span matches the text (input/output/name),
-    plus the exact total distinct trace count (or ``None`` if the count read
-    fails)."""
+) -> tuple[list[str] | None, int | None]:
+    """Distinct trace_ids whose any span matches input/output/name/
+    status_message, plus exact distinct trace count.
+
+    Returns ``(None, None)`` if the page read fails, or ``(matched, None)`` if
+    only the capped count read fails.
+    """
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
         return [], 0
@@ -532,21 +573,26 @@ def search_trace_ids(
         "FROM spans "
         "WHERE project_id = %(pid)s AND is_deleted = 0 "
         "AND toString(trace_id) IN %(tids)s "
-        "AND (positionCaseInsensitive(input, %(q)s) > 0 "
-        "OR positionCaseInsensitive(output, %(q)s) > 0 "
-        "OR positionCaseInsensitive(name, %(q)s) > 0)"
+        f"AND {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
         "tids": ids,
         "q": query_text,
     }
-    rows = _execute_read(
+    raw_rows = _execute_read(
         f"SELECT DISTINCT toString(trace_id) {base} LIMIT %(limit)s",
         {**count_params, "limit": limit},
+        none_on_error=True,
     )
-    matched = [str(r[0]) for r in rows]
-    count_rows = _execute_read(f"SELECT uniqExact(trace_id) {base}", count_params)
+    if raw_rows is None:
+        return None, None
+    matched = [str(r[0]) for r in raw_rows]
+    count_rows = _execute_read(
+        f"SELECT uniqExact(trace_id) {base}",
+        count_params,
+        server_execution_cap_ms=_SEARCH_COUNT_EXECUTION_CAP_MS,
+    )
     if not count_rows:
         return matched, None
     return matched, int(count_rows[0][0])
@@ -558,10 +604,13 @@ def search_sessions_in_traces(
     query_text: str,
     *,
     limit: int = 20,
-) -> tuple[list[str], tuple[int, int] | None]:
-    """Distinct session_ids whose any span matches the text (input/output/name),
-    plus ``(total_sessions, matched_traces)`` or ``None`` if the count read
-    fails."""
+) -> tuple[list[str] | None, tuple[int, int] | None]:
+    """Distinct session_ids whose any span matches input/output/name/
+    status_message, plus ``(total_sessions, matched_traces)``.
+
+    Returns ``(None, None)`` if the page read fails, or ``(sessions, None)`` if
+    only the capped count read fails.
+    """
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
         return [], (0, 0)
@@ -571,24 +620,29 @@ def search_sessions_in_traces(
         "AND toString(trace_id) IN %(tids)s "
         "AND trace_session_id IS NOT NULL "
         "AND toString(trace_session_id) != '' "
-        "AND (positionCaseInsensitive(input, %(q)s) > 0 "
-        "OR positionCaseInsensitive(output, %(q)s) > 0 "
-        "OR positionCaseInsensitive(name, %(q)s) > 0)"
+        f"AND {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
         "tids": ids,
         "q": query_text,
     }
-    rows = _execute_read(
+    raw_rows = _execute_read(
         f"SELECT DISTINCT toString(trace_session_id) {base} LIMIT %(limit)s",
         {**count_params, "limit": limit},
+        none_on_error=True,
     )
-    sessions = [str(r[0]) for r in rows if r[0]]
+    if raw_rows is None:
+        return None, None
+    sessions = [str(r[0]) for r in raw_rows if r[0]]
     count_sql = (
         f"SELECT uniqExact(toString(trace_session_id)), uniqExact(trace_id) {base}"
     )
-    count_rows = _execute_read(count_sql, count_params)
+    count_rows = _execute_read(
+        count_sql,
+        count_params,
+        server_execution_cap_ms=_SEARCH_COUNT_EXECUTION_CAP_MS,
+    )
     if not count_rows:
         return sessions, None
     return sessions, (int(count_rows[0][0]), int(count_rows[0][1]))
