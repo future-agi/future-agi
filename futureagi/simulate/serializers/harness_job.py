@@ -10,8 +10,10 @@ from drf_yasg import openapi
 from rest_framework import serializers
 
 from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
@@ -700,6 +702,24 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             " agent version, never echoed."
         ),
     )
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        write_only=True,
+        max_length=MAX_AGENT_ENV_NAMES,
+        help_text=(
+            "Names the build form marked required; kept on the environment's first"
+            " agent version with the ones its check finds."
+        ),
+    )
+
+    def validate_required_env_names(self, value):
+        usable = [
+            name
+            for name in filter_user_environment_names(value)
+            if not check_credential_values({name: ""})
+        ]
+        return list(dict.fromkeys(usable))
 
     def to_internal_value(self, data):
         # Names are checked, then seeded as names-only refs, before the fields

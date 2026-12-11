@@ -59315,6 +59315,20 @@ export const SimulateAgentScanLogsResponse = zod.object({
   ),
 });
 
+/**
+ * POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs.
+ */
+export const SimulateAgentsScanStopCreateParams = zod.object({
+  scan_id: zod.string(),
+});
+
+export const SimulateAgentsScanStopCreateBody = zod.object({});
+
+export const SimulateAgentsScanStopCreateResponse = zod.object({
+  id: zod.string().uuid().optional(),
+  status: zod.string().min(1).optional(),
+});
+
 export const SimulateApiAgentDefinitionOperationsListQueryParams = zod.object({
   page: zod
     .number()
@@ -96288,6 +96302,10 @@ export const simulateApiHarnessJobsCreateBodyPlatformRunIdMax = 255;
 export const simulateApiHarnessJobsCreateBodyMetadataDefault = {};
 export const simulateApiHarnessJobsCreateBodyCredentialValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsCreateBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateApiHarnessJobsCreateBodyRequiredEnvNamesMax = 200;
+
 export const SimulateApiHarnessJobsCreateBody = zod.object({
   test_focus: zod
     .string()
@@ -96600,6 +96618,18 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
     .describe(
       "Agent credential values by name; stored with the environment's first agent version, never echoed.",
     ),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsCreateBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateApiHarnessJobsCreateBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+    ),
 });
 
 /**
@@ -96745,6 +96775,10 @@ export const simulateApiHarnessJobsPreflightBodyPlatformRunIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodyMetadataDefault = {};
 export const simulateApiHarnessJobsPreflightBodyCredentialValuesMaxOne = 65536;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvNamesMax = 200;
 
 export const SimulateApiHarnessJobsPreflightBody = zod.object({
   test_focus: zod
@@ -97068,6 +97102,18 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     .optional()
     .describe(
       "Target-provider values to verify live; used for this check only.",
+    ),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsPreflightBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateApiHarnessJobsPreflightBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
     ),
 });
 

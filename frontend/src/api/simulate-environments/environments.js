@@ -303,6 +303,9 @@ export function useBuildEnvironment() {
       if (credentialValues && Object.keys(credentialValues).length) {
         built.payload.credential_values = credentialValues;
       }
+      if (draft.requiredEnvNames?.length) {
+        built.payload.required_env_names = draft.requiredEnvNames;
+      }
       if (draft.testFocus) built.payload.test_focus = draft.testFocus;
       if (sourceSelection) built.payload.source_selection = sourceSelection;
       const dto = await createHarnessJob(

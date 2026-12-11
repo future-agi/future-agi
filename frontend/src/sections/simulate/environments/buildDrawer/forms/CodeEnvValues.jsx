@@ -39,6 +39,7 @@ export default function CodeEnvValues({
   requiredNames = [],
   missingNames = [],
   rejectedNames = [],
+  choiceGroups = [],
   values,
   onValues,
   extra,
@@ -297,7 +298,12 @@ export default function CodeEnvValues({
             const rowMissing =
               missingSet.has(name) && !String(values[name] ?? "").trim();
             const rowRejected = rejectedSet.has(name);
-            const rowError = rowMissing || rowRejected;
+            const rowChoice = choiceGroups.find(
+              (group) =>
+                group.names.includes(name) &&
+                group.names.every((n) => !String(values[n] ?? "").trim()),
+            );
+            const rowError = rowMissing || rowRejected || Boolean(rowChoice);
             return (
               <Box
                 key={name}
@@ -420,6 +426,20 @@ export default function CodeEnvValues({
                     The provider rejected this value. Paste a new one.
                   </Typography>
                 )}
+                {rowChoice && !rowRejected && !rowMissing && (
+                  <Typography
+                    role="alert"
+                    data-testid={`env-error-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "status.danger.fg",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    {`One of ${rowChoice.label} is needed.`}
+                  </Typography>
+                )}
                 {rowMissing && !rowRejected && (
                   <Typography
                     role="alert"
@@ -511,6 +531,12 @@ CodeEnvValues.propTypes = {
   requiredNames: PropTypes.arrayOf(PropTypes.string),
   missingNames: PropTypes.arrayOf(PropTypes.string),
   rejectedNames: PropTypes.arrayOf(PropTypes.string),
+  choiceGroups: PropTypes.arrayOf(
+    PropTypes.shape({
+      names: PropTypes.arrayOf(PropTypes.string).isRequired,
+      label: PropTypes.string.isRequired,
+    }),
+  ),
   values: PropTypes.object.isRequired,
   onValues: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

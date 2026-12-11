@@ -2694,6 +2694,7 @@ def _environment_agent_maker(
     agent_reused=False,
     source_fingerprint=None,
     admitted=None,
+    form_required_names=(),
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -2729,6 +2730,14 @@ def _environment_agent_maker(
             organization, payload, secret_submitted, analysis, workspace=workspace
         )
     )
+
+    if check.required_variable_names is not None and form_required_names:
+        check = CreationCheck(
+            report=check.report,
+            required_variable_names=sorted(
+                {*check.required_variable_names, *form_required_names}
+            ),
+        )
 
     if (payload.get("metadata") or {}).get("adaptation"):
         return _secret_ref_minter(secret_values)
@@ -3571,6 +3580,7 @@ class HostedHarnessProvider:
 
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
+        form_required_names = payload.pop("required_env_names", None) or []
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
         selection = payload.pop("source_selection", None)
@@ -3962,6 +3972,7 @@ class HostedHarnessProvider:
                         agent_reused=agent_reused,
                         source_fingerprint=source_fingerprint,
                         admitted=admitted,
+                        form_required_names=form_required_names,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)

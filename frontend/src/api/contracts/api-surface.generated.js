@@ -1073,6 +1073,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agents/scan/": ["post"],
       "/simulate/agents/scan/{scan_id}/": ["get"],
       "/simulate/agents/scan/{scan_id}/logs/": ["get"],
+      "/simulate/agents/scan/{scan_id}/stop/": ["post"],
       "/simulate/api/agent-definition-operations/": ["get", "post"],
       "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/":
         ["post"],
@@ -2942,6 +2943,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agents/scan/": ["post"],
   "/simulate/agents/scan/{scan_id}/": ["get"],
   "/simulate/agents/scan/{scan_id}/logs/": ["get"],
+  "/simulate/agents/scan/{scan_id}/stop/": ["post"],
   "/simulate/api/agent-definition-operations/": ["get", "post"],
   "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/": [
     "post",

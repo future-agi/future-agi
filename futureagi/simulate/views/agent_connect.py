@@ -29,7 +29,7 @@ from simulate.serializers.response.agent_definition import (
     ProductionProjectConflictResponseSerializer,
 )
 from simulate.services import agent_connect
-from simulate.services.agent_reading_sandbox import expire_stale_scan
+from simulate.services.agent_reading_sandbox import expire_stale_scan, stop_scan
 from simulate.services.agent_version_steps import reading_enabled
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
@@ -178,6 +178,35 @@ class AgentScanDetailView(_ConnectView):
             )
         scan = expire_stale_scan(scan)
         return Response(AgentScanResponseSerializer(_scan_body(scan)).data)
+
+
+class AgentScanStopView(_ConnectView):
+    """POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs."""
+
+    @viewer_denied("stop a scan")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={
+            200: AgentScanStartedResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request, scan_id, *args, **kwargs):
+        organization, workspace = self._scope(request)
+        scan = AgentScan.no_workspace_objects.filter(
+            id=scan_id,
+            organization=organization,
+            workspace=workspace,
+            created_by=request.user,
+        ).first()
+        if scan is None:
+            raise HostedHarnessError(
+                "scan_not_found", "Scan not found", status_code=404
+            )
+        stop_scan(scan)
+        scan.refresh_from_db(fields=["status"])
+        return Response(AgentScanStartedResponseSerializer(scan).data)
 
 
 class AgentConnectView(_ConnectView):

@@ -38871,6 +38871,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/agents/scan/{scan_id}/stop/": {
+      post: {
+        operationId: "simulate_agents_scan_stop_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentScanStartedResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-definition-operations/": {
       get: {
         operationId: "simulate_api_agent-definition-operations_list",
@@ -91767,6 +91792,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
       },
     },
     HarnessJobExtend: {
@@ -92426,6 +92462,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             maxLength: 65536,
           },
+        },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
         },
       },
     },

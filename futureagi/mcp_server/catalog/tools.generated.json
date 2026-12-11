@@ -10691,6 +10691,16 @@
               "type": "string",
               "maxLength": 65536
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
           }
         },
         "additionalProperties": false,
@@ -11263,7 +11273,8 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names"
           ]
         }
       },
@@ -11372,6 +11383,16 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
           },
           "Idempotency-Key": {
             "type": "string",
@@ -11950,7 +11971,8 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names"
           ],
           "header": [
             "Idempotency-Key"

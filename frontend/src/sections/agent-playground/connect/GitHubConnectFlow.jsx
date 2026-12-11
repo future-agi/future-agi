@@ -32,6 +32,7 @@ import {
 } from "src/api/integrations";
 import {
   useAgentScan,
+  useStopReplacedScan,
   useConnectAgent,
   useStartScan,
 } from "src/api/agents/agentConnect";
@@ -67,6 +68,7 @@ import {
   preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
+  preflightChoiceGroups,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -668,6 +670,7 @@ export default function GitHubConnectFlow({
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
+  const stopScan = useStopReplacedScan(scanId);
   const connect = useConnectAgent();
   useEffect(() => {
     onBusyChange?.(connect.isPending);
@@ -726,7 +729,10 @@ export default function GitHubConnectFlow({
     setManual(false);
     startScan.mutate(scanned, {
       onSuccess: (data) => {
-        if (currentSource.current !== scannedFor) return;
+        if (currentSource.current !== scannedFor) {
+          stopScan(data.id);
+          return;
+        }
         setScanSource(scanned);
         setScanId(data.id);
       },
@@ -1168,6 +1174,7 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          choiceGroups={preflightChoiceGroups(checkResult)}
           values={credentials.values}
           onValue={(envName, value) => {
             setPreflightFeedback((prev) =>

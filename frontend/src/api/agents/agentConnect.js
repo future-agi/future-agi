@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -61,6 +62,40 @@ export function useAgentScan(scanId) {
     enabled: !!scanId,
     refetchInterval: scanPollInterval,
   });
+}
+
+export function useStopScan() {
+  const queryClient = useQueryClient();
+  const stop = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (scanId) =>
+      unwrap(
+        (await axios.post(endpoints.agentDefinitions.scanStop(scanId), {}))
+          .data,
+      ),
+  });
+  const stopRef = useRef(stop.mutate);
+  stopRef.current = stop.mutate;
+  return useCallback(
+    (scanId) => {
+      if (!scanId) return;
+      const known = queryClient.getQueryData(["agents", "scan", scanId]);
+      if (known && !scanOpen(known)) return;
+      stopRef.current(scanId);
+    },
+    [queryClient],
+  );
+}
+
+export function useStopReplacedScan(scanId) {
+  const stopScan = useStopScan();
+  const previous = useRef(scanId);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = scanId;
+    if (old && old !== scanId) stopScan(old);
+  }, [scanId, stopScan]);
+  return stopScan;
 }
 
 // The connected agent a Vapi, Retell or LiveKit build would run on, with its key

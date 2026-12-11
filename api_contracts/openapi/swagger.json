@@ -72516,6 +72516,61 @@
                 }
             ]
         },
+        "/simulate/agents/scan/{scan_id}/stop/": {
+            "post": {
+                "operationId": "simulate_agents_scan_stop_create",
+                "description": "POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentScanStartedResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "scan_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/agent-definition-operations/": {
             "get": {
                 "operationId": "simulate_api_agent-definition-operations_list",
@@ -225950,6 +226005,16 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "required_env_names": {
+                    "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
                 }
             }
         },
@@ -226072,6 +226137,16 @@
                         "type": "string",
                         "maxLength": 65536
                     }
+                },
+                "required_env_names": {
+                    "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
                 }
             }
         },
