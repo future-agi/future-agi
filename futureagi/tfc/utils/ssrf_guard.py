@@ -12,8 +12,9 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit
 
@@ -220,6 +221,8 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     ``allow_private`` also lets private/LAN addresses through, never the others."""
     try:
         infos = socket.getaddrinfo(host, None)
+    except UnicodeError:
+        raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
     return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)[0]
@@ -408,19 +411,86 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None)
         else:
             ca_certs, ca_cert_dir = configured_ca_locations()
             trust = {"ca_certs": ca_certs, "ca_cert_dir": ca_cert_dir}
-        return urllib3.HTTPSConnectionPool(
-            pinned_ip,
-            port=port,
-            timeout=timeout,
-            retries=False,
-            assert_hostname=host,
-            server_hostname=host,
-            cert_reqs="CERT_REQUIRED",
+        tls_host = host.rstrip(".")
+        options: dict[str, Any] = {
+            "timeout": timeout,
+            "retries": False,
+            "assert_hostname": tls_host,
+            "server_hostname": tls_host,
+            "cert_reqs": "CERT_REQUIRED",
             **trust,
-        )
+        }
+        return urllib3.HTTPSConnectionPool(pinned_ip, port=port, **options)
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
     )
+
+
+def _exchange(
+    open_pool: Callable[[], Any],
+    scheme: str,
+    url: str,
+    method: str,
+    path: str,
+    headers: dict,
+    body: bytes | None,
+    max_bytes: int,
+    allowed_content_encodings: Collection[str] | None,
+    deadline: float | None,
+) -> SsrfResponse:
+    pool = open_pool()
+    response = None
+    try:
+        if deadline is not None:
+            _remaining(deadline)
+            pool.ConnectionCls = (
+                _DeadlineHTTPSConnection
+                if scheme == "https"
+                else _DeadlineHTTPConnection
+            )
+            pool.conn_kw["deadline"] = deadline
+        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
+        response = pool.request(
+            method,
+            path,
+            headers=headers,
+            redirect=False,
+            preload_content=False,
+            **body_kwargs,
+        )
+        if deadline is not None:
+            _remaining(deadline)
+        encoding = response.headers.get("Content-Encoding", "").strip().lower()
+        if (
+            allowed_content_encodings is not None
+            and encoding not in allowed_content_encodings
+        ):
+            raise SsrfBlocked("URL content encoding is not allowed.")
+
+        content = b""
+        if method != "HEAD" and 200 <= response.status < 300:
+            buffer = bytearray()
+            for chunk in response.stream(64 * 1024):
+                if deadline is not None:
+                    # Second guard after the raw reader's per-read budget.
+                    _remaining(deadline)
+                buffer.extend(chunk)
+                if len(buffer) > max_bytes:
+                    raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
+            content = bytes(buffer)
+
+        if deadline is not None:
+            _remaining(deadline)
+        return SsrfResponse(response.status, response.headers, content, url)
+    except urllib3.exceptions.HTTPError as e:
+        if deadline is not None:
+            _remaining(deadline)
+        raise ValueError(f"Cannot access URL: {e}") from None
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+        pool.close()
 
 
 def safe_fetch(
@@ -531,79 +601,28 @@ def safe_fetch(
 
         # The CA bundle is passed only when there is one, so fakes of
         # _open_pinned_pool that predate it keep working.
+        options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
         pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        pool = (
-            _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
-            if ca_cert_data
-            else _open_pinned_pool(*pool_args)
+        answer = _exchange(
+            partial(_open_pinned_pool, *pool_args, **options),
+            parsed.scheme,
+            current_url,
+            method,
+            path,
+            {"Host": host_header, **hop_headers},
+            body,
+            max_bytes,
+            allowed_content_encodings,
+            deadline,
         )
-        if deadline is not None:
-            pool.ConnectionCls = (
-                _DeadlineHTTPSConnection
-                if parsed.scheme == "https"
-                else _DeadlineHTTPConnection
-            )
-            pool.conn_kw["deadline"] = deadline
-        response = None
-        # The body is passed only when there is one, so callers and fakes of
-        # pool.request that predate it keep working.
-        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
-        try:
-            response = pool.request(
-                method,
-                path,
-                headers={"Host": host_header, **hop_headers},
-                redirect=False,
-                preload_content=False,
-                **body_kwargs,
-            )
-
-            if deadline is not None:
-                _remaining(deadline)
-            encoding = response.headers.get("Content-Encoding", "").strip().lower()
-            if (
-                allowed_content_encodings is not None
-                and encoding not in allowed_content_encodings
-            ):
-                raise SsrfBlocked("URL content encoding is not allowed.")
-
-            if response.status in (301, 302, 303, 307, 308) and follow_redirects:
-                location = response.headers.get("Location")
-                if not location:
-                    raise ValueError("Redirect with no Location header.")
-                current_url = urljoin(current_url, location)
-                if not is_valid_url(current_url):
-                    raise SsrfBlocked("Redirect target is not a valid URL.")
-                continue
-
-            content = b""
-            if method != "HEAD" and 200 <= response.status < 300:
-                buffer = bytearray()
-                for chunk in response.stream(64 * 1024):
-                    if deadline is not None:
-                        # Second guard after the raw reader's per-read budget.
-                        _remaining(deadline)
-                    buffer.extend(chunk)
-                    if len(buffer) > max_bytes:
-                        raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
-                content = bytes(buffer)
-
-            if deadline is not None:
-                _remaining(deadline)
-            return SsrfResponse(
-                status_code=response.status,
-                headers=response.headers,
-                content=content,
-                final_url=current_url,
-            )
-        except urllib3.exceptions.HTTPError as e:
-            if deadline is not None:
-                _remaining(deadline)
-            raise ValueError(f"Cannot access URL: {e}") from None
-        finally:
-            if response is not None:
-                response.close()
-                response.release_conn()
-            pool.close()
+        if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
+            location = answer.headers.get("Location")
+            if not location:
+                raise ValueError("Redirect with no Location header.")
+            current_url = urljoin(current_url, location)
+            if not is_valid_url(current_url):
+                raise SsrfBlocked("Redirect target is not a valid URL.")
+            continue
+        return answer
 
     raise ValueError("Too many redirects.")

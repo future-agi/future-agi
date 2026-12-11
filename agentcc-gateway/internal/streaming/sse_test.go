@@ -308,6 +308,28 @@ func TestEventReader_SplitsEventsAndKeepsEveryByte(t *testing.T) {
 	}
 }
 
+func TestEventReader_ParsesOneStreamInitialBOMAndPreservesRaw(t *testing.T) {
+	for _, tc := range []struct {
+		first, name, data string
+	}{
+		{"\xef\xbb\xbfevent: greeting\ndata: first\n\n", "greeting", "first"},
+		{"\xef\xbb\xbfdata: first\ndata: second\n\n", "", "first\nsecond"},
+		{"\xef\xbb\xbf\xef\xbb\xbfdata: first\n\n", "", ""},
+	} {
+		const second = "\xef\xbb\xbfdata: later\n\n"
+		events, err := readEvents(t, iotest.OneByteReader(strings.NewReader(tc.first+second)))
+		if err != io.EOF || len(events) != 2 {
+			t.Fatalf("got %d events and %v, want two events and EOF", len(events), err)
+		}
+		if ev := events[0]; ev.Name != tc.name || string(ev.Data()) != tc.data || string(ev.Raw) != tc.first {
+			t.Errorf("first event = %q / %q / %q", ev.Name, ev.Data(), ev.Raw)
+		}
+		if ev := events[1]; len(ev.Data()) != 0 || string(ev.Raw) != second {
+			t.Errorf("later event = %q / %q", ev.Data(), ev.Raw)
+		}
+	}
+}
+
 func TestEventReader_JoinsDataLines(t *testing.T) {
 	events, _ := readEvents(t, strings.NewReader("data: {\"a\":\ndata:1}\n\ndata:\ndata: x\n\n"))
 	if len(events) != 2 {

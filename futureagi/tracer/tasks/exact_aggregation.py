@@ -12,16 +12,21 @@ from contextlib import contextmanager
 from inspect import unwrap
 from threading import Event, Thread
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
 from tfc.temporal import temporal_activity
+from tracer.constants.dashboard import eval_snapshot_semantics
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+    ExactRefreshBusy,
     activate_exact_refresh,
     exact_payload_is_complete,
     finish_exact_refresh,
@@ -34,6 +39,13 @@ logger = structlog.get_logger(__name__)
 
 EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
 EXACT_AGGREGATION_LEASE_RENEW_INTERVAL_SECONDS = 60
+# Every namespace that publishes a dashboard query result.
+DASHBOARD_QUERY_NAMESPACES = (
+    "dashboard-query",
+    GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+    ORDERED_DASHBOARD_NAMESPACE,
+)
 
 
 def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
@@ -216,6 +228,9 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
     payload = getattr(response, "data", {}).get("result")
     if not exact_payload_is_complete(payload):
         raise RuntimeError("dashboard exact refresh did not complete")
+    semantics = identity.get("eval_snapshot_semantics")
+    if semantics is not None:
+        return {**cast(dict[str, Any], payload), "eval_snapshot_semantics": semantics}
     return payload
 
 
@@ -226,13 +241,15 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
 
     organization = Organization.objects.get(id=identity["organization_id"])
     workspace_id = identity.get("workspace_id")
-    workspace = None
-    if workspace_id:
-        workspace = Workspace.objects.get(
-            id=workspace_id,
-            organization=organization,
-            is_active=True,
-        )
+    if not workspace_id:
+        # A Usage refresh reads one workspace; reads without one are served
+        # directly and schedule none.
+        raise ValueError("Eval Usage refresh needs a workspace")
+    workspace = Workspace.objects.get(
+        id=workspace_id,
+        organization=organization,
+        is_active=True,
+    )
     query_serializer = EvalUsageQuerySerializer(
         data={
             "page": identity["page"],
@@ -251,6 +268,9 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
         user=SimpleNamespace(organization=organization),
         _exact_aggregation_worker=True,
     )
+    if "source_scope" in identity:
+        # The view computes nothing for a project scope other than this one.
+        request._exact_source_scope = identity["source_scope"]
     # Bypass only the HTTP serializer decorator. The original method still
     # performs template ownership checks and wire-format serialization.
     response = unwrap(EvalUsageStatsView.get)(
@@ -312,7 +332,7 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
             identity.get("metric_id"),
             _observe_payload(namespace, identity),
         )
-    if namespace == "dashboard-query":
+    if namespace in DASHBOARD_QUERY_NAMESPACES:
         return _dashboard_payload(identity)
     if namespace == "eval-usage":
         return _eval_usage_payload(identity)
@@ -340,9 +360,17 @@ def refresh_exact_aggregation_snapshot(
     identity: dict[str, Any],
     refresh_token: str,
 ) -> None:
-    """Compute then atomically publish one exact snapshot."""
+    """Compute then atomically publish one exact snapshot.
+
+    ``ExactRefreshBusy`` (another read holds this read's single-flight slot)
+    publishes nothing and records no failed state: the claim is released as
+    a deferred admission is (``read_or_schedule_exact_snapshot``), so a cold
+    chart stays pending, a cached one stays served, and the next poll
+    schedules the refresh again.
+    """
 
     succeeded = False
+    busy = False
     deferred = False
     renewal_stop: Event | None = None
     renewal_thread: Thread | None = None
@@ -356,6 +384,11 @@ def refresh_exact_aggregation_snapshot(
         deferred = outcome == "deferred"
         if outcome != "started":
             return
+        if namespace in DASHBOARD_QUERY_NAMESPACES:
+            supported = eval_snapshot_semantics(identity.get("query_config") or {})
+            if identity.get("eval_snapshot_semantics") != supported:
+                # The publication key belongs to the enqueuing reader.
+                return
         renewal_stop = Event()
         renewal_thread = Thread(
             target=_renew_exact_refresh_lease_until_stopped,
@@ -384,6 +417,12 @@ def refresh_exact_aggregation_snapshot(
             refresh_token,
         )
         succeeded = published is not None
+    except ExactRefreshBusy:
+        busy = True
+        logger.info(
+            "exact_aggregation_background_refresh_busy",
+            namespace=namespace,
+        )
     except Exception as exc:
         # Never log identity values, SQL, or database diagnostics at this
         # boundary. The refresh state is intentionally only running/failed.
@@ -410,11 +449,13 @@ def refresh_exact_aggregation_snapshot(
                     namespace=namespace,
                     error_type=type(exc).__name__,
                 )
+        # A busy read is released like a deferred admission: no failed state,
+        # nothing published, so the next poll can schedule it again.
         finish_exact_refresh(
             namespace,
             identity,
             refresh_token,
-            succeeded=succeeded or deferred,
+            succeeded=succeeded or busy or deferred,
         )
 
 

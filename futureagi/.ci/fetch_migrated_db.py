@@ -4,14 +4,26 @@ Only a dump that a trusted run of this repository saved, and only once the job
 that saved it has succeeded: never one from a fork or another workflow. Backend
 CI trusts its pushes and its pull requests whose head is this repository, on
 any branch: the migrate inputs are the whole key, and any writer can already
-change the workflow that saves it. A merge group is not trusted: it can hold a
-fork's pull request, and its run names this repository as its head anyway.
-E2E CI trusts its dev pushes only. The job that saves a dump checks it first
-(a restore round trip, then a compare with a fresh migrate), so its success
-vouches for the dump even while the rest of its run is still going or after
-another job of the run failed; no later job of the saving run checks it. The
-saving job is "Fresh migrate and database dump" in Backend CI and, in E2E CI,
-the stack's shard 3, `e2e (<stack>, 3/<legs>)`. Fails closed: no such job,
+change the workflow that saves it. It also trusts a merge group into dev, run
+by the queue entrypoint (backend-queue-ci.yml), under the same checks. A group
+names this repository as its head even when it holds a fork's pull request,
+so that is settled before the save instead: its control job saves only when
+every queued pull request comes from this repository, by a check run from the
+landed dev tip (merge_group_forks.py --save-gate). A fork could change a
+helper a migration imports, outside the key, and the control's fresh migrate
+runs that same code. A same-repo group that fails or leaves the queue still
+saved a dump its control checked, under its own migrate inputs: the trust of
+a same-repo pull request. E2E CI trusts its dev pushes and its dev merge groups
+(where queue-forks proves every queued pull request comes from this repository
+before shard 3 saves).
+
+The job that saves a dump checks it first (a restore round trip, then a
+compare with a fresh migrate), so its success vouches for the dump even while
+the rest of its run is still going or after another job of the run failed; no
+later job of the saving run checks it. The saving job is "Fresh migrate and
+database dump" in Backend CI ("backend / Fresh migrate and database dump" in
+a merge group) and, in E2E CI, the stack's shard 3,
+`e2e (<stack>, 3/<legs>)`. Fails closed: no such job,
 more than one, a jobs reply that cannot be read whole, or a job that has not
 finished with success, and the dump is not used.
 
@@ -66,6 +78,19 @@ CANDIDATES = 10
 # The events whose runs save a dump the workflow trusts, on any branch. Every
 # other workflow (E2E CI) trusts dev pushes only.
 ANY_BRANCH_EVENTS = {WORKFLOW: frozenset({"push", "pull_request"})}
+# A merge group runs Backend CI through the queue entrypoint: the run reports
+# that file as its path, and the jobs API names each called job after the
+# entrypoint's calling job ("backend / <job>"). E2E CI runs on merge_group
+# directly, so its run path is E2E_WORKFLOW and its job names carry no prefix.
+# Only a group into dev, and only when the fork check from the landed dev tip
+# proved every queued pull request comes from this repository.
+QUEUE_WORKFLOW = ".github/workflows/backend-queue-ci.yml"
+QUEUE_JOB = "backend / "
+QUEUE_WORKFLOWS = {
+    WORKFLOW: (QUEUE_WORKFLOW, QUEUE_JOB),
+    E2E_WORKFLOW: (E2E_WORKFLOW, ""),
+}
+QUEUE_BRANCH = re.compile(r"gh-readonly-queue/dev/pr-[0-9]+-[0-9a-f]{40}")
 # Pages of 100 jobs read per run: a run of either workflow has well under 100.
 JOB_PAGES = 2
 TOOL = Path(__file__).with_name("db_dump.py")
@@ -124,6 +149,7 @@ def producer_job(workflow, name):
     no run is eligible.
     """
     if workflow == WORKFLOW:
+        # A queue run's name carries the prefix (_run_producer).
         return re.compile(re.escape(BACKEND_PRODUCER))
     match = E2E_KEY.fullmatch(name) if isinstance(name, str) else None
     if workflow == E2E_WORKFLOW and match:
@@ -190,22 +216,52 @@ def _any_branch(workflow):
     return workflow in ANY_BRANCH_EVENTS
 
 
+def _queued(run, workflow):
+    """A merge group of a workflow that trusts dev queue runs."""
+    return workflow in QUEUE_WORKFLOWS and run.get("event") == "merge_group"
+
+
+def _queue_branch(run):
+    head = run.get("head_branch")
+    return isinstance(head, str) and QUEUE_BRANCH.fullmatch(head) is not None
+
+
+def _run_producer(run, workflow, producer):
+    """The dump job's name in this run: prefixed when its queue wrapper prefixes it."""
+    if producer is not None and _queued(run, workflow):
+        prefix = QUEUE_WORKFLOWS[workflow][1]
+        if prefix:
+            return re.compile(re.escape(prefix) + producer.pattern)
+    return producer
+
+
 def _trusted_event(run, workflow):
+    if _queued(run, workflow):
+        return _queue_branch(run)
     if _any_branch(workflow):
         return run.get("event") in ANY_BRANCH_EVENTS[workflow]
     return run.get("event") == "push" and run.get("head_branch") == "dev"
 
 
+def _path(run, workflow):
+    """The workflow file a trusted run of this event reports as its path."""
+    return QUEUE_WORKFLOWS[workflow][0] if _queued(run, workflow) else workflow
+
+
 def _who(workflow):
     """The trusted runs, as the miss report names them."""
-    return "push or pull request" if _any_branch(workflow) else "dev push"
+    if _any_branch(workflow):
+        return "push, pull request or dev merge group"
+    if workflow in QUEUE_WORKFLOWS:
+        return "dev push or dev merge group"
+    return "dev push"
 
 
 def trusted_run(run, repository, workflow=WORKFLOW):
     """A run of this repository by that workflow it trusts: its jobs are read."""
     return (
         _trusted_event(run, workflow)
-        and run["path"] == workflow
+        and run["path"] == _path(run, workflow)
         and (run.get("head_repository") or {}).get("full_name") == repository
         and (run.get("repository") or {}).get("full_name") == repository
     )
@@ -220,6 +276,7 @@ def eligible(
     without its jobs (``jobs``), its name (``producer``) and the dump it saved
     (``artifact``) nothing does.
     """
+    producer = _run_producer(run, workflow, producer)
     problem = producer_problem(run, jobs, producer, artifact)
     return trusted_run(run, repository, workflow) and problem is None
 
@@ -232,8 +289,13 @@ def listed(artifact, workflow=WORKFLOW):
     repository ids are the fork check: a fork can name its branch anything.
     """
     run = artifact.get("workflow_run") or {}
+    branch_ok = (
+        _any_branch(workflow)
+        or run.get("head_branch") == "dev"
+        or (workflow in QUEUE_WORKFLOWS and _queue_branch(run))
+    )
     return (
-        (_any_branch(workflow) or run.get("head_branch") == "dev")
+        branch_ok
         and run.get("repository_id") is not None
         and run.get("head_repository_id") == run.get("repository_id")
     )
@@ -248,15 +310,22 @@ def rejected(
     agree.
     """
     reasons = []
-    if _any_branch(workflow):
+    if _queued(run, workflow):
+        if not _queue_branch(run):
+            reasons.append("not a dev merge group")
+    elif _any_branch(workflow):
         if run.get("event") not in ANY_BRANCH_EVENTS[workflow]:
-            reasons.append("not a push or pull request")
+            reasons.append("not a push, pull request or merge group")
     else:
         if run.get("event") != "push":
-            reasons.append("not a push")
+            reasons.append(
+                "not a push or merge group"
+                if workflow in QUEUE_WORKFLOWS
+                else "not a push"
+            )
         if run.get("head_branch") != "dev":
             reasons.append("not dev")
-    if run.get("path") != workflow:
+    if run.get("path") != _path(run, workflow):
         reasons.append("other workflow")
     if (run.get("head_repository") or {}).get("full_name") != repository:
         reasons.append("fork or other repository")
@@ -264,6 +333,7 @@ def rejected(
         reasons.append("other repository")
     # Only a run that passes the rest has its jobs read, or a reason from them.
     if not reasons:
+        producer = _run_producer(run, workflow, producer)
         problem = producer_problem(run, jobs, producer, artifact)
         if problem is not None:
             reasons.append(problem)
@@ -279,8 +349,15 @@ def dropped(artifact, name, workflow=WORKFLOW):
         reasons.append("other name")
     if artifact.get("expired"):
         reasons.append("expired")
-    if not _any_branch(workflow) and origin.get("head_branch") != "dev":
-        reasons.append("not dev")
+    branch_ok = (
+        _any_branch(workflow)
+        or origin.get("head_branch") == "dev"
+        or (workflow in QUEUE_WORKFLOWS and _queue_branch(origin))
+    )
+    if not branch_ok:
+        reasons.append(
+            "not dev or dev merge group" if workflow in QUEUE_WORKFLOWS else "not dev"
+        )
     if origin.get("repository_id") is None or origin.get(
         "head_repository_id"
     ) != origin.get("repository_id"):
@@ -510,21 +587,33 @@ def main(destination, workflow=WORKFLOW, name=None):
 
 # On a miss, the plan job may restore an ancestor's dump and migrate it
 # forward (database/seed.sh) instead of migrating from zero. Only when this
-# checkout's migrate inputs equal the ancestor's plus added migration files:
-# then a forward migrate applies the same files a fresh one does, after the
-# ones the dump already holds. The control job compares the result with a
-# fresh migrate. First-parent commits read, and distinct keys fetched, at most:
-# a queue entry's first parents start with entries ahead of it, whose keys
-# no run saved, before they reach dev's.
+# checkout's migrate inputs equal the ancestor's plus added migration files,
+# and changed settings modules that build the same schema settings
+# (schema_settings.py): then a forward migrate applies the same files a fresh
+# one does, after the ones the dump already holds. The control job compares
+# the result with a fresh migrate. First-parent commits read, and distinct
+# keys fetched, at most: a queue entry's first parents start with entries
+# ahead of it, whose keys no run saved, before they reach dev's.
 ANCESTOR_REVS = 20
 ANCESTOR_KEYS = 5
+# The plan's migrate runs under pytest (database/seed.sh), so under the
+# DJANGO_SETTINGS_MODULE in pytest.ini: tfc.settings.test. That module sets
+# the environment and calls isolate_xdist_worker() before it star-imports
+# tfc.settings.settings, and changes objects the two share; the part that
+# builds the schema settings cannot show those, so it counts whole.
+MIGRATE_SETTINGS = "test"
+WHOLE_SETTINGS = frozenset({"test"})
 
 
-def _key_tool():
-    spec = importlib.util.spec_from_file_location("db_dump", TOOL)
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, TOOL.with_name(f"{name}.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _key_tool():
+    return _load("db_dump")
 
 
 def key_entries(root, rev, tool):
@@ -555,23 +644,15 @@ def entries_name(entries, tool):
     return f"migrated-db-v{tool.VERSION}-{digest.hexdigest()[:40]}"
 
 
-def forward_only(base, head, tool):
-    """Whether head's migrate inputs are base's, unchanged, plus migration files."""
-    if any(head.get(path) != entry for path, entry in base.items()):
-        return False
-    return all(
-        "migrations" in path[len(tool.BACKEND) :].split("/")[:-1]
-        for path in head
-        if path not in base
-    )
-
-
 def ancestor_names(root, base, tool):
-    """(commit, name) for each ancestor key head only adds migrations to.
+    """([(commit, name) of each ancestor key head migrates forward from], why no more).
 
-    Newest first along base's first parents; stops at the first commit head
-    changes in any other way. Skips head's own name: that one already missed.
+    Newest first along base's first parents, at most ANCESTOR_KEYS; stops at
+    the first commit whose inputs head changes in any other way
+    (schema_settings.forward_only), and says why. Skips head's own name: that
+    one already missed.
     """
+    settings = _load("schema_settings")
     head = key_entries(root, "HEAD", tool)
     seen = {entries_name(head, tool)}
     revs = subprocess.run(
@@ -582,31 +663,43 @@ def ancestor_names(root, base, tool):
         text=True,
         timeout=60,
     ).stdout.split()
+    found = []
+    why = f"{len(revs)} commits read"
     for rev in revs:
-        entries = key_entries(root, rev, tool)
-        if not forward_only(entries, head, tool):
-            return
+        # Older settings blobs are fetched on demand: one that cannot be read
+        # ends the walk, and keeps the newer keys already found.
+        try:
+            entries = key_entries(root, rev, tool)
+            changed = settings.forward_only(
+                root, entries, head, MIGRATE_SETTINGS, WHOLE_SETTINGS
+            )
+        except (subprocess.SubprocessError, OSError) as exc:
+            why = f"could not read commit {rev[:12]} ({type(exc).__name__})"
+            break
+        if changed:
+            why = f"stopped at commit {rev[:12]}: {changed}"
+            break
         name = entries_name(entries, tool)
         if name not in seen:
             seen.add(name)
-            yield rev, name
+            found.append((rev, name))
+            if len(found) == ANCESTOR_KEYS:
+                why = f"the newest {ANCESTOR_KEYS} only"
+                break
+    return found, why
 
 
 def fetch_ancestor(destination, base, root=None):
     """The newest saved dump of an ancestor head migrates forward from."""
-    tool = _key_tool()
-    tried = 0
-    for rev, name in ancestor_names(root or ROOT_DIR, base, tool):
-        if tried == ANCESTOR_KEYS:
-            break
-        tried += 1
+    names, why = ancestor_names(root or ROOT_DIR, base, _key_tool())
+    for rev, name in names:
         try:
             recipe, source = fetch(destination, name=name)
         except FetchError:
             shutil.rmtree(destination, ignore_errors=True)
             continue
         return recipe, f"commit `{rev[:12]}`, {source}"
-    raise FetchError(f"no saved dump of an ancestor among {tried} keys")
+    raise FetchError(f"no saved dump of an ancestor among {len(names)} keys ({why})")
 
 
 def main_ancestor(destination, base):

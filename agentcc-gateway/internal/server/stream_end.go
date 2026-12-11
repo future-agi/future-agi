@@ -101,10 +101,230 @@ func queuedStreamError(err error) *models.APIError {
 	return models.ErrUpstreamProvider(0, err.Error())
 }
 
-// upstreamStreamError is a failure the upstream reported inside its own
-// stream: an Anthropic or Responses error event, or response.failed. The
-// client gets the event as the upstream sent it; this is what records the
-// request as failed rather than as a success.
+// nativeStreamError maps a provider failure to gateway-owned client fields.
+func nativeStreamError(name string, data []byte) *models.APIError {
+	return mappedStreamError(name, data, streamEnvelope)
+}
+
+func mappedStreamError(name string, data []byte, root streamScope) *models.APIError {
+	if !streamFailureName(name) && !streamEnvelopeHasError(data, root) {
+		return nil
+	}
+	return &models.APIError{
+		Status:  http.StatusBadGateway,
+		Type:    models.ErrTypeUpstream,
+		Code:    "upstream_error",
+		Message: "upstream reported an error in the stream",
+	}
+}
+
+func streamFailureName(name string) bool {
+	switch strings.ToLower(name) {
+	case "error", "response.failed", "thread.run.failed", "thread.run.step.failed":
+		return true
+	}
+	return false
+}
+
+type streamScope uint8
+
+const (
+	streamEnvelope streamScope = iota
+	streamResponsesEvent
+	streamResponse
+	streamResponsePrompt
+	streamOutputItems
+	streamItem
+	streamOpaque
+)
+
+type streamContainer struct {
+	object bool
+	scope  streamScope
+	item   *streamItemOutcome // set on an output item's object
+}
+
+// streamItemOutcome is what one output item says about itself. An item reports
+// its type, status and error in the upstream's order, so it is judged when its
+// object closes.
+//
+// An MCP call or tool listing reports its errors as the outcome of that item,
+// and so does an item whose status is anything but failed: the response goes on
+// and the event is relayed. An item that is failed, or that carries an error
+// and no status, ends the stream. A failed status ends it only on the item an
+// event carries.
+type streamItemOutcome struct {
+	// event is the item an event carries, not one in response.output.
+	event bool
+
+	itemType, status     string
+	typeSeen, statusSeen bool
+	// ambiguous is a repeated type or status: no exemption applies.
+	ambiguous bool
+	hasError  bool
+}
+
+func (o *streamItemOutcome) read(key string, raw json.RawMessage) {
+	switch key {
+	case "type", "status":
+		var value string
+		_ = json.Unmarshal(raw, &value)
+		seen, field := &o.typeSeen, &o.itemType
+		if key == "status" {
+			seen, field = &o.statusSeen, &o.status
+		}
+		if *seen {
+			o.ambiguous = true
+		}
+		*seen, *field = true, value
+	default:
+		if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			o.hasError = true
+		}
+	}
+}
+
+func (o *streamItemOutcome) fatal() bool {
+	// Only a failed status ends the stream for an item that reports one. An
+	// item with no status keeps the error check the other routes apply.
+	if !o.ambiguous && (o.itemType == "mcp_call" || o.itemType == "mcp_list_tools" || (o.status != "" && o.status != "failed")) {
+		return false
+	}
+	return o.hasError || (o.event && o.status == "failed")
+}
+
+// child distinguishes provider envelopes from values owned by a model or tool.
+// Both item and response.output[] carry the same item envelope.
+func (c streamContainer) child(key string) streamScope {
+	switch c.scope {
+	case streamResponsesEvent:
+		switch key {
+		case "response":
+			return streamResponse
+		case "item":
+			return streamItem
+		}
+	case streamResponse:
+		switch key {
+		case "output":
+			return streamOutputItems
+		case "prompt":
+			return streamResponsePrompt
+		}
+	case streamResponsePrompt:
+		if key == "variables" {
+			return streamOpaque
+		}
+	case streamOutputItems:
+		if !c.object {
+			return streamItem
+		}
+		return streamOpaque
+	case streamItem:
+		if key == "error" || key == "last_error" {
+			return streamEnvelope
+		}
+		return streamOpaque
+	}
+	switch key {
+	case "content", "output", "input", "tools", "tool_calls", "tool_outputs",
+		"arguments", "functioncall", "functionresponse", "metadata", "response_format", "text":
+		return streamOpaque
+	}
+	return streamEnvelope
+}
+
+// streamEnvelopeHasError reads envelope keys rather than searching generated
+// text. Reading tokens also recognizes an error member as soon as its value
+// starts: the upstream need not finish that value before closing the stream.
+func streamEnvelopeHasError(data []byte, root streamScope) bool {
+	// For malformed payloads the byte prefix can be the only readable field.
+	// Let the token scan distinguish null from an error in valid JSON.
+	const prefix = `{"error"`
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) >= len(prefix) && bytes.EqualFold(trimmed[:len(prefix)], []byte(prefix)) && !json.Valid(data) {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	first, err := dec.Token()
+	if err != nil || (first != json.Delim('{') && first != json.Delim('[')) {
+		return false
+	}
+	stack := []streamContainer{{object: first == json.Delim('{'), scope: root}}
+	for len(stack) > 0 {
+		if !dec.More() {
+			if _, err := dec.Token(); err != nil {
+				return false
+			}
+			if item := stack[len(stack)-1].item; item != nil && item.fatal() {
+				return true
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		parent := stack[len(stack)-1]
+		var key string
+		if parent.object {
+			field, err := dec.Token()
+			name, ok := field.(string)
+			if err != nil || !ok {
+				return false
+			}
+			key = strings.ToLower(name)
+		}
+		if parent.item != nil {
+			switch key {
+			case "type", "status", "error", "last_error":
+				var raw json.RawMessage
+				if dec.Decode(&raw) != nil {
+					return key == "error" || key == "last_error"
+				}
+				parent.item.read(key, raw)
+				continue
+			}
+		}
+		scope := parent.child(key)
+		if scope == streamOpaque {
+			if dec.Decode(&opaqueStreamValue{}) != nil {
+				return false
+			}
+			continue
+		}
+		value, err := dec.Token()
+		if (key == "error" || key == "last_error") && (err != nil || value != nil) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		if len(stack) == 1 && key == "type" {
+			if name, ok := value.(string); ok && streamFailureName(name) {
+				return true
+			}
+		}
+		if value == json.Delim('{') || value == json.Delim('[') {
+			// Match encoding/json's nesting bound for a complete value.
+			if len(stack) >= 10000 {
+				return true
+			}
+			next := streamContainer{object: value == json.Delim('{'), scope: scope}
+			if next.object && scope == streamItem {
+				next.item = &streamItemOutcome{event: parent.scope == streamResponsesEvent}
+			}
+			stack = append(stack, next)
+		}
+	}
+	return false
+}
+
+// The decoder skips model content, tool data and caller-defined fields without
+// constructing a second copy of their contents.
+type opaqueStreamValue struct{}
+
+func (*opaqueStreamValue) UnmarshalJSON([]byte) error { return nil }
+
+// upstreamStreamError records the detail from a translated GenAI error chunk.
 func upstreamStreamError(data []byte) *models.APIError {
 	var payload struct {
 		Message string `json:"message"`
@@ -213,6 +433,18 @@ func endRelay(ctx context.Context, w io.Writer, flusher http.Flusher, rc *models
 	}
 	drain(upstream)
 	finalize(writeErr != nil || ctx.Err() != nil)
+}
+
+// collectRemainingUsage feeds the usage scanner after the client's final error
+// event. Later upstream events are for accounting only.
+func collectRemainingUsage(ctx context.Context, events *streaming.EventReader, observe func([]byte)) {
+	for ctx.Err() == nil {
+		ev, err := events.Next()
+		observe(ev.Raw)
+		if err != nil {
+			return
+		}
+	}
 }
 
 // drain reads upstream to its end; nil, for a stream that is not a byte relay, is a no-op.

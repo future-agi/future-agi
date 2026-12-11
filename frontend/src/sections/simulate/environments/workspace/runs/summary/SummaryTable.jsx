@@ -21,15 +21,17 @@ import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
 import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
+import { VersionBadge } from "../../versions/VersionBadge";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
 import { format } from "../detail/analytics/DashboardCharts";
+import { baselineForRow, baselineRowIds } from "./summaryData";
 
 // The dashed cell a run with no value for a column shows.
 const DASH = "-";
 
-// A value's change from the previous run: an arrow for the direction, green
+// A value's change from the baseline run: an arrow for the direction, green
 // when it got better and red when worse. Nothing when it didn't move.
 function Change({ delta, unit = "", higherIsBetter = true, vs }) {
   const rounded = Math.round(delta ?? 0);
@@ -86,6 +88,7 @@ Change.propTypes = {
 // a checkbox for picking runs to compare.
 export default function SummaryTable({
   rows,
+  baselineRun = null,
   evals,
   onOpenRun,
   selectedIds = [],
@@ -94,6 +97,7 @@ export default function SummaryTable({
 }) {
   // Scenario columns show once the server counts scenarios per run.
   const scenarioCols = rows.some((r) => r.scenarioCounts);
+  const baselineIds = baselineRowIds(rows, baselineRun);
   return (
     // The card no longer clips (the graph tooltip must escape it), so clip the
     // table to the card's bottom corners here; a scroll box can't clip its own
@@ -148,22 +152,23 @@ export default function SummaryTable({
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map((r) => (
-              <SummaryRow
-                key={r.id}
-                row={r}
-                previousLabel={
-                  rows.find((one) => one.executionId === r.previousRunId)
-                    ?.label ?? "the previous run"
-                }
-                evals={evals}
-                onOpenRun={onOpenRun}
-                scenarioCols={scenarioCols}
-                selected={selectedIds.includes(r.executionId)}
-                selectable={!!canSelect?.(r)}
-                onToggleSelect={onToggleSelect}
-              />
-            ))}
+            {rows.map((r) => {
+              const against = baselineForRow(r, baselineRun);
+              return (
+                <SummaryRow
+                  key={r.id}
+                  row={r}
+                  against={against}
+                  isBaseline={baselineIds.has(r.id)}
+                  evals={evals}
+                  onOpenRun={onOpenRun}
+                  scenarioCols={scenarioCols}
+                  selected={selectedIds.includes(r.executionId)}
+                  selectable={!!canSelect?.(r)}
+                  onToggleSelect={onToggleSelect}
+                />
+              );
+            })}
           </TableBody>
         </Table>
       </Box>
@@ -173,6 +178,7 @@ export default function SummaryTable({
 
 SummaryTable.propTypes = {
   rows: PropTypes.arrayOf(PropTypes.object).isRequired,
+  baselineRun: PropTypes.object,
   evals: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
   ).isRequired,
@@ -184,7 +190,8 @@ SummaryTable.propTypes = {
 
 function SummaryRow({
   row,
-  previousLabel,
+  against,
+  isBaseline = false,
   evals,
   onOpenRun,
   scenarioCols = false,
@@ -194,6 +201,27 @@ function SummaryRow({
 }) {
   const clickable = !!row.executionId;
   const open = () => clickable && onOpenRun?.(row);
+  const againstLabel =
+    against?.label ??
+    (against?.ordinal != null ? `Run ${against.ordinal}` : null);
+  const scenarioPassDelta =
+    against &&
+    row.scenarioPassRate != null &&
+    against.scenarioPassRate != null
+      ? row.scenarioPassRate - against.scenarioPassRate
+      : null;
+  const callPassDelta =
+    against && row.passRate != null && against.passRate != null
+      ? row.passRate - against.passRate
+      : null;
+  const flakyDelta =
+    against &&
+    row.scenarioPassRate != null &&
+    against.scenarioPassRate != null &&
+    row.scenarioCounts &&
+    against.scenarioCounts
+      ? (row.scenarioCounts.flaky ?? 0) - (against.scenarioCounts.flaky ?? 0)
+      : null;
 
   // The run's own agent version (with GitHub branch @ sha when present), then the
   // environment and scenario versions it was pinned to. A run pinned to an
@@ -295,6 +323,7 @@ function SummaryRow({
                 {row.label}
                 {sub ? ` · ${sub}` : ""}
               </Typography>
+              {isBaseline && <VersionBadge label="Baseline" role="discovery" />}
               <LockedVersionSplitTag
                 lockedVersion={row.lockedVersion}
                 split={row.split}
@@ -319,7 +348,11 @@ function SummaryRow({
         {/* Same shape as the product's "Run status" cell: the status, then Stop. */}
         <Stack direction="row" alignItems="center" spacing={1}>
           {row.runState ? (
-            <StatusChip status={row.runState} tip={stopTipOf(row.stop)} />
+            <StatusChip
+              status={row.runState}
+              tip={stopTipOf(row.stop)}
+              attention={(row.unfinished?.count ?? 0) > 0}
+            />
           ) : (
             DASH
           )}
@@ -348,9 +381,9 @@ function SummaryRow({
                   </Typography>
                 ) : null}
                 <Change
-                  delta={row.deltaScenarioPassRate}
+                  delta={scenarioPassDelta}
                   unit=" pts"
-                  vs={previousLabel}
+                  vs={againstLabel}
                 />
               </>
             ) : (
@@ -363,12 +396,20 @@ function SummaryRow({
 
       <NumCell
         value={
-          row.passRate != null
-            ? // The run page's pass rate, rounded as the run's analytics rounds its rates (66.7%).
-              format(row.passRate, "percent")
-            : row.status === "no_score"
-              ? STATUS_META.no_score.label
-              : DASH
+          row.passRate != null ? (
+            <>
+              <span>{format(row.passRate, "percent")}</span>
+              <Change
+                delta={callPassDelta}
+                unit=" pts"
+                vs={againstLabel}
+              />
+            </>
+          ) : row.status === "no_score" ? (
+            STATUS_META.no_score.label
+          ) : (
+            DASH
+          )
         }
         bold
       />
@@ -380,9 +421,9 @@ function SummaryRow({
                 {row.scenarioCounts.flaky ?? 0}
                 <Change
                   // A run that scored nothing has no flaky count to compare.
-                  delta={row.scenarioPassRate != null ? row.deltaFlaky : null}
+                  delta={flakyDelta}
                   higherIsBetter={false}
-                  vs={previousLabel}
+                  vs={againstLabel}
                 />
               </>
             ) : (
@@ -413,7 +454,8 @@ function SummaryRow({
 
 SummaryRow.propTypes = {
   row: PropTypes.object.isRequired,
-  previousLabel: PropTypes.string,
+  against: PropTypes.object,
+  isBaseline: PropTypes.bool,
   evals: PropTypes.array.isRequired,
   onOpenRun: PropTypes.func,
   scenarioCols: PropTypes.bool,

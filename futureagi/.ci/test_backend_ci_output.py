@@ -162,7 +162,10 @@ class ShardRetryTest(unittest.TestCase):
                 at = first.index("-n") if "-n" in first else len(first)
                 self.assertEqual(first[at : at + 2], expected)
                 if expected:
-                    self.assertEqual(first[at + 2], "--max-worker-restart=0")
+                    self.assertEqual(
+                        first[at + 2 : at + 5],
+                        ["--max-worker-restart=0", "--dist", "worksteal"],
+                    )
                     self.assertIn("Pytest workers: 4\n", summary)
                 self.assertEqual(retry[retry.index("-n") + 1], "0")
                 self.assertEqual(retry.count("-n"), 1)
@@ -214,6 +217,35 @@ class ShardRetryTest(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
                 self.assertIsNone(flaky)
                 self.assertNotIn("Passed on retry", summary)
+
+    def test_impact_data_is_recorded_only_when_asked_and_only_on_the_first_pass(self):
+        def impact_args(call):
+            return [arg for arg in call if arg.startswith("--ci-impact-map")]
+
+        _result, calls, _flaky, _summary = self.run_step(first=1, failed=1, retry=1)
+        self.assertEqual([impact_args(call) for call in calls], [[], []])
+        result, calls, _flaky, _summary = self.run_step(
+            env={"CI_IMPACT_MAP": "record"}, first=1, failed=1, retry=1
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        first, retry = (impact_args(call) for call in calls)
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].endswith("/impact-data/impact.json"), first)
+        self.assertEqual(retry, [])
+        # The step asks for it on dev pushes only.
+        step = self.script_step()
+        self.assertIn(
+            "CI_IMPACT_MAP: ${{ github.event_name == 'push' && github.ref == "
+            "'refs/heads/dev' && 'record' || '' }}\n",
+            step,
+        )
+
+    @staticmethod
+    def script_step():
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        return workflow.split("      - name: Run shard\n", 1)[1].split(
+            "        run: |", 1
+        )[0]
 
     def test_only_a_finished_session_with_one_to_ten_failures_is_retried(self):
         cases = {
@@ -646,6 +678,99 @@ class QueueRunnerTest(unittest.TestCase):
                     r"runs-on:[^\n]*self-hosted|['\"]self-hosted['\"]|\[\s*self-hosted",
                     path.name,
                 )
+
+
+class ImpactMapTest(unittest.TestCase):
+    """Coverage-based selection in log mode: nothing it adds decides a check."""
+
+    jobs = QueueRunnerTest.jobs
+    text = staticmethod(QueueRunnerTest.text)
+    condition = staticmethod(QueueRunnerTest.condition)
+    permissions = staticmethod(QueueRunnerTest.permissions)
+
+    def steps(self, job):
+        return {
+            re.search(r"name: ([^\n]+)", step)[1]: step
+            for step in re.split(r"(?m)^      - ", self.jobs()[job])[1:]
+            if re.search(r"name: ([^\n]+)", step)
+        }
+
+    def test_no_required_job_needs_the_impact_jobs(self):
+        jobs = self.jobs()
+        gate = jobs["backend-tests"]
+        self.assertNotIn("impact", gate)
+        self.assertNotIn("timings", gate)
+        for job, body in jobs.items():
+            needs = re.search(r"^    needs:([^\n]*(?:\n      [^\n]*)*)", body, re.M)
+            if needs:
+                self.assertNotIn("impact-log", needs[1], job)
+        # The job sits before the gate, whose script runs to the end of the file.
+        names = list(jobs)
+        self.assertLess(names.index("impact-log"), names.index("backend-tests"))
+
+    def test_the_log_job_runs_only_in_log_mode_and_never_fails_the_run(self):
+        body = self.jobs()["impact-log"]
+        self.assertIn("\n    continue-on-error: true\n", body)
+        condition = self.condition(body)
+        for term in (
+            "!cancelled()",
+            "vars.BACKEND_IMPACT_MODE == 'log'",
+            "github.event_name == 'pull_request'",
+            "github.base_ref == 'dev'",
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            "github.workflow == 'Backend CI'",
+        ):
+            self.assertIn(term, condition)
+        self.assertEqual(
+            self.permissions(body), {"contents": "read", "actions": "read"}
+        )
+        # The base's blob of the rule, never the pull request's.
+        log = self.steps("impact-log")["Log what each selection arm would skip"]
+        self.assertIn('git show "$policy:.github/scripts/ci_impact.py"', log)
+        # It imports the same base's ci_scope.py, written beside it.
+        self.assertIn(
+            'git show "$policy:.github/scripts/ci_scope.py"'
+            ' > "$RUNNER_TEMP/impact-policy/ci_scope.py"\n',
+            log,
+        )
+        self.assertIn(
+            'python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \\\n', log
+        )
+        self.assertNotIn("python3 -I .github/scripts/ci_impact.py", log)
+
+    def test_the_shards_record_and_upload_on_dev_pushes_only(self):
+        upload = self.steps("test")["Upload impact data (dev pushes only)"]
+        self.assertIn(
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/dev'\n",
+            upload,
+        )
+        # A recorder that wrote nothing never fails the shard.
+        self.assertIn("if-no-files-found: ignore\n", upload)
+        self.assertIn(
+            "name: impact-data-${{ matrix.suite }}-${{ matrix.group }}\n", upload
+        )
+
+    def test_the_map_is_published_after_the_timings_and_never_fails_the_job(self):
+        steps = self.steps("timings")
+        names = list(steps)
+        impact = names[
+            names.index("Save merged timings for refs outside the dev cache scope")
+            + 1 :
+        ]
+        self.assertEqual(
+            impact,
+            [
+                "Fetch the shards' impact data",
+                "Merge the impact map (every planned leg or none)",
+                "Save the impact map",
+            ],
+        )
+        for name in impact:
+            self.assertIn("continue-on-error: true\n", steps[name], name)
+        self.assertIn("if: needs.test.result == 'success'\n", steps[impact[0]])
+        self.assertIn("futureagi/.ci/merge_impact_map.py", steps[impact[1]])
+        self.assertIn("name: test-impact-map\n", steps[impact[2]])
+        self.assertIn("retention-days: 14\n", steps[impact[2]])
 
 
 class MetricsShardTest(unittest.TestCase):

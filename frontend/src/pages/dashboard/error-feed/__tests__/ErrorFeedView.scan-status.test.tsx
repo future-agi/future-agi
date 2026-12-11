@@ -73,6 +73,7 @@ describe("ErrorFeedView scanning status empty states", () => {
       selectedErrorType: "",
       selectedFixLayer: "",
       selectedSource: "",
+      timeRange: "7",
       page: 0,
     });
   });
@@ -176,6 +177,40 @@ describe("ErrorFeedView scanning status empty states", () => {
     expect(
       await screen.findByText("No errors match your filters"),
     ).toBeInTheDocument();
+  });
+
+  it("shows filtered empty copy instead of scanning status when only the time range is narrowed", async () => {
+    useErrorFeedStore.setState({ timeRange: "1" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "React agent", last_30_days_vol: 929 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-1", name: "React agent", sampling_rate: 0.2 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("No errors match your filters"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Scanning incoming traces"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).not.toBeInTheDocument();
+    // The scanning status is not read for a narrowed list.
+    expect(axiosGet.mock.calls.map(([url]) => url)).not.toContain(
+      "/tracer/project/p-1/",
+    );
   });
 
   it("derives clean state when sampling metadata is unavailable", () => {
@@ -302,5 +337,37 @@ describe("ErrorFeedView scanning status empty states", () => {
       "href",
       "https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed",
     );
+  });
+
+  it("scopes scan status checks to all selected comma-joined projects", async () => {
+    useErrorFeedStore.setState({ selectedProject: "p-1,p-2" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Support bot", last_30_days_vol: 10 },
+      { id: "p-2", name: "Billing bot", last_30_days_vol: 5 },
+      { id: "p-3", name: "Unused bot", last_30_days_vol: 20 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/feed/issues/stats/") {
+        return Promise.resolve({ data: { status: true, result: {} } });
+      }
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: { result: { id: "p-1", name: "Support bot", sampling_rate: 0 } },
+        });
+      }
+      if (url === "/tracer/project/p-2/") {
+        return Promise.resolve({
+          data: { result: { id: "p-2", name: "Billing bot", sampling_rate: 0 } },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning is turned off (0% sampling)"),
+    ).toBeInTheDocument();
   });
 });

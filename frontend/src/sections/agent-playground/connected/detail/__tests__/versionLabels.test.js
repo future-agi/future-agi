@@ -9,6 +9,7 @@ import {
 
 describe("failureText", () => {
   it.each([
+    "agent_reading_call_limit",
     "agent_reading_timed_out",
     "agent_reading_crashed",
     "agent_reading_invalid",
@@ -35,6 +36,17 @@ describe("failureText", () => {
     readingCodes
       .filter((code) => code !== "agent_reading_unavailable")
       .forEach((code) => expect(FAILURE_TEXT[code]).not.toMatch(/try again/i));
+  });
+
+  it("appends model call counts for agent_reading_call_limit when present", () => {
+    expect(
+      failureText({
+        code: "agent_reading_call_limit",
+        message: "Stopped.",
+        calls: 61,
+        limit: 60,
+      }),
+    ).toBe(`${FAILURE_TEXT.agent_reading_call_limit} (61/60 model calls)`);
   });
 
   it("falls back to the reading's message for a code it doesn't know", () => {
@@ -78,7 +90,55 @@ describe("canRetry", () => {
     expect(
       canRetry({ check: "failed", checkFailure: { retryable: false } }, now),
     ).toBe(false);
+    expect(
+      canRetry(
+        {
+          check: "failed",
+          checkFailure: { code: "credentials_missing", retryable: false },
+        },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      canRetry(
+        {
+          check: "failed",
+          checkFailure: { code: "agent_type_unsupported", retryable: false },
+        },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      canRetry(
+        {
+          check: "failed",
+          checkFailure: { code: "agent_reading_call_limit", retryable: false },
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      canRetry(
+        {
+          check: "failed",
+          checkFailure: { code: "agent_reading_timed_out", retryable: false },
+        },
+        now,
+      ),
+    ).toBe(true);
   });
+
+  it.each(["reading_source_empty", "agent_document_invalid"])(
+    "does not offer Retry for %s, since a second read fails the same way",
+    (code) => {
+      expect(
+        canRetry(
+          { check: "failed", checkFailure: { code, retryable: false } },
+          now,
+        ),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("missingCredentials", () => {

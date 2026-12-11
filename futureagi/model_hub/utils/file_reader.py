@@ -32,16 +32,27 @@ class FileProcessor:
         """
         Rename duplicate column names by appending _1, _2, etc.
         E.g., ["id", "name", "id"] -> ["id", "name", "id_1"]
+
+        Names are compared after stripping whitespace. A generated name
+        never equals a name used earlier in the list or any original header,
+        so ["a", "a", "a_1"] -> ["a", "a_2", "a_1"].
         """
-        seen: dict[str, int] = {}
-        result = []
+        reserved = {col.strip() for col in columns}
+        used: set[str] = set()
+        next_suffix: dict[str, int] = {}
+        result: list[str] = []
         for col in columns:
-            if col in seen:
-                seen[col] += 1
-                result.append(f"{col}_{seen[col]}")
-            else:
-                seen[col] = 0
-                result.append(col)
+            name = col
+            if name.strip() in used:
+                suffix = next_suffix.get(col.strip(), 0)
+                while True:
+                    suffix += 1
+                    name = f"{col}_{suffix}"
+                    if name.strip() not in used and name.strip() not in reserved:
+                        break
+                next_suffix[col.strip()] = suffix
+            used.add(name.strip())
+            result.append(name)
         return result
 
     @staticmethod

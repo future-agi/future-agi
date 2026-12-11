@@ -94,16 +94,17 @@ func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 // the blank line that ends it included, so a relay that writes Raw forwards
 // the stream unchanged.
 type Event struct {
-	Raw         []byte
-	Name        string // the event: field, empty when the event has none
-	fieldsStart int    // offset in Raw after the optional stream byte-order mark
+	Raw      []byte
+	Name     string // the event: field, empty when the event has none
+	bomBytes int    // stream-initial BOM kept in Raw, not part of a field
 }
 
-// Data is the event's data: lines, joined by newlines. It is nil when there
-// are no data lines, so a comment is distinct from an empty payload.
+// Data is the event's data: lines, joined by newlines. It is read from Raw on
+// demand, since a relay looks inside only the few events it acts on. It is
+// nil when there is no data field, and non-nil for an empty data field.
 func (e Event) Data() []byte {
 	var data []byte
-	for raw := e.Raw[e.fieldsStart:]; len(raw) > 0; {
+	for raw := e.Raw[e.bomBytes:]; len(raw) > 0; {
 		field := raw
 		if i := bytes.IndexAny(raw, "\r\n"); i >= 0 {
 			field = raw[:i]
@@ -142,7 +143,7 @@ var ErrEventTooLarge = errors.New("stream event larger than 32 MiB")
 // — without parsing or rewriting the others.
 type EventReader struct {
 	r       *bufio.Reader
-	started bool
+	atStart bool
 	// afterCR says the last line ended in a CR that was the last byte read.
 	// A LF that follows belongs to that line break.
 	afterCR bool
@@ -150,7 +151,7 @@ type EventReader struct {
 
 // NewEventReader reads events from r.
 func NewEventReader(r io.Reader) *EventReader {
-	return &EventReader{r: bufio.NewReader(r)}
+	return &EventReader{r: bufio.NewReader(r), atStart: true}
 }
 
 // Next returns the next event. When the stream ends, the event holds whatever
@@ -166,12 +167,12 @@ func (er *EventReader) Next() (Event, error) {
 			return ev, ErrEventTooLarge
 		}
 		field := bytes.TrimRight(ev.Raw[lineStart:], "\r\n")
-		if !er.started {
-			er.started = true
+		if er.atStart {
+			er.atStart = false
 			const bom = "\xef\xbb\xbf"
 			if bytes.HasPrefix(field, []byte(bom)) {
-				ev.fieldsStart = len(bom)
-				field = field[ev.fieldsStart:]
+				ev.bomBytes = len(bom)
+				field = field[ev.bomBytes:]
 			}
 		}
 		switch {
