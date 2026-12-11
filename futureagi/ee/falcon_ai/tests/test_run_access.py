@@ -17,17 +17,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
-from django.db import OperationalError
+from django.db import OperationalError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.authentication import decode_socket_token
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
+from accounts.models.credential_generation import CredentialGeneration
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.credential_generation import (
     CREDENTIAL_GENERATION_SCOPE_KEY,
     advance_credential_generation,
+    credential_generation,
 )
 from accounts.services.token_service import issue_tokens
 from accounts.views.workspace_management import clear_user_redis_cache
@@ -36,8 +39,7 @@ from ee.falcon_ai.models import Message
 from ee.falcon_ai.tests.test_workspace_memories import _conversation, _member
 from saml2_auth.models import SAMLMetadataModel
 from sockets.membership import MEMBERSHIP_CLOSE_CODE
-from sockets.tests.test_membership_revalidation import api_client
-from sockets.tests.test_sign_in_generation import reset_password
+from sockets.tests.test_sign_in_generation import lapse, reset_password, sign_out
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,6 +61,7 @@ SIGN_IN_ENDS = [
     "sign_out",
     "sign_out_everywhere",
     "generation_advanced",
+    "lapsed_unused",
 ]
 
 
@@ -147,16 +150,16 @@ def _credential_last_used_at(token):
 
 
 def _ordinary_sign_in(member):
-    """An ordinary sign-in for ``member``: its bearer, and the scope
-    ``JWTAuthMiddleware`` records for a socket opened with it."""
-    access = issue_tokens(member)["access"]
-    _, auth_scope, token_id, generation = decode_socket_token(access)
+    """An ordinary sign-in for ``member``: its access and refresh bearers, and
+    the scope ``JWTAuthMiddleware`` records for a socket opened with it."""
+    tokens = issue_tokens(member)
+    _, auth_scope, token_id, generation = decode_socket_token(tokens["access"])
     scope = {
         "auth_scope": auth_scope,
         "auth_token_id": token_id,
         CREDENTIAL_GENERATION_SCOPE_KEY: generation,
     }
-    return access, scope
+    return tokens, scope
 
 
 def _in_memory_channel_layer(settings):
@@ -166,22 +169,22 @@ def _in_memory_channel_layer(settings):
     }
 
 
-def _end_sign_in(end, member, access):
-    """Apply one of ``SIGN_IN_ENDS`` to the sign-in behind ``access``."""
+def _end_sign_in(end, member, tokens):
+    """Apply one of ``SIGN_IN_ENDS`` to the sign-in behind ``tokens``."""
     if end == "password_reset":
         reset_password(member)
     elif end == "sign_out":
         # Only this sign-in ends; the generation stays as it is.
-        response = api_client().post(
-            "/accounts/logout/", format="json", HTTP_AUTHORIZATION=f"Bearer {access}"
-        )
-        assert response.status_code == 200, response.content
+        sign_out(tokens["access"])
     elif end == "sign_out_everywhere":
         # Every sign-in of the user ends, as removing the member does.
         assert clear_user_redis_cache(member.pk) is True
     elif end == "generation_advanced":
         # The row stays active; only the generation moves on.
         advance_credential_generation(member.pk)
+    elif end == "lapsed_unused":
+        # Unused for longer than HTTP allows; nothing was retired.
+        lapse(tokens["access"])
     else:
         raise AssertionError(f"unknown end {end!r}")
 
@@ -835,12 +838,12 @@ def test_run_after_the_client_disconnects_stops_once_its_sign_in_ends(
     _in_memory_channel_layer(settings)
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
-    access, scope = _ordinary_sign_in(member)
+    tokens, scope = _ordinary_sign_in(member)
     consumer = _open_socket(member, **scope)
 
     async def client_leaves_then_sign_in_ends():
         await consumer.disconnect(1000)
-        await sync_to_async(_end_sign_in)(end, member, access)
+        await sync_to_async(_end_sign_in)(end, member, tokens)
 
     _, ran, statuses = _tool_turn(
         consumer, conversation, before_step=client_leaves_then_sign_in_ends
@@ -1115,7 +1118,7 @@ def test_worker_reads_the_ordinary_sign_in_afresh_before_it_stores(
 ):
     _in_memory_channel_layer(settings)
     member = _member(organization, [workspace])
-    access, scope = _ordinary_sign_in(member)
+    tokens, scope = _ordinary_sign_in(member)
     consumer = _open_socket(member, **scope)
     assert consumer._worker_access_refused() is False
     if disconnect:
@@ -1123,11 +1126,59 @@ def test_worker_reads_the_ordinary_sign_in_afresh_before_it_stores(
 
     # Ended after the run's last step: no check of the socket runs between
     # then and the worker's write, so only the fresh read can find it.
-    _end_sign_in(end, member, access)
+    _end_sign_in(end, member, tokens)
 
     assert consumer._worker_access_refused() is True
     # Read only: nothing is recorded and no run is stopped.
     assert consumer._access_refused() is False
+
+
+def test_saml_run_reads_the_generation_its_socket_recorded(
+    settings, user, organization, workspace
+):
+    _in_memory_channel_layer(settings)
+    member = _member(organization, [workspace])
+    _, scope = _saml_sign_in(member, organization)
+    # As JWTAuthMiddleware records it for a SAML sign-in.
+    scope[CREDENTIAL_GENERATION_SCOPE_KEY] = credential_generation(member.pk)
+    consumer = _open_socket(member, **scope)
+    async_to_sync(consumer.disconnect)(1000)
+    assert consumer._sign_in_current_now() is True
+    assert consumer._worker_access_refused() is False
+
+    # Every session of the user ends; the SAML credential row is untouched.
+    advance_credential_generation(member.pk)
+
+    assert consumer._sign_in_current_now() is False
+    assert consumer._worker_access_refused() is True
+
+
+def test_run_locks_its_ordinary_sign_in_and_generation_rows_last(
+    user, organization, workspace
+):
+    member = _member(organization, [workspace])
+    _, scope = _ordinary_sign_in(member)
+    consumer = _open_socket(member, **scope)
+
+    with CaptureQueriesContext(connection) as captured, transaction.atomic():
+        consumer._lock_run_access_rows()
+
+    locks = [
+        query["sql"]
+        for query in captured.captured_queries
+        if "FOR UPDATE" in query["sql"]
+    ]
+
+    def lock_of(model):
+        table = f'"{model._meta.db_table}"'
+        found = [index for index, sql in enumerate(locks) if table in sql]
+        assert len(found) == 1, (model.__name__, locks)
+        return found[0]
+
+    # The account first, then the sign-in's row, then the user's generation,
+    # in the order every path that ends the user's sessions takes them.
+    assert lock_of(User) < lock_of(AuthToken) < lock_of(CredentialGeneration)
+    assert lock_of(CredentialGeneration) == len(locks) - 1
 
 
 @pytest.mark.parametrize("demote", [False, True])

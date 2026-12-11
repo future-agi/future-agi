@@ -10,31 +10,40 @@ users' sockets are never affected.
 """
 
 import asyncio
+from datetime import timedelta
 from io import StringIO
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from django.core.management import call_command
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    decode_socket_token,
+    decrypt_message,
+    generate_encrypted_message,
+)
 from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
 )
 from accounts.services.credential_generation import (
+    CREDENTIAL_GENERATION_SCOPE_KEY,
     advance_credential_generation,
     credential_generation,
 )
 from accounts.services.token_service import issue_tokens
 from sockets import membership
 from sockets.org_scope import organization_membership_is_active
+from sockets.saml_guard import SIGN_IN_LAPSED_CLOSE_CODE, SamlSocketGuard
 from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     APPLICATION,
     SIGN_IN_ENDED_CLOSE_CODE,
@@ -55,6 +64,7 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     remove_member,
 )
 from tfc.channel_layers import ThreadSafeInMemoryChannelLayer
+from tfc.middleware.jwt_auth import INVALID_TOKEN_CLOSE_CODE
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -83,6 +93,24 @@ def reset_password(user):
         format="json",
     )
     assert response.status_code == 200, response.content
+
+
+def sign_out(access):
+    """Sign out through the endpoint with the ``access`` bearer."""
+
+    response = api_client().post(
+        "/accounts/logout/", format="json", HTTP_AUTHORIZATION=f"Bearer {access}"
+    )
+    assert response.status_code == 200, response.content
+
+
+def lapse(access):
+    """Leave ``access`` unused for longer than HTTP lets an access row idle."""
+
+    idle = timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES + 1)
+    AuthToken.objects.filter(id=decrypt_message(access)["id"]).update(
+        last_used_at=timezone.now() - idle
+    )
 
 
 def end_sessions(event, owner, member, org):
@@ -285,19 +313,11 @@ def test_signing_out_closes_only_the_sockets_of_that_sign_in():
     member = create_member(org, workspace)
     signed_out = issue_tokens(member)["access"]
 
-    def sign_out():
-        response = api_client().post(
-            "/accounts/logout/",
-            format="json",
-            HTTP_AUTHORIZATION=f"Bearer {signed_out}",
-        )
-        assert response.status_code == 200, response.content
-
     async def run():
         socket = await open_socket(member, org, token=signed_out)
         other = await open_socket(member, org)
         try:
-            await sync_to_async(sign_out)()
+            await sync_to_async(sign_out)(signed_out)
             events = await outputs(socket)
             assert (frames(events), closed(events)) == ([], [SIGN_IN_ENDED_CLOSE_CODE])
             # The member's other sign-in, and its socket, stay open.
@@ -309,6 +329,71 @@ def test_signing_out_closes_only_the_sockets_of_that_sign_in():
     asyncio.run(run())
     # One sign-in ended; the account's sessions as a whole did not.
     assert credential_generation(member.pk) == 0
+
+
+def test_a_socket_whose_sign_in_lapsed_unused_closes_so_the_client_reconnects():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = issue_tokens(member)["access"]
+
+    async def run():
+        socket = await open_socket(member, org, token=token)
+        try:
+            await sync_to_async(lapse)(token)
+            # The next frame reads the sign-in and finds it unused too long.
+            await socket.send_json_to({"type": "ping"})
+            events = await outputs(socket)
+            assert frames(events) == []
+            assert closed(events) == [SIGN_IN_LAPSED_CLOSE_CODE]
+        finally:
+            await disconnect(socket)
+
+    asyncio.run(run())
+    # The code a handshake with that bearer gets: the client takes a new
+    # access bearer and connects again, which it does not do after 4001.
+    assert SIGN_IN_LAPSED_CLOSE_CODE == INVALID_TOKEN_CLOSE_CODE
+    assert SIGN_IN_LAPSED_CLOSE_CODE != SIGN_IN_ENDED_CLOSE_CODE
+
+
+def test_pushes_reuse_a_recent_sign_in_read_until_a_notice(
+    settings, django_assert_num_queries
+):
+    # Long enough that the pushes below all fall inside one window.
+    settings.SOCKET_SIGN_IN_REUSE_SECONDS = 60
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    _, auth_scope, token_id, generation = decode_socket_token(
+        issue_tokens(member)["access"]
+    )
+    consumer = SimpleNamespace(
+        scope={
+            "user": member,
+            "auth_scope": auth_scope,
+            "auth_token_id": token_id,
+            CREDENTIAL_GENERATION_SCOPE_KEY: generation,
+        },
+        accept=AsyncMock(),
+        close=AsyncMock(),
+    )
+    guard = SamlSocketGuard(consumer)
+
+    async def pushes(count):
+        return [await guard.ensure_live(inbound=False) for _ in range(count)]
+
+    # A stream of pushes or chunks reads the sign-in once.
+    with django_assert_num_queries(1):
+        assert async_to_sync(pushes)(50) == [True] * 50
+    # An inbound frame always reads it.
+    with django_assert_num_queries(1):
+        assert async_to_sync(guard.ensure_live)(inbound=True) is True
+
+    # The sign-in ends. Its notice clears the reuse, so the next push reads
+    # the sign-in again and closes the socket at once.
+    advance_credential_generation(member.pk)
+    guard.expire()
+    with django_assert_num_queries(1):
+        assert async_to_sync(pushes)(1) == [False]
+    consumer.close.assert_awaited_once_with(code=SIGN_IN_ENDED_CLOSE_CODE)
 
 
 def test_a_reset_notice_closes_only_the_sockets_of_the_ended_sign_ins(monkeypatch):

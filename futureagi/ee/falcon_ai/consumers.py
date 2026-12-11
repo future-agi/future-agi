@@ -1506,12 +1506,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         The socket recorded its sign-in row and the user's credential
         generation at connect, and its own check reads both (see
         ``sockets.saml_guard``). A run that goes on after its socket closed
-        reads them here: an ordinary sign-in needs its row active and the
-        generation unchanged, so a password reset, a sign-out or any other end
-        of the user's sessions ends the run as well. A SAML sign-in needs the
-        generation unchanged; ``_saml_sign_in_valid_now`` reads its
-        credential. A socket that recorded no generation (built without
-        ``JWTAuthMiddleware``) has none to read.
+        reads them here: an ordinary sign-in needs its row active, used within
+        HTTP's inactivity limit, and the generation unchanged, so a password
+        reset, a sign-out, a lapse or any other end of the user's sessions ends
+        the run as well. A SAML sign-in needs the generation unchanged;
+        ``_saml_sign_in_valid_now`` reads its credential. A socket that
+        recorded no generation (built without ``JWTAuthMiddleware``) has none
+        to read.
         """
         user = self.user
         if user is None:
