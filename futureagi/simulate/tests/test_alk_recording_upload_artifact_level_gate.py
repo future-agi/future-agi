@@ -1,12 +1,15 @@
-"""ALK recording uploads, by the artifact level of the call's run.
+"""ALK recordings, by the artifact level of the call's run.
 
 Where the hosted harness environment that owns a run keeps no recordings, a
 recording upload for one of its calls is refused with a neutral 400, whoever
 sends it, and nothing is stored: no object is written and the call's
-recording fields and artifact map are left as they were. A run kept at a
-level that keeps recordings, and a run no environment owns, still take it.
-A call outside the caller's scope answers as a missing call, as before, so
-the refusal says nothing about another tenant's run.
+recording fields and artifact map are left as they were. A result for such a
+call is taken without its recording links: neither ``recording_url`` nor
+``stereo_recording_url`` is stored, and the call is not marked as having a
+recording. CSAT for such a call never fetches or scores a recording. A run
+kept at a level that keeps recordings, and a run no environment owns, still
+take them. A call outside the caller's scope answers as a missing call, as
+before, so the refusal says nothing about another tenant's run.
 """
 
 import hashlib
@@ -31,13 +34,15 @@ from simulate.models import (
     Scenarios,
     SimulatorAgent,
 )
-from simulate.models.test_execution import CallExecution
+from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.services.alk_simulate_ingestion import (
     RECORDING_NOT_KEPT_REFUSAL,
     ALKSimulateCallNotFoundError,
     ALKSimulateRecordingsNotKeptError,
     store_alk_recording,
 )
+from simulate.services.scoring_status import REASON_CSAT_NO_EVIDENCE
+from simulate.tasks import alk_sim
 
 ALK_BASE = "/simulate/api/alk-simulate"
 INTERNAL_SECRET = "artifact-level-internal-secret"
@@ -46,6 +51,24 @@ RECORDING_LEVELS = ("traces-and-recordings", "full")
 KINDS = ("combined", "stereo", "customer", "assistant")
 AUDIO = b"RIFFartifact-level-audio"
 STORED_URL = "https://storage.example.test/alk-sim/recordings/call.wav"
+RESULT_RECORDING_URL = "https://cdn.example.com/recordings/call.wav"
+RESULT_STEREO_URL = "https://cdn.example.com/recordings/stereo.wav"
+FETCH_URL = "http://minio:9000/recordings/call.wav"
+SUMMARY = "The customer's order was found."
+TRANSCRIPT = [
+    {
+        "speaker_role": "user",
+        "content": "Where is my order?",
+        "start_time_ms": 0,
+        "end_time_ms": 2000,
+    },
+    {
+        "speaker_role": "assistant",
+        "content": "It ships today.",
+        "start_time_ms": 3000,
+        "end_time_ms": 5000,
+    },
+]
 
 
 @pytest.fixture
@@ -186,6 +209,51 @@ def _recording_state(call):
         call.recording_available,
         (call.call_metadata or {}).get("alk_recording_artifacts"),
     )
+
+
+def _result(client, call_id):
+    """A finished result for the call, carrying both recording links."""
+    return client.patch(
+        f"{ALK_BASE}/call-executions/{call_id}/result/",
+        {
+            "status": "completed",
+            "call_summary": SUMMARY,
+            "transcript": TRANSCRIPT,
+            "recording_url": RESULT_RECORDING_URL,
+            "stereo_recording_url": RESULT_STEREO_URL,
+        },
+        format="json",
+    )
+
+
+def _completed_call(client, run_test, *, transcript):
+    """A completed call of ``run_test`` already holding a recording link, as
+    one stored before its run's level was checked would."""
+    call = _sdk_call(client, run_test)
+    CallExecution.objects.filter(id=call.id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        recording_url=RESULT_RECORDING_URL,
+    )
+    if transcript:
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role=CallTranscript.SpeakerRole.USER,
+            content="Thanks, that sorted it.",
+            start_time_ms=0,
+            end_time_ms=1000,
+        )
+    return call
+
+
+@contextmanager
+def _csat():
+    """The CSAT task's fetch address and scorer stood in for; yields both."""
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "server_reachable_url", return_value=FETCH_URL) as fetch,
+        patch.object(alk_sim, "_run_agent_csat", return_value=8.0) as scorer,
+    ):
+        yield fetch, scorer
 
 
 @pytest.mark.integration
@@ -334,6 +402,9 @@ class TestRecordingUploadArtifactLevelGate:
     def test_another_organization_s_call_answers_as_a_missing_one(
         self, auth_client, run_test
     ):
+        """A control: the view's tenant scope answers before the service runs,
+        so this passes with or without the level check. The order inside the
+        service is pinned by the service-level test above."""
         call = _sdk_call(auth_client, run_test)
         other = Organization.objects.create(name="Another tenant")
         RunTest.no_workspace_objects.filter(id=run_test.id).update(
@@ -352,3 +423,92 @@ class TestRecordingUploadArtifactLevelGate:
         assert RECORDING_NOT_KEPT_REFUSAL not in json.dumps(response.json())
         get_client.assert_not_called()
         assert _recording_state(call) == before
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestResultRecordingLinksArtifactLevelGate:
+    @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+    def test_a_run_that_keeps_no_recordings_stores_no_result_links(
+        self, auth_client, run_test, level
+    ):
+        call = _sdk_call(auth_client, run_test)
+        _own(run_test, level)
+
+        response = _result(auth_client, call.id)
+
+        # The result is taken; only its recording links are left out.
+        assert response.status_code == 200, response.content
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.call_summary == SUMMARY
+        transcript_rows = CallTranscript.objects.filter(call_execution=call)
+        assert transcript_rows.count() == len(TRANSCRIPT)
+        assert not call.recording_url
+        assert not call.stereo_recording_url
+        assert call.recording_available is False
+
+    @pytest.mark.parametrize("level", (*RECORDING_LEVELS, None))
+    def test_a_run_that_keeps_recordings_still_stores_result_links(
+        self, auth_client, run_test, level
+    ):
+        call = _sdk_call(auth_client, run_test)
+        if level is not None:
+            _own(run_test, level)
+
+        response = _result(auth_client, call.id)
+
+        assert response.status_code == 200, response.content
+        call.refresh_from_db()
+        assert call.recording_url == RESULT_RECORDING_URL
+        assert call.stereo_recording_url == RESULT_STEREO_URL
+        assert call.recording_available is True
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestCsatArtifactLevelGate:
+    def test_a_run_that_keeps_no_recordings_has_its_transcript_scored_instead(
+        self, auth_client, run_test
+    ):
+        call = _completed_call(auth_client, run_test, transcript=True)
+        _own(run_test, "metadata-only")
+
+        with _csat() as (fetch, scorer):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+        fetch.assert_not_called()
+        scorer.assert_called_once_with("Customer: Thanks, that sorted it.")
+        call.refresh_from_db()
+        assert call.conversation_metrics_data["csat_score"] == 8.0
+
+    def test_a_run_that_keeps_no_recordings_has_nothing_to_score_without_a_transcript(
+        self, auth_client, run_test
+    ):
+        call = _completed_call(auth_client, run_test, transcript=False)
+        _own(run_test, "metadata-only")
+
+        with _csat() as (fetch, scorer):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+        fetch.assert_not_called()
+        scorer.assert_not_called()
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "skipped"
+        assert call.call_metadata["csat_error"] == REASON_CSAT_NO_EVIDENCE
+
+    @pytest.mark.parametrize("level", (*RECORDING_LEVELS, None))
+    def test_a_run_that_keeps_recordings_still_has_its_recording_scored(
+        self, auth_client, run_test, level
+    ):
+        call = _completed_call(auth_client, run_test, transcript=True)
+        if level is not None:
+            _own(run_test, level)
+
+        with _csat() as (fetch, scorer):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+        fetch.assert_called_once_with(RESULT_RECORDING_URL)
+        scorer.assert_called_once_with(FETCH_URL)

@@ -1193,6 +1193,11 @@ def ingest_alk_sim_result(
     ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
     with the row locked, before anything else. The call's final duration is
     then also held to ``_refuse_unbillable_duration``.
+
+    A call whose run keeps no recordings (``call_recordings_kept``) stores no
+    ``recording_url`` or ``stereo_recording_url`` from a result, and the rest
+    of the result is applied as sent (``_without_unkept_recordings``). Checked
+    with the row locked; a lookup that fails raises.
     """
     from simulate.services.harness_evals import _tool_evaluation_on
 
@@ -1217,7 +1222,11 @@ def ingest_alk_sim_result(
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
             return sealed_retry_outcome(call_execution)
         _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+        _apply_payload(
+            call_execution,
+            _without_unkept_recordings(call_execution, payload),
+            sdk_caller=sdk_caller,
+        )
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1717,6 +1726,29 @@ def _build_call_execution(
             "system_prompt": system_prompt,
         },
     )
+
+
+_RESULT_RECORDING_FIELDS = ("recording_url", "stereo_recording_url")
+
+
+def _without_unkept_recordings(
+    call_execution: CallExecution, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """``payload``, or a copy without its recording links where the call's run
+    keeps no recordings (``call_recordings_kept``).
+
+    The run is asked only when the result carries a link, so a result with none
+    costs no lookup. The payload itself is never changed.
+    """
+    if not any(payload.get(field) for field in _RESULT_RECORDING_FIELDS):
+        return payload
+    if call_recordings_kept(call_execution):
+        return payload
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in _RESULT_RECORDING_FIELDS
+    }
 
 
 def _apply_payload(
