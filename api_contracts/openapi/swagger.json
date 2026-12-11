@@ -11281,7 +11281,7 @@
         },
         "/agentcc/gateways/{id}/update-guardrail/": {
             "post": {
-                "operationId": "agentcc_gateways_update_guardrail",
+                "operationId": "agentcc_gateways_update-guardrail_create",
                 "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {

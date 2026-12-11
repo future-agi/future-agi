@@ -14933,37 +14933,37 @@ export const agentccGatewaysUpdateConfig = async (
   );
 };
 
-export type agentccGatewaysUpdateGuardrailResponse200 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse200 = {
   data: GatewayMutationResponseApi;
   status: 200;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse400 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseDefault = {
+export type agentccGatewaysUpdateGuardrailCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseSuccess =
-  agentccGatewaysUpdateGuardrailResponse200 & {
+export type agentccGatewaysUpdateGuardrailCreateResponseSuccess =
+  agentccGatewaysUpdateGuardrailCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccGatewaysUpdateGuardrailResponseError = (
-  | agentccGatewaysUpdateGuardrailResponse400
-  | agentccGatewaysUpdateGuardrailResponseDefault
+export type agentccGatewaysUpdateGuardrailCreateResponseError = (
+  | agentccGatewaysUpdateGuardrailCreateResponse400
+  | agentccGatewaysUpdateGuardrailCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse =
-  | agentccGatewaysUpdateGuardrailResponseSuccess
-  | agentccGatewaysUpdateGuardrailResponseError;
+export type agentccGatewaysUpdateGuardrailCreateResponse =
+  | agentccGatewaysUpdateGuardrailCreateResponseSuccess
+  | agentccGatewaysUpdateGuardrailCreateResponseError;
 
-export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
+export const getAgentccGatewaysUpdateGuardrailCreateUrl = (id: string) => {
   return `/agentcc/gateways/${id}/update-guardrail/`;
 };
 
@@ -14971,13 +14971,13 @@ export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
-export const agentccGatewaysUpdateGuardrail = async (
+export const agentccGatewaysUpdateGuardrailCreate = async (
   id: string,
   gatewayNamedConfigRequestApi: GatewayNamedConfigRequestApi,
   options?: RequestInit,
-): Promise<agentccGatewaysUpdateGuardrailResponse> => {
-  return apiMutator<agentccGatewaysUpdateGuardrailResponse>(
-    getAgentccGatewaysUpdateGuardrailUrl(id),
+): Promise<agentccGatewaysUpdateGuardrailCreateResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailCreateResponse>(
+    getAgentccGatewaysUpdateGuardrailCreateUrl(id),
     {
       ...options,
       method: "POST",
