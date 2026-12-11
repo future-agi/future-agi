@@ -108,7 +108,8 @@ export const useStartSlackInstall = () => {
       axios.post(
         endpoints.integrations.slack.install,
         connectionId ? { connection_id: connectionId } : {},
-        scopedConfig(workspaceId),
+        // Carries the HttpOnly OAuth browser-binding cookie across origins.
+        scopedConfig(workspaceId, { withCredentials: true }),
       ),
     // Each Slack entry point shows why it could not start, inline.
     meta: { errorHandled: true },
