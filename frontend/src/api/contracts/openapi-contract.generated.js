@@ -8542,6 +8542,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/api/audit-logs/": {
+      get: {
+        operationId: "api_audit-logs_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["count", "results"],
+            type: "object",
+            properties: {
+              count: {
+                type: "integer",
+              },
+              next: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              previous: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              results: {
+                type: "array",
+                items: {
+                  $ref: "#/definitions/AuditLog",
+                },
+              },
+            },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/api/capabilities/": {
       get: {
         operationId: "api_capabilities_list",
@@ -73837,6 +73889,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["add", "set", "remove"],
           default: "add",
+        },
+      },
+    },
+    AuditLog: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: [
+            "member.invited",
+            "member.removed",
+            "member.role_updated",
+            "member.reactivated",
+            "member.deactivated",
+            "invite.resent",
+            "invite.cancelled",
+            "workspace_member.added",
+            "workspace_member.removed",
+            "workspace_member.role_updated",
+          ],
+          readOnly: true,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["organization", "workspace"],
+          readOnly: true,
+        },
+        actor_id: {
+          title: "Actor id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        target_id: {
+          title: "Target id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
         },
       },
     },

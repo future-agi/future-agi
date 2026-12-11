@@ -242,6 +242,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/ai-tools/tools/": ["get"],
     },
     api: {
+      "/api/audit-logs/": ["get"],
       "/api/capabilities/": ["get"],
       "/api/deployment-info/": ["get"],
       "/api/health/clickhouse/": ["get"],
@@ -2167,6 +2168,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/agentcc/webhooks/{id}/": ["delete", "get", "patch", "put"],
   "/agentcc/webhooks/{id}/test/": ["post"],
   "/ai-tools/tools/": ["get"],
+  "/api/audit-logs/": ["get"],
   "/api/capabilities/": ["get"],
   "/api/deployment-info/": ["get"],
   "/api/health/clickhouse/": ["get"],
