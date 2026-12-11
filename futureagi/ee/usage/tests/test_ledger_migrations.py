@@ -45,13 +45,20 @@ def test_existing_rows_survive_0031_and_seed_buckets_in_0032():
     ]
     for n, (kind, amount) in enumerate(rows):
         Entry.objects.create(
-            id=uuid.uuid4(), organization=org, kind=kind, amount_micros=amount,
-            idempotency_key=f"legacy:{n}", occurred_at=t0 + timedelta(minutes=n),
+            id=uuid.uuid4(),
+            organization=org,
+            kind=kind,
+            amount_micros=amount,
+            idempotency_key=f"legacy:{n}",
+            occurred_at=t0 + timedelta(minutes=n),
         )
     credits = sum(a for k, a in rows if k != "spend")
     spent = -sum(a for k, a in rows if k == "spend")
     Account.objects.create(
-        organization=org, granted_total_micros=credits, settled_spend_micros=spent, version=6
+        organization=org,
+        granted_total_micros=credits,
+        settled_spend_micros=spent,
+        version=6,
     )
 
     try:
@@ -64,7 +71,6 @@ def test_existing_rows_survive_0031_and_seed_buckets_in_0032():
         with connection.schema_editor() as schema_editor:
             m0032._seed(migrated_apps, schema_editor)
         from accounts.models.organization import Organization as LiveOrg
-
         from ee.usage.models.managed_credits import ManagedCreditAccount
 
         live = LiveOrg.objects.get(pk=org.pk)
@@ -78,13 +84,20 @@ def test_existing_rows_survive_0031_and_seed_buckets_in_0032():
             account.purchased_balance_micros,
             account.debt_micros,
         ) == (0, 0, 500, 600)
-        assert (account.promo_total_micros, account.purchased_total_micros, account.entry_seq) == (
+        assert (
+            account.promo_total_micros,
+            account.purchased_total_micros,
+            account.entry_seq,
+        ) == (
             3_400,
             10_000,
             len(rows),
         )
-        assert account.promo_balance_micros + account.purchased_balance_micros - account.debt_micros == (
-            credits - spent
+        assert (
+            account.promo_balance_micros
+            + account.purchased_balance_micros
+            - account.debt_micros
+            == (credits - spent)
         )
         result = reconcile.check_i5(live)
         assert result.ok, result.failures

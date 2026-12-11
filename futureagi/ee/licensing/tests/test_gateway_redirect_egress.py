@@ -59,6 +59,7 @@ def test_redirect_never_sends_after_key_removal(
         retained.llm, "_is_license_denial"
     ):
         pytest.skip("requires agentic_eval.core.llm.llm.LLM._is_license_denial")
+
     def forbidden(request):
         assert not getattr(settings, "EE_LICENSE_KEY", "").strip()
         assert request.headers["authorization"] == "Bearer fixture-service-token"

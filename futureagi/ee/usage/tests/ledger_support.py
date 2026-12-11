@@ -14,14 +14,17 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from agentcc.services.gateway_client import GatewayClientError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import override_settings
 
+from agentcc.services.gateway_client import GatewayClientError
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CATALOG_DIR = FIXTURES / "ledger_catalog"
-EXAMPLES_DIR = Path(__file__).resolve().parents[4] / "api_contracts" / "gateway" / "examples"
+EXAMPLES_DIR = (
+    Path(__file__).resolve().parents[4] / "api_contracts" / "gateway" / "examples"
+)
 CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 GATEWAY_ADMIN = "agentcc.services.gateway_admin.credits.GatewayAdminClient"
 
@@ -99,7 +102,10 @@ class FakeGateway:
                     a = self._acct(org_id)
                     applied = json["version"] > a["version"]
                     if applied:
-                        a["granted"], a["version"] = json["granted_total_micros"], json["version"]
+                        a["granted"], a["version"] = (
+                            json["granted_total_micros"],
+                            json["version"],
+                        )
                     a["spent"] = max(a["spent"], json["settled_spend_floor_micros"])
                     return {"applied": applied, **self.state(org_id)}
             finally:
@@ -182,9 +188,23 @@ def run_concurrently(calls, timeout=60):
     return results, errors
 
 
-def v1_event(org_id, name, *, dimension, event_type, product, unit, quantity, occurred_at,
-             system="fa_platform", ref="src-1", workspace_id=None, attributes=None,
-             agent_id=None, agent_run_id=None):
+def v1_event(
+    org_id,
+    name,
+    *,
+    dimension,
+    event_type,
+    product,
+    unit,
+    quantity,
+    occurred_at,
+    system="fa_platform",
+    ref="src-1",
+    workspace_id=None,
+    attributes=None,
+    agent_id=None,
+    agent_run_id=None,
+):
     from ee.usage.services.usage_ingest import derive_event_id
 
     return {

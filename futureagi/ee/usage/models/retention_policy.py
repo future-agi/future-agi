@@ -10,12 +10,13 @@ Gateway logs, Eval results, Simulation recordings) with:
 
 from __future__ import annotations
 
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
+
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 
 
@@ -151,11 +152,15 @@ class OrganizationRetentionPolicy(BaseModel):
         super().clean()
         if self.pending_days is not None and self.pending_days >= self.retention_days:
             raise ValidationError(
-                {"pending_days": "Pending shortening days must be strictly less than active retention_days."}
+                {
+                    "pending_days": "Pending shortening days must be strictly less than active retention_days."
+                }
             )
         if self.pending_days is not None and self.pending_effective_at is None:
             raise ValidationError(
-                {"pending_effective_at": "pending_effective_at is required when pending_days is set."}
+                {
+                    "pending_effective_at": "pending_effective_at is required when pending_days is set."
+                }
             )
 
     def __str__(self) -> str:

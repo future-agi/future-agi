@@ -71,50 +71,88 @@ def _account_state(org):
 class TestRefundOfASpendWhoseDebtWasRepaid:
     def test_debt_fully_repaid_by_a_later_top_up(self, organization):
         mc.fulfil_topup(organization, payment=_session("cs_test_me14a", 5_000))
-        mc.settle_spend(spend_record(organization, "req_me14", billed=10_000))  # 5_000 + 5_000 debt
+        mc.settle_spend(
+            spend_record(organization, "req_me14", billed=10_000)
+        )  # 5_000 + 5_000 debt
         assert mc.ledger_balance(organization).debt_micros == 5_000
-        mc.fulfil_topup(organization, payment=_session("cs_test_me14b", 20_000))  # repays the debt
+        mc.fulfil_topup(
+            organization, payment=_session("cs_test_me14b", 20_000)
+        )  # repays the debt
         assert mc.ledger_balance(organization).balance_micros == 15_000
 
-        entry, created = mc.refund(organization, "req_me14", reason="failed request", actor=None)
+        entry, created = mc.refund(
+            organization, "req_me14", reason="failed request", actor=None
+        )
 
         assert created and entry.amount_micros == 10_000
         # The spend's purchased part and its repaid debt part both go back to purchased.
         assert (entry.funded_purchased_micros, entry.funded_debt_micros) == (10_000, 0)
         bal = mc.ledger_balance(organization)
-        assert (bal.balance_micros, bal.debt_micros, bal.purchased_micros) == (25_000, 0, 25_000)
+        assert (bal.balance_micros, bal.debt_micros, bal.purchased_micros) == (
+            25_000,
+            0,
+            25_000,
+        )
         _ok(reconcile.check_i2(org=organization), reconcile.check_i5(organization))
 
     def test_debt_partly_repaid_by_a_later_top_up(self, organization):
         mc.fulfil_topup(organization, payment=_session("cs_test_me14c", 5_000))
-        mc.settle_spend(spend_record(organization, "req_me14b", billed=10_000))  # 5_000 debt
-        mc.fulfil_topup(organization, payment=_session("cs_test_me14d", 3_000))  # debt now 2_000
+        mc.settle_spend(
+            spend_record(organization, "req_me14b", billed=10_000)
+        )  # 5_000 debt
+        mc.fulfil_topup(
+            organization, payment=_session("cs_test_me14d", 3_000)
+        )  # debt now 2_000
 
-        entry, created = mc.refund(organization, "req_me14b", reason="failed request", actor=None)
+        entry, created = mc.refund(
+            organization, "req_me14b", reason="failed request", actor=None
+        )
 
         assert created and entry.amount_micros == 10_000
         # 2_000 repays the debt still outstanding; 5_000 + 3_000 go back to purchased.
-        assert (entry.funded_purchased_micros, entry.funded_debt_micros) == (8_000, 2_000)
+        assert (entry.funded_purchased_micros, entry.funded_debt_micros) == (
+            8_000,
+            2_000,
+        )
         bal = mc.ledger_balance(organization)
-        assert (bal.balance_micros, bal.debt_micros, bal.purchased_micros) == (8_000, 0, 8_000)
+        assert (bal.balance_micros, bal.debt_micros, bal.purchased_micros) == (
+            8_000,
+            0,
+            8_000,
+        )
         _ok(reconcile.check_i2(org=organization), reconcile.check_i5(organization))
 
     def test_partial_refund_returns_the_debt_part_first(self, organization):
         mc.grant(organization, 2_000, idempotency_key="me-promo", actor=None, note="")
-        mc.settle_spend(spend_record(organization, "req_me14p", billed=6_000))  # promo 2_000 + debt 4_000
-        mc.fulfil_topup(organization, payment=_session("cs_test_me14p", 1_000))  # debt now 3_000
+        mc.settle_spend(
+            spend_record(organization, "req_me14p", billed=6_000)
+        )  # promo 2_000 + debt 4_000
+        mc.fulfil_topup(
+            organization, payment=_session("cs_test_me14p", 1_000)
+        )  # debt now 3_000
 
-        entry, _ = mc.refund(organization, "req_me14p", 3_500, reason="partial", actor=None)
+        entry, _ = mc.refund(
+            organization, "req_me14p", 3_500, reason="partial", actor=None
+        )
 
         # Debt still outstanding first (3_000), then the repaid debt share to
         # purchased (500); the promo part is untouched by this partial refund.
-        assert (entry.funded_debt_micros, entry.funded_purchased_micros, entry.funded_promo_micros) == (
+        assert (
+            entry.funded_debt_micros,
+            entry.funded_purchased_micros,
+            entry.funded_promo_micros,
+        ) == (
             3_000,
             500,
             0,
         )
         bal = mc.ledger_balance(organization)
-        assert (bal.balance_micros, bal.debt_micros, bal.purchased_micros, bal.promo_micros) == (
+        assert (
+            bal.balance_micros,
+            bal.debt_micros,
+            bal.purchased_micros,
+            bal.promo_micros,
+        ) == (
             500,
             0,
             500,
@@ -126,7 +164,9 @@ class TestRefundOfASpendWhoseDebtWasRepaid:
         mc.fulfil_topup(organization, payment=_session("cs_test_me14e", 20_000))
         mc.settle_spend(spend_record(organization, "req_me14c", billed=10_000))
 
-        entry, created = mc.refund(organization, "req_me14c", reason="failed request", actor=None)
+        entry, created = mc.refund(
+            organization, "req_me14c", reason="failed request", actor=None
+        )
 
         assert created and entry.amount_micros == 10_000
         assert mc.ledger_balance(organization).balance_micros == 20_000
@@ -138,11 +178,15 @@ def test_a_funding_error_is_a_refused_write_that_changes_nothing(organization):
     mc.settle_spend(spend_record(organization, "req_mefe", billed=10_000))
     before = _account_state(organization)
 
-    with patch.object(funding, "allocate_spend_refund", side_effect=funding.FundingError("no bucket")):
+    with patch.object(
+        funding, "allocate_spend_refund", side_effect=funding.FundingError("no bucket")
+    ):
         with pytest.raises(mc.ManagedCreditError, match="no bucket"):
             mc.refund(organization, "req_mefe", reason="failed request", actor=None)
 
-    assert not ManagedCreditEntry.objects.filter(organization=organization, kind=Kind.REFUND).exists()
+    assert not ManagedCreditEntry.objects.filter(
+        organization=organization, kind=Kind.REFUND
+    ).exists()
     assert _account_state(organization) == before
 
 
@@ -150,14 +194,25 @@ class TestTopupNamesItsPaymentIntent:
     @pytest.mark.parametrize(
         "payment",
         [
-            mc.TopupPayment(mc.TopupSource.CHECKOUT_SESSION, "cs_test_menopi", 25_000_000, mc.StripeMode.TEST),
-            mc.TopupPayment(mc.TopupSource.INVOICE, "in_1MeNoPi", 25_000_000, mc.StripeMode.TEST),
+            mc.TopupPayment(
+                mc.TopupSource.CHECKOUT_SESSION,
+                "cs_test_menopi",
+                25_000_000,
+                mc.StripeMode.TEST,
+            ),
+            mc.TopupPayment(
+                mc.TopupSource.INVOICE, "in_1MeNoPi", 25_000_000, mc.StripeMode.TEST
+            ),
         ],
         ids=["checkout_session", "invoice"],
     )
-    def test_session_or_invoice_without_its_payment_intent_is_refused(self, organization, payment):
+    def test_session_or_invoice_without_its_payment_intent_is_refused(
+        self, organization, payment
+    ):
         with pytest.raises(mc.ManagedCreditError, match="payment_intent_id"):
-            mc.fulfil_topup(organization, payment=payment, stripe_event_id="evt_me_nopi")
+            mc.fulfil_topup(
+                organization, payment=payment, stripe_event_id="evt_me_nopi"
+            )
 
         assert not ManagedCreditEntry.objects.filter(organization=organization).exists()
         assert not StripeEventLog.objects.filter(event_id="evt_me_nopi").exists()
@@ -165,14 +220,22 @@ class TestTopupNamesItsPaymentIntent:
     def test_one_payment_credits_once_whichever_object_arrives(self, organization):
         # Verifier A2: the session first without its PaymentIntent, then the PaymentIntent.
         with pytest.raises(mc.ManagedCreditError):
-            mc.fulfil_topup(organization, payment=_session("cs_test_mea2", 25_000_000, pi=""))
+            mc.fulfil_topup(
+                organization, payment=_session("cs_test_mea2", 25_000_000, pi="")
+            )
         first = mc.fulfil_topup(organization, payment=_pi("pi_test_mea2", 25_000_000))
         again = mc.fulfil_topup(
-            organization, payment=_session("cs_test_mea2", 25_000_000, pi="pi_test_mea2")
+            organization,
+            payment=_session("cs_test_mea2", 25_000_000, pi="pi_test_mea2"),
         )
 
         assert first.created and not again.created and again.entry.pk == first.entry.pk
-        assert ManagedCreditEntry.objects.filter(organization=organization, kind=Kind.TOPUP).count() == 1
+        assert (
+            ManagedCreditEntry.objects.filter(
+                organization=organization, kind=Kind.TOPUP
+            ).count()
+            == 1
+        )
         assert mc.ledger_balance(organization).balance_micros == 25_000_000
 
     def test_live_mode_is_refused_before_the_payment_intent_check(self, organization):
@@ -183,7 +246,9 @@ class TestTopupNamesItsPaymentIntent:
             with pytest.raises(mc.LiveModeRefused):
                 mc.fulfil_topup(
                     organization,
-                    payment=mc.TopupPayment(source, object_id, 1_000_000, mc.StripeMode.LIVE),
+                    payment=mc.TopupPayment(
+                        source, object_id, 1_000_000, mc.StripeMode.LIVE
+                    ),
                 )
         assert not ManagedCreditEntry.objects.filter(organization=organization).exists()
 
@@ -197,8 +262,13 @@ class TestCsvNeverCarriesAFormula:
         now_ms = int(time.time() * 1000)
         mc.settle_spend(
             spend_record(
-                organization, "req_mecsv", billed=1_000, ts_ms=now_ms,
-                agent_id=self.FORMULA, agent_run_id=self.RUN, api_key_id=self.KEY,
+                organization,
+                "req_mecsv",
+                billed=1_000,
+                ts_ms=now_ms,
+                agent_id=self.FORMULA,
+                agent_run_id=self.RUN,
+                api_key_id=self.KEY,
             )
         )
         return datetime.fromtimestamp(now_ms / 1000, tz=UTC).strftime("%Y-%m")
@@ -231,19 +301,34 @@ class TestCsvNeverCarriesAFormula:
         period = self._settle(organization)
 
         rows = self._rows(
-            auth_client.get(f"{BASE}/usage/?format=csv&period={period}&group_by=agent,api_key")
+            auth_client.get(
+                f"{BASE}/usage/?format=csv&period={period}&group_by=agent,api_key"
+            )
         )
 
         (row,) = [r for r in rows if r["product"] == "gateway"]
-        assert (row["agent_id"], row["api_key_id"]) == ("'" + self.FORMULA, "'" + self.KEY)
+        assert (row["agent_id"], row["api_key_id"]) == (
+            "'" + self.FORMULA,
+            "'" + self.KEY,
+        )
         assert row["amount_micros"] == "1000"
 
 
-def test_invoice_rows_name_no_statement_route_until_it_exists(organization, auth_client):
+def test_invoice_rows_name_no_statement_route_until_it_exists(
+    organization, auth_client
+):
     stripe_records.upsert_invoice_mirror(
-        organization, mode="test", stripe_invoice_id="in_1MeStmt", kind="usage", status="paid",
-        period_start=date(2026, 10, 1), period_end=date(2026, 10, 31), subtotal_cents=1_200,
-        tax_cents=0, total_cents=1_200, amount_due_cents=0,
+        organization,
+        mode="test",
+        stripe_invoice_id="in_1MeStmt",
+        kind="usage",
+        status="paid",
+        period_start=date(2026, 10, 1),
+        period_end=date(2026, 10, 31),
+        subtotal_cents=1_200,
+        tax_cents=0,
+        total_cents=1_200,
+        amount_due_cents=0,
         hosted_invoice_url="https://invoice.stripe.example/stmt",
         invoice_pdf_url="https://invoice.stripe.example/stmt.pdf",
         stripe_created_at=datetime.now(UTC) - timedelta(minutes=5),

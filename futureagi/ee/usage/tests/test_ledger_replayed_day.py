@@ -30,10 +30,10 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
+
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-
 from ee.usage.models.billing_ledger import UsageEventRecord, UsageEventRefusal
 from ee.usage.models.managed_credits import ManagedCreditEntry
 from ee.usage.models.usage import CreditBalance, UsageEventLog

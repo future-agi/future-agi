@@ -19,12 +19,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
+
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 
 # ── Canonical Enums & Scopes ────────────────────────────────────────────────
@@ -128,7 +129,9 @@ class ScopedCreditEntryTypeChoices(models.TextChoices):
 def validate_eligible_categories(categories: Iterable[str]) -> list[str]:
     """Validate and normalize a list of scoped credit categories."""
     if not isinstance(categories, (list, tuple, set)):
-        raise ValidationError("eligible_categories must be a list of product scope keys.")
+        raise ValidationError(
+            "eligible_categories must be a list of product scope keys."
+        )
     normalized: list[str] = []
     seen: set[str] = set()
     invalid: list[str] = []
@@ -269,8 +272,12 @@ class OrganizationBillingContract(BaseModel):
         verbose_name = "Organization Billing Contract"
         verbose_name_plural = "Organization Billing Contracts"
         indexes = [
-            models.Index(fields=["status", "plan_key"], name="idx_orgcontract_status_plan"),
-            models.Index(fields=["payment_rail", "status"], name="idx_orgcontract_rail_status"),
+            models.Index(
+                fields=["status", "plan_key"], name="idx_orgcontract_status_plan"
+            ),
+            models.Index(
+                fields=["payment_rail", "status"], name="idx_orgcontract_rail_status"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -286,7 +293,9 @@ class OrganizationBillingContract(BaseModel):
         elif self.billing_cadence == ContractBillingCadenceChoices.CUSTOM_MONTHS:
             if not self.billing_cycle_months or self.billing_cycle_months < 1:
                 raise ValidationError(
-                    {"billing_cycle_months": "Must be at least 1 month for custom_months cadence."}
+                    {
+                        "billing_cycle_months": "Must be at least 1 month for custom_months cadence."
+                    }
                 )
         if (
             self.contract_start_date
@@ -294,12 +303,16 @@ class OrganizationBillingContract(BaseModel):
             and self.contract_end_date < self.contract_start_date
         ):
             raise ValidationError(
-                {"contract_end_date": "Contract end date cannot precede contract start date."}
+                {
+                    "contract_end_date": "Contract end date cannot precede contract start date."
+                }
             )
         if self.extra_limits is None:
             self.extra_limits = {}
         elif not isinstance(self.extra_limits, dict):
-            raise ValidationError({"extra_limits": "extra_limits must be a JSON object."})
+            raise ValidationError(
+                {"extra_limits": "extra_limits must be a JSON object."}
+            )
 
     def save(self, *args, **kwargs):
         if self.billing_cadence in CADENCE_TO_MONTHS:
@@ -482,12 +495,16 @@ class ScopedCreditGrant(BaseModel):
 
     def clean(self) -> None:
         super().clean()
-        self.eligible_categories = validate_eligible_categories(self.eligible_categories)
+        self.eligible_categories = validate_eligible_categories(
+            self.eligible_categories
+        )
 
     def save(self, *args, **kwargs):
         if self.contract_id and not self.organization_id and self.contract is not None:
             self.organization_id = self.contract.organization_id
-        self.eligible_categories = validate_eligible_categories(self.eligible_categories)
+        self.eligible_categories = validate_eligible_categories(
+            self.eligible_categories
+        )
         super().save(*args, **kwargs)
 
     def applies_to(self, category: str) -> bool:
@@ -556,10 +573,14 @@ class ScopedCreditLedgerEntry(BaseModel):
 
     def save(self, *args, **kwargs):
         if self.pk and ScopedCreditLedgerEntry.objects.filter(pk=self.pk).exists():
-            raise ValueError("ScopedCreditLedgerEntry rows are immutable and cannot be updated.")
+            raise ValueError(
+                "ScopedCreditLedgerEntry rows are immutable and cannot be updated."
+            )
         if self.grant_id and not self.organization_id:
             self.organization_id = self.grant.organization_id
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        raise ValueError("ScopedCreditLedgerEntry rows are immutable and cannot be deleted.")
+        raise ValueError(
+            "ScopedCreditLedgerEntry rows are immutable and cannot be deleted."
+        )

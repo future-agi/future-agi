@@ -29,10 +29,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.db import connection, transaction
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import auto_topup, balance_cache, reconcile
 from ee.usage.services import managed_credits as mc
@@ -147,7 +147,10 @@ def _open_dispute(org, tag="disp"):
     held_purchased = min(purchased, 4_000)
     _hold(org, f"dp_{tag}", f"pi_{tag}", 4_000)
     assert _buckets(org) == (
-        promo, commit, purchased - held_purchased, debt + 4_000 - held_purchased
+        promo,
+        commit,
+        purchased - held_purchased,
+        debt + 4_000 - held_purchased,
     )
 
 
@@ -204,7 +207,9 @@ class TestFreezeReason:
 
         _open_dispute(organization)
 
-        expected = (2_000, 0, 6_000, 0) if bucket == Bucket.PROMO else (0, 2_000, 6_000, 0)
+        expected = (
+            (2_000, 0, 6_000, 0) if bucket == Bucket.PROMO else (0, 2_000, 6_000, 0)
+        )
         assert _buckets(organization) == expected
         assert mc.freeze_reason(organization) == mc.DISPUTE_OPEN
 

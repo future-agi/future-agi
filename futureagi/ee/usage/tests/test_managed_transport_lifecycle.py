@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from asgiref.sync import async_to_sync, sync_to_async
+
 from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from asgiref.sync import async_to_sync, sync_to_async
-
 from ee.usage.models import ManagedReservation, ManagedSettlementReceipt
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_settlement as ms

@@ -105,7 +105,9 @@ def test_env_reference_documents_the_switch():
         if row["keys"] == ["FI_MANAGED_ROUTING_ENABLED"]
     ]
     if not rows:
-        pytest.skip("FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml")
+        pytest.skip(
+            "FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml"
+        )
     assert len(rows) == 1
     text = rows[0]["text"].lower()
     assert "hosted" in rows[0]["default"].lower() and "false" in text

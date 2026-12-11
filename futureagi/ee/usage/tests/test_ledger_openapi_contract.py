@@ -1,4 +1,5 @@
 """Ledger schema annotations describe the served envelopes and query bounds."""
+
 import json
 
 import pytest
@@ -27,10 +28,15 @@ def test_ingest_has_a_bounded_body_and_http_200_response():
     assert {400, 401, 403, 413, 503}.issubset(schema["responses"])
     assert schema["security"] == [{"LedgerServiceCredential": []}]
     from django.conf import settings
+
     sec_defs = settings.SWAGGER_SETTINGS.get("SECURITY_DEFINITIONS", {})
     if "LedgerServiceCredential" in sec_defs:
         auth = sec_defs["LedgerServiceCredential"]
-        assert (auth["type"], auth["in"], auth["name"]) == ("apiKey", "header", "Authorization")
+        assert (auth["type"], auth["in"], auth["name"]) == (
+            "apiKey",
+            "header",
+            "Authorization",
+        )
         assert "Bearer" in auth["description"]
     item = request["properties"]["events"]["items"]
     assert item["required"] == EVENT["$defs"]["Event"]["required"]
@@ -40,26 +46,46 @@ def test_ingest_has_a_bounded_body_and_http_200_response():
     assert item["properties"]["attribution"]["type"] == "object"
     assert "ledger service credential" in schema["operation_description"]
     result = schema["responses"][200]["schema"]["properties"]["results"]["items"]
-    assert result["properties"]["status"]["enum"] == ["accepted", "duplicate", "refused"]
+    assert result["properties"]["status"]["enum"] == [
+        "accepted",
+        "duplicate",
+        "refused",
+    ]
     assert result["properties"]["event_id"]["x-nullable"] is True
-    assert result["properties"]["reason"]["enum"] == EVENT["$defs"]["RefusalReason"]["enum"]
+    assert (
+        result["properties"]["reason"]["enum"]
+        == EVENT["$defs"]["RefusalReason"]["enum"]
+    )
 
 
-@pytest.mark.parametrize("view, names", [
-    (BalanceView, set()), (EntriesView, ENTRY_PARAMS),
-    (WorkspaceEntriesView, ENTRY_PARAMS), (UsageView, USAGE_PARAMS),
-    (WorkspaceUsageView, USAGE_PARAMS), (InvoicesView, INVOICE_PARAMS),
-])
+@pytest.mark.parametrize(
+    "view, names",
+    [
+        (BalanceView, set()),
+        (EntriesView, ENTRY_PARAMS),
+        (WorkspaceEntriesView, ENTRY_PARAMS),
+        (UsageView, USAGE_PARAMS),
+        (WorkspaceUsageView, USAGE_PARAMS),
+        (InvoicesView, INVOICE_PARAMS),
+    ],
+)
 def test_read_query_names_and_error_envelope_match_runtime(view, names):
     schema = view.get._swagger_auto_schema
-    assert {p["name"] for p in schema["manual_parameters"] if p["in"] == "query"} == set(names) | {"format"}
-    format_parameter = next(p for p in schema["manual_parameters"] if p["name"] == "format")
+    assert {
+        p["name"] for p in schema["manual_parameters"] if p["in"] == "query"
+    } == set(names) | {"format"}
+    format_parameter = next(
+        p for p in schema["manual_parameters"] if p["name"] == "format"
+    )
     assert "json" in format_parameter["enum"]
-    assert ("csv" in format_parameter["enum"]) == (view not in (BalanceView, InvoicesView))
+    assert ("csv" in format_parameter["enum"]) == (
+        view not in (BalanceView, InvoicesView)
+    )
     other = [p for p in schema["manual_parameters"] if p["in"] != "query"]
     if view.workspace_route:
         assert {(p["name"], p["in"], p["format"], p["required"]) for p in other} == {
-            ("workspace_id", "path", "uuid", True), ("X-Workspace-Id", "header", "uuid", False),
+            ("workspace_id", "path", "uuid", True),
+            ("X-Workspace-Id", "header", "uuid", False),
         }
     else:
         assert other == []
@@ -83,15 +109,34 @@ def test_public_ledger_descriptions_do_not_expose_internal_or_ui_notation():
     ManagedCreditAdjustView = managed_credits_views.ManagedCreditAdjustView
     ManagedCreditGrantView = managed_credits_views.ManagedCreditGrantView
 
-    public = json.dumps({name: contract_schema(READ, name) for name in ("Balance", "Usage")})
-    public += json.dumps([
-        field.help_text
-        for serializer in (SpendByModelSerializer, ManagedModelsStatusResultSerializer)
-        for field in serializer().fields.values()
-    ])
-    public += json.dumps([view.post.__doc__ for view in (ManagedCreditGrantView, ManagedCreditAdjustView)])
-    for notation in ("Add credits", "credits-v1", "I1 watermark", "The page labels",
-                     "staff or the admin token", "(usage_estimated)", "org config managed_models.enabled"):
+    public = json.dumps(
+        {name: contract_schema(READ, name) for name in ("Balance", "Usage")}
+    )
+    public += json.dumps(
+        [
+            field.help_text
+            for serializer in (
+                SpendByModelSerializer,
+                ManagedModelsStatusResultSerializer,
+            )
+            for field in serializer().fields.values()
+        ]
+    )
+    public += json.dumps(
+        [
+            view.post.__doc__
+            for view in (ManagedCreditGrantView, ManagedCreditAdjustView)
+        ]
+    )
+    for notation in (
+        "Add credits",
+        "credits-v1",
+        "I1 watermark",
+        "The page labels",
+        "staff or the admin token",
+        "(usage_estimated)",
+        "org config managed_models.enabled",
+    ):
         assert notation not in public
 
 
@@ -110,7 +155,17 @@ def test_projected_ledger_constraints_have_no_dangling_document_references():
     assert any(key.startswith("x-") for key in entry)
 
 
-@pytest.mark.parametrize("view, maximum, default", [(EntriesView, 200, 50), (InvoicesView, 100, 25)])
+@pytest.mark.parametrize(
+    "view, maximum, default", [(EntriesView, 200, 50), (InvoicesView, 100, 25)]
+)
 def test_page_bounds(view, maximum, default):
-    limit = next(p for p in view.get._swagger_auto_schema["manual_parameters"] if p["name"] == "limit")
-    assert (limit["minimum"], limit["maximum"], limit["default"]) == (1, maximum, default)
+    limit = next(
+        p
+        for p in view.get._swagger_auto_schema["manual_parameters"]
+        if p["name"] == "limit"
+    )
+    assert (limit["minimum"], limit["maximum"], limit["default"]) == (
+        1,
+        maximum,
+        default,
+    )

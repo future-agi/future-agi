@@ -123,7 +123,6 @@ def test_0033_fills_r_payment_intent_rows_and_its_reverse_is_a_no_op():
     assert amounts == [AMOUNT] * len(rows)
 
     from accounts.models.organization import Organization as LiveOrg
-
     from ee.usage.models.managed_credits import ManagedCreditEntry
 
     live, live_other = LiveOrg.objects.get(pk=org.pk), LiveOrg.objects.get(pk=other.pk)

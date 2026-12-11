@@ -1,5 +1,4 @@
 from rest_framework import serializers
-from tracer.serializers.filters import StrictInputSerializer
 
 from ee.usage.serializers.usage import (
     APICallTypeSerializer,
@@ -16,6 +15,7 @@ from ee.usage.serializers.usage import (
     ResourceTypeSerializer,
     SubscriptionTierSerializer,
 )
+from tracer.serializers.filters import StrictInputSerializer
 
 
 class UsageErrorResponseSerializer(serializers.Serializer):

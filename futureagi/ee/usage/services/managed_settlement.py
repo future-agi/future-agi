@@ -67,13 +67,12 @@ from dataclasses import asdict, dataclass
 
 import redis
 import structlog
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import InterfaceError, OperationalError, transaction
-from tfc.logging.sentry import capture_message
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.managed_reservations import (
     ManagedReservation,
@@ -91,6 +90,7 @@ from ee.usage.services.managed_credits import (
     settle_spend,
     settlement_shape,
 )
+from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
 
@@ -319,7 +319,7 @@ class _Run:
             policy = self.client.config_get("maxmemory-policy").get(
                 "maxmemory-policy", "unknown"
             )
-        except Exception as exc:  # CONFIG may be renamed or refused
+        except Exception as exc:  # noqa: BLE001 - CONFIG may be renamed or refused
             # Managed Redis refuses CONFIG: its own event, not a claim of eviction.
             if self._alarm_due(f"{OUTBOX_ORGS}:alarm:redis_policy_unknown"):
                 logger.warning(
@@ -384,7 +384,7 @@ class _Run:
         """True once per ALARM_TTL_S per key (SET NX EX)."""
         try:
             return bool(self.client.set(key, "1", nx=True, ex=ALARM_TTL_S))
-        except Exception:  # an unreadable Redis must not hide an alarm
+        except Exception:  # noqa: BLE001 - an unreadable Redis must not hide an alarm
             return True
 
     def _alarm_lag(self, org_id: str, now_ms: int, oldest: str) -> None:
@@ -588,7 +588,7 @@ class _Run:
                 outbox_id=entry_id,
             )
             raise
-        except Exception as exc:  # any refusal: one bad record never blocks the org
+        except Exception as exc:  # noqa: BLE001 - dead-letter boundary per record
             self._dead_letter(org_id, entry_id, fields, _reason(exc), exc=exc)
             return
         if kind == "void":

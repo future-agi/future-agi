@@ -10,26 +10,14 @@ from typing import Any
 
 import structlog
 import tiktoken
-from accounts.models.organization import Organization
-from agentic_eval.core.utils.functions import detect_input_type
 from django.contrib.auth import get_user_model  # Importing the custom user model
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
-from model_hub.utils import call_websocket, dataset_limit
 from PIL import Image
-from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
-from tfc.settings.settings import (
-    BUSINESS_MONTHLY_STRIPE_PRICE_ID,
-    BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL,
-    BUSINESS_YEARLY_STRIPE_PRICE_ID,
-    BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
-)
-from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
-from tracer.models.project import ProjectSourceChoices
 
+from accounts.models.organization import Organization
+from agentic_eval.core.utils.functions import detect_input_type
 from ee.usage.deployment import DeploymentMode
 from ee.usage.models.usage import (
     APICallLog,
@@ -46,6 +34,18 @@ from ee.usage.models.usage import (
     SubscriptionTier,
     SubscriptionTierChoices,
 )
+from model_hub.utils import call_websocket, dataset_limit
+from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
+from tfc.settings.settings import (
+    BUSINESS_MONTHLY_STRIPE_PRICE_ID,
+    BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL,
+    BUSINESS_YEARLY_STRIPE_PRICE_ID,
+    BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
+)
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.lazy_extras import av
+from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
@@ -2498,6 +2498,7 @@ def check_if_prototype_creation_is_allowed(organization, existing=False):
 
 def check_if_trace_creation_is_allowed(organization):
     from django.utils import timezone  # Import timezone to work with dates
+
     from tracer.models.trace import Trace
 
     try:

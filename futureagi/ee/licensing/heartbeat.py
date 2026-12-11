@@ -111,11 +111,10 @@ def send_heartbeat() -> bool:
         if not _configured_license_key():
             return False
 
-        from tfc.deployment_telemetry.config import detect_deployment_type, get_version
-        from tfc.deployment_telemetry.state import get_or_create_telemetry_state
-
         from ee.licensing.state import get_snapshot
         from ee.licensing.validator import hash_key
+        from tfc.deployment_telemetry.config import detect_deployment_type, get_version
+        from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
         snapshot = get_snapshot()

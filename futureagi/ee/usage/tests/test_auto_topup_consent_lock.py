@@ -4,9 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
-from accounts.models.organization import Organization
 from django.db import OperationalError, connection, connections, transaction
 
+from accounts.models.organization import Organization
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services import auto_topup
 from ee.usage.tests.ledger_support import migrate_usage_to_latest

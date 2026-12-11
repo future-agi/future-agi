@@ -49,7 +49,9 @@ class TestBillingP02CustomBillingEnrichment:
             "ee.usage.views.custom_billing.get_org_custom_billing_summary",
             return_value=raw_summary,
         ):
-            merged = enrich_billing_summary_payload(fake_org, {"plan": "startup", "total": "0.00"})
+            merged = enrich_billing_summary_payload(
+                fake_org, {"plan": "startup", "total": "0.00"}
+            )
 
         assert merged["plan"] == "startup"
         assert merged["custom_contract"]["plan_display_name"] == "Startup Plan"
@@ -84,7 +86,9 @@ class TestBillingP03ScopedCreditsProductRating:
                 "remainder_to_bill_usd": rem,
                 "applied_micros": int(applied * Decimal("1000000")),
                 "remainder_micros": int(rem * Decimal("1000000")),
-                "grants_used": [{"grant_id": 1, "applied_usd": applied}] if applied > 0 else [],
+                "grants_used": [{"grant_id": 1, "applied_usd": applied}]
+                if applied > 0
+                else [],
                 "idempotent_replay": False,
             }
 
@@ -260,6 +264,10 @@ class TestAdminP22ImmutableLedger:
     def test_remaining_balance_usd_readonly_on_existing_grant(self):
         admin_inst = ScopedCreditGrantAdmin(ScopedCreditGrant, MagicMock())
         existing = SimpleNamespace(pk=42)
-        assert "remaining_balance_usd" in admin_inst.get_readonly_fields(MagicMock(), obj=existing)
-        assert "remaining_balance_usd" not in admin_inst.get_readonly_fields(MagicMock(), obj=None)
+        assert "remaining_balance_usd" in admin_inst.get_readonly_fields(
+            MagicMock(), obj=existing
+        )
+        assert "remaining_balance_usd" not in admin_inst.get_readonly_fields(
+            MagicMock(), obj=None
+        )
         assert "remaining_balance_usd" in ScopedCreditGrantInline.readonly_fields

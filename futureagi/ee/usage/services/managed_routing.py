@@ -59,6 +59,7 @@ except ImportError:
     def valid_gateway_service_id(value: object) -> bool:
         return isinstance(value, str) and bool(value.strip())
 
+
 _LEDGER_FACTORY = "ee.usage.services.gateway_metered_ledger:GatewayMeteredLedger"
 _ELIGIBILITY_TTL = 30.0
 _CACHE_SIZE = 1024
@@ -103,7 +104,7 @@ def _config_off_reason():
         return "service_unconfigured"
     try:
         gateway.require_gateway_access()
-    except Exception:
+    except Exception:  # noqa: BLE001 - startup/request access probe boundary
         return "gateway_unavailable"
     return None
 
@@ -115,7 +116,7 @@ def _drain_scheduled() -> bool:
     """Whether the settlement drain is among the registered schedules."""
     try:
         from tfc.temporal import schedules
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional Temporal schedule registry probe
         return False
     return any(
         getattr(schedule, "activity_name", None) == _DRAIN_ACTIVITY
@@ -144,7 +145,7 @@ def register_managed_routing():
     try:
         factory = getattr(importlib.import_module(module), name)
         ledger = factory()
-    except Exception:
+    except Exception:  # noqa: BLE001 - dynamic ledger factory startup boundary
         return "ledger_unavailable"
 
     try:
@@ -209,7 +210,7 @@ def _bound_organization():
         from ee.licensing import activation_client
 
         token = activation_client.cached_service_token()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - cached license token read boundary
         logger.debug(
             "managed_routing_license_read_failed", error_type=type(exc).__name__
         )

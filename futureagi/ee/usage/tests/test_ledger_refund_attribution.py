@@ -73,8 +73,8 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
-from accounts.models.organization import Organization
 
+from accounts.models.organization import Organization
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import funding, ledger_reads, reconcile
 from ee.usage.services import managed_credits as mc
@@ -94,7 +94,10 @@ def _org(tag):
 
 def _cs(object_id, amount, pi=None):
     return mc.TopupPayment(
-        mc.TopupSource.CHECKOUT_SESSION, object_id, amount, mc.StripeMode.TEST,
+        mc.TopupSource.CHECKOUT_SESSION,
+        object_id,
+        amount,
+        mc.StripeMode.TEST,
         payment_intent_id=f"pi_{object_id}" if pi is None else pi,
     )
 
@@ -127,11 +130,15 @@ def _correct(org, micros, key, bucket=Bucket.PROMO):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("bucket", [Bucket.PROMO, Bucket.COMMIT], ids=["promo", "commit"])
+@pytest.mark.parametrize(
+    "bucket", [Bucket.PROMO, Bucket.COMMIT], ids=["promo", "commit"]
+)
 def test_v4_v4_refund_after_a_grant_repaid_the_spends_debt(bucket):
     org = _org("v4")
     mc.fulfil_topup(org, payment=_cs("cs_test_v4v4", 5_000))
-    mc.settle_spend(spend_record(org, "req_v4_v4", billed=10_000))  # purchased 5_000 + debt 5_000
+    mc.settle_spend(
+        spend_record(org, "req_v4_v4", billed=10_000)
+    )  # purchased 5_000 + debt 5_000
     _correct(org, 5_000, "v4-grant", bucket)  # covers the overshoot (grant refused)
     bal = mc.ledger_balance(org)
     assert (bal.balance_micros, bal.debt_micros) == (0, 0)
@@ -144,7 +151,10 @@ def test_v4_v4_refund_after_a_grant_repaid_the_spends_debt(bucket):
     # SAFE attribution: only the 5_000 the org paid comes back as purchased; the
     # correction's 5_000 that repaid the debt goes back to its own bucket.
     assert (bal.purchased_micros, granted_bucket) == (5_000, 5_000), (
-        "purchased", bal.purchased_micros, bucket.value, granted_bucket,
+        "purchased",
+        bal.purchased_micros,
+        bucket.value,
+        granted_bucket,
     )
 
 
@@ -168,8 +178,14 @@ def _funded(entry):
 def _never_above_gross(org):
     """No bucket ever holds more than its credits ever brought in."""
     a = ManagedCreditAccount.objects.get(organization=org)
-    assert a.promo_balance_micros <= a.promo_total_micros, (a.promo_balance_micros, a.promo_total_micros)
-    assert a.commit_balance_micros <= a.commit_total_micros, (a.commit_balance_micros, a.commit_total_micros)
+    assert a.promo_balance_micros <= a.promo_total_micros, (
+        a.promo_balance_micros,
+        a.promo_total_micros,
+    )
+    assert a.commit_balance_micros <= a.commit_total_micros, (
+        a.commit_balance_micros,
+        a.commit_total_micros,
+    )
 
 
 @pytest.mark.django_db
@@ -245,7 +261,9 @@ def test_a_credit_written_before_the_spend_never_takes_its_refund():
 def test_a_spend_that_drew_promo_and_debt_gets_both_parts_home():
     org = _org("mix")
     mc.grant(org, 2_000, idempotency_key="mix-promo", actor=None, note="")
-    mc.settle_spend(spend_record(org, "req_mix", billed=5_000))  # promo 2_000 + debt 3_000
+    mc.settle_spend(
+        spend_record(org, "req_mix", billed=5_000)
+    )  # promo 2_000 + debt 3_000
     _correct(org, 3_000, "mix-commit", Bucket.COMMIT)
 
     entry, _ = mc.refund(org, "req_mix", reason="failed request", actor=None)
@@ -267,14 +285,27 @@ def test_an_expiring_promo_grant_is_allowed_after_a_refund_clears_the_debt():
     org = _org("exp")
     expires = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
     mc.fulfil_topup(org, payment=_cs("cs_test_exp", 5_000))
-    mc.settle_spend(spend_record(org, "req_exp", billed=10_000))  # purchased 5_000 + debt 5_000
+    mc.settle_spend(
+        spend_record(org, "req_exp", billed=10_000)
+    )  # purchased 5_000 + debt 5_000
     with pytest.raises(mc.ManagedCreditError):
-        mc.grant(org, 5_000, idempotency_key="exp-promo", actor=None, note="", expires_at=expires)
-    assert not ManagedCreditEntry.objects.filter(organization=org, kind=Kind.GRANT).exists()
+        mc.grant(
+            org,
+            5_000,
+            idempotency_key="exp-promo",
+            actor=None,
+            note="",
+            expires_at=expires,
+        )
+    assert not ManagedCreditEntry.objects.filter(
+        organization=org, kind=Kind.GRANT
+    ).exists()
 
     mc.refund(org, "req_exp", reason="failed request", actor=None)
     assert _buckets(org) == (0, 0, 5_000, 0)
-    mc.grant(org, 5_000, idempotency_key="exp-promo", actor=None, note="", expires_at=expires)
+    mc.grant(
+        org, 5_000, idempotency_key="exp-promo", actor=None, note="", expires_at=expires
+    )
 
     with patched_gateway(FakeGateway()):
         body = ledger_reads.balance_payload(org)
@@ -292,8 +323,12 @@ def test_an_expiring_promo_grant_is_allowed_after_a_refund_clears_the_debt():
 @pytest.mark.django_db
 def test_a_top_up_that_repaid_the_debt_still_gets_purchased_back():
     org = _org("ctl")
-    mc.grant(org, 1_000, idempotency_key="ctl-promo", actor=None, note="")  # before the spend
-    mc.settle_spend(spend_record(org, "req_ctl", billed=4_000))  # promo 1_000 + debt 3_000
+    mc.grant(
+        org, 1_000, idempotency_key="ctl-promo", actor=None, note=""
+    )  # before the spend
+    mc.settle_spend(
+        spend_record(org, "req_ctl", billed=4_000)
+    )  # promo 1_000 + debt 3_000
     mc.fulfil_topup(org, payment=_cs("cs_test_ctl", 3_000))  # repays it
 
     entry, _ = mc.refund(org, "req_ctl", reason="failed request", actor=None)
@@ -313,7 +348,9 @@ def _spend(org, req, billed):
 
 
 def _grant(org, micros, key, bucket=Bucket.PROMO):
-    return mc.grant(org, micros, idempotency_key=key, actor=None, note="", bucket=bucket)[0]
+    return mc.grant(
+        org, micros, idempotency_key=key, actor=None, note="", bucket=bucket
+    )[0]
 
 
 def _credit(org, micros, key, bucket=Bucket.PROMO):
@@ -480,7 +517,9 @@ def _fifo_repaid(org):
     over the ledger's own funded debt column, oldest lot first."""
     lots = deque()
     repaid = defaultdict(list)
-    rows = ManagedCreditEntry.objects.filter(organization=org).order_by("created_at", "id")
+    rows = ManagedCreditEntry.objects.filter(organization=org).order_by(
+        "created_at", "id"
+    )
     for e in rows:
         debt = e.funded_debt_micros or 0
         if debt < 0:
@@ -502,7 +541,9 @@ def _fifo_repaid(org):
 
 def _overdraft_history(org, rnd, tag):
     kinds = ["spend", "spend"] + [
-        rnd.choice(["spend", "spend", "promo", "promo", "commit", "topup", "topup", "adjust"])
+        rnd.choice(
+            ["spend", "spend", "promo", "promo", "commit", "topup", "topup", "adjust"]
+        )
         for _ in range(rnd.randint(3, 8))
     ]
     rnd.shuffle(kinds)
@@ -519,7 +560,13 @@ def _overdraft_history(org, rnd, tag):
         elif kind == "topup":
             _top_up(org, f"{tag}_{i}", amt)
         else:
-            mc.adjust(org, -amt, idempotency_key=f"{tag}-a{i}", reason="other debt", actor=None)
+            mc.adjust(
+                org,
+                -amt,
+                idempotency_key=f"{tag}-a{i}",
+                reason="other debt",
+                actor=None,
+            )
     debt = mc.ledger_balance(org).debt_micros
     if debt:
         _top_up(org, f"{tag}_end", debt)
@@ -565,7 +612,9 @@ def _refund_everything_history(org, rnd, tag):
     then every spend not yet refunded is refunded. Returns each bucket's gross."""
     open_, gross = [], {"promo": 0, "commit": 0, "purchased": 0}
     for i in range(rnd.randint(8, 16)):
-        op = rnd.choice(["spend", "spend", "spend", "promo", "commit", "topup", "refund", "refund"])
+        op = rnd.choice(
+            ["spend", "spend", "spend", "promo", "commit", "topup", "refund", "refund"]
+        )
         amt = rnd.randint(1, 8) * 1_000
         if op == "spend":
             _spend(org, f"req_{tag}_{i}", amt)
@@ -601,7 +650,12 @@ def test_once_every_spend_is_refunded_each_bucket_holds_exactly_its_credits():
         rnd = random.Random(5100 + seed)
         org = _org(f"all{seed}")
         gross = _refund_everything_history(org, rnd, f"all{seed}")
-        assert _buckets(org) == (gross["promo"], gross["commit"], gross["purchased"], 0), seed
+        assert _buckets(org) == (
+            gross["promo"],
+            gross["commit"],
+            gross["purchased"],
+            0,
+        ), seed
 
 
 # --- clawback follows the recorded lot --------------------------------------------
@@ -620,12 +674,18 @@ def test_v8_attr_must_529_2_clawback_follows_the_recorded_lot(clawback):
     mc.fulfil_topup(org, payment=_cs("cs_test_v8claw", 5_000, pi=pi))
     if clawback == "reverse_topup":
         mc.reverse_topup(
-            org, refund_id="re_v8claw", payment_intent_id=pi, amount_micros=5_000,
+            org,
+            refund_id="re_v8claw",
+            payment_intent_id=pi,
+            amount_micros=5_000,
             mode=mc.StripeMode.TEST,
         )
     else:
         mc.hold_dispute(
-            org, dispute_id="dp_v8claw", payment_intent_id=pi, amount_micros=5_000,
+            org,
+            dispute_id="dp_v8claw",
+            payment_intent_id=pi,
+            amount_micros=5_000,
             mode=mc.StripeMode.TEST,
         )
     assert _buckets(org) == (0, 0, 0, 5_000)
@@ -639,7 +699,9 @@ def test_v8_attr_must_529_2_clawback_follows_the_recorded_lot(clawback):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("bucket", [Bucket.PROMO, Bucket.COMMIT], ids=["promo", "commit"])
+@pytest.mark.parametrize(
+    "bucket", [Bucket.PROMO, Bucket.COMMIT], ids=["promo", "commit"]
+)
 def test_v9_skew_must_one_grants_repayment_comes_home_once(bucket):
     """S1 overdraws 5_000; a correction repays it (the any-debt rule refuses
     the grant while S1's debt is open); S1's refund brings the correction's
@@ -661,7 +723,10 @@ def test_v9_skew_must_one_grants_repayment_comes_home_once(bucket):
     mc.fulfil_topup(
         org,
         payment=mc.TopupPayment(
-            mc.TopupSource.CHECKOUT_SESSION, f"cs_test_v9sk{bucket.value}", 5_000, mc.StripeMode.TEST,
+            mc.TopupSource.CHECKOUT_SESSION,
+            f"cs_test_v9sk{bucket.value}",
+            5_000,
+            mc.StripeMode.TEST,
             payment_intent_id=f"pi_v9sk{bucket.value}",
         ),
     )
@@ -672,8 +737,14 @@ def test_v9_skew_must_one_grants_repayment_comes_home_once(bucket):
     a = ManagedCreditAccount.objects.get(organization=org)
     i2, i5 = reconcile.check_i2(org=org), reconcile.check_i5(org)
     assert i2.ok and i5.ok, (i2.failures, i5.failures)
-    assert a.promo_balance_micros <= a.promo_total_micros, ("promo above gross", _funded(r2))
-    assert a.commit_balance_micros <= a.commit_total_micros, ("commit above gross", _funded(r2))
+    assert a.promo_balance_micros <= a.promo_total_micros, (
+        "promo above gross",
+        _funded(r2),
+    )
+    assert a.commit_balance_micros <= a.commit_total_micros, (
+        "commit above gross",
+        _funded(r2),
+    )
     want = (5_000, 0, 5_000, 0) if bucket == Bucket.PROMO else (0, 5_000, 5_000, 0)
     assert _buckets(org) == want, (_buckets(org), _funded(r2))
     assert ManagedCreditEntry.objects.filter(organization=org).count() == 6
@@ -701,13 +772,21 @@ def test_a_refund_in_the_replay_cancels_its_own_debt_then_pays_with_its_repaymen
         ("s1", -5_000, None, None),
         ("g", 2_000, Bucket.PROMO, None),  # repays 2_000 of s1
         ("s2", -4_000, None, None),
-        ("r1", 5_000, None, "s1"),  # s1's 3_000 unpaid, then 2_000 of s2 with the grant's money
+        (
+            "r1",
+            5_000,
+            None,
+            "s1",
+        ),  # s1's 3_000 unpaid, then 2_000 of s2 with the grant's money
     ]
     assert funding.debt_lot(rows, 0, "s2", {"s1"}) == (2_000, [(Bucket.PROMO, 2_000)])
     # A refund whose spend the replay cannot see pays with purchased (the old
     # rule): 3_000 closes the rest of s1's lot, 2_000 part of s2's.
     rows[-1] = ("r1", 5_000, None, "unknown")
-    assert funding.debt_lot(rows, 0, "s2", {"unknown"}) == (2_000, [(Bucket.PURCHASED, 2_000)])
+    assert funding.debt_lot(rows, 0, "s2", {"unknown"}) == (
+        2_000,
+        [(Bucket.PURCHASED, 2_000)],
+    )
 
 
 def test_refund_repaid_by_skips_what_repays_other_debt_and_honours_the_caps():
@@ -719,9 +798,9 @@ def test_refund_repaid_by_skips_what_repays_other_debt_and_honours_the_caps():
         (Bucket.PURCHASED, 2_000),
     )
     # 3_000 of other debt: the oldest repayment repays it, the rest goes back.
-    assert funding.refund_repaid_by(Buckets(debt=3_000), 5_000, spend, 0, repayments) == (
-        (Bucket.PURCHASED, 2_000),
-    )
+    assert funding.refund_repaid_by(
+        Buckets(debt=3_000), 5_000, spend, 0, repayments
+    ) == ((Bucket.PURCHASED, 2_000),)
     # The spend's own unpaid part is cancelled before any repayment is used.
     assert funding.refund_repaid_by(
         Buckets(debt=1_000), 5_000, spend, 1_000, [(Bucket.PROMO, 4_000)]
@@ -747,28 +826,39 @@ SPEND = Allocation(promo=-1_000, commit=0, purchased=-2_000, debt=-5_000)
 
 def test_allocator_returns_the_repaid_share_to_the_named_buckets_in_order():
     alloc = funding.allocate_spend_refund(
-        Buckets(), 8_000, SPEND, repaid_by=((Bucket.COMMIT, 3_000), (Bucket.PROMO, 4_000))
+        Buckets(),
+        8_000,
+        SPEND,
+        repaid_by=((Bucket.COMMIT, 3_000), (Bucket.PROMO, 4_000)),
     )
     # 5_000 repaid share: commit 3_000, then promo 2_000; then the spend's own draws.
-    assert alloc == Allocation(promo=2_000 + 1_000, commit=3_000, purchased=2_000, debt=0)
+    assert alloc == Allocation(
+        promo=2_000 + 1_000, commit=3_000, purchased=2_000, debt=0
+    )
 
 
 def test_allocator_sends_what_the_named_buckets_cannot_take_to_purchased():
-    alloc = funding.allocate_spend_refund(Buckets(), 8_000, SPEND, repaid_by=((Bucket.PROMO, 1_500),))
-    assert alloc == Allocation(promo=1_500 + 1_000, commit=0, purchased=3_500 + 2_000, debt=0)
+    alloc = funding.allocate_spend_refund(
+        Buckets(), 8_000, SPEND, repaid_by=((Bucket.PROMO, 1_500),)
+    )
+    assert alloc == Allocation(
+        promo=1_500 + 1_000, commit=0, purchased=3_500 + 2_000, debt=0
+    )
 
 
 def test_allocator_repays_outstanding_debt_before_any_bucket_gets_a_share():
     alloc = funding.allocate_spend_refund(
         Buckets(debt=4_000), 8_000, SPEND, repaid_by=((Bucket.PROMO, 5_000),)
     )
-    assert alloc == Allocation(promo=1_000 + 1_000, commit=0, purchased=2_000, debt=4_000)
+    assert alloc == Allocation(
+        promo=1_000 + 1_000, commit=0, purchased=2_000, debt=4_000
+    )
 
 
 def test_allocator_without_repayers_keeps_the_purchased_rule():
-    assert funding.allocate_spend_refund(Buckets(), 8_000, SPEND) == funding.allocate_spend_refund(
-        Buckets(), 8_000, SPEND, repaid_by=()
-    )
+    assert funding.allocate_spend_refund(
+        Buckets(), 8_000, SPEND
+    ) == funding.allocate_spend_refund(Buckets(), 8_000, SPEND, repaid_by=())
     assert funding.allocate_spend_refund(Buckets(), 8_000, SPEND) == Allocation(
         promo=1_000, commit=0, purchased=7_000, debt=0
     )
@@ -776,7 +866,12 @@ def test_allocator_without_repayers_keeps_the_purchased_rule():
 
 @pytest.mark.parametrize(
     "repaid_by",
-    [((Bucket.DEBT, 1),), ((Bucket.PROMO, -1),), ((Bucket.PROMO, True),), (("promo", 1.5),)],
+    [
+        ((Bucket.DEBT, 1),),
+        ((Bucket.PROMO, -1),),
+        ((Bucket.PROMO, True),),
+        (("promo", 1.5),),
+    ],
     ids=["debt_bucket", "negative", "bool", "float"],
 )
 def test_allocator_refuses_a_repayer_it_cannot_take(repaid_by):

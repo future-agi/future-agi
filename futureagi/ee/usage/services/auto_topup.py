@@ -24,12 +24,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services.money_freeze import freeze_reason_for
 

@@ -8,10 +8,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from accounts.models.organization import Organization
 from django.test import override_settings
 from jsonschema import Draft202012Validator
 
+from accounts.models.organization import Organization
 from ee.usage.models.billing_ledger import StripeEventLog, UsageEventRecord
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog

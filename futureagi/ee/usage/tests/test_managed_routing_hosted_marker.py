@@ -155,7 +155,9 @@ def test_the_env_reference_row_says_self_hosted_is_on_when_configured():
         if row["keys"] == ["FI_MANAGED_ROUTING_ENABLED"]
     ]
     if not rows:
-        pytest.skip("FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml")
+        pytest.skip(
+            "FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml"
+        )
     (row,) = rows
     text = row["text"]
     assert "AGENTCC_DEPLOYMENT_PROFILE" not in text + row["default"]

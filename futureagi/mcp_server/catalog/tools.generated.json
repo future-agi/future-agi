@@ -24091,10 +24091,6 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^\\d{4}-\\d{2}$"
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -24112,8 +24108,7 @@
           "path": [],
           "query": [
             "period",
-            "period_end",
-            "workspace_id"
+            "period_end"
           ],
           "body": []
         }

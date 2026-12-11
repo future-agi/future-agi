@@ -31,16 +31,17 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
+
 from accounts.models.organization import Organization
 
 try:
     from agentcc.services.gateway_admin import credits as gateway_credits
 except ImportError:
     gateway_credits = None
-from agentcc.services.gateway_client import GatewayClientError
 from django.db.models import F, Q
 from django.utils import timezone
 
+from agentcc.services.gateway_client import GatewayClientError
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services.money_freeze import freeze_reason_for
 
@@ -94,7 +95,7 @@ def parked_spend_micros(org_id) -> int:
 
     try:
         return dead_lettered_spend_micros(str(org_id))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort dead-letter floor read
         logger.warning(
             "managed_credits_dead_letter_floor_unavailable",
             org_id=str(org_id),
@@ -167,7 +168,7 @@ def push_granted(org: Organization) -> dict[str, Any] | None:
         return None
     try:
         state = gateway_credits.put_granted(str(org.pk), **value.as_request())
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - external gateway push boundary
         # Every ordinary failure of the push is nonfatal and logged value-free
         # here, so the robust on-commit caller never receives a value-bearing
         # exception chain.
@@ -285,7 +286,7 @@ def _request_push(org_id: str) -> None:
     try:
         r = _redis()
         r.set(_DIRTY.format(org=org_id), "1", px=LOCK_TTL_MS * 2)
-    except Exception:
+    except Exception:  # noqa: BLE001 - Redis lock fallback to direct push
         logger.warning("managed_credits_push_lock_unavailable", org_id=org_id)
         push_granted(org)
         return
@@ -293,7 +294,7 @@ def _request_push(org_id: str) -> None:
         token = uuid.uuid4().hex
         try:
             got = r.set(_LOCK.format(org=org_id), token, nx=True, px=LOCK_TTL_MS)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Redis lock fallback to direct push
             push_granted(org)
             return
         if not got:
@@ -307,7 +308,7 @@ def _request_push(org_id: str) -> None:
         finally:
             try:
                 r.eval(_UNLOCK_LUA, 1, _LOCK.format(org=org_id), token)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort Redis lock release
                 logger.warning("managed_credits_push_unlock_failed", org_id=org_id)
         if not r.exists(_DIRTY.format(org=org_id)):
             return

@@ -16,8 +16,8 @@ says a client secret should not be stored or logged.
 import uuid
 
 import pytest
-from accounts.models.organization import Organization
 
+from accounts.models.organization import Organization
 from ee.usage.models.billing_ledger import StripeEventLog
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import balance_cache
@@ -52,19 +52,28 @@ def _org(tag):
 
 def _cs(object_id, amount, pi):
     return mc.TopupPayment(
-        mc.TopupSource.CHECKOUT_SESSION, object_id, amount, mc.StripeMode.TEST,
+        mc.TopupSource.CHECKOUT_SESSION,
+        object_id,
+        amount,
+        mc.StripeMode.TEST,
         payment_intent_id=pi,
     )
 
 
 def _inv(object_id, amount, pi):
     return mc.TopupPayment(
-        mc.TopupSource.INVOICE, object_id, amount, mc.StripeMode.TEST, payment_intent_id=pi
+        mc.TopupSource.INVOICE,
+        object_id,
+        amount,
+        mc.StripeMode.TEST,
+        payment_intent_id=pi,
     )
 
 
 def _pi(pi_id, amount):
-    return mc.TopupPayment(mc.TopupSource.PAYMENT_INTENT, pi_id, amount, mc.StripeMode.TEST)
+    return mc.TopupPayment(
+        mc.TopupSource.PAYMENT_INTENT, pi_id, amount, mc.StripeMode.TEST
+    )
 
 
 def _topups(org):
@@ -84,7 +93,9 @@ def _assert_refused_and_nothing_written(org, info, callbacks, event_id):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("source", ["checkout_session", "invoice"])
-@pytest.mark.parametrize("named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES])
+@pytest.mark.parametrize(
+    "named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES]
+)
 def test_a_session_or_invoice_naming_a_client_secret_is_refused(
     source, named, django_capture_on_commit_callbacks
 ):
@@ -101,33 +112,46 @@ def test_a_session_or_invoice_naming_a_client_secret_is_refused(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES])
+@pytest.mark.parametrize(
+    "named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES]
+)
 def test_a_payment_intent_top_up_whose_id_is_a_client_secret_is_refused(
     named, django_capture_on_commit_callbacks
 ):
     org = _org("pio")
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
         with pytest.raises(mc.ManagedCreditError) as info:
-            mc.fulfil_topup(org, payment=_pi(named, AMOUNT), stripe_event_id="evt_c2_pio")
+            mc.fulfil_topup(
+                org, payment=_pi(named, AMOUNT), stripe_event_id="evt_c2_pio"
+            )
     _assert_refused_and_nothing_written(org, info, callbacks, "evt_c2_pio")
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("hook", ["apply_topup", "apply_topup_pi"])
-def test_the_pre_2a_hooks_refuse_a_client_secret(hook, django_capture_on_commit_callbacks):
+def test_the_pre_2a_hooks_refuse_a_client_secret(
+    hook, django_capture_on_commit_callbacks
+):
     org = _org("hook")
     named = SECRET_SHAPES[0][0]
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
         with pytest.raises(mc.ManagedCreditError) as info:
             if hook == "apply_topup":
-                mc.apply_topup(org, AMOUNT, stripe_session_id="cs_test_c2hook", payment_intent_id=named)
+                mc.apply_topup(
+                    org,
+                    AMOUNT,
+                    stripe_session_id="cs_test_c2hook",
+                    payment_intent_id=named,
+                )
             else:
                 mc.apply_topup_pi(org, AMOUNT, payment_intent_id=named)
     _assert_refused_and_nothing_written(org, info, callbacks, None)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("tail", ["\n", " ", "-x"], ids=["trailing_newline", "trailing_space", "dash"])
+@pytest.mark.parametrize(
+    "tail", ["\n", " ", "-x"], ids=["trailing_newline", "trailing_space", "dash"]
+)
 @pytest.mark.parametrize("source", ["checkout_session", "payment_intent"])
 def test_a_client_secret_that_also_breaks_the_id_charset_is_never_echoed(
     source, tail, django_capture_on_commit_callbacks
@@ -136,7 +160,11 @@ def test_a_client_secret_that_also_breaks_the_id_charset_is_never_echoed(
     first 80 characters, so a client secret with a stray character leaked."""
     org = _org("tail")
     named = SECRET_SHAPES[0][0] + tail
-    payment = _cs("cs_test_c2tail", AMOUNT, named) if source == "checkout_session" else _pi(named, AMOUNT)
+    payment = (
+        _cs("cs_test_c2tail", AMOUNT, named)
+        if source == "checkout_session"
+        else _pi(named, AMOUNT)
+    )
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
         with pytest.raises(mc.ManagedCreditError, match="client secret") as info:
             mc.fulfil_topup(org, payment=payment, stripe_event_id="evt_c2_tail")
@@ -145,7 +173,9 @@ def test_a_client_secret_that_also_breaks_the_id_charset_is_never_echoed(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("door", ["reverse_topup", "hold_dispute"])
-@pytest.mark.parametrize("named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES])
+@pytest.mark.parametrize(
+    "named", [v for v, _ in SECRET_SHAPES], ids=[i for _, i in SECRET_SHAPES]
+)
 def test_a_reversal_or_dispute_naming_a_client_secret_is_refused_unechoed(
     door, named, django_capture_on_commit_callbacks
 ):
@@ -156,12 +186,18 @@ def test_a_reversal_or_dispute_naming_a_client_secret_is_refused_unechoed(
         with pytest.raises(mc.ManagedCreditError, match="client secret") as info:
             if door == "reverse_topup":
                 mc.reverse_topup(
-                    org, refund_id="re_c2rev", payment_intent_id=named, amount_micros=AMOUNT,
+                    org,
+                    refund_id="re_c2rev",
+                    payment_intent_id=named,
+                    amount_micros=AMOUNT,
                     mode=mc.StripeMode.TEST,
                 )
             else:
                 mc.hold_dispute(
-                    org, dispute_id="dp_c2rev", payment_intent_id=named, amount_micros=AMOUNT,
+                    org,
+                    dispute_id="dp_c2rev",
+                    payment_intent_id=named,
+                    amount_micros=AMOUNT,
                     mode=mc.StripeMode.TEST,
                 )
     _assert_refused_and_nothing_written(org, info, callbacks, None)
@@ -173,29 +209,52 @@ def test_a_credited_top_ups_client_secret_never_reverses_or_holds_it(door):
     org = _org("revc")
     real = "pi_3V5revc"
     mc.fulfil_topup(org, payment=_cs("cs_test_c2revc", AMOUNT, real))
-    before = sorted(ManagedCreditEntry.objects.filter(organization=org).values_list("pk", "amount_micros"))
+    before = sorted(
+        ManagedCreditEntry.objects.filter(organization=org).values_list(
+            "pk", "amount_micros"
+        )
+    )
     with pytest.raises(mc.ManagedCreditError) as info:
         if door == "reverse_topup":
             mc.reverse_topup(
-                org, refund_id="re_c2revc", payment_intent_id=real + "_secret_V5abc",
-                amount_micros=AMOUNT, mode=mc.StripeMode.TEST,
+                org,
+                refund_id="re_c2revc",
+                payment_intent_id=real + "_secret_V5abc",
+                amount_micros=AMOUNT,
+                mode=mc.StripeMode.TEST,
             )
         else:
             mc.hold_dispute(
-                org, dispute_id="dp_c2revc", payment_intent_id=real + "_secret_V5abc",
-                amount_micros=AMOUNT, mode=mc.StripeMode.TEST,
+                org,
+                dispute_id="dp_c2revc",
+                payment_intent_id=real + "_secret_V5abc",
+                amount_micros=AMOUNT,
+                mode=mc.StripeMode.TEST,
             )
     assert "V5abc" not in str(info.value)
-    assert sorted(ManagedCreditEntry.objects.filter(organization=org).values_list("pk", "amount_micros")) == before
+    assert (
+        sorted(
+            ManagedCreditEntry.objects.filter(organization=org).values_list(
+                "pk", "amount_micros"
+            )
+        )
+        == before
+    )
     # The real id still reverses (control).
     if door == "reverse_topup":
         entry, created = mc.reverse_topup(
-            org, refund_id="re_c2revc", payment_intent_id=real, amount_micros=AMOUNT,
+            org,
+            refund_id="re_c2revc",
+            payment_intent_id=real,
+            amount_micros=AMOUNT,
             mode=mc.StripeMode.TEST,
         )
     else:
         entry, created = mc.hold_dispute(
-            org, dispute_id="dp_c2revc", payment_intent_id=real, amount_micros=AMOUNT,
+            org,
+            dispute_id="dp_c2revc",
+            payment_intent_id=real,
+            amount_micros=AMOUNT,
             mode=mc.StripeMode.TEST,
         )
     assert created and entry.amount_micros == -AMOUNT
@@ -234,7 +293,9 @@ def test_v5_probe_a_client_secret_is_not_a_payment_intent_id(source, order):
 @pytest.mark.parametrize("pi", [v for v, _ in ACCEPTED], ids=[i for _, i in ACCEPTED])
 def test_a_real_payment_intent_id_still_credits_once_through_every_object(pi):
     org = _org("ok")
-    first = mc.fulfil_topup(org, payment=_cs("cs_test_c2ok", AMOUNT, pi), stripe_event_id="evt_c2_ok")
+    first = mc.fulfil_topup(
+        org, payment=_cs("cs_test_c2ok", AMOUNT, pi), stripe_event_id="evt_c2_ok"
+    )
     assert first.created and first.entry.stripe_payment_intent_id == pi
     again = [
         mc.fulfil_topup(org, payment=_inv("in_1C2ok", AMOUNT, pi)),

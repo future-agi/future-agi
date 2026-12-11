@@ -38,14 +38,14 @@ from functools import cache, partial
 from typing import Any, cast
 
 import structlog
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet, Sum
 from django.utils import timezone
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import funding, money_freeze
 from ee.usage.services.auto_topup import (  # re-exported: BL-STRIPE's interface
@@ -353,8 +353,13 @@ def grant(
         raise ManagedCreditError("a grant fills the promo or commit bucket")
     amount = _positive(micros)
     if global_idempotency_key is not None:
-        if not isinstance(global_idempotency_key, str) or not global_idempotency_key.strip():
-            raise ManagedCreditError("global_idempotency_key must be a non-empty string")
+        if (
+            not isinstance(global_idempotency_key, str)
+            or not global_idempotency_key.strip()
+        ):
+            raise ManagedCreditError(
+                "global_idempotency_key must be a non-empty string"
+            )
         key = _bounded(global_idempotency_key.strip())
     else:
         key = _caller_key(Kind.GRANT, org, idempotency_key)

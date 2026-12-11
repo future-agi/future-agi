@@ -22,7 +22,8 @@ class UsageConfig(AppConfig):
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"
-        logger.info(f"managed_routing={state} reason={reason}")
+        msg = f"managed_routing={state} reason={reason}"
+        logger.info(msg)
 
     def create_usage_entries_after_migrate(self, sender, **kwargs):
         """

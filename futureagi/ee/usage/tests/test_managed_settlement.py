@@ -25,23 +25,23 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 import redis
-from accounts.models import User
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
-from agentcc.models.request_log import AgentccRequestLog
-from agentcc.services.gateway_client import GatewayClientError
 from django.conf import settings
 from django.db import OperationalError, transaction
 from django.db.models import Sum
 from django.test import override_settings
 from structlog.testing import capture_logs
-from tfc.constants.roles import OrganizationRoles
 
+from accounts.models import User
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from agentcc.models.request_log import AgentccRequestLog
+from agentcc.services.gateway_client import GatewayClientError
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
 from ee.usage.services import managed_settlement as ms
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import STREAM_KEY as USAGE_STREAM
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 

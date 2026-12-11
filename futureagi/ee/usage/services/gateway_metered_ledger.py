@@ -11,11 +11,11 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
-from accounts.models.workspace import Workspace
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models.workspace import Workspace
 from ee.usage.models.managed_reservations import (
     ManagedReservation,
     ManagedSettlementReceipt,

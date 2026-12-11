@@ -89,10 +89,10 @@ def test_custom_billing_summary_reports_expired_status_when_past_end_date():
 
 
 def test_helm_collector_env_template_sets_fi_auth_redis_db_in_hosted_mode():
-    tpl = (REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "_env.tpl").read_text(
-        encoding="utf-8"
-    )
+    tpl = (
+        REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "_env.tpl"
+    ).read_text(encoding="utf-8")
     collector_section = tpl.split('{{- define "futureagi.env.collector" -}}', 1)[1]
-    assert '{{- if $v.hosted.enabled -}}' in collector_section
-    assert 'FI_AUTH_REDIS_DB' in collector_section
-    assert 'AGENTCC_REDIS_DB' in collector_section
+    assert "{{- if $v.hosted.enabled -}}" in collector_section
+    assert "FI_AUTH_REDIS_DB" in collector_section
+    assert "AGENTCC_REDIS_DB" in collector_section

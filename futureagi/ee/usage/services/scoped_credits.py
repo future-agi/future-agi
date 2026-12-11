@@ -46,7 +46,9 @@ def _add_months_date(d: date, months: int) -> date:
 def _add_months_dt(dt: datetime, months: int) -> datetime:
     """Add ``months`` calendar months to ``dt``, preserving time & tzinfo."""
     target_date = _add_months_date(dt.date(), months)
-    return dt.replace(year=target_date.year, month=target_date.month, day=target_date.day)
+    return dt.replace(
+        year=target_date.year, month=target_date.month, day=target_date.day
+    )
 
 
 def _to_decimal(val: Decimal | int | float | str) -> Decimal:
@@ -128,11 +130,12 @@ def consume_scoped_credits(
         matched_entries = [
             e
             for e in existing_entries
-            if e.idempotency_key == idem
-            or e.idempotency_key.startswith(f"{idem}#g")
+            if e.idempotency_key == idem or e.idempotency_key.startswith(f"{idem}#g")
         ]
         if matched_entries:
-            applied = sum((abs(e.amount_usd) for e in matched_entries), Decimal("0.000000"))
+            applied = sum(
+                (abs(e.amount_usd) for e in matched_entries), Decimal("0.000000")
+            )
             orig_req = _to_decimal(
                 matched_entries[0].metadata.get("requested_amount_usd", req_amount)
             )
@@ -258,7 +261,10 @@ def refill_monthly_scoped_credits(
                 "balance_after_usd": locked.remaining_balance_usd,
                 "months_granted": locked.months_granted,
             }
-        if locked.total_months is not None and locked.months_granted >= locked.total_months:
+        if (
+            locked.total_months is not None
+            and locked.months_granted >= locked.total_months
+        ):
             return {
                 "refilled": False,
                 "reason": "total_months_reached",
@@ -280,7 +286,9 @@ def refill_monthly_scoped_credits(
 
         prev_balance = locked.remaining_balance_usd
         if locked.rollover_unused:
-            new_balance = (prev_balance + locked.monthly_amount_usd).quantize(Decimal("0.01"))
+            new_balance = (prev_balance + locked.monthly_amount_usd).quantize(
+                Decimal("0.01")
+            )
         else:
             new_balance = locked.monthly_amount_usd.quantize(Decimal("0.01"))
 
@@ -364,7 +372,7 @@ def refill_due_monthly_scoped_credits(
                 refilled += 1
             else:
                 skipped += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate per-grant refill failures
             errors += 1
             results.append(
                 {
@@ -399,7 +407,9 @@ def apply_startup_plan_preset(
     now = now or timezone.now()
     credit_amount = _to_decimal(monthly_credit_usd).quantize(Decimal("0.01"))
     categories = validate_eligible_categories(list(eligible_categories))
-    end_date = _add_months_date(now.date(), duration_months) if duration_months else None
+    end_date = (
+        _add_months_date(now.date(), duration_months) if duration_months else None
+    )
     expires_at = _add_months_dt(now, duration_months) if duration_months else None
 
     with transaction.atomic():
@@ -472,12 +482,13 @@ def apply_startup_plan_preset(
         try:
             from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
-            sub = (
-                OrganizationSubscription.objects.filter(organization=organization)
-                .first()
-            )
+            sub = OrganizationSubscription.objects.filter(
+                organization=organization
+            ).first()
             if sub is not None:
-                stripe_sub_id = str(getattr(sub, "stripe_subscription_id", "") or "").strip()
+                stripe_sub_id = str(
+                    getattr(sub, "stripe_subscription_id", "") or ""
+                ).strip()
                 if stripe_sub_id:
                     active_stripe_subscription_id = stripe_sub_id
                     try:
@@ -490,17 +501,17 @@ def apply_startup_plan_preset(
                                 stripe_sub_id, cancel_at_period_end=True
                             )
                             stripe_cancel_scheduled = True
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - best-effort Stripe sub cancel
                         logger.warning(
                             "startup_plan_stripe_cancel_failed",
                             organization_id=str(getattr(organization, "id", "")),
                             stripe_subscription_id=stripe_sub_id,
                         )
-                OrganizationSubscription.objects.filter(organization=organization).update(
-                    plan=PlanChoices.STARTUP
-                )
-        except Exception:
-            pass
+                OrganizationSubscription.objects.filter(
+                    organization=organization
+                ).update(plan=PlanChoices.STARTUP)
+        except Exception:  # noqa: BLE001 - best-effort legacy subscription sync
+            logger.debug("startup_plan_subscription_sync_failed", exc_info=True)
 
         return {
             "contract": contract,
@@ -566,7 +577,9 @@ def mark_contract_invoice_paid(
         refills = []
         for grant in due_grants:
             if grant.next_refill_at is None or grant.next_refill_at <= now:
-                refills.append(refill_monthly_scoped_credits(grant, actor=actor, now=now))
+                refills.append(
+                    refill_monthly_scoped_credits(grant, actor=actor, now=now)
+                )
 
         # Keep caller's instances fresh
         invoice.status = locked_inv.status
@@ -608,8 +621,12 @@ def get_org_custom_billing_summary(
                     "po_number": inv.po_number,
                     "amount_usd": float(inv.amount_usd),
                     "billing_cadence": inv.billing_cadence,
-                    "period_start": inv.period_start.isoformat() if inv.period_start else None,
-                    "period_end": inv.period_end.isoformat() if inv.period_end else None,
+                    "period_start": inv.period_start.isoformat()
+                    if inv.period_start
+                    else None,
+                    "period_end": inv.period_end.isoformat()
+                    if inv.period_end
+                    else None,
                     "due_date": inv.due_date.isoformat() if inv.due_date else None,
                     "payment_rail": inv.payment_rail,
                     "payment_rail_label": inv.get_payment_rail_display(),
@@ -623,9 +640,7 @@ def get_org_custom_billing_summary(
             contract.contract_end_date is not None
             and contract.contract_end_date < now.date()
         )
-        is_active = (
-            contract.status == ContractStatusChoices.ACTIVE and not is_expired
-        )
+        is_active = contract.status == ContractStatusChoices.ACTIVE and not is_expired
         effective_status = (
             ContractStatusChoices.EXPIRED
             if is_expired and contract.status == ContractStatusChoices.ACTIVE
@@ -672,7 +687,9 @@ def get_org_custom_billing_summary(
         if g.is_active_at(now)
     ]
 
-    total_remaining = sum((g.remaining_balance_usd for g in active_grants), Decimal("0.00"))
+    total_remaining = sum(
+        (g.remaining_balance_usd for g in active_grants), Decimal("0.00")
+    )
     total_monthly = sum((g.monthly_amount_usd for g in active_grants), Decimal("0.00"))
 
     grants_payload = [
@@ -688,7 +705,9 @@ def get_org_custom_billing_summary(
             "rollover_unused": bool(g.rollover_unused),
             "months_granted": g.months_granted,
             "total_months": g.total_months,
-            "next_refill_at": g.next_refill_at.isoformat() if g.next_refill_at else None,
+            "next_refill_at": g.next_refill_at.isoformat()
+            if g.next_refill_at
+            else None,
             "expires_at": g.expires_at.isoformat() if g.expires_at else None,
         }
         for g in active_grants

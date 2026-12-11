@@ -62,7 +62,11 @@ class _FinanceActionPermissionMixin(_FinanceMixinBase):
 
     def _has_finance_action_permission(self, request) -> bool:
         user = getattr(request, "user", None)
-        if not user or not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        if (
+            not user
+            or not getattr(user, "is_authenticated", False)
+            or not getattr(user, "is_active", False)
+        ):
             return False
         if not self.has_change_permission(request):
             return False
@@ -719,7 +723,9 @@ class ScopedCreditGrantAdminForm(forms.ModelForm):
             self.initial["eligible_categories"] = ["observe", "evaluate"]
 
     def clean_eligible_categories(self):
-        return validate_eligible_categories(self.cleaned_data.get("eligible_categories") or [])
+        return validate_eligible_categories(
+            self.cleaned_data.get("eligible_categories") or []
+        )
 
 
 class ScopedCreditGrantInline(admin.StackedInline):
@@ -1038,7 +1044,13 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     )
     list_filter = ("active", "rollover_unused")
     search_fields = ("organization__name", "name")
-    readonly_fields = ("months_granted", "last_refilled_at", "created_by", "created_at", "updated_at")
+    readonly_fields = (
+        "months_granted",
+        "last_refilled_at",
+        "created_by",
+        "created_at",
+        "updated_at",
+    )
     inlines = (ScopedCreditLedgerEntryInline,)
     actions = ("action_refill_monthly_credits",)
     finance_actions = ("action_refill_monthly_credits",)
@@ -1081,7 +1093,9 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
                     balance_after_usd=obj.remaining_balance_usd,
                     idempotency_key=f"admin-adjust:{obj.pk}:{_uuid.uuid4().hex}",
                     reference_id="django-admin",
-                    actor=request.user if getattr(request, "user", None) and request.user.is_authenticated else None,
+                    actor=request.user
+                    if getattr(request, "user", None) and request.user.is_authenticated
+                    else None,
                     metadata={
                         "prior_balance_usd": str(prior_balance),
                         "new_balance_usd": str(obj.remaining_balance_usd),
@@ -1334,6 +1348,10 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
         "set_by",
         "updated_at",
     )
-    list_filter = ("data_type", "gateway_log_storage_mode", "custom_enterprise_override")
+    list_filter = (
+        "data_type",
+        "gateway_log_storage_mode",
+        "custom_enterprise_override",
+    )
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")

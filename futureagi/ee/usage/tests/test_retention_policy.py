@@ -15,7 +15,6 @@ from django.core.exceptions import ValidationError
 from django.db.migrations.loader import MigrationLoader
 from django.urls import resolve, reverse
 from rest_framework.test import APIRequestFactory, force_authenticate
-from tfc.constants.levels import Level
 
 from ee.usage.models.retention_policy import (
     GatewayLogStorageModeChoices,
@@ -40,6 +39,7 @@ from ee.usage.views.retention_policy import (
     RetentionPolicyUpdateView,
     RetentionPolicyView,
 )
+from tfc.constants.levels import Level
 
 
 class _FakePolicyRow:
@@ -162,7 +162,10 @@ def retention_env():
         patch.object(svc, "resolve_org_plan_config", side_effect=_resolve_plan),
         patch.object(svc, "_get_org_hard_spend_cap_usd", side_effect=_get_cap),
         patch.object(svc.transaction, "atomic", return_value=nullcontext()),
-        patch("ee.usage.views.retention_policy.get_org_membership", side_effect=_get_membership),
+        patch(
+            "ee.usage.views.retention_policy.get_org_membership",
+            side_effect=_get_membership,
+        ),
         patch.object(Entitlements, "invalidate_cache", side_effect=_invalidate),
     ):
         yield SimpleNamespace(
@@ -183,10 +186,18 @@ class TestMigrationAndUrlWiring:
         assert reverse("v2-retention") == "/usage/v2/retention/"
         assert reverse("v2-retention-preview") == "/usage/v2/retention/preview/"
         assert reverse("v2-retention-update") == "/usage/v2/retention/update/"
-        assert resolve("/usage/retention-policy/").func.view_class is RetentionPolicyView
+        assert (
+            resolve("/usage/retention-policy/").func.view_class is RetentionPolicyView
+        )
         assert resolve("/usage/v2/retention/").func.view_class is RetentionPolicyView
-        assert resolve("/usage/v2/retention/preview/").func.view_class is RetentionPolicyPreviewView
-        assert resolve("/usage/v2/retention/update/").func.view_class is RetentionPolicyUpdateView
+        assert (
+            resolve("/usage/v2/retention/preview/").func.view_class
+            is RetentionPolicyPreviewView
+        )
+        assert (
+            resolve("/usage/v2/retention/update/").func.view_class
+            is RetentionPolicyUpdateView
+        )
 
     def test_model_clean_rejects_invalid_pending_shortening(self):
         row = OrganizationRetentionPolicy(
@@ -199,7 +210,9 @@ class TestMigrationAndUrlWiring:
             row.clean()
 
     def test_alias_normalizers(self):
-        assert normalize_retention_data_type("sim_recordings") == "simulation_recordings"
+        assert (
+            normalize_retention_data_type("sim_recordings") == "simulation_recordings"
+        )
         assert normalize_retention_data_type("TRACES") == "traces"
         assert normalize_gateway_log_storage_mode("raw") == "raw_050"
         assert normalize_gateway_log_storage_mode("indexed") == "observe_100"
@@ -247,9 +260,13 @@ class TestIncrementalPricingCalculation:
 
 
 class TestRetentionPolicyUpgradesAndFloors:
-    def test_independent_stream_upgrades_team_plan_and_entitlements_sync(self, retention_env):
+    def test_independent_stream_upgrades_team_plan_and_entitlements_sync(
+        self, retention_env
+    ):
         org = _make_org("org-team-1", "Team Org", plan_key="team")
-        admin_user, _ = _make_user("u-admin", "team-admin@example.com", org, level=Level.ADMIN)
+        admin_user, _ = _make_user(
+            "u-admin", "team-admin@example.com", org, level=Level.ADMIN
+        )
 
         summary = get_org_retention_summary(org, stored_gb_map={})
         assert summary["plan"] == "team"
@@ -293,42 +310,60 @@ class TestRetentionPolicyUpgradesAndFloors:
     def test_tier_included_floor_and_plan_ceiling_enforced(self, retention_env):
         dev_org = _make_org("org-dev", "Dev Org", plan_key="developer")
         with pytest.raises(RetentionPolicyError) as exc_dev:
-            apply_retention_change(dev_org, {"data_type": "traces", "days": 30}, stored_gb_map={})
+            apply_retention_change(
+                dev_org, {"data_type": "traces", "days": 30}, stored_gb_map={}
+            )
         assert exc_dev.value.code == "window_not_allowed_for_plan"
 
         with pytest.raises(RetentionPolicyError) as exc_floor:
-            apply_retention_change(dev_org, {"data_type": "traces", "days": 7}, stored_gb_map={})
+            apply_retention_change(
+                dev_org, {"data_type": "traces", "days": 7}, stored_gb_map={}
+            )
         assert exc_floor.value.code == "below_tier_included_floor"
 
         team_org = _make_org("org-team-floor", "Team Floor Org", plan_key="team")
         with pytest.raises(RetentionPolicyError) as exc_team_floor:
-            apply_retention_change(team_org, {"data_type": "traces", "days": 14}, stored_gb_map={})
+            apply_retention_change(
+                team_org, {"data_type": "traces", "days": 14}, stored_gb_map={}
+            )
         assert exc_team_floor.value.code == "below_tier_included_floor"
 
         with pytest.raises(RetentionPolicyError) as exc_team_ceil:
-            apply_retention_change(team_org, {"data_type": "traces", "days": 365}, stored_gb_map={})
+            apply_retention_change(
+                team_org, {"data_type": "traces", "days": 365}, stored_gb_map={}
+            )
         assert exc_team_ceil.value.code == "window_not_allowed_for_plan"
 
         biz_org = _make_org("org-biz", "Business Org", plan_key="business")
         with pytest.raises(RetentionPolicyError) as exc_biz_floor:
-            apply_retention_change(biz_org, {"data_type": "eval_results", "days": 30}, stored_gb_map={})
+            apply_retention_change(
+                biz_org, {"data_type": "eval_results", "days": 30}, stored_gb_map={}
+            )
         assert exc_biz_floor.value.code == "below_tier_included_floor"
 
         # Business can extend eval_results to 365d independently
-        res = apply_retention_change(biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={})
+        res = apply_retention_change(
+            biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={}
+        )
         assert res["retention_days"]["eval_results"] == 365
         assert res["retention_days"]["traces"] == 90
         assert res["included_days"] == 90
 
     def test_enterprise_custom_days_supported(self, retention_env):
         ent_org = _make_org("org-ent", "Enterprise Org", plan_key="enterprise")
-        res = apply_retention_change(ent_org, {"data_type": "traces", "days": 540}, stored_gb_map={})
+        res = apply_retention_change(
+            ent_org, {"data_type": "traces", "days": 540}, stored_gb_map={}
+        )
         assert res["retention_days"]["traces"] == 540
         assert res["policies"]["traces"]["custom_enterprise_override"] is True
 
-    def test_shortening_requires_confirmation_and_sets_7day_grace_window(self, retention_env):
+    def test_shortening_requires_confirmation_and_sets_7day_grace_window(
+        self, retention_env
+    ):
         biz_org = _make_org("org-grace", "Grace Org", plan_key="business")
-        apply_retention_change(biz_org, {"data_type": "traces", "days": 365}, stored_gb_map={})
+        apply_retention_change(
+            biz_org, {"data_type": "traces", "days": 365}, stored_gb_map={}
+        )
 
         fixed_now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
         preview = preview_retention_change(
@@ -391,8 +426,12 @@ class TestRetentionPolicyUpgradesAndFloors:
 class TestRetentionPolicyAPIAndTenantIsolation:
     def test_rbac_member_can_read_only_admin_can_mutate(self, retention_env):
         org = _make_org("org-rbac", "RBAC Org", plan_key="team")
-        member, member_m = _make_user("u-member", "member@rbac.test", org, level=Level.MEMBER)
-        admin_user, admin_m = _make_user("u-admin", "admin@rbac.test", org, level=Level.ADMIN)
+        member, member_m = _make_user(
+            "u-member", "member@rbac.test", org, level=Level.MEMBER
+        )
+        admin_user, admin_m = _make_user(
+            "u-admin", "admin@rbac.test", org, level=Level.ADMIN
+        )
         retention_env.memberships["u-member"] = member_m
         retention_env.memberships["u-admin"] = admin_m
         factory = APIRequestFactory()
@@ -455,8 +494,12 @@ class TestRetentionPolicyAPIAndTenantIsolation:
     def test_cross_tenant_idor_blocked(self, retention_env):
         org_a = _make_org("org-alpha", "Tenant Alpha", plan_key="team")
         org_b = _make_org("org-beta", "Tenant Beta", plan_key="team")
-        admin_a, mem_a = _make_user("u-alpha", "admin@alpha.test", org_a, level=Level.ADMIN)
-        admin_b, mem_b = _make_user("u-beta", "admin@beta.test", org_b, level=Level.ADMIN)
+        admin_a, mem_a = _make_user(
+            "u-alpha", "admin@alpha.test", org_a, level=Level.ADMIN
+        )
+        admin_b, mem_b = _make_user(
+            "u-beta", "admin@beta.test", org_b, level=Level.ADMIN
+        )
         retention_env.memberships["u-alpha"] = mem_a
         retention_env.memberships["u-beta"] = mem_b
         factory = APIRequestFactory()
@@ -495,7 +538,9 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         self, retention_env
     ):
         org = _make_org("org-standalone", "Standalone Org", plan_key="developer")
-        admin, mem = _make_user("u-standalone", "owner@standalone.test", org, level=Level.OWNER)
+        admin, mem = _make_user(
+            "u-standalone", "owner@standalone.test", org, level=Level.OWNER
+        )
         retention_env.memberships["u-standalone"] = mem
         factory = APIRequestFactory()
 
@@ -531,7 +576,10 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         force_authenticate(req_prev, user=admin)
         resp_prev = RetentionPolicyPreviewView.as_view()(req_prev)
         assert resp_prev.status_code == 200
-        assert resp_prev.data["result"]["gateway_log_storage"]["gateway_log_storage_mode"] == "observe_100"
+        assert (
+            resp_prev.data["result"]["gateway_log_storage"]["gateway_log_storage_mode"]
+            == "observe_100"
+        )
 
         req_store = factory.post(
             "/usage/v2/retention/update/",

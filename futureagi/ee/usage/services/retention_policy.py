@@ -43,7 +43,13 @@ THIRTY_DAYS = Decimal("30")
 class RetentionPolicyError(ValueError):
     """Domain validation error raised on invalid retention policy requests."""
 
-    def __init__(self, message: str, *, code: str = "invalid_retention_policy", status_code: int = 400):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "invalid_retention_policy",
+        status_code: int = 400,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code
@@ -180,7 +186,12 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                 status=ContractStatusChoices.ACTIVE,
             )
             .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
-            .only("plan_key", "contract_end_date", "observe_retention_days", "extra_limits")
+            .only(
+                "plan_key",
+                "contract_end_date",
+                "observe_retention_days",
+                "extra_limits",
+            )
             .first()
         )
         if contract is not None:
@@ -195,10 +206,8 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
                     pass
-    except Exception:
-        pass
-
-    if not raw_plan:
+    except Exception:  # noqa: BLE001 - best-effort contract lookup
+        logger.debug("retention_contract_lookup_failed", exc_info=True)
         # Check Pricing V2 subscription tier first (Cloud V2 orgs store legacy
         # OrganizationSubscription.plan='payg' while their active V2 plan is
         # developer/team/business/enterprise).
@@ -215,31 +224,26 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
 
             v2_sub = _v2_subscription(organization)
             v2_state = _v2_state_for(organization, v2_sub, _v2_catalog())
-            v2_plan = (
-                v2_state.get("plan") if isinstance(v2_state, dict) else None
-            )
+            v2_plan = v2_state.get("plan") if isinstance(v2_state, dict) else None
             if v2_plan:
                 raw_plan = str(v2_plan)
-        except Exception:
-            pass
-
-    if not raw_plan:
+        except Exception:  # noqa: BLE001 - optional cloud v2 state lookup
+            logger.debug("retention_cloud_v2_state_lookup_failed", exc_info=True)
         try:
             from ee.usage.models.usage import OrganizationSubscription
 
-            sub = (
-                OrganizationSubscription.objects.filter(
-                    organization=organization,
-                    deleted=False,
-                )
-                .first()
-            )
+            sub = OrganizationSubscription.objects.filter(
+                organization=organization,
+                deleted=False,
+            ).first()
             if sub is not None:
                 raw_plan = getattr(sub, "plan_v2", None) or sub.plan
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort subscription lookup
             raw_plan = None
 
-    tier_key = PLAN_TO_RETENTION_TIER.get(str(raw_plan or "developer").strip().lower(), "developer")
+    tier_key = PLAN_TO_RETENTION_TIER.get(
+        str(raw_plan or "developer").strip().lower(), "developer"
+    )
     base = PLAN_RETENTION_CONFIGS[tier_key]
 
     if custom_included_days is not None and custom_included_days != base.included_days:
@@ -277,8 +281,8 @@ def _get_org_hard_spend_cap_usd(organization) -> Decimal | None:
             val = Decimal(str(budget))
             if val > Decimal("0"):
                 return _q2(val)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - best-effort budget cap lookup
+        logger.debug("retention_hard_spend_cap_lookup_failed", exc_info=True)
     return None
 
 
@@ -300,8 +304,8 @@ def _get_measured_stored_gb_30d(
                 try:
                     val = Decimal(str(raw_v))
                     result[dt] = _q2(max(Decimal("0.00"), val))
-                except Exception:
-                    pass
+                except Exception:  # noqa: BLE001 - skip malformed stored GB override
+                    logger.debug("retention_stored_gb_parse_failed", key=raw_k)
         return result
 
     try:
@@ -318,7 +322,12 @@ def _get_measured_stored_gb_30d(
             usage_daily_rollup.objects.filter(
                 organization=organization,
                 date__gte=cutoff,
-                dimension__in=("storage", "gateway_logs", "gateway_logs_gb", "tracing_events"),
+                dimension__in=(
+                    "storage",
+                    "gateway_logs",
+                    "gateway_logs_gb",
+                    "tracing_events",
+                ),
             )
             .values("dimension")
             .annotate(total=Sum("total_quantity"))
@@ -332,8 +341,8 @@ def _get_measured_stored_gb_30d(
                 result[RetentionDataTypeChoices.TRACES] = _q2(qty)
             elif dim in ("gateway_logs", "gateway_logs_gb"):
                 result[RetentionDataTypeChoices.GATEWAY_LOGS] = _q2(qty)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - best-effort 30d volume rollup read
+        logger.debug("retention_measured_gb_lookup_failed", exc_info=True)
     return result
 
 
@@ -358,7 +367,9 @@ def compute_incremental_retention_cost(
     rate = max(Decimal("0.00"), Decimal(str(rate_usd_per_gb_month)))
 
     avg_daily_gb = vol / THIRTY_DAYS if vol > 0 else Decimal("0.00")
-    extra_gb_month = _q2(avg_daily_gb * Decimal(extra_days)) if extra_days > 0 else Decimal("0.00")
+    extra_gb_month = (
+        _q2(avg_daily_gb * Decimal(extra_days)) if extra_days > 0 else Decimal("0.00")
+    )
     monthly_usd = _q2(extra_gb_month * rate)
     per_day_usd = _q4(avg_daily_gb * rate) if extra_days > 0 else Decimal("0.0000")
     gb_days = _q2(vol * Decimal(extra_days)) if extra_days > 0 else Decimal("0.00")
@@ -373,13 +384,17 @@ def compute_incremental_retention_cost(
     }
 
 
-def _validate_days_for_plan(plan_cfg: PlanRetentionConfig, data_type: str, target_days: int) -> bool:
+def _validate_days_for_plan(
+    plan_cfg: PlanRetentionConfig, data_type: str, target_days: int
+) -> bool:
     """Validate target_days against the org's plan tier floor and allowed windows.
 
     Returns ``True`` when the window is a custom Enterprise override outside the standard preset list.
     """
     if not isinstance(target_days, int) or isinstance(target_days, bool):
-        raise RetentionPolicyError(f"Retention days for {data_type} must be an integer.")
+        raise RetentionPolicyError(
+            f"Retention days for {data_type} must be an integer."
+        )
     if target_days < 1 or target_days > MAX_ENTERPRISE_CUSTOM_DAYS:
         raise RetentionPolicyError(
             f"Retention days must be between 1 and {MAX_ENTERPRISE_CUSTOM_DAYS}."
@@ -415,7 +430,9 @@ def _load_org_policies(organization) -> dict[str, OrganizationRetentionPolicy]:
     return {row.data_type: row for row in rows}
 
 
-def _serialize_pending_change(policy: OrganizationRetentionPolicy | None) -> dict[str, Any] | None:
+def _serialize_pending_change(
+    policy: OrganizationRetentionPolicy | None,
+) -> dict[str, Any] | None:
     if policy is None or policy.pending_days is None:
         return None
     effective_on = (
@@ -463,7 +480,11 @@ def get_org_retention_summary(
         else GATEWAY_LOG_STORAGE_RATES_USD_PER_GB.get(gw_mode, Decimal("0.00"))
     )
     gw_gb = volumes[RetentionDataTypeChoices.GATEWAY_LOGS]
-    gw_monthly_usd = _q2(gw_gb * gw_rate) if gw_mode != GatewayLogStorageModeChoices.OFF else Decimal("0.00")
+    gw_monthly_usd = (
+        _q2(gw_gb * gw_rate)
+        if gw_mode != GatewayLogStorageModeChoices.OFF
+        else Decimal("0.00")
+    )
 
     data_types: list[dict[str, Any]] = []
     policies_by_type: dict[str, dict[str, Any]] = {}
@@ -479,7 +500,10 @@ def get_org_retention_summary(
 
         stored_gb = (
             Decimal("0.00")
-            if (dt == RetentionDataTypeChoices.GATEWAY_LOGS and gw_mode == GatewayLogStorageModeChoices.OFF)
+            if (
+                dt == RetentionDataTypeChoices.GATEWAY_LOGS
+                and gw_mode == GatewayLogStorageModeChoices.OFF
+            )
             else volumes[dt]
         )
         cost = compute_incremental_retention_cost(
@@ -493,7 +517,8 @@ def get_org_retention_summary(
         row_options = sorted(set(plan_cfg.allowed_windows) | {active_days})
         pending = _serialize_pending_change(pol)
         row_read_only = (not is_admin) or (
-            plan_cfg.plan_key == "developer" and dt != RetentionDataTypeChoices.GATEWAY_LOGS
+            plan_cfg.plan_key == "developer"
+            and dt != RetentionDataTypeChoices.GATEWAY_LOGS
         )
 
         row_payload: dict[str, Any] = {
@@ -506,7 +531,9 @@ def get_org_retention_summary(
             "allowed_windows": row_options,
             "allow_custom_days": plan_cfg.allow_custom_days,
             "read_only": row_read_only,
-            "extension_usd_per_gb_month": float(plan_cfg.extension_rate_usd_per_gb_month),
+            "extension_usd_per_gb_month": float(
+                plan_cfg.extension_rate_usd_per_gb_month
+            ),
             "rate_usd_per_gb_mo": float(plan_cfg.extension_rate_usd_per_gb_month),
             "per_day_usd": float(cost["per_day_usd"]),
             "stored_gb": float(stored_gb),
@@ -514,7 +541,9 @@ def get_org_retention_summary(
             "monthly_cost_usd": float(cost["monthly_usd"]),
             "stripe_meter_event_name": STRIPE_V2_RETENTION_METERS[dt],
             "pending_change": pending,
-            "custom_enterprise_override": bool(pol.custom_enterprise_override) if pol else False,
+            "custom_enterprise_override": bool(pol.custom_enterprise_override)
+            if pol
+            else False,
         }
         if dt == RetentionDataTypeChoices.GATEWAY_LOGS:
             row_payload["gateway_log_storage_mode"] = gw_mode
@@ -569,7 +598,9 @@ def _parse_retention_mutation_payload(
 
     updates: dict[str, int] = {}
 
-    single_raw = payload.get("data_type") or payload.get("stream") or payload.get("category")
+    single_raw = (
+        payload.get("data_type") or payload.get("stream") or payload.get("category")
+    )
     if single_raw is not None:
         dt = normalize_retention_data_type(single_raw)
         if not dt:
@@ -577,13 +608,19 @@ def _parse_retention_mutation_payload(
                 f"Unknown data_type '{single_raw}'. Expected one of: {', '.join(CANONICAL_RETENTION_DATA_TYPES)}."
             )
         if "days" in payload or "retention_days" in payload:
-            raw_days = payload["days"] if "days" in payload else payload["retention_days"]
+            raw_days = (
+                payload["days"] if "days" in payload else payload["retention_days"]
+            )
             if isinstance(raw_days, bool):
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.")
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                )
             try:
                 updates[dt] = int(raw_days)
             except (TypeError, ValueError) as exc:
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.") from exc
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                ) from exc
 
     if isinstance(payload.get("retention_days"), dict):
         for raw_k, raw_v in payload["retention_days"].items():
@@ -591,24 +628,38 @@ def _parse_retention_mutation_payload(
             if not dt:
                 raise RetentionPolicyError(f"Unknown retention data_type '{raw_k}'.")
             if isinstance(raw_v, bool):
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.")
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                )
             try:
                 updates[dt] = int(raw_v)
             except (TypeError, ValueError) as exc:
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.") from exc
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                ) from exc
 
-    for raw_k in ("traces", "gateway_logs", "eval_results", "simulation_recordings", "sim_recordings"):
+    for raw_k in (
+        "traces",
+        "gateway_logs",
+        "eval_results",
+        "simulation_recordings",
+        "sim_recordings",
+    ):
         if raw_k in payload and payload[raw_k] is not None:
             dt = normalize_retention_data_type(raw_k)
             if not dt:
                 continue
             raw_v = payload[raw_k]
             if isinstance(raw_v, bool):
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.")
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                )
             try:
                 updates[dt] = int(raw_v)
             except (TypeError, ValueError) as exc:
-                raise RetentionPolicyError(f"Retention days for {dt} must be an integer.") from exc
+                raise RetentionPolicyError(
+                    f"Retention days for {dt} must be an integer."
+                ) from exc
 
     gw_mode: str | None = None
     raw_mode = payload.get("gateway_log_storage_mode")
@@ -662,7 +713,9 @@ def preview_retention_change(
         if gw_policy is not None
         else GatewayLogStorageModeChoices.OFF
     )
-    effective_gw_mode = proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
+    effective_gw_mode = (
+        proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
+    )
 
     changes: list[dict[str, Any]] = []
     shortening_streams: list[str] = []
@@ -680,7 +733,10 @@ def preview_retention_change(
 
         stored_gb = (
             Decimal("0.00")
-            if (dt == RetentionDataTypeChoices.GATEWAY_LOGS and effective_gw_mode == GatewayLogStorageModeChoices.OFF)
+            if (
+                dt == RetentionDataTypeChoices.GATEWAY_LOGS
+                and effective_gw_mode == GatewayLogStorageModeChoices.OFF
+            )
             else volumes[dt]
         )
         new_cost = compute_incremental_retention_cost(
@@ -700,7 +756,13 @@ def preview_retention_change(
             shortening_streams.append(dt)
 
         cap_headroom = (
-            float(_q2(max(Decimal("0.00"), hard_cap_usd - Decimal(new_cost["monthly_usd"]))))
+            float(
+                _q2(
+                    max(
+                        Decimal("0.00"), hard_cap_usd - Decimal(new_cost["monthly_usd"])
+                    )
+                )
+            )
             if hard_cap_usd is not None
             else None
         )
@@ -719,7 +781,9 @@ def preview_retention_change(
             "rate_usd_per_gb_mo": float(plan_cfg.extension_rate_usd_per_gb_month),
             "per_day_usd": float(new_cost["per_day_usd"]),
             "monthly_usd": float(new_cost["monthly_usd"]),
-            "delta_monthly_usd": float(_q2(Decimal(new_cost["monthly_usd"]) - Decimal(old_cost["monthly_usd"]))),
+            "delta_monthly_usd": float(
+                _q2(Decimal(new_cost["monthly_usd"]) - Decimal(old_cost["monthly_usd"]))
+            ),
             "counts_toward_minimum": plan_cfg.counts_toward_minimum,
             "hard_cap_usd": float(hard_cap_usd) if hard_cap_usd is not None else None,
             "cap_headroom_usd": cap_headroom,
@@ -741,7 +805,11 @@ def preview_retention_change(
             else GATEWAY_LOG_STORAGE_RATES_USD_PER_GB[proposed_gw_mode]
         )
         gw_gb = volumes[RetentionDataTypeChoices.GATEWAY_LOGS]
-        gw_monthly = _q2(gw_gb * gw_rate) if proposed_gw_mode != GatewayLogStorageModeChoices.OFF else Decimal("0.00")
+        gw_monthly = (
+            _q2(gw_gb * gw_rate)
+            if proposed_gw_mode != GatewayLogStorageModeChoices.OFF
+            else Decimal("0.00")
+        )
         gw_preview = {
             "gateway_log_storage_mode": proposed_gw_mode,
             "current_mode": current_gw_mode,
@@ -770,10 +838,16 @@ def preview_retention_change(
     return result
 
 
-def _is_shortening_confirmed(payload: dict[str, Any], target_days_list: list[int]) -> bool:
+def _is_shortening_confirmed(
+    payload: dict[str, Any], target_days_list: list[int]
+) -> bool:
     if payload.get("confirm") is True or payload.get("confirmed") is True:
         return True
-    text = str(payload.get("confirmation") or payload.get("confirm_text") or "").strip().upper()
+    text = (
+        str(payload.get("confirmation") or payload.get("confirm_text") or "")
+        .strip()
+        .upper()
+    )
     if text == "CONFIRM":
         return True
     if "confirm_days" in payload and payload["confirm_days"] is not None:
@@ -833,7 +907,9 @@ def apply_retention_change(
             if target_days < cur_days:
                 shortening_targets.append(target_days)
 
-        if shortening_targets and not _is_shortening_confirmed(payload, shortening_targets):
+        if shortening_targets and not _is_shortening_confirmed(
+            payload, shortening_targets
+        ):
             raise RetentionPolicyError(
                 "Shortening a retention window requires explicit confirmation "
                 "(confirm_days matching target days, confirm=true, or confirmation='CONFIRM') "
@@ -853,13 +929,18 @@ def apply_retention_change(
                     retention_days=cur_days if is_shortening else target_days,
                     gateway_log_storage_mode=(
                         proposed_gw_mode
-                        if (dt == RetentionDataTypeChoices.GATEWAY_LOGS and proposed_gw_mode is not None)
+                        if (
+                            dt == RetentionDataTypeChoices.GATEWAY_LOGS
+                            and proposed_gw_mode is not None
+                        )
                         else GatewayLogStorageModeChoices.OFF
                     ),
                     pending_days=target_days if is_shortening else None,
                     pending_effective_at=grace_at if is_shortening else None,
                     custom_enterprise_override=custom_flags[dt],
-                    set_by=actor if (actor is not None and getattr(actor, "is_authenticated", False)) else None,
+                    set_by=actor
+                    if (actor is not None and getattr(actor, "is_authenticated", False))
+                    else None,
                 )
                 existing[dt] = cur
             else:
@@ -872,13 +953,19 @@ def apply_retention_change(
                     cur.pending_days = None
                     cur.pending_effective_at = None
                     cur.custom_enterprise_override = custom_flags[dt]
-                if dt == RetentionDataTypeChoices.GATEWAY_LOGS and proposed_gw_mode is not None:
+                if (
+                    dt == RetentionDataTypeChoices.GATEWAY_LOGS
+                    and proposed_gw_mode is not None
+                ):
                     cur.gateway_log_storage_mode = proposed_gw_mode
                 if actor is not None and getattr(actor, "is_authenticated", False):
                     cur.set_by = actor
                 cur.save()
 
-        if proposed_gw_mode is not None and RetentionDataTypeChoices.GATEWAY_LOGS not in updates:
+        if (
+            proposed_gw_mode is not None
+            and RetentionDataTypeChoices.GATEWAY_LOGS not in updates
+        ):
             gw_pol = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
             if gw_pol is None:
                 OrganizationRetentionPolicy.objects.create(
@@ -886,7 +973,9 @@ def apply_retention_change(
                     data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
                     retention_days=plan_cfg.included_days,
                     gateway_log_storage_mode=proposed_gw_mode,
-                    set_by=actor if (actor is not None and getattr(actor, "is_authenticated", False)) else None,
+                    set_by=actor
+                    if (actor is not None and getattr(actor, "is_authenticated", False))
+                    else None,
                 )
             else:
                 gw_pol.gateway_log_storage_mode = proposed_gw_mode
@@ -899,8 +988,11 @@ def apply_retention_change(
         from ee.usage.services.entitlements import Entitlements
 
         Entitlements.invalidate_cache(str(organization.pk))
-    except Exception:
-        logger.warning("retention_entitlement_cache_invalidation_failed", org_id=str(organization.pk))
+    except Exception:  # noqa: BLE001 - best-effort cache invalidation
+        logger.warning(
+            "retention_entitlement_cache_invalidation_failed",
+            org_id=str(organization.pk),
+        )
 
     # Push updated gateway_log_storage_mode to the Go gateway so ZDR OFF / paid
     # storage changes take effect immediately without waiting for periodic sync.
@@ -911,7 +1003,7 @@ def apply_retention_change(
             push_fn = getattr(config_push, "push_active_org_config", None)
             if push_fn is not None:
                 push_fn(str(organization.pk))
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort gateway config push
             logger.warning(
                 "retention_gateway_config_push_failed",
                 org_id=str(organization.pk),
@@ -937,10 +1029,16 @@ def apply_retention_change(
 def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
     if plan_cfg.allow_custom_days:
         return MAX_ENTERPRISE_CUSTOM_DAYS
-    return max(plan_cfg.allowed_windows) if plan_cfg.allowed_windows else plan_cfg.included_days
+    return (
+        max(plan_cfg.allowed_windows)
+        if plan_cfg.allowed_windows
+        else plan_cfg.included_days
+    )
 
 
-def _resolve_plan_config_for_org_id(org_id: str, row=None) -> PlanRetentionConfig | None:
+def _resolve_plan_config_for_org_id(
+    org_id: str, row=None
+) -> PlanRetentionConfig | None:
     """Resolve current PlanRetentionConfig for an org_id without crashing on mock rows."""
     org_obj = None
     if row is not None and not isinstance(row, OrganizationRetentionPolicy):
@@ -950,13 +1048,13 @@ def _resolve_plan_config_for_org_id(org_id: str, row=None) -> PlanRetentionConfi
             from accounts.models.organization import Organization
 
             org_obj = Organization.objects.filter(pk=org_id).first()
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort org lookup by id
             org_obj = None
     if org_obj is None:
         return None
     try:
         return resolve_org_plan_config(org_obj)
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort plan config resolution
         return None
 
 
@@ -1022,7 +1120,7 @@ def clamp_org_retention_policies_to_plan(
             from ee.usage.services.entitlements import Entitlements
 
             Entitlements.invalidate_cache(org_id)
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort cache invalidation
             logger.warning("retention_clamp_cache_invalidation_failed", org_id=org_id)
         logger.info(
             "retention_policies_clamped_to_plan",

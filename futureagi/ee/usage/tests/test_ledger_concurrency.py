@@ -9,9 +9,9 @@ import copy
 from functools import partial
 
 import pytest
+
 from accounts.models.organization import Organization
 from accounts.models.user import User
-
 from ee.usage.models.billing_ledger import StripeEventLog
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog

@@ -29,8 +29,11 @@ import structlog
 try:
     from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
 except ImportError:
+
     def mark_paid_dispatch() -> None:
         return None
+
+
 from ee.licensing.validator import hash_key
 
 if TYPE_CHECKING:
@@ -456,6 +459,7 @@ async def dispatch_managed_stream(
         try:
             from tracer.services.background_transport import async_client_options
         except ImportError:
+
             def async_client_options() -> dict:
                 return {}
 

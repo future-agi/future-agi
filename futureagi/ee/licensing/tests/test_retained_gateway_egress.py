@@ -29,8 +29,8 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from agentic_eval.core.llm import llm as llm_module
 
+from agentic_eval.core.llm import llm as llm_module
 from ee.licensing import activation_client
 from ee.usage.deployment import _detect_mode
 from ee.usage.services import gateway_llm_client

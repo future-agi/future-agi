@@ -6,9 +6,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from accounts.models.organization import Organization
 from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
 from ee.usage.models.billing_ledger import UsageEventRecord, UsageEventRefusal
 from ee.usage.models.usage import UsageEventLog
 from ee.usage.services import usage_ingest
@@ -35,7 +35,9 @@ def _eval(org, name="e1", **kw):
         "occurred_at": "2026-11-30T11:00:00Z",
     }
     args.update(kw)
-    return v1_event(org.pk, f"fa:usage:v1:evals:{org.pk}:error_localizer:x:{name}:0", **args)
+    return v1_event(
+        org.pk, f"fa:usage:v1:evals:{org.pk}:error_localizer:x:{name}:0", **args
+    )
 
 
 def _ee(org, ws, name="t_1", **kw):
@@ -75,7 +77,11 @@ def test_accept_then_duplicate_then_conflict(organization):
     assert log.amount_raw == Decimal("5")  # never overwritten
     record = UsageEventRecord.objects.get(event=log)
     assert record.payload_sha256 == usage_ingest.payload_sha256(event)
-    assert (record.product, record.source_system, record.schema_version) == ("evals", "fa_platform", "1")
+    assert (record.product, record.source_system, record.schema_version) == (
+        "evals",
+        "fa_platform",
+        "1",
+    )
     assert UsageEventRefusal.objects.filter(reason="idempotency_conflict").count() == 1
 
 
@@ -85,7 +91,9 @@ def test_no_per_call_multiplication_and_utc_period(organization):
     log = UsageEventLog.objects.get(event_id=event["event_id"])
     assert result.status == "accepted"
     assert (log.amount_raw, log.period) == (Decimal("5"), "2026-11")
-    (offset,) = _ingest([_eval(organization, "e2", occurred_at="2026-11-30T23:59:59+01:00")])
+    (offset,) = _ingest(
+        [_eval(organization, "e2", occurred_at="2026-11-30T23:59:59+01:00")]
+    )
     assert (offset.status, offset.reason) == ("refused", "malformed_event")
 
 
@@ -108,7 +116,10 @@ def test_random_event_id_refused(organization):
         ({"quantity": "0"}, "malformed_event"),
         ({"org_id": "00000000-0000-0000-0000-000000000000"}, "unknown_org"),
         (
-            {"source": {"system": "ee_daemon", "ref": "x"}, "workspace_id": str(uuid.uuid4())},
+            {
+                "source": {"system": "ee_daemon", "ref": "x"},
+                "workspace_id": str(uuid.uuid4()),
+            },
             "source_not_permitted",
         ),
     ],
@@ -126,7 +137,9 @@ def test_workspace_not_in_org(organization, user):
     from accounts.models.workspace import Workspace
 
     other = Organization.objects.create(name="Other")
-    ws = Workspace.no_workspace_objects.create(name="o", organization=other, created_by=user)
+    ws = Workspace.no_workspace_objects.create(
+        name="o", organization=other, created_by=user
+    )
     (result,) = _ingest([_eval(organization, workspace_id=ws.pk)])
     assert result.reason == "workspace_not_in_org"
 
@@ -143,10 +156,17 @@ def test_managed_spend_must_be_prepaid_guard_d(organization, tmp_path):
         loaded = rating.catalogs()[0]
         assert "gateway_managed_spend" not in loaded.event_types  # dropped at load
         event = v1_event(
-            organization.pk, "agentcc:spend:req-x", dimension="managed_spend",
-            event_type="gateway_managed_spend", product="gateway", unit="usd_micros",
-            quantity="10", occurred_at="2026-11-30T11:00:00Z", system="fa_gateway_settlement",
-            ref="req-x", attributes={"request_id": "req-x"},
+            organization.pk,
+            "agentcc:spend:req-x",
+            dimension="managed_spend",
+            event_type="gateway_managed_spend",
+            product="gateway",
+            unit="usd_micros",
+            quantity="10",
+            occurred_at="2026-11-30T11:00:00Z",
+            system="fa_gateway_settlement",
+            ref="req-x",
+            attributes={"request_id": "req-x"},
         )
         (result,) = usage_ingest.ingest_events(
             [event], in_process_system="fa_gateway_settlement", received_at=NOW
@@ -170,7 +190,9 @@ class TestHttpRoute:
 
     def test_service_credential_only(self, organization, auth_client):
         event = _eval(organization)
-        assert auth_client.post(URL, {"events": [event]}, format="json").status_code == 401
+        assert (
+            auth_client.post(URL, {"events": [event]}, format="json").status_code == 401
+        )
         client = APIClient()
         assert client.post(URL, {"events": [event]}, format="json").status_code == 401
         client.credentials(HTTP_AUTHORIZATION="Bearer fa_ledger_wrong")
@@ -180,18 +202,29 @@ class TestHttpRoute:
         credential, token = self._credential(organization, workspace.pk)
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
-        recent = (datetime.now(UTC) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        recent = (datetime.now(UTC) - timedelta(minutes=1)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
         mine = _ee(organization, workspace.pk, occurred_at=recent)
         other = Organization.objects.create(name="Not bound")
         theirs = _ee(other, workspace.pk, "t_2", occurred_at=recent)
-        missing = {**_ee(organization, workspace.pk, "t_3", occurred_at=recent),
-                   "org_id": "00000000-0000-0000-0000-000000000001"}
+        missing = {
+            **_ee(organization, workspace.pk, "t_3", occurred_at=recent),
+            "org_id": "00000000-0000-0000-0000-000000000001",
+        }
         wrong_ws = _ee(organization, uuid.uuid4(), "t_4", occurred_at=recent)
-        response = client.post(URL, {"events": [mine, theirs, missing, wrong_ws]}, format="json")
+        response = client.post(
+            URL, {"events": [mine, theirs, missing, wrong_ws]}, format="json"
+        )
 
         assert response.status_code == 200
         results = response.json()["results"]
-        assert [r["status"] for r in results] == ["accepted", "refused", "refused", "refused"]
+        assert [r["status"] for r in results] == [
+            "accepted",
+            "refused",
+            "refused",
+            "refused",
+        ]
         assert [r.get("reason") for r in results[1:]] == ["org_not_permitted"] * 3
         assert UsageEventRefusal.objects.filter(credential=credential).count() == 3
 
@@ -200,7 +233,9 @@ class TestHttpRoute:
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         assert client.post(URL, {"items": []}, format="json").status_code == 400
-        assert client.post(URL, {"events": [{}] * 501}, format="json").status_code == 413
+        assert (
+            client.post(URL, {"events": [{}] * 501}, format="json").status_code == 413
+        )
         credential.enabled = False
         credential.save()
         assert client.post(URL, {"events": [{}]}, format="json").status_code == 403

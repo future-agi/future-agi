@@ -9,11 +9,14 @@ Endpoint: ``GET /ee/usage/custom-billing/`` (mounted under ``usage/`` -> ``custo
 
 from __future__ import annotations
 
+import structlog
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ee.usage.services.scoped_credits import get_org_custom_billing_summary
+
+logger = structlog.get_logger(__name__)
 
 
 def _resolve_caller_org(request):
@@ -24,10 +27,13 @@ def _resolve_caller_org(request):
         from tfc.permissions.utils import get_org_membership
 
         membership = get_org_membership(user)
-        if membership is not None and getattr(membership, "organization", None) is not None:
+        if (
+            membership is not None
+            and getattr(membership, "organization", None) is not None
+        ):
             return membership.organization
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - fallback to user.organization attribute
+        logger.debug("custom_billing_org_membership_lookup_failed", exc_info=True)
     return getattr(user, "organization", None)
 
 
@@ -45,7 +51,9 @@ def _sanitize_custom_billing_summary(summary: dict) -> dict:
     return cleaned
 
 
-def enrich_billing_summary_payload(organization, payload: dict | None = None, *, now=None) -> dict:
+def enrich_billing_summary_payload(
+    organization, payload: dict | None = None, *, now=None
+) -> dict:
     """Merge customer-safe ``custom_contract`` and ``scoped_credits`` into a billing/pricing payload.
 
     Always excludes ``internal_notes`` and ``mercury_account_note``.

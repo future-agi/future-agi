@@ -6,20 +6,20 @@ Tests that resource creation is gated by plan limits via Entitlements.can_create
 from unittest.mock import patch
 
 import pytest
+from rest_framework import status
+
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from conftest import WorkspaceAwareAPIClient
+from ee.usage.schemas.events import CheckResult
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
     AnnotatorRole,
 )
-from rest_framework import status
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-
-from ee.usage.schemas.events import CheckResult
 
 
 @pytest.fixture

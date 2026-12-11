@@ -19,8 +19,6 @@ from django.apps import apps
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from tfc.constants.levels import Level
-from tfc.permissions.utils import get_org_membership
 
 from ee.usage.services.retention_policy import (
     RetentionPolicyError,
@@ -28,6 +26,8 @@ from ee.usage.services.retention_policy import (
     get_org_retention_summary,
     preview_retention_change,
 )
+from tfc.constants.levels import Level
+from tfc.permissions.utils import get_org_membership
 
 
 def _cloud_retention_active() -> bool:
@@ -41,7 +41,7 @@ def _dispatch_to_cloud_view(view_attr: str, request, *args, **kwargs):
         from ee.cloud.billing import billing_v2_views
 
         cloud_view_cls = getattr(billing_v2_views, view_attr)
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional ee.cloud view delegation boundary
         return Response(
             {
                 "status": False,
@@ -92,7 +92,9 @@ class RetentionPolicyView(APIView):
     def dispatch(self, request, *args, **kwargs):
         if _cloud_retention_active():
             if request.method == "GET":
-                return _dispatch_to_cloud_view("RetentionV2View", request, *args, **kwargs)
+                return _dispatch_to_cloud_view(
+                    "RetentionV2View", request, *args, **kwargs
+                )
             if request.method in ("PATCH", "PUT", "POST"):
                 # Run DRF request/response rendering cleanly via normal dispatch
                 # so the view's own permission_classes + 403 refusal apply.
@@ -159,7 +161,9 @@ class RetentionPolicyPreviewView(APIView):
 
     def dispatch(self, request, *args, **kwargs):
         if _cloud_retention_active():
-            return _dispatch_to_cloud_view("RetentionPreviewV2View", request, *args, **kwargs)
+            return _dispatch_to_cloud_view(
+                "RetentionPreviewV2View", request, *args, **kwargs
+            )
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request):
@@ -190,7 +194,9 @@ class RetentionPolicyUpdateView(APIView):
 
     def dispatch(self, request, *args, **kwargs):
         if _cloud_retention_active():
-            return _dispatch_to_cloud_view("RetentionUpdateV2View", request, *args, **kwargs)
+            return _dispatch_to_cloud_view(
+                "RetentionUpdateV2View", request, *args, **kwargs
+            )
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request):

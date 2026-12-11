@@ -97,14 +97,14 @@ def write(org_id: str, *, balance_micros: int, entry_seq: int, mode: str = "") -
             mode,
             str(CACHE_TTL_SECONDS),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort Redis cache write
         logger.warning("ledger_balance_cache_write_failed", org_id=str(org_id))
 
 
 def _read_raw(org_id: str) -> tuple[int, str] | None:
     try:
         raw = _redis().get(CACHE_KEY.format(org_id=org_id))
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort Redis cache read
         logger.warning("ledger_balance_cache_read_failed", org_id=str(org_id))
         return None
     if not raw:
@@ -146,7 +146,8 @@ def _from_db(org_id: str) -> tuple[int, str]:
         profile = billing_profile_for_account(account)
         mode = (
             MODE_LEDGER_PREPAID
-            if profile["funding"] == "prepaid_only" and profile["billing_path"] == "ledger"
+            if profile["funding"] == "prepaid_only"
+            and profile["billing_path"] == "ledger"
             else ""
         )
     write(org_id, balance_micros=balance, entry_seq=seq, mode=mode)
@@ -190,7 +191,7 @@ def admission_refusal(org_id: str, event_type: str) -> CheckResult | None:
         return None
     try:
         frozen = freeze_reason_of(org_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort freeze reason lookup
         # A failed reason lookup must not discard an already-known refusal.
         logger.warning("ledger_balance_freeze_reason_read_failed")
         frozen = ""

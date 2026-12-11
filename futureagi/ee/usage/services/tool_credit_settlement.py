@@ -29,8 +29,11 @@ from django.utils import timezone
 try:
     from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
 except ImportError:
+
     def resolve_managed_tool_rate(*args: Any, **kwargs: Any) -> Any:
         return None
+
+
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_credits
 from ee.usage.services.scoped_credits import consume_scoped_credits
@@ -161,7 +164,8 @@ def settle_managed_tool_call(
         billed_micros = int(reported_billed_micros)
         upstream_micros = (
             int(reported_upstream_micros)
-            if reported_upstream_micros is not None and int(reported_upstream_micros) >= 0
+            if reported_upstream_micros is not None
+            and int(reported_upstream_micros) >= 0
             else billed_micros
         )
         markup_micros = max(0, billed_micros - upstream_micros)
@@ -217,14 +221,18 @@ def settle_managed_tool_call(
     unit_dec = units if isinstance(units, Decimal) else Decimal(str(units))
     if unit_dec <= Decimal("0"):
         unit_dec = Decimal("1")
-    quantity_str = f"{unit_dec.quantize(Decimal('0.000001')):.6f}".rstrip("0").rstrip(".")
+    quantity_str = f"{unit_dec.quantize(Decimal('0.000001')):.6f}".rstrip("0").rstrip(
+        "."
+    )
     if not quantity_str:
         quantity_str = "1"
 
     # Match the gateway settlement drain's canonical wallet key namespace
     # (`tool:<org>:<tool_call_id>`) while also recognizing any pre-existing row
     # booked under `tool:<org>:<event_id>` or legacy `tool:<org>:managed_tool:<event_id>`.
-    wallet_idem_key = managed_credits._bounded(f"tool:{organization.pk}:{canonical_key}")
+    wallet_idem_key = managed_credits._bounded(
+        f"tool:{organization.pk}:{canonical_key}"
+    )
     candidate_wallet_keys = list(
         dict.fromkeys(
             [
@@ -254,7 +262,8 @@ def settle_managed_tool_call(
                 event_id=str(event_id),
                 app_id=norm_app,
                 tool_name=norm_tool,
-                charge_state=getattr(existing_wallet, "charge_state", None) or "settled_wallet",
+                charge_state=getattr(existing_wallet, "charge_state", None)
+                or "settled_wallet",
                 cost_source=effective_cost_source,
                 upstream_cost_micros=upstream_micros,
                 billed_cost_micros=billed_micros,
@@ -330,9 +339,8 @@ def settle_managed_tool_call(
             wallet_replay = not created
             wallet_entry_id = str(entry.pk)
 
-        is_replay = (
-            (scoped_applied > 0 and scoped_replay)
-            or (remainder_micros > 0 and wallet_replay)
+        is_replay = (scoped_applied > 0 and scoped_replay) or (
+            remainder_micros > 0 and wallet_replay
         )
         if scoped_applied > 0 and wallet_debited > 0:
             charge_state = "settled_mixed"

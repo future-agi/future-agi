@@ -46,6 +46,7 @@ from typing import Any
 import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
@@ -53,7 +54,9 @@ logger = structlog.get_logger(__name__)
 FUTURE_BOUND = timedelta(minutes=5)
 LATENESS_WINDOW = timedelta(days=35)
 MAX_ITEMS = 500
-IN_PROCESS_SYSTEMS = frozenset({"fa_platform", "fa_gateway_ingest", "fa_gateway_settlement"})
+IN_PROCESS_SYSTEMS = frozenset(
+    {"fa_platform", "fa_gateway_ingest", "fa_gateway_settlement"}
+)
 CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 TOKEN_PREFIX = "fa_ledger_"
 
@@ -115,7 +118,11 @@ def _event_validator():
     schema = json.loads((CONTRACTS_DIR / "usage-event-v1.schema.json").read_text())
     schema = copy.deepcopy(schema)
     schema["$defs"]["Event"]["properties"]["event_id"] = {"$ref": "#/$defs/Uuid"}
-    root = {"$schema": schema["$schema"], "$defs": schema["$defs"], "$ref": "#/$defs/Event"}
+    root = {
+        "$schema": schema["$schema"],
+        "$defs": schema["$defs"],
+        "$ref": "#/$defs/Event",
+    }
     return Draft202012Validator(root)
 
 
@@ -171,14 +178,15 @@ def authenticate(token: str) -> Any:
 
     if not isinstance(token, str) or not token.startswith(TOKEN_PREFIX):
         return None
-    return LedgerServiceCredential.objects.filter(token_sha256=token_sha256(token)).first()
+    return LedgerServiceCredential.objects.filter(
+        token_sha256=token_sha256(token)
+    ).first()
 
 
 def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str, Any]:
     """Run checks 1-8 on one item; returns what the insert needs, or raises _Refused."""
     from accounts.models.organization import Organization
     from accounts.models.workspace import Workspace
-
     from ee.usage.services import rating
 
     if not isinstance(item, dict):
@@ -188,10 +196,14 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         raise _Refused("malformed_event", problem)
     event_id = uuid.UUID(item["event_id"])
     if event_id.version != 5 or event_id.variant != uuid.RFC_4122:
-        raise _Refused("event_id_not_derived", "event_id must be a derived version-5 UUID")
+        raise _Refused(
+            "event_id_not_derived", "event_id must be a derived version-5 UUID"
+        )
     system, product = item["source"]["system"], item["product"]
     if credential is not None:
-        if system not in (credential.systems or []) or product not in (credential.products or []):
+        if system not in (credential.systems or []) or product not in (
+            credential.products or []
+        ):
             raise _Refused("source_not_permitted", f"{system}/{product} is not allowed")
         bindings = credential.bindings.filter(organization_id=item["org_id"])
         if system == "ee_daemon":
@@ -199,25 +211,34 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         else:
             bound = bindings.exists()
         if not bound:
-            raise _Refused("org_not_permitted", "this credential is not bound to the org")
+            raise _Refused(
+                "org_not_permitted", "this credential is not bound to the org"
+            )
     elif system != system_in_process:
         raise _Refused("source_not_permitted", f"{system} is not {system_in_process}")
     org = Organization.objects.filter(pk=item["org_id"]).first()
     if org is None:
         raise _Refused("unknown_org", "no such organization")
     workspace_id = item["workspace_id"]
-    if workspace_id and not Workspace.no_workspace_objects.filter(
-        pk=workspace_id, organization=org
-    ).exists():
+    if (
+        workspace_id
+        and not Workspace.no_workspace_objects.filter(
+            pk=workspace_id, organization=org
+        ).exists()
+    ):
         raise _Refused("workspace_not_in_org", "the workspace is not in the org")
     occurred = _instant(item["occurred_at"])
     catalog = rating.catalog_for_validation(occurred)
     dimension = catalog.dimensions.get(item["dimension"]) if catalog else None
     if catalog is None or dimension is None:
-        raise _Refused("unknown_dimension", f"{item['dimension']!r} is not a catalog dimension")
+        raise _Refused(
+            "unknown_dimension", f"{item['dimension']!r} is not a catalog dimension"
+        )
     mapped = catalog.event_types.get(item["event_type"])
     if mapped is None:
-        raise _Refused("unknown_event_type", f"{item['event_type']!r} is not a catalog event type")
+        raise _Refused(
+            "unknown_event_type", f"{item['event_type']!r} is not a catalog event type"
+        )
     if mapped != dimension.id:
         raise _Refused(
             "event_type_dimension_mismatch", f"{item['event_type']} maps to {mapped}"
@@ -225,9 +246,14 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
     if item["event_type"] == rating.MANAGED_SPEND_EVENT_TYPE and (
         dimension.settlement_class != "prepaid_only"
     ):
-        raise _Refused("event_type_dimension_mismatch", "UMP guard d: managed spend is prepaid only")
+        raise _Refused(
+            "event_type_dimension_mismatch",
+            "UMP guard d: managed spend is prepaid only",
+        )
     if dimension.product != product:
-        raise _Refused("product_mismatch", f"{dimension.id} is product {dimension.product}")
+        raise _Refused(
+            "product_mismatch", f"{dimension.id} is product {dimension.product}"
+        )
     if dimension.native_unit != item["unit"]:
         raise _Refused("unit_mismatch", f"{dimension.id} is in {dimension.native_unit}")
     quantity = Decimal(item["quantity"])
@@ -270,7 +296,11 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
                 amount_display=ok["display"],
                 period=period,
                 timestamp=ok["occurred"],
-                properties={**attributes, "source": source["system"], "source_id": source["ref"]},
+                properties={
+                    **attributes,
+                    "source": source["system"],
+                    "source_id": source["ref"],
+                },
             )
             UsageEventRecord.objects.create(
                 event=log,
@@ -312,7 +342,9 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     raise _Refused("idempotency_conflict", "the same event id with another payload")
 
 
-def _refuse(index, item, reason, detail, *, credential, system, received_at) -> IngestItemResult:
+def _refuse(
+    index, item, reason, detail, *, credential, system, received_at
+) -> IngestItemResult:
     from ee.usage.models.billing_ledger import UsageEventRefusal
 
     event_id = None
@@ -341,12 +373,20 @@ def _refuse(index, item, reason, detail, *, credential, system, received_at) -> 
         payload=payload,
     )
     logger.warning(
-        "usage_ingest_refused", reason=reason, system=system, index=index, event_id=event_id
+        "usage_ingest_refused",
+        reason=reason,
+        system=system,
+        index=index,
+        event_id=event_id,
     )
     capture_message(
         "usage_ingest_refused",
         level="warning",
-        tags={"alarm": "usage_ingest_refused_total", "reason": reason, "system": str(system)},
+        tags={
+            "alarm": "usage_ingest_refused_total",
+            "reason": reason,
+            "system": str(system),
+        },
     )
     return IngestItemResult(index, event_id, "refused", reason, detail or None)
 

@@ -41,10 +41,10 @@ class TestMigrationBackfillLogic:
     ):
         """Logs without version_id get stamped with the template's default version."""
         from django.apps import apps as real_apps
-        from model_hub.models.choices import OwnerChoices, SourceChoices
-        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         template = EvalTemplate.no_workspace_objects.create(
             name=f"backfill-test-{uuid.uuid4().hex[:6]}",
@@ -87,10 +87,10 @@ class TestMigrationBackfillLogic:
     ):
         """Logs that already have version_id must not be overwritten."""
         from django.apps import apps as real_apps
-        from model_hub.models.choices import OwnerChoices, SourceChoices
-        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         template = EvalTemplate.no_workspace_objects.create(
             name=f"backfill-skip-{uuid.uuid4().hex[:6]}",
@@ -133,10 +133,10 @@ class TestMigrationBackfillLogic:
         The migration must unwrap these so JSONB operators work.
         """
         from django.apps import apps as real_apps
-        from model_hub.models.choices import OwnerChoices, SourceChoices
-        from model_hub.models.evals_metric import EvalTemplate
 
         from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate
 
         template = EvalTemplate.no_workspace_objects.create(
             name=f"backfill-unwrap-{uuid.uuid4().hex[:6]}",
@@ -176,10 +176,10 @@ class TestMigrationBackfillLogic:
     ):
         """A user template with zero versions gets v1 created and stamped."""
         from django.apps import apps as real_apps
-        from model_hub.models.choices import OwnerChoices, SourceChoices
-        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
         template = EvalTemplate.no_workspace_objects.create(
             name=f"backfill-v1-{uuid.uuid4().hex[:6]}",

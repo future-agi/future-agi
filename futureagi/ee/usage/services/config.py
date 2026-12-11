@@ -193,9 +193,7 @@ class BillingConfig:
 
     # ── Entitlement accessors ───────────────────────────────────────────
 
-    def get_entitlement_default(
-        self, feature: str, plan: str
-    ) -> int | bool | None:
+    def get_entitlement_default(self, feature: str, plan: str) -> int | bool | None:
         """Get default entitlement value for a feature+plan combo.
 
         Returns None if the feature or plan is not configured.
@@ -311,9 +309,7 @@ class BillingConfig:
         """
         return float(self._schema.eval_per_run_fee)
 
-    def calculate_ai_credits(
-        self, actual_cost_usd: Decimal | float | int
-    ) -> float:
+    def calculate_ai_credits(self, actual_cost_usd: Decimal | float | int) -> float:
         """Convert actual LLM cost (USD) to AI credits.
 
         Formula: credits = (actual_cost * markup) / price_per_credit

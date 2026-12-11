@@ -37,7 +37,7 @@ try:
         """Celery beat entry point for monthly scoped credit refills."""
         return run_monthly_scoped_credit_refills()
 
-except Exception:
+except Exception:  # noqa: BLE001 - fallback when Celery is not configured
 
     def refill_monthly_scoped_credits_task() -> dict:
         """Fallback callable when Celery is unavailable."""

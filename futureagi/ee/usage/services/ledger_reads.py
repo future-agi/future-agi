@@ -168,8 +168,8 @@ def decode_cursor(cursor: str, params) -> tuple[datetime, str]:
 def _gateway_block(org) -> dict[str, Any]:
     import httpx
     from agentcc.services.gateway_admin import credits as gateway_credits
-    from agentcc.services.gateway_client import GatewayClientError
 
+    from agentcc.services.gateway_client import GatewayClientError
     from ee.usage.services.gateway_push import is_managed_off
 
     nulls = {

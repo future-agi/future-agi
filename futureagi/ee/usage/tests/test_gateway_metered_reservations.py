@@ -7,13 +7,13 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
-from accounts.models import User
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from django.core.management import call_command
 from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
+from accounts.models import User
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from ee.usage.models import ManagedReservation, ManagedSettlementReceipt
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import CreditBalance, UsageEventLog

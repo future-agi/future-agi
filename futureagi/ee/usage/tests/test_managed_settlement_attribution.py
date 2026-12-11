@@ -9,9 +9,9 @@ from uuid import uuid4
 
 import pytest
 import redis
-from agentcc.models.request_log import AgentccRequestLog
 from django.conf import settings
 
+from agentcc.models.request_log import AgentccRequestLog
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_settlement as ms
 

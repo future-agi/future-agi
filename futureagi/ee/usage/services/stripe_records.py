@@ -72,7 +72,9 @@ def record_stripe_event(
     }
     try:
         with transaction.atomic():
-            return StripeEventLog.objects.get_or_create(event_id=event_id, defaults=defaults)
+            return StripeEventLog.objects.get_or_create(
+                event_id=event_id, defaults=defaults
+            )
     except IntegrityError:
         return StripeEventLog.objects.get(event_id=event_id), False
 
@@ -116,7 +118,9 @@ def upsert_invoice_mirror(
     mode = _mode(mode)
     invoice_id = _text(stripe_invoice_id, "stripe_invoice_id")
     if not _INVOICE_ID.match(invoice_id):
-        raise StripeRecordError("stripe_invoice_id must be an in_ id (billing-ledger-read-v1)")
+        raise StripeRecordError(
+            "stripe_invoice_id must be an in_ id (billing-ledger-read-v1)"
+        )
     if kind not in INVOICE_KINDS:
         raise StripeRecordError(f"kind must be one of {INVOICE_KINDS}")
     if status not in INVOICE_STATUSES:
@@ -131,7 +135,10 @@ def upsert_invoice_mirror(
             raise StripeRecordError(f"{name} is an integer of cents")
     if tax_cents < 0 or amount_due_cents < 0:
         raise StripeRecordError("tax and amount due are never negative")
-    for name, url in (("hosted_invoice_url", hosted_invoice_url), ("invoice_pdf_url", invoice_pdf_url)):
+    for name, url in (
+        ("hosted_invoice_url", hosted_invoice_url),
+        ("invoice_pdf_url", invoice_pdf_url),
+    ):
         if url and not str(url).startswith("https://"):
             raise StripeRecordError(f"{name} must be an https URL")
     values = {

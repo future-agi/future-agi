@@ -15,9 +15,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
-from tfc.utils.api_contracts import validated_api_request
 
 from ee.usage.serializers.contracts import UsagePeriodQuerySerializer
+from tfc.utils.api_contracts import validated_api_request
 
 PATH = "/usage/v2/usage-overview/"
 WORKSPACE_ID = "8fbcb800-22d3-4ea0-b7c7-8c605482e91d"

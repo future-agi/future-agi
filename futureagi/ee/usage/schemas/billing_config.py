@@ -12,7 +12,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 # All valid plan keys — must match PlanChoices enum
-VALID_PLANS = frozenset({"free", "payg", "boost", "scale", "startup", "enterprise", "custom"})
+VALID_PLANS = frozenset(
+    {"free", "payg", "boost", "scale", "startup", "enterprise", "custom"}
+)
 ALL_PLANS_SHORTHAND = "_all"
 
 # How a dimension's usage is paid. "metered" usage is charged on the invoice
@@ -49,9 +51,7 @@ class PricingTier(BaseModel):
 
     model_config = {"frozen": True}
 
-    up_to: Annotated[Decimal, Field(gt=0)] | None = (
-        None  # None = unlimited (last tier)
-    )
+    up_to: Annotated[Decimal, Field(gt=0)] | None = None  # None = unlimited (last tier)
     price_per_unit: Annotated[Decimal, Field(ge=0)]
 
 

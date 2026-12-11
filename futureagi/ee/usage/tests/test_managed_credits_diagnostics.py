@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+
 from agentcc.services.gateway_client import GatewayClientError
 
 wallet = pytest.importorskip("agentcc.tests.test_managed_credits_diagnostics")

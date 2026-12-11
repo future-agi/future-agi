@@ -27,8 +27,10 @@ from django.db import DEFAULT_DB_ALIAS, migrations
 try:
     from tfc.migration_database import executor_alias_scope
 except ImportError:
+
     def executor_alias_scope(_schema_editor=None):
         return nullcontext()
+
 
 _PREFIX = "stripe_pi:"
 _PAYMENT_INTENT_ID = re.compile(r"pi_[A-Za-z0-9_]+")
@@ -52,10 +54,15 @@ def _not_fillable(key: str, ref: str) -> str | None:
 
 def _fill(apps, schema_editor):
     with executor_alias_scope(schema_editor):
-        db = (schema_editor.connection.alias if schema_editor is not None else DEFAULT_DB_ALIAS)
+        db = (
+            schema_editor.connection.alias
+            if schema_editor is not None
+            else DEFAULT_DB_ALIAS
+        )
         Entry = apps.get_model("usage", "ManagedCreditEntry")
         rows = list(
-            Entry.objects.using(db).filter(
+            Entry.objects.using(db)
+            .filter(
                 kind="topup",
                 idempotency_key__startswith=_PREFIX,
                 stripe_payment_intent_id="",
@@ -66,21 +73,34 @@ def _fill(apps, schema_editor):
         filled = left = 0
         for pk, key, ref in rows:
             reason = _not_fillable(key, ref)
-            if reason is None and Entry.objects.using(db).filter(kind="topup", stripe_payment_intent_id=ref).exists():
-                reason = "another top-up already holds this PaymentIntent (credited twice)"
+            if (
+                reason is None
+                and Entry.objects.using(db)
+                .filter(kind="topup", stripe_payment_intent_id=ref)
+                .exists()
+            ):
+                reason = (
+                    "another top-up already holds this PaymentIntent (credited twice)"
+                )
             if reason is not None:
                 left += 1
                 # The entry id only: a bad ref may be a client secret, never printed.
                 print(f"usage.0033: top-up {pk} left without a PaymentIntent: {reason}")
                 continue
-            filled += Entry.objects.using(db).filter(pk=pk, stripe_payment_intent_id="").update(
-                stripe_payment_intent_id=ref
+            filled += (
+                Entry.objects.using(db)
+                .filter(pk=pk, stripe_payment_intent_id="")
+                .update(stripe_payment_intent_id=ref)
             )
         if rows:
-            print(f"usage.0033: {filled} top-up(s) given their PaymentIntent, {left} left blank")
+            print(
+                f"usage.0033: {filled} top-up(s) given their PaymentIntent, {left} left blank"
+            )
 
 
 class Migration(migrations.Migration):
     dependencies = [("usage", "0032_ledger_opening_buckets")]
 
-    operations = [migrations.RunPython(migrations.RunPython.noop, migrations.RunPython.noop)]
+    operations = [
+        migrations.RunPython(migrations.RunPython.noop, migrations.RunPython.noop)
+    ]

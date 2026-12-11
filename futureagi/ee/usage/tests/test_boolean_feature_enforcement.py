@@ -1,9 +1,9 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from tfc.ee_gating import FeatureUnavailable
 
 from ee.usage.schemas.events import CheckResult
+from tfc.ee_gating import FeatureUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -275,9 +275,16 @@ class TestBooleanFeatureEnforcement:
         mock_ws = MagicMock()
         mock_ws.id = "ws-1"
         actor_org_mem = MagicMock(level_or_legacy=Level.OWNER)
-        target_ws_mem = MagicMock(level_or_legacy=Level.WORKSPACE_MEMBER, effective_level=Level.WORKSPACE_MEMBER)
+        target_ws_mem = MagicMock(
+            level_or_legacy=Level.WORKSPACE_MEMBER,
+            effective_level=Level.WORKSPACE_MEMBER,
+        )
 
-        for ws_level in (Level.WORKSPACE_ADMIN, Level.WORKSPACE_MEMBER, Level.WORKSPACE_VIEWER):
+        for ws_level in (
+            Level.WORKSPACE_ADMIN,
+            Level.WORKSPACE_MEMBER,
+            Level.WORKSPACE_VIEWER,
+        ):
             request = MagicMock()
             request.data = {"user_id": "u-1", "ws_level": ws_level}
             request.validated_data = {"user_id": "u-1", "ws_level": ws_level}

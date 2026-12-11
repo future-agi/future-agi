@@ -52,7 +52,9 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--org-id", default="", help="Restrict the report to one org")
+        parser.add_argument(
+            "--org-id", default="", help="Restrict the report to one org"
+        )
         parser.add_argument(
             "--stripe-map",
             default="",
@@ -88,10 +90,12 @@ class Command(BaseCommand):
             if pi_id:
                 credit = (
                     ManagedCreditEntry.objects.filter(
-                        kind=ManagedCreditEntry.Kind.TOPUP, idempotency_key=f"stripe_pi:{pi_id}"
+                        kind=ManagedCreditEntry.Kind.TOPUP,
+                        idempotency_key=f"stripe_pi:{pi_id}",
                     ).first()
                     or ManagedCreditEntry.objects.filter(
-                        kind=ManagedCreditEntry.Kind.TOPUP, stripe_payment_intent_id=pi_id
+                        kind=ManagedCreditEntry.Kind.TOPUP,
+                        stripe_payment_intent_id=pi_id,
                     ).first()
                 )
                 if credit is None:
@@ -120,7 +124,8 @@ class Command(BaseCommand):
         for row in blank_pis.iterator():
             holder = (
                 ManagedCreditEntry.objects.filter(
-                    kind=ManagedCreditEntry.Kind.TOPUP, stripe_payment_intent_id=row.stripe_ref
+                    kind=ManagedCreditEntry.Kind.TOPUP,
+                    stripe_payment_intent_id=row.stripe_ref,
                 )
                 .exclude(pk=row.pk)
                 .first()
@@ -163,10 +168,7 @@ class Command(BaseCommand):
                 f"held_by_org={d['held_by_org_id']}"
             )
         s = report["summary"]
-        out(
-            "summary: "
-            + " ".join(f"{name}={s[name]}" for name in sorted(s))
-        )
+        out("summary: " + " ".join(f"{name}={s[name]}" for name in sorted(s)))
 
 
 def _read_map(path: str) -> dict[str, str]:
@@ -182,14 +184,18 @@ def _read_map(path: str) -> dict[str, str]:
         session_id = (row.get("session_id") or "").strip()
         pi_id = (row.get("payment_intent_id") or "").strip()
         if not session_id or not pi_id:
-            raise CommandError(f"--stripe-map line {n}: needs session_id and payment_intent_id")
+            raise CommandError(
+                f"--stripe-map line {n}: needs session_id and payment_intent_id"
+            )
         if (
             len(pi_id) > 255
             or not _PAYMENT_INTENT_ID.fullmatch(pi_id)
             or _CLIENT_SECRET.search(pi_id)
         ):
             # Not echoed: it may be a client secret.
-            raise CommandError(f"--stripe-map line {n}: payment_intent_id is not a PaymentIntent id")
+            raise CommandError(
+                f"--stripe-map line {n}: payment_intent_id is not a PaymentIntent id"
+            )
         mapping[session_id] = pi_id
     return mapping
 
@@ -242,5 +248,6 @@ def _summary(report: dict, sessions: int) -> dict:
         "mapped_not_credited": len(report["mapped_not_credited"]),
         "unpaired": len(report["unpaired"]),
         "doubles": len(report["doubles"]),
-        "micros_at_risk": sum(paired.values()) + sum(d["amount_micros"] for d in report["doubles"]),
+        "micros_at_risk": sum(paired.values())
+        + sum(d["amount_micros"] for d in report["doubles"]),
     }

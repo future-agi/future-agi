@@ -19,6 +19,7 @@ from django.db import DEFAULT_DB_ALIAS, migrations
 try:
     from tfc.migration_database import executor_alias_scope
 except ImportError:
+
     def executor_alias_scope(_schema_editor=None):
         return nullcontext()
 
@@ -30,15 +31,21 @@ except ImportError:
 
 def _seed(apps, schema_editor):
     with executor_alias_scope(schema_editor):
-        db = (schema_editor.connection.alias if schema_editor is not None else DEFAULT_DB_ALIAS)
+        db = (
+            schema_editor.connection.alias
+            if schema_editor is not None
+            else DEFAULT_DB_ALIAS
+        )
         Account = apps.get_model("usage", "ManagedCreditAccount")
         Entry = apps.get_model("usage", "ManagedCreditEntry")
         for account in Account.objects.using(db).all().iterator():
             promo = commit = purchased = debt = 0
             promo_total = purchased_total = 0
             seq = 0
-            entries = Entry.objects.using(db).filter(organization_id=account.organization_id).order_by(
-                "occurred_at", "created_at", "id"
+            entries = (
+                Entry.objects.using(db)
+                .filter(organization_id=account.organization_id)
+                .order_by("occurred_at", "created_at", "id")
             )
             for kind, amount in entries.values_list("kind", "amount_micros").iterator():
                 seq += 1
@@ -63,7 +70,9 @@ def _seed(apps, schema_editor):
                     debt += need - take
                     continue
                 for name in ("promo", "commit", "purchased"):
-                    have = {"promo": promo, "commit": commit, "purchased": purchased}[name]
+                    have = {"promo": promo, "commit": commit, "purchased": purchased}[
+                        name
+                    ]
                     take = min(have, need)
                     need -= take
                     if name == "promo":
@@ -87,4 +96,6 @@ def _seed(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("usage", "0031_ledger_phase2a")]
 
-    operations = [migrations.RunPython(migrations.RunPython.noop, migrations.RunPython.noop)]
+    operations = [
+        migrations.RunPython(migrations.RunPython.noop, migrations.RunPython.noop)
+    ]

@@ -89,7 +89,9 @@ class Buckets:
         for name in ("promo", "commit", "purchased", "debt"):
             value = getattr(self, name)
             if not _is_int(value) or value < 0:
-                raise FundingError(f"bucket {name} must be a non-negative int, got {value!r}")
+                raise FundingError(
+                    f"bucket {name} must be a non-negative int, got {value!r}"
+                )
 
     @property
     def balance(self) -> int:
@@ -211,7 +213,9 @@ def allocate_spend_refund(
     return Allocation(**back, debt=repay)
 
 
-def refund_debt_split(buckets: Buckets, micros: int, spend: Allocation) -> tuple[int, int]:
+def refund_debt_split(
+    buckets: Buckets, micros: int, spend: Allocation
+) -> tuple[int, int]:
     """``(repay, repaid)``: how a refund of ``micros`` returns ``spend``'s debt part.
 
     ``repay`` repays outstanding debt (a refund, like every credit, repays debt
@@ -270,7 +274,9 @@ def debt_lot(
                 )
             _close_oldest(lots, payers, repaid_by, watched)
     own_lot = own.get(spend_id)
-    return (int(own_lot[1]) if own_lot is not None else 0), list(repaid_by.get(spend_id, ()))
+    return (int(own_lot[1]) if own_lot is not None else 0), list(
+        repaid_by.get(spend_id, ())
+    )
 
 
 def refund_repaid_by(
@@ -414,4 +420,6 @@ def _is_int(value: object) -> TypeGuard[int]:
 
 def _require_positive(micros: object) -> None:
     if not _is_int(micros) or micros <= 0:
-        raise FundingError(f"amount must be a positive integer of micros, got {micros!r}")
+        raise FundingError(
+            f"amount must be a positive integer of micros, got {micros!r}"
+        )

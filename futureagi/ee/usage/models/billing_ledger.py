@@ -17,10 +17,10 @@ Stripe is never called from here; BL-STRIPE passes plain values.
 
 import uuid
 
-from accounts.models.organization import Organization
 from django.db import models
 from django.utils import timezone
 
+from accounts.models.organization import Organization
 from ee.usage.models.managed_credits import ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
 
@@ -80,7 +80,8 @@ class UsageEventRecord(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=~(
-                    models.Q(rated_entry__isnull=False) & ~models.Q(not_billable_reason="")
+                    models.Q(rated_entry__isnull=False)
+                    & ~models.Q(not_billable_reason="")
                 ),
                 name="usage_event_record_one_outcome",
             ),
@@ -202,7 +203,13 @@ class StripeEventLog(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    status__in=["received", "processed", "failed", "ignored", "quarantined"]
+                    status__in=[
+                        "received",
+                        "processed",
+                        "failed",
+                        "ignored",
+                        "quarantined",
+                    ]
                 ),
                 name="stripe_event_log_status",
             ),
@@ -242,7 +249,9 @@ class BillingInvoiceMirror(models.Model):
                 fields=["mode", "stripe_invoice_id"], name="invoice_mirror_unique"
             ),
             models.CheckConstraint(
-                condition=models.Q(kind__in=["usage", "plan", "topup", "one_off", "legacy"]),
+                condition=models.Q(
+                    kind__in=["usage", "plan", "topup", "one_off", "legacy"]
+                ),
                 name="invoice_mirror_kind",
             ),
             models.CheckConstraint(
@@ -252,7 +261,8 @@ class BillingInvoiceMirror(models.Model):
                 name="invoice_mirror_status",
             ),
             models.CheckConstraint(
-                condition=models.Q(tax_cents__gte=0) & models.Q(amount_due_cents__gte=0),
+                condition=models.Q(tax_cents__gte=0)
+                & models.Q(amount_due_cents__gte=0),
                 name="invoice_mirror_nonnegative",
             ),
         ]

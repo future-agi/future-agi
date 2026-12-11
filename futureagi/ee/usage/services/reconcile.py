@@ -58,8 +58,12 @@ class InvariantResult:
     exempt: bool = False  # I6/I11 for an na_managed_off org
 
 
-def _result(name: str, checked: int, failures: list[str], exempt: bool = False) -> InvariantResult:
-    return InvariantResult(name, not failures, checked, tuple(failures[:MAX_FAILURES]), exempt)
+def _result(
+    name: str, checked: int, failures: list[str], exempt: bool = False
+) -> InvariantResult:
+    return InvariantResult(
+        name, not failures, checked, tuple(failures[:MAX_FAILURES]), exempt
+    )
 
 
 def _models():
@@ -67,7 +71,13 @@ def _models():
     from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
     from ee.usage.models.usage import UsageEventLog
 
-    return ManagedCreditEntry, ManagedCreditAccount, UsageEventLog, UsageEventRecord, ReconciliationRun
+    return (
+        ManagedCreditEntry,
+        ManagedCreditAccount,
+        UsageEventLog,
+        UsageEventRecord,
+        ReconciliationRun,
+    )
 
 
 def check_i1(*, org: Any = None, now: datetime | None = None) -> InvariantResult:
@@ -88,19 +98,26 @@ def check_i1(*, org: Any = None, now: datetime | None = None) -> InvariantResult
         has_entry = record.rated_entry_id is not None
         has_reason = bool(record.not_billable_reason)
         if has_entry == has_reason:
-            failures.append(f"event {record.event_uuid}: rated={has_entry} reason={has_reason}")
+            failures.append(
+                f"event {record.event_uuid}: rated={has_entry} reason={has_reason}"
+            )
             continue
         if not has_entry:
             continue
         entry = record.rated_entry
-        dimension = entry.dimension or ("managed_spend" if entry.kind == Entry.Kind.SPEND else "")
+        dimension = entry.dimension or (
+            "managed_spend" if entry.kind == Entry.Kind.SPEND else ""
+        )
         if entry.organization_id != record.organization_id:
             failures.append(f"event {record.event_uuid}: rated to another org's entry")
         elif entry.kind not in (Entry.Kind.SPEND, Entry.Kind.USAGE_DEBIT):
             failures.append(f"event {record.event_uuid}: rated to a {entry.kind} entry")
         elif dimension != record.event.dimension:
             failures.append(f"event {record.event_uuid}: entry dimension {dimension!r}")
-        elif entry.kind == Entry.Kind.SPEND and record.event.amount_raw != -entry.amount_micros:
+        elif (
+            entry.kind == Entry.Kind.SPEND
+            and record.event.amount_raw != -entry.amount_micros
+        ):
             failures.append(
                 f"event {record.event_uuid}: quantity {record.event.amount_raw} "
                 f"!= spend {-entry.amount_micros}"
@@ -114,9 +131,14 @@ def check_i1(*, org: Any = None, now: datetime | None = None) -> InvariantResult
     for row in doubles:
         failures.append(f"entry {row['rated_entry']} rates {row['n']} events")
     stuck_before = now - STUCK_AFTER
-    stuck = records.filter(
-        rated_entry__isnull=True, not_billable_reason="", received_at__lt=stuck_before
-    ).count() + logs.filter(ledger_record__isnull=True, created_at__lt=stuck_before).count()
+    stuck = (
+        records.filter(
+            rated_entry__isnull=True,
+            not_billable_reason="",
+            received_at__lt=stuck_before,
+        ).count()
+        + logs.filter(ledger_record__isnull=True, created_at__lt=stuck_before).count()
+    )
     if stuck:
         failures.append(f"{stuck} events unrated for more than {STUCK_AFTER}")
     return _result("I1", checked, failures)
@@ -127,10 +149,18 @@ def check_i2(*, org: Any = None) -> InvariantResult:
     entries = Entry.objects.filter(funded_promo_micros__isnull=False)
     if org is not None:
         entries = entries.filter(organization=org)
-    total = F("funded_promo_micros") + F("funded_commit_micros") + F(
-        "funded_purchased_micros"
-    ) + F("funded_debt_micros")
-    buckets = ("funded_promo_micros", "funded_commit_micros", "funded_purchased_micros", "funded_debt_micros")
+    total = (
+        F("funded_promo_micros")
+        + F("funded_commit_micros")
+        + F("funded_purchased_micros")
+        + F("funded_debt_micros")
+    )
+    buckets = (
+        "funded_promo_micros",
+        "funded_commit_micros",
+        "funded_purchased_micros",
+        "funded_debt_micros",
+    )
     wrong_sign = Q()
     for name in buckets:
         wrong_sign |= Q(amount_micros__lt=0, **{f"{name}__gt": 0})
@@ -140,7 +170,10 @@ def check_i2(*, org: Any = None) -> InvariantResult:
     bad = entries.annotate(funded_total=total).filter(
         ~Q(funded_total=F("amount_micros")) | wrong_sign
     )
-    failures = [f"entry {e.idempotency_key}: split does not fund {e.amount_micros}" for e in bad[:MAX_FAILURES]]
+    failures = [
+        f"entry {e.idempotency_key}: split does not fund {e.amount_micros}"
+        for e in bad[:MAX_FAILURES]
+    ]
     return _result("I2", entries.count(), failures)
 
 
@@ -149,14 +182,18 @@ def _replayed_buckets(org):
 
     Entry, *_ = _models()
     buckets = funding.Buckets()
-    legacy = Entry.objects.filter(organization=org, funded_promo_micros__isnull=True).exclude(
-        kind=Entry.Kind.USAGE_DEBIT
-    )
+    legacy = Entry.objects.filter(
+        organization=org, funded_promo_micros__isnull=True
+    ).exclude(kind=Entry.Kind.USAGE_DEBIT)
     for kind, amount in legacy.order_by("occurred_at", "created_at", "id").values_list(
         "kind", "amount_micros"
     ):
-        buckets = funding.apply(buckets, funding.legacy_allocation(buckets, kind, amount))
-    sums = Entry.objects.filter(organization=org, funded_promo_micros__isnull=False).aggregate(
+        buckets = funding.apply(
+            buckets, funding.legacy_allocation(buckets, kind, amount)
+        )
+    sums = Entry.objects.filter(
+        organization=org, funded_promo_micros__isnull=False
+    ).aggregate(
         promo=Sum("funded_promo_micros"),
         commit=Sum("funded_commit_micros"),
         purchased=Sum("funded_purchased_micros"),
@@ -190,7 +227,9 @@ def _sums(org) -> dict[str, int]:
             )
         ),
         "commit_total": total(
-            mine.filter(kind__in=[K.GRANT, K.ADJUSTMENT], amount_micros__gt=0, funding="commit")
+            mine.filter(
+                kind__in=[K.GRANT, K.ADJUSTMENT], amount_micros__gt=0, funding="commit"
+            )
         ),
         "purchased_total": total(mine.filter(kind=K.TOPUP)),
         "count": mine.count(),
@@ -210,7 +249,11 @@ def check_i5(org: Any) -> InvariantResult:
         ("platform_spend_micros (P)", account.platform_spend_micros, s["P"]),
         ("promo_total_micros", account.promo_total_micros, s["promo_total"]),
         ("commit_total_micros", account.commit_total_micros, s["commit_total"]),
-        ("purchased_total_micros", account.purchased_total_micros, s["purchased_total"]),
+        (
+            "purchased_total_micros",
+            account.purchased_total_micros,
+            s["purchased_total"],
+        ),
         ("entry_seq", account.entry_seq, s["count"]),
     ]
     promo, commit, purchased, debt = _replayed_buckets(org)
@@ -228,7 +271,11 @@ def check_i5(org: Any) -> InvariantResult:
             s["F"] - s["S"] - s["P"],
         ),
     ]
-    failures = [f"{name}: account {have} != entries {want}" for name, have, want in pairs if have != want]
+    failures = [
+        f"{name}: account {have} != entries {want}"
+        for name, have, want in pairs
+        if have != want
+    ]
     return _result("I5", len(pairs), failures)
 
 
@@ -257,7 +304,11 @@ def _gateway_int(state: dict, name: str) -> int | None:
 def check_i6(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
     """``gateway_state`` is the credits-v1 admin GET, or None for 404 managed off."""
     account = _account(org)
-    if gateway_state is None or account is None or account.gateway_push_state == "na_managed_off":
+    if (
+        gateway_state is None
+        or account is None
+        or account.gateway_push_state == "na_managed_off"
+    ):
         return _result("I6", 0, [], exempt=True)
     if account.gateway_acked_version != account.version:
         # Not checkable until the gateway acknowledged the current version.
@@ -273,7 +324,9 @@ def check_i6(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
             f"gateway granted {granted} != max(F - P, 0) (at most S while frozen) = {want}"
         )
     if version != account.version:
-        failures.append(f"gateway version {version} != ledger version {account.version}")
+        failures.append(
+            f"gateway version {version} != ledger version {account.version}"
+        )
     if spent is None or spent < s["S"]:
         failures.append(f"gateway spent {spent} is below the settled floor {s['S']}")
     return _result("I6", 3, failures)
@@ -281,7 +334,11 @@ def check_i6(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
 
 def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
     account = _account(org)
-    if gateway_state is None or account is None or account.gateway_push_state == "na_managed_off":
+    if (
+        gateway_state is None
+        or account is None
+        or account.gateway_push_state == "na_managed_off"
+    ):
         return _result("I11", 0, [], exempt=True)
     pending = gateway_state.get("outbox_pending")
     if account.gateway_acked_version != account.version or (
@@ -296,7 +353,9 @@ def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult
     expected = _expected_granted(org, s) - S_ - held
     failures = []
     if available != expected:
-        failures.append(f"gateway available {available} != {expected} (F={F_} P={P_} S={S_} H={held})")
+        failures.append(
+            f"gateway available {available} != {expected} (F={F_} P={P_} S={S_} H={held})"
+        )
     ledger_balance = (
         account.promo_balance_micros
         + account.commit_balance_micros
@@ -304,7 +363,9 @@ def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult
         - account.debt_micros
     )
     if ledger_balance != F_ - P_ - S_:
-        failures.append(f"ledger balance {ledger_balance} != F - P - S = {F_ - P_ - S_}")
+        failures.append(
+            f"ledger balance {ledger_balance} != F - P - S = {F_ - P_ - S_}"
+        )
     return _result("I11", 2, failures)
 
 
@@ -320,14 +381,18 @@ def record_run(result: InvariantResult, org: Any = None) -> None:
         failures=list(result.failures),
     )
     if not result.ok:
-        logger.error("ledger_invariant_failed", check=result.name, failures=list(result.failures[:5]))
+        logger.error(
+            "ledger_invariant_failed",
+            check=result.name,
+            failures=list(result.failures[:5]),
+        )
 
 
 def check_gateway(org: Any) -> tuple[InvariantResult, ...]:
     """I5, I6 and I11 for one org from one gateway read; records the run (R4)."""
     from agentcc.services.gateway_admin import credits as gateway_credits
-    from agentcc.services.gateway_client import GatewayClientError
 
+    from agentcc.services.gateway_client import GatewayClientError
     from ee.usage.services.gateway_push import is_managed_off
 
     state: dict[str, Any] | None

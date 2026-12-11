@@ -21,9 +21,9 @@ import uuid
 from functools import partial
 
 import pytest
-from accounts.models.organization import Organization
 from django.db import IntegrityError, transaction
 
+from accounts.models.organization import Organization
 from ee.usage.models.billing_ledger import StripeEventLog
 from ee.usage.models.managed_credits import (
     ImmutableLedgerEntryError,
@@ -70,20 +70,28 @@ def _org(tag):
 
 def _cs(object_id, amount, pi=None):
     return mc.TopupPayment(
-        mc.TopupSource.CHECKOUT_SESSION, object_id, amount, mc.StripeMode.TEST,
+        mc.TopupSource.CHECKOUT_SESSION,
+        object_id,
+        amount,
+        mc.StripeMode.TEST,
         payment_intent_id=f"pi_{object_id}" if pi is None else pi,
     )
 
 
 def _inv(object_id, amount, pi=None):
     return mc.TopupPayment(
-        mc.TopupSource.INVOICE, object_id, amount, mc.StripeMode.TEST,
+        mc.TopupSource.INVOICE,
+        object_id,
+        amount,
+        mc.StripeMode.TEST,
         payment_intent_id=f"pi_{object_id}" if pi is None else pi,
     )
 
 
 def _pi(pi_id, amount):
-    return mc.TopupPayment(mc.TopupSource.PAYMENT_INTENT, pi_id, amount, mc.StripeMode.TEST)
+    return mc.TopupPayment(
+        mc.TopupSource.PAYMENT_INTENT, pi_id, amount, mc.StripeMode.TEST
+    )
 
 
 def _topups(org):
@@ -93,9 +101,15 @@ def _topups(org):
 def _state(org):
     a = ManagedCreditAccount.objects.get(organization=org)
     return (
-        a.version, a.entry_seq, a.granted_total_micros, a.settled_spend_micros,
-        a.platform_spend_micros, a.promo_balance_micros, a.commit_balance_micros,
-        a.purchased_balance_micros, a.debt_micros,
+        a.version,
+        a.entry_seq,
+        a.granted_total_micros,
+        a.settled_spend_micros,
+        a.platform_spend_micros,
+        a.promo_balance_micros,
+        a.commit_balance_micros,
+        a.purchased_balance_micros,
+        a.debt_micros,
     )
 
 
@@ -160,7 +174,9 @@ def test_v4_v3b_apply_topup_session_then_fulfil_session_and_pi():
     org = _org("v3b")
     # adapted (the ledger refuses a PI-less apply_topup): the row it wrote
     _legacy_session_topup(org, "cs_test_v4v3b", 5_000_000)
-    again = mc.fulfil_topup(org, payment=_cs("cs_test_v4v3b", 5_000_000, pi="pi_test_v4v3b"))
+    again = mc.fulfil_topup(
+        org, payment=_cs("cs_test_v4v3b", 5_000_000, pi="pi_test_v4v3b")
+    )
     assert not again.created
     mc.fulfil_topup(org, payment=_pi("pi_test_v4v3b", 5_000_000))
     assert _topups(org) == 1
@@ -184,7 +200,9 @@ def test_apply_topup_without_its_payment_intent_writes_nothing_at_all(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "bad_id", [value for value, _ in NOT_A_PAYMENT_INTENT], ids=[i for _, i in NOT_A_PAYMENT_INTENT]
+    "bad_id",
+    [value for value, _ in NOT_A_PAYMENT_INTENT],
+    ids=[i for _, i in NOT_A_PAYMENT_INTENT],
 )
 def test_apply_topup_pi_refuses_an_id_that_is_not_a_payment_intent(
     bad_id, django_capture_on_commit_callbacks
@@ -204,7 +222,10 @@ def test_apply_topup_and_apply_topup_pi_credit_one_payment_once(order):
 
     def session():
         return mc.apply_topup(
-            org, 5_000_000, stripe_session_id="cs_test_b1once", payment_intent_id="pi_test_b1once"
+            org,
+            5_000_000,
+            stripe_session_id="cs_test_b1once",
+            payment_intent_id="pi_test_b1once",
         )
 
     def by_pi():
@@ -226,11 +247,16 @@ def test_the_pre_2a_hooks_refuse_live_money_like_fulfil_topup():
     org = _org("b1live")
     with pytest.raises(mc.LiveModeRefused):
         mc.apply_topup(
-            org, 5_000_000, stripe_session_id="cs_live_b1", payment_intent_id="pi_live_b1",
+            org,
+            5_000_000,
+            stripe_session_id="cs_live_b1",
+            payment_intent_id="pi_live_b1",
             mode=mc.StripeMode.LIVE,
         )
     with pytest.raises(mc.LiveModeRefused):
-        mc.apply_topup_pi(org, 5_000_000, payment_intent_id="pi_live_b1", mode=mc.StripeMode.LIVE)
+        mc.apply_topup_pi(
+            org, 5_000_000, payment_intent_id="pi_live_b1", mode=mc.StripeMode.LIVE
+        )
     assert not ManagedCreditEntry.objects.filter(organization=org).exists()
 
 
@@ -243,16 +269,26 @@ def test_a_session_and_its_payment_intent_racing_through_every_door_credit_once(
     session, pi = f"cs_test_b1race{round_}", f"pi_test_b1race{round_}"
     calls = [
         partial(
-            mc.fulfil_topup, org, payment=_cs(session, 5_000_000, pi=pi),
+            mc.fulfil_topup,
+            org,
+            payment=_cs(session, 5_000_000, pi=pi),
             stripe_event_id=f"evt_b1race{round_}_cs",
         ),
         partial(mc.fulfil_topup, org, payment=_cs(session, 5_000_000, pi=pi)),
         partial(
-            mc.fulfil_topup, org, payment=_pi(pi, 5_000_000),
+            mc.fulfil_topup,
+            org,
+            payment=_pi(pi, 5_000_000),
             stripe_event_id=f"evt_b1race{round_}_pi",
         ),
         partial(mc.fulfil_topup, org, payment=_pi(pi, 5_000_000)),
-        partial(mc.apply_topup, org, 5_000_000, stripe_session_id=session, payment_intent_id=pi),
+        partial(
+            mc.apply_topup,
+            org,
+            5_000_000,
+            stripe_session_id=session,
+            payment_intent_id=pi,
+        ),
         partial(mc.apply_topup_pi, org, 5_000_000, payment_intent_id=pi),
     ]
 
@@ -260,7 +296,9 @@ def test_a_session_and_its_payment_intent_racing_through_every_door_credit_once(
         results, errors = run_concurrently(calls)
 
     assert errors == []
-    outcomes = [(r.entry, r.created) if isinstance(r, mc.FulfilResult) else r for r in results]
+    outcomes = [
+        (r.entry, r.created) if isinstance(r, mc.FulfilResult) else r for r in results
+    ]
     assert sorted(created for _, created in outcomes) == [False] * 5 + [True]
     assert len({entry.pk for entry, _ in outcomes}) == 1
     assert _topups(org) == 1
@@ -305,8 +343,12 @@ def test_a_redelivered_event_records_the_payment_intent_on_its_legacy_top_up(sou
         payment = _cs(object_id, 5_000_000, pi="pi_test_b2evt")
     else:
         legacy, _ = mc._write(
-            org, Kind.TOPUP, 5_000_000, mc._system_key("stripe_inv", object_id),
-            bucket=Bucket.PURCHASED, stripe_ref=object_id,
+            org,
+            Kind.TOPUP,
+            5_000_000,
+            mc._system_key("stripe_inv", object_id),
+            bucket=Bucket.PURCHASED,
+            stripe_ref=object_id,
             category=mc.TopupPurpose.TOPUP.value,
         )
         payment = _inv(object_id, 5_000_000, pi="pi_test_b2evt")
@@ -334,7 +376,9 @@ def test_a_replay_naming_another_payment_intent_is_a_mismatch(
     org = _org("b2mm")
     event_id = "evt_b2mm" if with_event else ""
     first = mc.fulfil_topup(
-        org, payment=_cs("cs_test_b2mm", 5_000_000, pi="pi_test_b2mm_a"), stripe_event_id=event_id
+        org,
+        payment=_cs("cs_test_b2mm", 5_000_000, pi="pi_test_b2mm_a"),
+        stripe_event_id=event_id,
     )
     before = _state(org)
 
@@ -367,7 +411,9 @@ def test_a_replay_whose_payment_intent_already_credited_another_top_up_is_a_mism
 
     with django_capture_on_commit_callbacks(execute=True) as callbacks:
         with pytest.raises(mc.TopupMismatch):
-            mc.fulfil_topup(org, payment=_cs("cs_test_b2dup", 5_000_000, pi="pi_test_b2dup"))
+            mc.fulfil_topup(
+                org, payment=_cs("cs_test_b2dup", 5_000_000, pi="pi_test_b2dup")
+            )
 
     assert callbacks == []
     legacy.refresh_from_db()
@@ -411,14 +457,18 @@ def test_fill_payment_intent_fills_a_blank_top_up_id_once_and_nothing_else():
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("round_", range(3))
-def test_a_legacy_top_up_replay_racing_its_payment_intent_is_never_silent(schema_current, round_):
+def test_a_legacy_top_up_replay_racing_its_payment_intent_is_never_silent(
+    schema_current, round_
+):
     """Not exactly-once by nature: a top-up credited without its PaymentIntent
     has no link to it until a replay names it. If the replay records it first,
     the PaymentIntent finds that entry (1 credit). If the PaymentIntent credits
     first, the replay's record is refused as a TopupMismatch (2 credits, and the
     caller alerts). Never 2 credits in silence."""
     with patched_gateway(FakeGateway()):
-        org = Organization.objects.create(name=f"b2 race {round_} {uuid.uuid4().hex[:6]}")
+        org = Organization.objects.create(
+            name=f"b2 race {round_} {uuid.uuid4().hex[:6]}"
+        )
         session, pi = f"cs_test_b2race{round_}", f"pi_test_b2race{round_}"
         _legacy_session_topup(org, session, 5_000_000)
         results, errors = run_concurrently(
@@ -445,7 +495,9 @@ def test_a_legacy_top_up_replay_racing_its_payment_intent_is_never_silent(schema
 @pytest.mark.django_db
 @pytest.mark.parametrize("source", ["checkout_session", "invoice"])
 @pytest.mark.parametrize(
-    "bad_pi", [value for value, _ in NOT_A_PAYMENT_INTENT], ids=[i for _, i in NOT_A_PAYMENT_INTENT]
+    "bad_pi",
+    [value for value, _ in NOT_A_PAYMENT_INTENT],
+    ids=[i for _, i in NOT_A_PAYMENT_INTENT],
 )
 def test_a_session_or_invoice_must_name_a_payment_intent_id(
     source, bad_pi, django_capture_on_commit_callbacks
@@ -466,7 +518,9 @@ def test_a_session_or_invoice_must_name_a_payment_intent_id(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "bad_id", [value for value, _ in NOT_A_PAYMENT_INTENT], ids=[i for _, i in NOT_A_PAYMENT_INTENT]
+    "bad_id",
+    [value for value, _ in NOT_A_PAYMENT_INTENT],
+    ids=[i for _, i in NOT_A_PAYMENT_INTENT],
 )
 def test_a_payment_intent_top_up_must_be_a_payment_intent_id(
     bad_id, django_capture_on_commit_callbacks
@@ -474,7 +528,9 @@ def test_a_payment_intent_top_up_must_be_a_payment_intent_id(
     org = _org("b3pi")
     with django_capture_on_commit_callbacks(execute=True) as callbacks:
         with pytest.raises(mc.ManagedCreditError) as info:
-            mc.fulfil_topup(org, payment=_pi(bad_id, 5_000_000), stripe_event_id="evt_b3pi")
+            mc.fulfil_topup(
+                org, payment=_pi(bad_id, 5_000_000), stripe_event_id="evt_b3pi"
+            )
 
     assert type(info.value) is mc.ManagedCreditError
     _assert_nothing_written(org, callbacks, event_id="evt_b3pi")
@@ -487,7 +543,10 @@ def test_live_mode_is_still_refused_before_the_payment_intent_format():
         mc.fulfil_topup(
             org,
             payment=mc.TopupPayment(
-                mc.TopupSource.CHECKOUT_SESSION, "cs_live_b3", 5_000_000, mc.StripeMode.LIVE,
+                mc.TopupSource.CHECKOUT_SESSION,
+                "cs_live_b3",
+                5_000_000,
+                mc.StripeMode.LIVE,
                 payment_intent_id=" ",
             ),
         )

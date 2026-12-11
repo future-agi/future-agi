@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 import structlog
+
 from accounts.models.organization_membership import OrganizationMembership
 from tfc.constants.levels import Level
 from tfc.utils.email import email_delivery_configured, email_helper

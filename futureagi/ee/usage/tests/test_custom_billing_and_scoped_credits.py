@@ -9,14 +9,14 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.contrib import admin
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from ee.usage.admin import (
     CustomContractInvoiceAdmin,
     OrganizationBillingContractAdmin,
@@ -60,7 +60,12 @@ def _make_org(name: str = "Acme AI"):
     return Organization.objects.create(name=name)
 
 
-def _make_user(email: str = "ops@futureagi.com", *, is_staff: bool = True, is_superuser: bool = True):
+def _make_user(
+    email: str = "ops@futureagi.com",
+    *,
+    is_staff: bool = True,
+    is_superuser: bool = True,
+):
     kwargs = {"email": email, "is_staff": is_staff, "is_superuser": is_superuser}
     field_names = {f.name for f in User._meta.get_fields()}
     if "username" in field_names:
@@ -302,7 +307,11 @@ class TestStartupPlanAndScopedCredits:
 
         # 5. Partial coverage: $750 Observe draws $600, remainder $150 billed normally
         r_partial = consume_scoped_credits(
-            org, "observe", Decimal("750.00"), idempotency_key="chg-obs-partial", now=now
+            org,
+            "observe",
+            Decimal("750.00"),
+            idempotency_key="chg-obs-partial",
+            now=now,
         )
         assert r_partial["applied_usd"] == Decimal("600.00")
         assert r_partial["remainder_to_bill_usd"] == Decimal("150.00")
@@ -356,7 +365,9 @@ class TestStartupPlanAndScopedCredits:
         assert r1_dup["reason"] == "already_refilled_for_month"
 
         # Spend $400 -> $600 remaining
-        consume_scoped_credits(org, "observe", Decimal("400.00"), idempotency_key="spend-m1", now=m1)
+        consume_scoped_credits(
+            org, "observe", Decimal("400.00"), idempotency_key="spend-m1", now=m1
+        )
         g_reset.refresh_from_db()
         assert g_reset.remaining_balance_usd == Decimal("600.00")
 
@@ -463,7 +474,11 @@ class TestDjangoAdminConsole:
             }
         )
         assert form.is_valid(), form.errors
-        assert form.cleaned_data["eligible_categories"] == ["observe", "evaluate", "memory"]
+        assert form.cleaned_data["eligible_categories"] == [
+            "observe",
+            "evaluate",
+            "memory",
+        ]
 
         bad_form = ScopedCreditGrantAdminForm(
             data={

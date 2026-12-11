@@ -20,8 +20,6 @@ from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView, set_rollback
-from tfc.constants.levels import Level
-from tfc.permissions.utils import get_effective_workspace_level, get_org_membership
 
 from ee.usage.serializers.ledger_openapi import (
     ENTRY_QUERY,
@@ -31,6 +29,8 @@ from ee.usage.serializers.ledger_openapi import (
 )
 from ee.usage.services import ledger_reads
 from ee.usage.services.ledger_reads import LedgerQueryError, error_body
+from tfc.constants.levels import Level
+from tfc.permissions.utils import get_effective_workspace_level, get_org_membership
 
 
 def _error(status: int, code: str, message: str) -> Response:
@@ -79,7 +79,10 @@ class _LedgerReadView(APIView):
                 401: ("unauthenticated", "Sign in to read billing."),
                 403: ("forbidden", "You do not have access to this billing ledger."),
                 404: ("not_found", "No such billing resource."),
-            }.get(response.status_code, ("unavailable", "The billing ledger is unavailable."))
+            }.get(
+                response.status_code,
+                ("unavailable", "The billing ledger is unavailable."),
+            )
         response.data = error_body(code, message)
         return response
 
@@ -99,7 +102,9 @@ class _LedgerReadView(APIView):
             return _error(401, "unauthenticated", "Sign in to read billing.")
         membership = get_org_membership(request.user)
         if membership is None:
-            return _error(403, "forbidden", "You are not a member of this organization.")
+            return _error(
+                403, "forbidden", "You are not a member of this organization."
+            )
         org = membership.organization
         level = membership.level_or_legacy
         if not self.workspace_route:
@@ -116,7 +121,9 @@ class _LedgerReadView(APIView):
             return _error(404, "not_found", "No such workspace.")
         header = request.headers.get("X-Workspace-Id")
         if header and header != str(ws):
-            return _error(403, "forbidden", "The workspace header names another workspace.")
+            return _error(
+                403, "forbidden", "The workspace header names another workspace."
+            )
         effective = get_effective_workspace_level(request.user, str(ws))
         if effective is None or effective < Level.WORKSPACE_ADMIN:
             return _error(403, "forbidden", "Workspace admin access required.")
@@ -150,7 +157,9 @@ class BalanceView(_LedgerReadView):
     def get(self, request):
         def build(org, params, ws):
             if params:
-                raise LedgerQueryError("invalid_query", f"unknown parameter {sorted(params)[0]!r}")
+                raise LedgerQueryError(
+                    "invalid_query", f"unknown parameter {sorted(params)[0]!r}"
+                )
             return ledger_reads.balance_payload(org)
 
         return self._serve(request, build)
@@ -159,20 +168,25 @@ class BalanceView(_LedgerReadView):
 class EntriesView(_LedgerReadView):
     @read_contract("EntriesPage", ENTRY_QUERY, csv=True)
     def get(self, request):
-        return self._serve(request, lambda org, p, ws: ledger_reads.entries_page(org, p))
+        return self._serve(
+            request, lambda org, p, ws: ledger_reads.entries_page(org, p)
+        )
 
 
 class UsageView(_LedgerReadView):
     @read_contract("Usage", USAGE_QUERY, csv=True)
     def get(self, request):
-        return self._serve(request, lambda org, p, ws: ledger_reads.usage_payload(org, p))
+        return self._serve(
+            request, lambda org, p, ws: ledger_reads.usage_payload(org, p)
+        )
 
 
 class InvoicesView(_LedgerReadView):
     @read_contract("InvoicesPage", INVOICE_QUERY)
     def get(self, request):
         return self._serve(
-            request, lambda org, p, ws: ledger_reads.invoices_page(org, p, mode=_stripe_mode())
+            request,
+            lambda org, p, ws: ledger_reads.invoices_page(org, p, mode=_stripe_mode()),
         )
 
 

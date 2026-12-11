@@ -11,13 +11,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from accounts.models.organization import Organization
-from agentcc.services.gateway_client import GatewayClientError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from jsonschema import Draft202012Validator
 from structlog.testing import capture_logs
 
+from accounts.models.organization import Organization
+from agentcc.services.gateway_client import GatewayClientError
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_credits as mc
 
@@ -131,7 +131,10 @@ class TestIdempotentWrites:
             payment_fee_estimated=True,
         )
         _, created_again = mc.apply_topup(
-            organization, 25_000_000, stripe_session_id="cs_test_1", payment_intent_id="pi_test_1"
+            organization,
+            25_000_000,
+            stripe_session_id="cs_test_1",
+            payment_intent_id="pi_test_1",
         )
         pi, _ = mc.apply_topup_pi(organization, 10_000_000, payment_intent_id="pi_1")
 
@@ -195,7 +198,10 @@ class TestAccountTotals:
     def test_totals_equal_sum_of_entries(self, organization):
         mc.grant(organization, 10_000_000, idempotency_key="g", actor=None, note="")
         mc.apply_topup(
-            organization, 25_000_000, stripe_session_id="cs_1", payment_intent_id="pi_cs_1"
+            organization,
+            25_000_000,
+            stripe_session_id="cs_1",
+            payment_intent_id="pi_cs_1",
         )
         mc.apply_topup_pi(organization, 5_000_000, payment_intent_id="pi_1")
         mc.settle_spend(_record(organization, "req_a"))
@@ -237,7 +243,10 @@ class TestAccountTotals:
         mc.settle_spend(_record(organization, "req_2"))
         assert version() == 1
         mc.apply_topup(
-            organization, 25_000_000, stripe_session_id="cs_1", payment_intent_id="pi_cs_1"
+            organization,
+            25_000_000,
+            stripe_session_id="cs_1",
+            payment_intent_id="pi_cs_1",
         )
         mc.apply_topup_pi(organization, 1_000_000, payment_intent_id="pi_1")
         mc.refund(organization, "req_1", 100, reason="", actor=None)
@@ -247,7 +256,10 @@ class TestAccountTotals:
         # A duplicate changes nothing.
         mc.grant(organization, 1_000_000, idempotency_key="g", actor=None, note="")
         mc.apply_topup(
-            organization, 25_000_000, stripe_session_id="cs_1", payment_intent_id="pi_cs_1"
+            organization,
+            25_000_000,
+            stripe_session_id="cs_1",
+            payment_intent_id="pi_cs_1",
         )
         assert version() == 6
 

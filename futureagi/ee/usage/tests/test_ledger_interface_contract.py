@@ -226,8 +226,12 @@ def test_payment_value_types():
         "version",
         "settled_spend_floor_micros",
     ]
-    assert issubclass(managed_credits.TopupMismatch, managed_credits.IdempotencyConflict)
-    assert issubclass(managed_credits.LiveModeRefused, managed_credits.ManagedCreditError)
+    assert issubclass(
+        managed_credits.TopupMismatch, managed_credits.IdempotencyConflict
+    )
+    assert issubclass(
+        managed_credits.LiveModeRefused, managed_credits.ManagedCreditError
+    )
 
 
 @pytest.mark.unit
@@ -255,7 +259,10 @@ WS = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
             "6ba7b810-9dad-11d1-80b4-00c04fd430c8:0",
             "f78506a0-8b12-5a3a-9be0-da42d205ce25",
         ),
-        (f"omega:usage:v1:{ORG}:{WS}:task:t_123:run", "fb097b2e-9801-50a8-9376-325ad900a7cc"),
+        (
+            f"omega:usage:v1:{ORG}:{WS}:task:t_123:run",
+            "fb097b2e-9801-50a8-9376-325ad900a7cc",
+        ),
         (
             f"omega:usage:v1:{ORG}:{WS}:task:t_123:sandbox_vcpu_s",
             "bc9de001-afe2-58b2-935e-7cf002ae9510",

@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand
 try:
     from tfc.stripe_client import configure_stripe_module
 except ImportError:
+
     def configure_stripe_module() -> None:
         return None
 

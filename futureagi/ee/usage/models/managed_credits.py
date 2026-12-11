@@ -8,10 +8,11 @@ micros of USD. The gateway's Redis copy is only the hot path.
 
 import uuid
 
-from accounts.models.organization import Organization
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+from accounts.models.organization import Organization
 
 
 class ImmutableLedgerEntryError(Exception):
@@ -49,7 +50,9 @@ class ManagedCreditEntryQuerySet(models.QuerySet):
         Returns the number of rows filled.
         """
         if not isinstance(payment_intent_id, str) or not payment_intent_id:
-            raise ImmutableLedgerEntryError("only a PaymentIntent id can fill a blank one")
+            raise ImmutableLedgerEntryError(
+                "only a PaymentIntent id can fill a blank one"
+            )
         return models.QuerySet.update(
             self.filter(kind="topup", stripe_payment_intent_id=""),
             stripe_payment_intent_id=payment_intent_id,
@@ -280,7 +283,12 @@ class ManagedCreditEntry(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(
-                        kind__in=["spend", "usage_debit", "topup_reversal", "dispute_hold"],
+                        kind__in=[
+                            "spend",
+                            "usage_debit",
+                            "topup_reversal",
+                            "dispute_hold",
+                        ],
                         amount_micros__lte=0,
                     )
                     | models.Q(
@@ -318,7 +326,8 @@ class ManagedCreditEntry(models.Model):
             # A Checkout session and its PaymentIntent never both credit.
             models.UniqueConstraint(
                 fields=["stripe_payment_intent_id"],
-                condition=models.Q(kind="topup") & ~models.Q(stripe_payment_intent_id=""),
+                condition=models.Q(kind="topup")
+                & ~models.Q(stripe_payment_intent_id=""),
                 name="mc_entry_topup_one_payment_intent",
             ),
         ]

@@ -36,28 +36,56 @@ class UsageEventIngestView(APIView):
         header = request.META.get("HTTP_AUTHORIZATION", "")
         scheme, _, token = header.partition(" ")
         if scheme != "Bearer" or not token.startswith(usage_ingest.TOKEN_PREFIX):
-            return Response(error_body("unauthenticated", "A ledger service credential is required."), status=401)
+            return Response(
+                error_body(
+                    "unauthenticated", "A ledger service credential is required."
+                ),
+                status=401,
+            )
         try:
             credential = usage_ingest.authenticate(token.strip())
         except DatabaseError:
-            return Response(error_body("unavailable", "The billing ledger is unavailable."), status=503)
+            return Response(
+                error_body("unavailable", "The billing ledger is unavailable."),
+                status=503,
+            )
         if credential is None:
-            return Response(error_body("unauthenticated", "Unknown credential."), status=401)
+            return Response(
+                error_body("unauthenticated", "Unknown credential."), status=401
+            )
         if not credential.enabled:
-            return Response(error_body("forbidden", "This credential is disabled."), status=403)
+            return Response(
+                error_body("forbidden", "This credential is disabled."), status=403
+            )
         try:
             body = json.loads(request.body or b"null")
         except (ValueError, UnicodeDecodeError):
-            return Response(error_body("invalid_query", "The body is not JSON."), status=400)
-        if not isinstance(body, dict) or set(body) != {"events"} or not isinstance(body["events"], list):
-            return Response(error_body("invalid_query", "The body is not an IngestRequest."), status=400)
+            return Response(
+                error_body("invalid_query", "The body is not JSON."), status=400
+            )
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"events"}
+            or not isinstance(body["events"], list)
+        ):
+            return Response(
+                error_body("invalid_query", "The body is not an IngestRequest."),
+                status=400,
+            )
         events = body["events"]
         if len(events) > usage_ingest.MAX_ITEMS:
-            return Response(error_body("invalid_query", "At most 500 events."), status=413)
+            return Response(
+                error_body("invalid_query", "At most 500 events."), status=413
+            )
         if not events:
-            return Response(error_body("invalid_query", "At least one event."), status=400)
+            return Response(
+                error_body("invalid_query", "At least one event."), status=400
+            )
         try:
             results = usage_ingest.ingest_events(events, credential=credential)
         except DatabaseError:
-            return Response(error_body("unavailable", "The billing ledger is unavailable."), status=503)
+            return Response(
+                error_body("unavailable", "The billing ledger is unavailable."),
+                status=503,
+            )
         return Response({"results": [r.as_json() for r in results]})

@@ -169,7 +169,9 @@ def _parse(path: Path) -> LedgerCatalog:
         effective_at=_parse_instant(doc.get("effective_at")),
         dimensions=dimensions,
         event_types=event_types,
-        markup_bps=markup if isinstance(markup, int) and not isinstance(markup, bool) else None,
+        markup_bps=markup
+        if isinstance(markup, int) and not isinstance(markup, bool)
+        else None,
     )
 
 
@@ -209,7 +211,11 @@ def _approved_at(occurred_at: datetime) -> LedgerCatalog | None:
         for c in catalogs()
         if c.status == "approved" and c.effective_at and c.effective_at <= occurred_at
     ]
-    return max(approved, key=lambda c: c.effective_at or datetime.min.replace(tzinfo=UTC)) if approved else None
+    return (
+        max(approved, key=lambda c: c.effective_at or datetime.min.replace(tzinfo=UTC))
+        if approved
+        else None
+    )
 
 
 def catalog_for_validation(occurred_at: datetime) -> LedgerCatalog | None:
@@ -325,7 +331,9 @@ def _ensure_records(limit: int) -> None:
     from ee.usage.models.billing_ledger import UsageEventRecord
     from ee.usage.models.usage import UsageEventLog
 
-    missing = UsageEventLog.objects.filter(ledger_record__isnull=True).order_by("id")[:limit]
+    missing = UsageEventLog.objects.filter(ledger_record__isnull=True).order_by("id")[
+        :limit
+    ]
     for log in missing:
         props = log.properties or {}
         record = UsageEventRecord(
@@ -366,7 +374,9 @@ def rate_pending(*, limit: int = 1000, now: datetime | None = None) -> RateResul
             pk=record.pk, rated_entry__isnull=True, not_billable_reason=""
         )
         if kind == "link":
-            if unrated.update(rated_entry=value, booked_period=record.period, rated_at=now):
+            if unrated.update(
+                rated_entry=value, booked_period=record.period, rated_at=now
+            ):
                 linked += 1
         elif kind == "reason":
             if unrated.update(not_billable_reason=value, rated_at=now):
@@ -396,7 +406,9 @@ def rated_through(now: datetime | None = None) -> datetime | None:
     if unrecorded is not None:
         oldest.append(unrecorded)
     unrated = (
-        UsageEventRecord.objects.filter(rated_entry__isnull=True, not_billable_reason="")
+        UsageEventRecord.objects.filter(
+            rated_entry__isnull=True, not_billable_reason=""
+        )
         .order_by("received_at")
         .values_list("received_at", flat=True)
         .first()
@@ -519,7 +531,9 @@ def apply_scoped_credits_to_product_charge(
             "scoped_credits_applied_usd": Decimal("0.00"),
             "net_amount_usd": max(Decimal("0.00"), gross),
             "applied_micros": 0,
-            "remainder_micros": int((max(Decimal("0.00"), gross) * Decimal("1000000")).to_integral_value()),
+            "remainder_micros": int(
+                (max(Decimal("0.00"), gross) * Decimal("1000000")).to_integral_value()
+            ),
             "grants_used": [],
             "idempotent_replay": False,
         }
@@ -560,7 +574,9 @@ def apply_scoped_credits_to_invoice_lines(
     ``gross_amount_usd``, ``scoped_credits_applied_usd``, and ``net_amount_usd``,
     plus invoice-level totals.
     """
-    prefix = (idempotency_prefix or f"invoice:{organization.pk}:{invoice_period}").strip()
+    prefix = (
+        idempotency_prefix or f"invoice:{organization.pk}:{invoice_period}"
+    ).strip()
     rated_lines: list[dict[str, Any]] = []
     gross_total = Decimal("0.00")
     credits_total = Decimal("0.00")
@@ -573,12 +589,11 @@ def apply_scoped_credits_to_invoice_lines(
             raw_amount = line.get("amount", Decimal("0.00"))
         gross = _to_decimal_usd(raw_amount)
         product_hint = (
-            line.get("category")
-            or line.get("product")
-            or line.get("dimension")
-            or ""
+            line.get("category") or line.get("product") or line.get("dimension") or ""
         )
-        line_key = str(line.get("idempotency_key") or f"{prefix}:line:{idx}:{product_hint}")[:255]
+        line_key = str(
+            line.get("idempotency_key") or f"{prefix}:line:{idx}:{product_hint}"
+        )[:255]
 
         deduction = apply_scoped_credits_to_product_charge(
             organization,

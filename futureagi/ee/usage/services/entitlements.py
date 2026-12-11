@@ -302,7 +302,7 @@ class Entitlements:
                 policy_days = get_effective_retention_days(str(org_id), data_type)
                 if policy_days is not None:
                     return policy_days
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort policy lookup fallback
                 logger.warning(
                     "retention_policy_lookup_failed",
                     org_id=str(org_id),
@@ -310,9 +310,7 @@ class Entitlements:
                 )
 
         internal_type = (
-            "sim_recordings"
-            if data_type == "simulation_recordings"
-            else data_type
+            "sim_recordings" if data_type == "simulation_recordings" else data_type
         )
         feature_key = f"retention_{internal_type}_days"
         days = (
