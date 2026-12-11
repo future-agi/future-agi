@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from tracer.constants.dashboard import TEXT_ANNOTATION_AGGREGATIONS
@@ -19,6 +19,9 @@ from .models import (
     PropertyKind,
     PropertyRole,
 )
+
+if TYPE_CHECKING:
+    from django.db.models import Q
 
 _SYSTEM_PROPERTY_SPECS = (
     ("traces", "project", "Project", "string", "", ""),
@@ -918,6 +921,134 @@ def definition_matches(definition, query):
     )
 
 
+def scope_entity_id(value: Any) -> Any:
+    """Extract a UUID/PK identifier from a model instance or raw ID value."""
+    if value is None or value == "":
+        return None
+    entity_id = getattr(value, "id", getattr(value, "pk", value))
+    if entity_id is None or entity_id == "":
+        return None
+    return entity_id
+
+
+def workspace_organization_id(workspace: Any) -> Any:
+    """Extract the organization identifier from a workspace object without DB access."""
+    if workspace is None:
+        return None
+    organization_id = getattr(workspace, "organization_id", None)
+    if organization_id is not None and organization_id != "":
+        return organization_id
+    return scope_entity_id(getattr(workspace, "organization", None))
+
+
+def eval_template_scope_q(
+    organization_id: Any,
+    workspace_id: Any,
+    *,
+    prefix: str = "",
+) -> Q:
+    """Return a lazy ORM predicate enforcing canonical EvalTemplate visibility.
+
+    - Global system templates (``organization_id IS NULL`` and ``owner == "system"``)
+      remain visible regardless of workspace.
+    - Explicitly workspace-owned templates match only when their workspace is active
+      and non-deleted in the organization. When no workspace is supplied, ownership
+      resolves to the organization's active, non-deleted default workspace.
+    - Legacy same-organization templates without a workspace belong only to the
+      organization's active, non-deleted default workspace.
+    """
+    from django.db.models import Exists, Q
+
+    from accounts.models.workspace import Workspace
+    from model_hub.models.choices import OwnerChoices
+
+    org_id = scope_entity_id(organization_id)
+    ws_id = scope_entity_id(workspace_id)
+    system_template = Q(
+        **{
+            f"{prefix}organization_id__isnull": True,
+            f"{prefix}owner": OwnerChoices.SYSTEM.value,
+        }
+    )
+    if org_id is None:
+        return system_template
+
+    active_workspaces = Workspace.no_workspace_objects.filter(
+        organization_id=org_id,
+        is_active=True,
+        deleted=False,
+    )
+    if ws_id is None:
+        active_default = active_workspaces.filter(is_default=True)
+        explicit_owned = Q(
+            **{
+                f"{prefix}organization_id": org_id,
+                f"{prefix}workspace_id__in": active_default.values("id"),
+            }
+        )
+        legacy_default = Q(
+            **{
+                f"{prefix}organization_id": org_id,
+                f"{prefix}workspace_id__isnull": True,
+            }
+        ) & Exists(active_default)
+        return system_template | explicit_owned | legacy_default
+
+    active_requested = active_workspaces.filter(id=ws_id)
+    explicit_owned = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}workspace_id": ws_id,
+        }
+    ) & Exists(active_requested)
+    legacy_default = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}workspace_id__isnull": True,
+        }
+    ) & Exists(active_requested.filter(is_default=True))
+    return system_template | explicit_owned | legacy_default
+
+
+def simulation_agent_workspace_q(
+    organization_id: Any,
+    workspace_id: Any,
+    *,
+    prefix: str = "",
+) -> Q:
+    """Return a lazy ORM predicate scoping simulation agents to a workspace.
+
+    Agents with an explicit workspace match that workspace directly. Legacy
+    agents with ``workspace_id IS NULL`` belong only to the organization's
+    active, non-deleted default workspace.
+    """
+    from django.db.models import Exists, Q
+
+    from accounts.models.workspace import Workspace
+
+    org_id = scope_entity_id(organization_id)
+    ws_id = scope_entity_id(workspace_id)
+    if org_id is None or ws_id is None:
+        return Q(pk__in=[])
+
+    active_default = Workspace.no_workspace_objects.filter(
+        id=ws_id,
+        organization_id=org_id,
+        is_default=True,
+        is_active=True,
+        deleted=False,
+    )
+    agent_scope = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}deleted": False,
+        }
+    )
+    explicit = Q(**{f"{prefix}workspace_id": ws_id})
+    legacy = Q(**{f"{prefix}workspace_id__isnull": True}) & Exists(active_default)
+    return agent_scope & (explicit | legacy)
+
+
 class CurrentDefinitionSource:
     """Bounded current metadata reads. No projection, watermark, or build transaction."""
 
@@ -1025,12 +1156,8 @@ class CurrentDefinitionSource:
 
         org, workspace = scope["organization_id"], scope["workspace_id"]
         projects = scope["project_ids"]
-        template_tenant = (
-            Q(eval_template__organization_id__isnull=True)
-            | Q(eval_template__organization_id=org)
-        ) & (
-            Q(eval_template__workspace_id=workspace)
-            | Q(eval_template__workspace_id__isnull=True)
+        template_tenant = eval_template_scope_q(
+            org, workspace, prefix="eval_template__"
         )
         configs = CustomEvalConfig.no_workspace_objects.filter(
             template_tenant,
@@ -1119,8 +1246,8 @@ class CurrentDefinitionSource:
         else:
             relationships = configs.filter(eval_template_id=OuterRef("pk"))
             templates = EvalTemplate.no_workspace_objects.filter(
-                Q(organization_id=org) | Q(organization_id__isnull=True),
-            ).filter(Q(workspace_id=workspace) | Q(workspace_id__isnull=True))
+                eval_template_scope_q(org, workspace)
+            )
             dataset_relationships = dataset_configs.filter(template_id=OuterRef("pk"))
             prompt_relationships = prompt_configs.filter(
                 eval_template_id=OuterRef("pk")

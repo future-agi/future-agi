@@ -27,6 +27,12 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
 from tracer.services.clickhouse.attribute_reads import ATTRIBUTE_READ_MAX_PROJECTS
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+    eval_template_scope_q,
+    scope_entity_id,
+    simulation_agent_workspace_q,
+    workspace_organization_id,
+)
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.postgres_read_policy import application_postgres_reads
 
@@ -337,13 +343,18 @@ def build_eval_metric_entries(
     entries = []
 
     if per_eval_config:
-        eval_cfg_qs = CustomEvalConfig.objects.filter(deleted=False).select_related(
-            "eval_template"
-        )
+        org_id = workspace_organization_id(workspace)
+        ws_id = scope_entity_id(workspace)
+        eval_cfg_qs = CustomEvalConfig.no_workspace_objects.filter(
+            eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+            deleted=False,
+            project__organization_id=org_id,
+            project__workspace_id=ws_id,
+            project__deleted=False,
+            eval_template__deleted=False,
+        ).select_related("eval_template")
         if filter_by_project:
             eval_cfg_qs = eval_cfg_qs.filter(project_id__in=project_ids)
-        else:
-            eval_cfg_qs = eval_cfg_qs.filter(project__workspace=workspace)
 
         eval_configs = _run_metrics_catalog_pg_read(
             deadline,
@@ -385,16 +396,23 @@ def build_simulation_eval_metric_entries(
 
     from simulate.models import SimulateEvalConfig
 
+    org_id = workspace_organization_id(workspace)
+    ws_id = scope_entity_id(workspace)
     entries = []
     eval_configs = _run_metrics_catalog_pg_read(
         deadline,
         "simulation_eval_metrics",
         lambda: list(
-            SimulateEvalConfig.objects.filter(
+            SimulateEvalConfig.no_workspace_objects.filter(
+                eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+                simulation_agent_workspace_q(
+                    org_id, ws_id, prefix="run_test__agent_definition__"
+                ),
                 run_test__agent_definition_id=agent_definition_id,
-                run_test__organization=workspace.organization,
-                run_test__workspace=workspace,
+                run_test__organization_id=org_id,
+                run_test__workspace_id=ws_id,
                 run_test__deleted=False,
+                eval_template__deleted=False,
                 deleted=False,
             )
             .select_related("eval_template")
@@ -1057,7 +1075,21 @@ def build_metrics_catalog(
         # set, subject to the same remaining wall.
         if want_eval_metrics:
             try:
+                from django.db.models import Exists, OuterRef, Q
+
                 from model_hub.models.evals_metric import EvalTemplate
+
+                org_id = workspace_organization_id(workspace)
+                ws_id = scope_entity_id(workspace)
+                template_scope = eval_template_scope_q(org_id, ws_id)
+                scoped_eval_configs = CustomEvalConfig.no_workspace_objects.filter(
+                    eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+                    project__organization_id=org_id,
+                    project__workspace_id=ws_id,
+                    project__deleted=False,
+                    eval_template__deleted=False,
+                    deleted=False,
+                )
 
                 used_template_ids = []
                 if filter_by_project and not per_eval_config:
@@ -1065,10 +1097,7 @@ def build_metrics_catalog(
                         deadline,
                         "eval_metrics",
                         lambda: list(
-                            CustomEvalConfig.objects.filter(
-                                project_id__in=project_ids,
-                                deleted=False,
-                            )
+                            scoped_eval_configs.filter(project_id__in=project_ids)
                             .order_by("id")
                             .values_list("id", flat=True)
                         ),
@@ -1099,10 +1128,7 @@ def build_metrics_catalog(
                             deadline,
                             "eval_metrics",
                             lambda: list(
-                                CustomEvalConfig.objects.filter(
-                                    project_id__in=project_ids,
-                                    deleted=False,
-                                )
+                                scoped_eval_configs.filter(project_id__in=project_ids)
                                 .order_by("eval_template_id")
                                 .values_list("eval_template_id", flat=True)
                                 .distinct()
@@ -1113,9 +1139,9 @@ def build_metrics_catalog(
                             deadline,
                             "eval_metrics",
                             lambda: list(
-                                CustomEvalConfig.objects.filter(
+                                scoped_eval_configs.filter(
+                                    project_id__in=project_ids,
                                     id__in=used_template_ids,
-                                    deleted=False,
                                 )
                                 .order_by("eval_template_id")
                                 .values_list("eval_template_id", flat=True)
@@ -1126,6 +1152,7 @@ def build_metrics_catalog(
                     if used_template_ids:
                         eval_template_query = (
                             EvalTemplate.no_workspace_objects.filter(
+                                template_scope,
                                 id__in=used_template_ids,
                                 deleted=False,
                             )
@@ -1137,9 +1164,19 @@ def build_metrics_catalog(
                             "id", "name", "config", "choices"
                         )
                     else:
+                        configured_template = (
+                            CustomEvalConfig.no_workspace_objects.filter(
+                                project__organization_id=org_id,
+                                project__workspace_id=ws_id,
+                                project__deleted=False,
+                                deleted=False,
+                                eval_template_id=OuterRef("pk"),
+                            )
+                        )
                         eval_template_query = (
-                            EvalTemplate.objects.filter(
-                                organization=workspace.organization,
+                            EvalTemplate.no_workspace_objects.filter(
+                                template_scope,
+                                Q(organization_id=org_id) | Exists(configured_template),
                                 deleted=False,
                             )
                             .order_by("name", "id")
@@ -1968,15 +2005,19 @@ def build_metrics_catalog_page(
     # definitions ready before their first historical result; it does not
     # materialize config ids merely to run the legacy CH usage optimization.
     if want_eval:
+        org_id = workspace_organization_id(workspace)
+        ws_id = scope_entity_id(workspace)
         if per_eval_config:
-            eval_queryset = CustomEvalConfig.objects.filter(
+            eval_queryset = CustomEvalConfig.no_workspace_objects.filter(
+                eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
                 deleted=False,
+                project__organization_id=org_id,
+                project__workspace_id=ws_id,
+                project__deleted=False,
                 eval_template__deleted=False,
             )
             if filter_by_project:
                 eval_queryset = eval_queryset.filter(project_id__in=project_ids)
-            else:
-                eval_queryset = eval_queryset.filter(project__workspace=workspace)
             display_name = Coalesce(
                 NullIf("name", Value("")),
                 "eval_template__name",
@@ -2007,21 +2048,29 @@ def build_metrics_catalog_page(
         else:
             from model_hub.models.evals_metric import EvalTemplate
 
+            template_scope = eval_template_scope_q(org_id, ws_id)
+            configured_template = CustomEvalConfig.no_workspace_objects.filter(
+                project__organization_id=org_id,
+                project__workspace_id=ws_id,
+                project__deleted=False,
+                deleted=False,
+                eval_template_id=OuterRef("pk"),
+            )
             if filter_by_project:
-                configured_template = CustomEvalConfig.objects.filter(
-                    project_id__in=project_ids,
-                    deleted=False,
-                    eval_template_id=OuterRef("pk"),
+                configured_template = configured_template.filter(
+                    project_id__in=project_ids
                 )
-                # System templates can be organization-null. The configured
-                # project is the tenant boundary here, matching the legacy
-                # no-workspace template lookup without an id materialization.
+                # System templates can be organization-null. Apply the shared
+                # template ownership predicate alongside the configured project.
                 eval_queryset = EvalTemplate.no_workspace_objects.filter(
-                    Exists(configured_template)
+                    template_scope,
+                    Exists(configured_template),
+                    deleted=False,
                 )
             else:
-                eval_queryset = EvalTemplate.objects.filter(
-                    organization=workspace.organization,
+                eval_queryset = EvalTemplate.no_workspace_objects.filter(
+                    template_scope,
+                    Q(organization_id=org_id) | Exists(configured_template),
                     deleted=False,
                 )
             eval_queryset = _catalog_search_and_order(
@@ -2043,10 +2092,16 @@ def build_metrics_catalog_page(
     if want_simulation_eval and agent_definition_id:
         from simulate.models import SimulateEvalConfig
 
-        simulation_queryset = SimulateEvalConfig.objects.filter(
+        org_id = workspace_organization_id(workspace)
+        ws_id = scope_entity_id(workspace)
+        simulation_queryset = SimulateEvalConfig.no_workspace_objects.filter(
+            eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+            simulation_agent_workspace_q(
+                org_id, ws_id, prefix="run_test__agent_definition__"
+            ),
             run_test__agent_definition_id=agent_definition_id,
-            run_test__organization=workspace.organization,
-            run_test__workspace=workspace,
+            run_test__organization_id=org_id,
+            run_test__workspace_id=ws_id,
             run_test__deleted=False,
             deleted=False,
             eval_template__deleted=False,
