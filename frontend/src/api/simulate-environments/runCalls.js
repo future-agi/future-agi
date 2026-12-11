@@ -6,6 +6,11 @@ import {
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import {
+  SUB_GOAL_SUBJECT_KIND,
+  findMatchingSubGoal,
+  subGoalKey,
+} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 
@@ -13,21 +18,55 @@ import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/wo
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
+function matchingSubGoal(row, name, data, col) {
+  return findMatchingSubGoal(row?.sub_goal_results, [name], {
+    subjectKind:
+      data?.subject_kind ??
+      data?.subjectKind ??
+      col?.subject_kind ??
+      col?.subjectKind ??
+      SUB_GOAL_SUBJECT_KIND.TASK,
+    subject: data?.subject ?? col?.subject ?? null,
+    workerId:
+      data?.worker_id ??
+      data?.workerId ??
+      col?.worker_id ??
+      col?.workerId ??
+      null,
+  });
+}
+
 // One cell from a live `evaluations[]` entry — the array shape the isolated
 // v3 run-results contract sends, where the server has already scored the eval.
-function liveEvalCell(col, data) {
+function liveEvalCell(col, data, row) {
   const stored =
     data.value && typeof data.value === "object"
       ? storedEvalCell(col, data)
       : null;
+  const name = data.name || col.name || col.column_name || col.id;
+  const kind = col.kind ?? "evaluation";
+  const subjectKind =
+    data.subject_kind ??
+    data.subjectKind ??
+    col.subject_kind ??
+    col.subjectKind ??
+    SUB_GOAL_SUBJECT_KIND.TASK;
+  const subject = data.subject ?? col.subject ?? null;
+  const workerId =
+    data.worker_id ?? data.workerId ?? col.worker_id ?? col.workerId ?? null;
+  const matchedGoal =
+    kind === "sub_goal" ? matchingSubGoal(row, name, data, col) : null;
   return {
     id: col.id,
-    kind: col.kind ?? "evaluation",
-    name: data.name || col.name || col.column_name || col.id,
+    kind,
+    name,
+    subjectKind,
+    ...(subject ? { subject } : {}),
+    ...(workerId ? { workerId } : {}),
     score: data.score ?? stored?.score ?? to01(data.value?.score) ?? null,
     passed: data.passed ?? stored?.passed ?? null,
     label: typeof data.value === "string" ? data.value : stored?.label ?? null,
-    reason: data.reason || "",
+    reason: data.reason || matchedGoal?.reason || "",
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
@@ -36,6 +75,14 @@ function liveEvalCell(col, data) {
     required: data.required === true,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
+    ...(matchedGoal
+      ? {
+          verdict: matchedGoal.verdict ?? null,
+          unscoredResult: matchedGoal.result ?? null,
+          evidence: matchedGoal.evidence ?? null,
+          citedTurn: matchedGoal.cited_turn ?? null,
+        }
+      : {}),
   };
 }
 
@@ -82,7 +129,7 @@ function storedEvalCell(col, data) {
 // eval only survives in `eval_metrics`, keyed by config id, so fall to it there.
 function evalResultFor(row, col) {
   const live = row?.evaluations?.find((item) => item.id === col.id);
-  if (live) return liveEvalCell(col, live);
+  if (live) return liveEvalCell(col, live, row);
   const stored = row?.eval_metrics?.[col.id];
   if (stored) return storedEvalCell(col, stored);
   return null;
@@ -190,7 +237,15 @@ export function taskFromCallDetail(detail) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
-    columns.set(evaluation.id, { id: evaluation.id, name: evaluation.name }),
+    columns.set(evaluation.id, {
+      id: evaluation.id,
+      name: evaluation.name,
+      ...(evaluation.subject_kind
+        ? { subject_kind: evaluation.subject_kind }
+        : {}),
+      ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+      ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
+    }),
   );
   Object.keys(detail.eval_metrics ?? {}).forEach((id) => {
     if (!columns.has(id)) columns.set(id, { id });
@@ -231,6 +286,9 @@ export function buildTraceColumns(columnOrder = []) {
     defaultOn: true,
     width: 150,
     group: c.kind === "sub_goal" ? "Sub-goal Results" : "Evaluations",
+    ...(c.subject_kind ? { subjectKind: c.subject_kind } : {}),
+    ...(c.subject ? { subject: c.subject } : {}),
+    ...(c.worker_id ? { workerId: c.worker_id } : {}),
   }));
   return [...staticCols, ...evalCols];
 }
@@ -360,7 +418,12 @@ export function scenarioEvaluation(evaluation) {
     score: evaluation.score_mean ?? null,
     passed: judged ? evaluation.failed === 0 : null,
     value: choiceLabel(evaluation.values),
-    reason: "",
+    reason: evaluation.reason || "",
+    ...(evaluation.subject_kind
+      ? { subject_kind: evaluation.subject_kind }
+      : {}),
+    ...(evaluation.subject ? { subject: evaluation.subject } : {}),
+    ...(evaluation.worker_id ? { worker_id: evaluation.worker_id } : {}),
     trials: {
       passed: evaluation.passed ?? 0,
       failed: evaluation.failed ?? 0,
@@ -373,20 +436,30 @@ export function scenarioEvaluation(evaluation) {
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
 // that judged it passed.
 function scenarioSubGoals(trialRows) {
-  const byName = new Map();
+  const byGoal = new Map();
   trialRows.forEach((row) =>
     (row.sub_goal_results ?? []).forEach((goal) => {
-      const seen = byName.get(goal.name);
+      const key = subGoalKey(goal);
+      const seen = byGoal.get(key);
       if (!seen) {
-        byName.set(goal.name, { ...goal });
+        byGoal.set(key, { ...goal });
       } else if (goal.passed === false) {
-        seen.passed = false;
-      } else if (seen.passed == null && goal.passed === true) {
-        seen.passed = true;
+        if (seen.passed !== false || (!seen.reason && goal.reason)) {
+          byGoal.set(key, { ...goal, passed: false });
+        }
+      } else if (goal.passed === true) {
+        if (
+          seen.passed == null ||
+          (seen.passed === true && !seen.reason && goal.reason)
+        ) {
+          byGoal.set(key, { ...goal, passed: true });
+        }
+      } else if (seen.passed == null && !seen.reason && goal.reason) {
+        byGoal.set(key, { ...goal });
       }
     }),
   );
-  return [...byName.values()];
+  return [...byGoal.values()];
 }
 
 /**

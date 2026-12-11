@@ -9,6 +9,7 @@ import fnmatch
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -440,6 +441,16 @@ def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
     """The files' change on the base as a git patch. The changed files go in as blobs of a
     scratch repository: no path of the tree is written to disk, and none of the agent's
     attribute or ignore files changes what is compared."""
+    if shutil.which("git") is None:
+        # The default backend image ships without git; answer like the GitHub
+        # checkout does instead of failing with a server error.
+        raise HostedHarnessError(
+            "git_unavailable",
+            "git is not installed in this backend image; rebuild it with "
+            "--build-arg WITH_GIT=true to submit fix candidates",
+            status_code=501,
+            retryable=False,
+        )
     changed = sorted(
         path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
     )

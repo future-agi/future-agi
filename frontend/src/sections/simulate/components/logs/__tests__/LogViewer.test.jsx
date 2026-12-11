@@ -1251,6 +1251,61 @@ describe("LogsDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close logs" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a back arrow and a close X in its header that both call onClose", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Code scan"
+        backLabel="Back to connect agent"
+      />,
+    );
+    const header = screen.getByTestId("logs-drawer-header");
+    const buttons = within(header).getAllByRole("button");
+    expect(buttons[0]).toHaveAccessibleName("Back to connect agent");
+    expect(buttons[buttons.length - 1]).toHaveAccessibleName("Close logs");
+
+    fireEvent.click(buttons[0]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(header).getByRole("button", { name: "Close logs" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("labels the back arrow Back when no backLabel is given", () => {
+    render(
+      <LogsDrawer
+        open
+        onClose={vi.fn()}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    expect(
+      within(screen.getByTestId("logs-drawer-header")).getByRole("button", {
+        name: "Back",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    fireEvent.keyDown(screen.getByTestId("logs-drawer-header"), {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls[0][1]).toBe("escapeKeyDown");
+  });
 });
 
 describe("useLogClock", () => {
