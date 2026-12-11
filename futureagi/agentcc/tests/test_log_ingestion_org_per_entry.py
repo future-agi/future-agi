@@ -311,3 +311,23 @@ class TestKeyIdsThatAreNotText:
         assert count == 1
         assert _stored_orgs() == {"owner-1": organization.id}
         assert _last_used("key-other") is None
+
+    def test_an_empty_served_key_id_passes_over_to_the_other_field(self, organization):
+        count = ingest_request_logs(
+            [{**_entry("empty-first"), "auth_key_id": "", "api_key_id": "key-owner"}]
+        )
+
+        assert count == 1
+        assert _stored_orgs() == {"empty-first": organization.id}
+        assert _last_used("key-owner") is not None
+
+    def test_a_left_out_entry_is_logged_as_a_malformed_key_id(self, organization):
+        malformed = {**_entry("not-text"), "auth_key_id": 0}
+
+        with capture_logs() as logs:
+            count = ingest_request_logs([malformed, _entry("owner-1", "key-owner")])
+
+        assert count == 1
+        events = [log["event"] for log in logs]
+        assert "log_ingestion_skipped_malformed_key_id" in events
+        assert "log_ingestion_skipped_no_org" not in events

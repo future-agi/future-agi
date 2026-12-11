@@ -602,13 +602,15 @@ def _group_by_org(logs):
     """
     from accounts.models import Organization
 
+    dict_entries = [entry for entry in logs if isinstance(entry, dict)]
     # An entry whose key id is not text is left out on its own: it is never
     # placed by its metadata instead, and the rest of the batch is kept.
-    entries = [
-        entry
-        for entry in logs
-        if isinstance(entry, dict) and _entry_key_id(entry) is not None
-    ]
+    entries = [entry for entry in dict_entries if _entry_key_id(entry) is not None]
+    if len(entries) < len(dict_entries):
+        logger.warning(
+            "log_ingestion_skipped_malformed_key_id",
+            log_count=len(dict_entries) - len(entries),
+        )
     key_ids = {_entry_key_id(entry) for entry in entries} - {""}
     key_orgs = {}
     # Default ordering (newest first), so a reissued key id resolves to the
@@ -637,7 +639,7 @@ def _group_by_org(logs):
         }
 
     groups = {}
-    unresolved = len(logs) - len(entries)
+    unresolved = len(logs) - len(dict_entries)
     for entry in entries:
         org = key_orgs.get(_entry_key_id(entry))
         if org is None:
