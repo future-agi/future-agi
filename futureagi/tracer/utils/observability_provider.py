@@ -1684,6 +1684,22 @@ def _rebuild_call_log_bodies(entries: list) -> None:
         entry["body"] = str(body or "")[:_CALL_LOG_BODY_CHARS]
 
 
+def scrub_call_logs(value: object) -> object:
+    """Scrub Vapi ``call_logs`` entries with the pulled-call redaction rules.
+
+    Masks DTMF keypad events whole, redacts remaining text strictly, re-cuts
+    each entry's ``body`` from its scrubbed ``payload`` body so no split PII
+    fragment survives, and masks keypad-entry text markers.
+    """
+    if isinstance(value, list):
+        masked = _masked_keypad_call_logs(value)
+        scrubbed = scrub_pii_in_value(masked, strict=True)
+        if isinstance(scrubbed, list):
+            _rebuild_call_log_bodies(scrubbed)
+        return _masked_keypad_entries(scrubbed)
+    return _masked_keypad_entries(scrub_pii_in_value(value, strict=True))
+
+
 def _rebuilt_provider_log_issues(issues_json, messages) -> str:
     """The Retell provider-log issues with each message cut again from its
     whole message, scrubbed, so no fragment the first cut split (and the
@@ -1728,16 +1744,13 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
             # The batch path's rule. It returns a new dict; the steps below
             # work on that one.
             attrs = scrub_span_attributes(attrs, strict=True)
-            if isinstance(attrs.get("call_logs"), list):
-                attrs["call_logs"] = _masked_keypad_call_logs(attrs["call_logs"])
             for key, value in list(attrs.items()):
                 if key == "raw_log":
                     attrs[key] = _scrub_raw_log(value, provider)
+                elif key == "call_logs":
+                    attrs[key] = scrub_call_logs(value)
                 elif key in _VOICE_PII_KEYS or key.endswith(_VOICE_PII_KEY_SUFFIXES):
                     attrs[key] = scrub_pii_in_value(value, strict=True)
-            call_logs = attrs.get("call_logs")
-            if isinstance(call_logs, list):
-                _rebuild_call_log_bodies(call_logs)
             if issue_messages is not None and issues_json is not None:
                 attrs[issues_key] = _rebuilt_provider_log_issues(
                     issues_json, issue_messages
