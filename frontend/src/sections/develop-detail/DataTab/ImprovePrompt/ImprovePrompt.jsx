@@ -114,7 +114,7 @@ const LeftSection = ({
   const [edit, setEdit] = useState(false);
   const controllerRef = useRef(null);
   const websocketRef = useRef(null);
-  const promptStreamUrl = usePromptStreamUrl();
+  const getPromptStreamUrl = usePromptStreamUrl();
 
   // Helper function to update streamed text
   const setStreamedText = (updater) => {
@@ -171,17 +171,30 @@ const LeftSection = ({
 
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
-      mutationFn: (formData) => {
+      mutationFn: async (formData) => {
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
+        let url;
+        try {
+          url = await getPromptStreamUrl();
+        } catch (err) {
+          resetImprovementState();
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
+          throw err;
+        }
+
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
           let settled = false;
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
@@ -194,7 +207,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url: promptStreamUrl,
+            url,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,
