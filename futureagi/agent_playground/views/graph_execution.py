@@ -47,8 +47,8 @@ def _child_run_hidden(
     owner_graph, node_execution, checks: ReferenceChecks, seen: set
 ) -> bool:
     """Return whether an inner run of ``node_execution`` belongs to a graph
-    ``owner_graph`` may not use, or used such a graph itself at any depth
-    (see ``_run_used_hidden_graph``)."""
+    ``owner_graph`` may not use, or used such a graph itself at any depth,
+    through a link or a port (see ``_run_used_hidden_graph``)."""
     if node_execution is None:
         return False
     return any(
@@ -62,10 +62,12 @@ def _run_used_hidden_graph(run, checks: ReferenceChecks, seen: set) -> bool:
     """Return whether ``run`` used a graph its own graph may not use.
 
     That holds when a node of its version, deleted ones included, links such
-    a graph (see ``node_reference_unusable``), or when an inner run of one of
-    its node runs does, at any depth. A run's outputs are copied onto the
-    node that started it, so they may carry that graph's values. ``seen``
-    holds the runs already read, so each is read once, in 3 queries plus the
+    a graph (see ``node_reference_unusable``), when a port of its version
+    mirrors such a graph while its node's link may be used (see
+    ``_ports_with_hidden_values``), or when an inner run of one of its node
+    runs does, at any depth. A run's outputs are copied onto the node that
+    started it, so they may carry what the run's own detail hides. ``seen``
+    holds the runs already read, so each is read once, in 5 queries plus the
     reference checks.
     """
     if run.id in seen:
@@ -75,6 +77,8 @@ def _run_used_hidden_graph(run, checks: ReferenceChecks, seen: set) -> bool:
     nodes = Node.all_objects.filter(graph_version_id=version.id)
     nodes = nodes.select_related("graph_version__graph", "ref_graph_version__graph")
     if any(node_reference_unusable(node, checks) for node in nodes):
+        return True
+    if _ports_with_hidden_values(version.id, checks, set()):
         return True
     return any(
         _child_run_hidden(version.graph, inner, checks, seen)
