@@ -847,8 +847,11 @@ def _resolve_eval_model(
     kb_id: Any,
     organization: Any,
     workspace: Any,
+    resolved_version: Any = None,
 ) -> str | None:
-    """Build the evaluator the way grading does, read ``_model`` back, and drop it."""
+    """Build the evaluator the way grading does, read ``_model`` back, and drop it.
+    ``resolved_version`` is the version the caller read, so the build does not read
+    the current version again."""
     from tfc.middleware.workspace_context import (
         get_current_workspace,
         set_workspace_context,
@@ -868,6 +871,11 @@ def _resolve_eval_model(
             kb_id=kb_id,
             source=EVAL_SOURCE,
             with_examples=False,
+            **(
+                {"resolved_version": resolved_version}
+                if resolved_version is not None
+                else {}
+            ),
         )
         resolved = getattr(eval_instance, "_model", None)
     except Exception as exc:  # noqa: BLE001 - refuse cleanly without leaking secrets
@@ -1013,6 +1021,7 @@ def configured_eval(
                 kb_id=eval_config.kb_id,
                 organization=organization,
                 workspace=resolved_workspace,
+                resolved_version=current if build_from_version else None,
             )
         else:
             resolved_model = None
@@ -1679,7 +1688,7 @@ def launch_ask(
                 "version": question_version(definition, str(template.id), version),
             }
             if definition.configured:
-                stored_question["template_model"] = template.model
+                stored_question["template_model"] = stored_template.model
             questions.append(stored_question)
         ask = SimulateAsk.objects.create(
             organization=organization,
