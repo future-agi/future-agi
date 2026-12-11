@@ -1198,7 +1198,10 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        raise ValueError("A request organization is required.")
+    return organization
 
 
 def _has_voice_conversation_roots(
@@ -1346,7 +1349,7 @@ def _has_verified_organization_wide_access(request) -> bool:
     """Whether a request without a workspace may still read every workspace."""
     organization = _get_request_organization(request)
     check = getattr(getattr(request, "user", None), "has_global_workspace_access", None)
-    return organization is not None and callable(check) and check(organization) is True
+    return callable(check) and check(organization) is True
 
 
 def _project_version_queryset_for_request(request):
@@ -8529,8 +8532,9 @@ class UsersView(APIView):
             # curated source has no workspace_id column to filter on).  The
             # same read supplies each project's display name: a Users row is
             # one user within one project, and the row names that project.
-            organization = _get_request_organization(request)
-            if organization is None:
+            try:
+                organization = _get_request_organization(request)
+            except ValueError:
                 return self._gm.custom_error_response(
                     status.HTTP_403_FORBIDDEN, "A current organization is required."
                 )
@@ -8540,11 +8544,6 @@ class UsersView(APIView):
                     "id", "name"
                 )
             }
-            # The organization authentication resolved (always set outside
-            # /accounts/), not the legacy User.organization FK.
-            organization = getattr(request, "organization", None)
-            if organization is None:
-                return self._gm.forbidden_response("No organization for this request.")
             manager = UsersListManager(
                 organization_id=str(organization.id),
                 allowed_project_ids=list(allowed_projects),

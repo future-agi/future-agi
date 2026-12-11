@@ -122,6 +122,7 @@ def test_sdk_run_eval_passes_kb_id_to_unified_engine(monkeypatch):
         user=user,
         workspace=workspace,
         eval_config={"kb_id": "sdk-kb-id"},
+        organization=user.organization,
     )
 
     assert captured["logged_kb_id"] == "sdk-kb-id"
