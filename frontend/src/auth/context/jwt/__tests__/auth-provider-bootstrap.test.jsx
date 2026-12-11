@@ -1,9 +1,14 @@
 import React, { useContext } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
-import { authProtocols } from "src/components/websocket/open-authenticated-socket";
+import {
+  authProtocols,
+  openSocketWithToken,
+} from "src/components/websocket/open-authenticated-socket";
+import SOSLoginPage from "src/pages/SOSLoginPage";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 import { AuthProvider } from "../auth-provider";
@@ -235,5 +240,108 @@ describe("AuthProvider names the tab's account in socket offers", () => {
     expect(getAuth().authenticated).toBe(false);
     expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBeNull();
     expect(authProtocols("token")).toEqual(["fi.auth.v1", "bearer.token"]);
+  });
+});
+
+describe("A support login in a tab that already shows an account", () => {
+  const SUPPORT_USER = {
+    ...CURRENT_ORG_USER,
+    id: "support-user",
+    email: "support@example.com",
+  };
+  let opened;
+
+  beforeEach(() => {
+    axios.get.mockReset();
+    axios.post.mockReset();
+    axios.defaults.headers.common = {};
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem("accessToken", TOKEN);
+    opened = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        constructor(url, protocols) {
+          this.url = url;
+          this.protocols = protocols;
+          opened.push(this);
+        }
+
+        close() {}
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("names the support session's account in a waiting socket's offer, never the earlier one", async () => {
+    let answerSupportRead;
+    axios.get
+      .mockResolvedValueOnce({ data: CURRENT_ORG_USER })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerSupportRead = () => resolve({ data: SUPPORT_USER });
+          }),
+      );
+    const queryClient = new QueryClient();
+    let auth;
+    const Capture = () => {
+      auth = useContext(AuthContext);
+      return null;
+    };
+    const tree = (supportLogin) => (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Capture />
+          {supportLogin ? (
+            <MemoryRouter
+              initialEntries={[
+                "/sos?access=support-access&refresh=support-refresh",
+              ]}
+            >
+              <SOSLoginPage />
+            </MemoryRouter>
+          ) : null}
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    // The tab shows its own account first.
+    const view = render(tree(false));
+    await waitFor(() => expect(auth.user?.id).toBe("user-1"));
+    expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBe("user-1");
+
+    // The support login stores its tokens, forgets the earlier account and
+    // reads the support session; a socket opened meanwhile waits.
+    view.rerender(tree(true));
+    expect(localStorage.getItem("accessToken")).toBe("support-access");
+    expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBeNull();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    const socket = openSocketWithToken(
+      "ws://test/ws/connect/",
+      "support-access",
+    );
+    expect(opened).toHaveLength(0);
+
+    await act(async () => {
+      answerSupportRead();
+    });
+    await waitFor(() => expect(auth.user?.id).toBe("support-user"));
+    expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBe("support-user");
+
+    // The waiting socket opens with the support session's account.
+    await waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.support-access",
+      "uid.support-user",
+    ]);
+    socket.close();
   });
 });
