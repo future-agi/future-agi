@@ -971,7 +971,9 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         const rows = links.flatMap(x => x.body.result.table);
         expect(new Set(rows.map(r => `${r.project_id}:${r.end_user_id}`)).size).toBe(rows.length);
         expect(userIds(rows), `UI captured ${c.name}`).toEqual(expected);
-        const { cursor, ...freshQuery } = first.query;
+        // A continuation names its page by cursor only, as the grid's does, so the replay
+        // drops the first page's index along with any cursor.
+        const { cursor, current_page_index, ...freshQuery } = first.query;
         const replay = await userPages(uiActor, freshQuery);
         chains.push({ label: `UI replay ${c.name}`, pages: replay.pages.length,
           degraded: replay.pages.filter(p => p.result.query_status === 'degraded').length });
