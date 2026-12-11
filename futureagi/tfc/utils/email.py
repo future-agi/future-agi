@@ -266,7 +266,7 @@ def email_helper(
                     text_footer=f"Unsubscribe from these emails: {url}",
                 )
                 delivered += 1
-            except Exception as exc:  # mail backend: best-effort per recipient
+            except Exception as exc:  # noqa: BLE001 - best-effort per recipient
                 if isinstance(exc, smtplib.SMTPException):
                     sanitized = sanitize_smtp_exception(exc)
                     error_type = sanitized.smtp_error_type
