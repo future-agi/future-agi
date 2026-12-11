@@ -68,6 +68,12 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
     ),
 )
 
+# Enable on producers only after every worker polling the configured exact queue
+# supports the ordered, source-scoped and grouped-filter dashboard namespaces.
+DASHBOARD_V1_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
+
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
 # source selection explicit so contract tests and standalone installs can use
 # the existing PostgreSQL fallback without changing global ClickHouse routing.

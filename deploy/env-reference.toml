@@ -2416,6 +2416,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Queue of exact analytics, which a dedicated single-slot worker serves."
 
     [[part.section.row]]
+    keys = ["DASHBOARD_V1_REFRESH_WORKERS_READY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Lets the backend hand dashboard chart refreshes that need the newer ordered, source-scoped or grouped-filter formats to the exact-analytics worker. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release; while it is off, those charts are read inline."
+
+    [[part.section.row]]
     keys = ["TEMPORAL_EXCLUDED_QUEUES"]
     default = "`simulation_runner`"
     setups = ["S", "D", "H"]
