@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -15,6 +17,8 @@ from .envfile import EnvFileError, _definitions, _quoted, _read_text, _unescape
 CURRENT = "AGENTCC_ADMIN_TOKEN"
 PREVIOUS = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
 DIRECTORY = "FI_ADMIN_ENV_DIR"
+# Group and other permission bits: the installed file is for its owner only.
+SHARED_BITS = 0o077
 
 
 def _interpolation_escape(match: re.Match) -> str:
@@ -36,13 +40,43 @@ def _literal_token(key: str, token: str, quote: str) -> str:
     return token
 
 
+def _require_owner_only(path: Path) -> None:
+    # The file holds the installation's credentials, the admin tokens included.
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError as exc:
+        raise EnvFileError(f"cannot read {path}: {exc}") from exc
+    if mode & SHARED_BITS:
+        raise EnvFileError(
+            f"{path} is open to other users (mode {mode:04o}) and holds the "
+            f"installation's credentials: run chmod 600 {path}"
+        )
+
+
 @contextmanager
-def admin_environment(path: Path, environ: dict[str, str]):
+def admin_environment(
+    path: Path, environ: dict[str, str], *, installed: bool = False
+) -> Iterator[dict[str, str]]:
+    """The environment for one Compose call, with the receivers' env files.
+
+    installed=True (the production Compose helper) also requires a file only
+    its owner can open, and a non-empty AGENTCC_ADMIN_TOKEN in it.
+    AGENTCC_ADMIN_TOKEN_PREVIOUS stays optional: empty or absent, the
+    receivers accept the current token only.
+    """
+
+    if installed:
+        _require_owner_only(path)
     # Preserve Compose quoting and dollar escapes. Only copy the two value
     # tokens, never adjacent definitions or the rest of the installation file.
     text = _read_text(path, path)
     values = {CURRENT: "", PREVIOUS: ""}
     entries = {entry.key: entry for entry in _definitions(text) if entry.key in values}
+    # The value as Compose reads it: a quoted empty token is empty too.
+    if installed and (CURRENT not in entries or not entries[CURRENT].value):
+        raise EnvFileError(
+            f"set {CURRENT} in {path}: the backend and gateway need the admin token"
+        )
     for key, entry in entries.items():
         token = text[entry.token : entry.token_end]
         values[key] = _literal_token(key, token, entry.quote)
@@ -68,7 +102,7 @@ def main(args: list[str]) -> int:
     except (IndexError, ValueError):
         sys.exit("production Compose requires --env-file PATH")
     try:
-        with admin_environment(selected, dict(os.environ)) as env:
+        with admin_environment(selected, dict(os.environ), installed=True) as env:
             return subprocess.run(args, env=env, check=False).returncode
     except EnvFileError as exc:
         sys.exit(str(exc))

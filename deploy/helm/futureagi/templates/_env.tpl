@@ -10,8 +10,9 @@ POD_IP comes first (ALLOWED_HOSTS references $(POD_IP)), then the
 secret-backed variables (the Redis URLs reference $(REDIS_PASSWORD)), then
 every plain variable, sorted. Plain values merge in
 this order, later wins: the chart's shared values, config.extraEnv, the
-component's own values, the component's extraEnv. AGENTCC_ADMIN_TOKEN_PREVIOUS
-must come from the app Secret. For other secret-backed variables named in
+component's own values, the component's extraEnv. AGENTCC_ADMIN_TOKEN and
+AGENTCC_ADMIN_TOKEN_PREVIOUS must come from the app Secret (validate.yaml
+refuses them in extraEnv). For other secret-backed variables named in
 extraEnv, only the user's value is emitted; a user's REDIS_PASSWORD keeps
 its place at the top, before the URLs.
 NO_STARTUP_DB_MUTATIONS is "true" everywhere except the bootstrap job.

@@ -182,9 +182,18 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
 {{- end -}}
 {{- end -}}
+{{- /* The admin tokens come from the app Secret only: an extraEnv entry would
+put a token in the pod spec as a plain value. */ -}}
+{{- $appSecretName := include "futureagi.appSecretName" . -}}
 {{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
-{{- if hasKey ($source.extraEnv | default dict) "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
-{{- $errors = append $errors (printf "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret %s, not in extraEnv" (include "futureagi.appSecretName" $)) -}}
+{{- $sourceEnv := $source.extraEnv | default dict -}}
+{{- range $key := list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- if hasKey $sourceEnv $key -}}
+{{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $sourceEnv "AGENTCC_CONTROL_PLANE_TOKEN" -}}
+{{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
 {{- end -}}
 {{- end -}}
 {{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}

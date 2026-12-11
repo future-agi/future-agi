@@ -50,11 +50,16 @@ not references to other variables; single quotes protect literal dollar signs.
 Fresh setup does not import the optional `AGENTCC_ADMIN_TOKEN_PREVIOUS`.
 To end an overlap, remove or empty that entry in the file and rerun the
 production `up` command for both services.
+The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
+only its owner can open (mode `600`, as setup writes it). It names the setting
+or the file and stops before Compose runs; the production overlay also stops
+`backend` and `agentcc-gateway` without the token. For a file other users can
+open, run `chmod 600 deploy/.env.production` as its owner.
 
 Manual flow (only after the same prerequisite; do not copy over an existing file):
 
 ```bash
-cp deploy/.env.production.example deploy/.env.production
+install -m 600 deploy/.env.production.example deploy/.env.production
 # fill in REQUIRED values; use the installed credentials for retained data
 python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml config --quiet
@@ -740,6 +745,10 @@ use the staged, verified images. `apply` then starts the stack with the same
 `--env-file`, compose files and `up -d --no-build --wait` as above, with the
 file authoritative over shell exports. Check out the release tag first:
 bin/update refuses to start new images with another release's compose files.
+The job commands it prints run through the helper, which takes only an env
+file at mode `600`. Set that mode before `apply --stage`: bin/update records
+the file's mode when it writes the pins, so leave it unchanged until `apply`
+has finished.
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z

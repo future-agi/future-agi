@@ -86,6 +86,9 @@ services:
 
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    # Stops Compose on an empty AGENTCC_ADMIN_TOKEN. Only Compose reads this
+    # key; the container takes the token from the service env file below.
+    x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?the backend and gateway need the admin token}"
     env_file:
       - ${FI_ADMIN_ENV_DIR:?use the target release updater or production Compose helper}/backend.env
     environment:
@@ -125,6 +128,8 @@ services:
 
   agentcc-gateway:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:?must be set for production}
+    # As on the backend; AGENTCC_CONTROL_PLANE_TOKEN is the same token.
+    x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?the backend and gateway need the admin token}"
     env_file:
       - ${FI_ADMIN_ENV_DIR:?use the target release updater or production Compose helper}/gateway.env
     environment:

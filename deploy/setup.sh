@@ -112,6 +112,12 @@ dotenv_literal() {
 }
 
 if [[ -f "$ENV_FILE" ]]; then
+  # The file holds the installation's credentials: only its owner may open it.
+  # Exit 0 when its group or other users have any access.
+  if python3 -I -c 'import os, sys; sys.exit(not os.stat(sys.argv[1]).st_mode & 0o077)' "$ENV_FILE"; then
+    err "$ENV_FILE is open to other users and holds the installation's credentials: run chmod 600 $ENV_FILE"
+    exit 1
+  fi
   say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   say "Missing settings must be added explicitly; setup never rotates retained credentials."
 else

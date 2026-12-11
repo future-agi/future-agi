@@ -804,7 +804,9 @@ and moving on. Use the command for your deployment each time:
 - **Production overlay:** Set both `AGENTCC_ADMIN_TOKEN` and
   `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the `--env-file`
   that the production Compose helper reads. The helper passes both tokens to
-  `backend` and `agentcc-gateway`.
+  `backend` and `agentcc-gateway`. It reads only a file its owner alone can
+  open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
+  open, run `chmod 600 deploy/.env.production`.
   At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
   do not delete the entry. Run the production command from the repository root
   at every step:

@@ -24,6 +24,9 @@ from deploy.update.envfile import read_env  # noqa: E402
 CURRENT = "AGENTCC_ADMIN_TOKEN"
 PREVIOUS = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
 MANUAL_COMPOSE_PREFIX = ("python3", "-I", "deploy/update/production_compose.py")
+HELPER = ROOT / "deploy/update/production_compose.py"
+# What the helper runs in place of Compose in the helper tests: it exits 7.
+HELPER_CHILD = (sys.executable, "-c", "import sys; sys.exit(7)")
 APPLICATION_SECRETS = (
     "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
     "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
@@ -128,6 +131,26 @@ else:
 
     def calls(self):
         return [json.loads(line) for line in self.record.read_text().splitlines()]
+
+    def write_config(self, text=b"# supplied retained configuration\n"):
+        """An installed file as setup leaves one: owner-only, with the admin token."""
+        content = text + f"{CURRENT}=retained-fixture\n".encode()
+        self.config.write_bytes(content)
+        self.config.chmod(0o600)
+        return content
+
+    def run_helper(self, env_text, *, mode=0o600):
+        """The production Compose helper on env_text, running HELPER_CHILD."""
+        if self.config.exists():
+            self.config.chmod(0o600)
+        self.config.write_text(env_text)
+        self.config.chmod(mode)
+        return subprocess.run(
+            [sys.executable, "-I", str(HELPER), *HELPER_CHILD,
+             "--env-file", str(self.config)],
+            cwd=self.root, env={"PATH": os.defpath}, text=True,
+            capture_output=True, timeout=10,
+        )
 
     def assert_no_lifecycle(self):
         self.assertFalse(any("pull" in call or "up" in call for call in self.calls()))
@@ -248,6 +271,7 @@ else:
         self.assertEqual(list(backups.iterdir()), [])
 
         self.config.write_text(f"{CURRENT}=installed-fixture\n")
+        self.config.chmod(0o600)
         self.assertEqual(backup().returncode, 0)
         [archive] = backups.iterdir()
         self.assertRegex(archive.name, r"^pg-\d{4}-\d{2}-\d{2}\.sql\.gz$")
@@ -563,6 +587,7 @@ else:
         expected = {key: "retained-" + key for key in APPLICATION_SECRETS}
         original = "".join(f"{key}={value}\n" for key, value in expected.items()).encode()
         self.config.write_bytes(original)
+        self.config.chmod(0o600)
         conflicts = {key: f"private-conflicting-{key}" for key in APPLICATION_SECRETS}
         result = self.run_setup("--non-interactive", "--skip-up",
                                 SETUP_TEST_ABSENT_ENV=json.dumps(list(APPLICATION_SECRETS)), **conflicts)
@@ -656,17 +681,79 @@ else:
         self.assert_no_lifecycle()
 
     def test_existing_configuration_is_never_overwritten_or_secrets_regenerated(self):
-        original = b"# operator-owned retained credentials\n"
-        self.config.write_bytes(original)
+        original = self.write_config(b"# operator-owned retained credentials\n")
         result = self.run_setup("--skip-up", stdin="yes\n")
         self.assertEqual(result.returncode, 0)
         self.assertTrue(self.config.read_bytes() == original)
         self.assertFalse(any(call[0] == "openssl" for call in self.calls()))
         self.assert_no_lifecycle()
 
+    def test_existing_configuration_open_to_other_users_is_refused_before_compose(self):
+        original = self.write_config(b"# operator-owned retained credentials\n")
+        for mode in (0o640, 0o604, 0o620):
+            with self.subTest(mode=oct(mode)):
+                self.config.chmod(mode)
+                result = self.run_setup("--non-interactive", "--skip-up")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("is open to other users", result.stderr)
+                self.assertIn("chmod 600", result.stderr)
+                self.assertEqual(self.config.stat().st_mode & 0o777, mode)
+                self.assertTrue(self.config.read_bytes() == original)
+        self.assertFalse(any("config" in call for call in self.calls()))
+        self.assert_no_lifecycle()
+
+    def test_existing_configuration_without_the_admin_token_is_refused(self):
+        for entry in ("", f"{CURRENT}=\n", f'{CURRENT}=""\n', f"{CURRENT}=''\n"):
+            with self.subTest(entry=entry):
+                self.config.write_text(
+                    "# operator-owned retained credentials\n" + entry
+                )
+                self.config.chmod(0o600)
+                result = self.run_setup("--non-interactive", "--skip-up")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Invalid production configuration", result.stderr)
+        # The helper stops before Compose runs.
+        self.assertFalse(any("config" in call for call in self.calls()))
+        self.assert_no_lifecycle()
+
+    def test_helper_requires_the_current_admin_token(self):
+        for entry in ("", f"{CURRENT}=\n", f'{CURRENT}=""\n', f"{CURRENT}=''\n"):
+            with self.subTest(entry=entry):
+                result = self.run_helper(
+                    f"SECRET_KEY=other-fixture\n{PREVIOUS}=retiring-fixture\n{entry}"
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"set {CURRENT} in {self.config}", result.stderr)
+                output = result.stdout + result.stderr
+                for value in ("other-fixture", "retiring-fixture"):
+                    self.assertTrue(value not in output, value)
+
+    def test_helper_accepts_the_current_token_with_or_without_the_previous_one(self):
+        for previous in (None, "", "''", '""', "retiring-fixture"):
+            with self.subTest(previous=previous):
+                entry = "" if previous is None else f"{PREVIOUS}={previous}\n"
+                result = self.run_helper(f"{CURRENT}=current-fixture\n{entry}")
+                self.assertEqual(result.returncode, 7)
+                output = result.stdout + result.stderr
+                for value in ("current-fixture", "retiring-fixture"):
+                    self.assertTrue(value not in output, value)
+
+    def test_helper_refuses_an_env_file_other_users_can_open(self):
+        env_text = f"{CURRENT}=current-fixture\n"
+        for mode in (0o644, 0o640, 0o604, 0o620, 0o602, 0o610, 0o601):
+            with self.subTest(mode=oct(mode)):
+                result = self.run_helper(env_text, mode=mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{self.config} is open to other users", result.stderr)
+                self.assertIn(f"(mode {mode:04o})", result.stderr)
+                self.assertIn(f"chmod 600 {self.config}", result.stderr)
+                self.assertTrue("current-fixture" not in result.stdout + result.stderr)
+        for mode in (0o600, 0o400):
+            with self.subTest(mode=oct(mode)):
+                self.assertEqual(self.run_helper(env_text, mode=mode).returncode, 7)
+
     def test_invalid_retained_config_is_not_silently_repaired(self):
-        original = b"# missing required credentials\n"
-        self.config.write_bytes(original)
+        original = self.write_config(b"# missing required credentials\n")
         result = self.run_setup("--non-interactive", "--skip-up", SETUP_TEST_INVALID_CONFIG="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.config.read_bytes() == original)
@@ -674,22 +761,23 @@ else:
         self.assert_no_lifecycle()
 
     def test_retained_catalog_credentials_cannot_be_overridden_by_ambient_environment(self):
-        original = b"# installed catalog credentials must come from this file\n"
-        self.config.write_bytes(original)
+        original = self.write_config(
+            b"# installed catalog credentials must come from this file\n"
+        )
         result = self.run_setup("--non-interactive", "--skip-up", SETUP_TEST_FILE_CREDENTIALS_ONLY="1")
         self.assertEqual(result.returncode, 0)
         self.assertTrue(self.config.read_bytes() == original)
         self.assert_no_lifecycle()
 
     def test_boot_requires_explicit_initialization_confirmation(self):
-        self.config.write_text("# supplied retained configuration\n")
+        self.write_config()
         result = self.run_setup("--non-interactive")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--confirm-initialized", result.stderr)
         self.assert_no_lifecycle()
 
     def test_confirmed_boot_validates_then_pulls_and_waits_without_building(self):
-        self.config.write_text("# supplied retained configuration\n")
+        self.write_config()
         result = self.run_setup("--non-interactive", "--confirm-initialized")
         self.assertEqual(result.returncode, 0)
         calls = self.calls()
@@ -719,7 +807,7 @@ else:
         )
 
     def test_local_or_latest_collector_image_is_rejected_before_pull(self):
-        self.config.write_text("# supplied retained configuration\n")
+        self.write_config()
         for tag in ("local", "latest"):
             with self.subTest(tag=tag):
                 result = self.run_setup("--non-interactive", "--confirm-initialized", FI_COLLECTOR_VERSION=tag)
@@ -727,7 +815,7 @@ else:
                 self.assert_no_lifecycle()
 
     def test_failed_boot_is_not_retried_or_reported_successful(self):
-        self.config.write_text("# supplied retained configuration\n")
+        self.write_config()
         result = self.run_setup("--non-interactive", "--confirm-initialized", SETUP_TEST_UP_EXIT="19")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
