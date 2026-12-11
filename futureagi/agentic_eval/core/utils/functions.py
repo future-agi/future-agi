@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import filetype
 import structlog
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
@@ -592,9 +593,11 @@ def detect_input_type(input_item: Any) -> dict:
                         max_bytes=_URL_SNIFF_BYTES,
                         truncate_at_max_bytes=True,
                     )
-                except SsrfBlocked:
+                except SsrfBlocked as exc:
                     logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
-                    return "text"
+                    raise MediaNotAccessibleError(
+                        "Media URL is not accessible (blocked by SSRF policy)"
+                    ) from exc
                 if response.status_code in (200, 206):
                     content = response.content[:_URL_SNIFF_BYTES]
                     kind = filetype.guess(content)
@@ -824,6 +827,8 @@ def detect_input_type(input_item: Any) -> dict:
                         return "image"
                 return "text"
             return "text"
+        except MediaNotAccessibleError:
+            raise
         except Exception as e:
             # If any error occurs during detection, default to text
             logger.error(f"Error detecting input type: {e}\n{traceback.format_exc()}")
@@ -879,5 +884,7 @@ def detect_input_type(input_item: Any) -> dict:
             return {"type": detect_single_item(input_item)}
         else:
             return {"type": detect_single_item(input_item)}
+    except MediaNotAccessibleError:
+        raise
     except Exception as e:
         return {"type": "text", "error": str(e)}

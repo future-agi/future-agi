@@ -421,3 +421,136 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
     assert async_poll.status_code == 200, async_poll.content
     async_poll_result = async_poll.json()["result"]["result"]
     assert len(async_poll_result["data"]["children"]) == 2
+
+
+@pytest.mark.django_db
+def test_composite_eval_idempotency_replay_conflict_and_api_call_logs(
+    api_client, user, organization, workspace
+):
+    """OME-1824 AC3 & AC4:
+    - Composite POST /sdk/api/v1/new-eval/ with Idempotency-Key executes once,
+      records APICallLog rows for children + zero-cost parent, replays the exact
+      response without duplicate Evaluation or APICallLog rows on retry, and
+      returns 409 idempotency_key_reused when the same key is reused with a
+      different body."""
+    from accounts.models.user import OrgApiKey
+    from ee.usage.models.usage import APICallLog
+    from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+    from model_hub.models.evaluation import Evaluation
+
+    child_a = EvalTemplate.objects.create(
+        name=f"comp-idem-a-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        config={
+            "eval_type_id": "LevenshteinSimilarity",
+            "function_eval": True,
+            "required_keys": ["output", "expected"],
+            "output": "score",
+        },
+    )
+    child_b = EvalTemplate.objects.create(
+        name=f"comp-idem-b-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        config={
+            "eval_type_id": "LevenshteinSimilarity",
+            "function_eval": True,
+            "required_keys": ["output", "expected"],
+            "output": "score",
+        },
+    )
+    parent = EvalTemplate.objects.create(
+        name=f"comp-idem-parent-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_function="weighted_avg",
+        config={"output": "score"},
+    )
+    CompositeEvalChild.objects.create(parent=parent, child=child_a, weight=1.0, order=0)
+    CompositeEvalChild.objects.create(parent=parent, child=child_b, weight=1.0, order=1)
+
+    api_key = OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        type="system",
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=api_key.api_key,
+        HTTP_X_SECRET_KEY=api_key.secret_key,
+    )
+
+    idem_key = f"comp-idem-{uuid4().hex}"
+    body = {
+        "eval_name": parent.name,
+        "inputs": {"output": "hello world", "expected": "hello world"},
+        "is_async": False,
+    }
+
+    # 1) First POST runs parent + 2 children and creates APICallLog parent + child rows
+    first = api_client.post(
+        "/sdk/api/v1/new-eval/",
+        body,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem_key,
+    )
+    assert first.status_code == 200, first.content
+    first_json = first.json()
+    first_entry = first_json["result"][0]["evaluations"][0]
+    assert len(first_entry["data"]["children"]) == 2
+
+    eval_count_after_first = Evaluation.objects.filter(
+        organization=organization, eval_template=parent
+    ).count()
+    assert eval_count_after_first == 1
+
+    logs_after_first = list(
+        APICallLog.objects.filter(organization=organization).values(
+            "source_id", "cost", "deducted_cost"
+        )
+    )
+    source_ids = {str(row["source_id"]) for row in logs_after_first}
+    assert str(parent.id) in source_ids
+    assert str(child_a.id) in source_ids
+    assert str(child_b.id) in source_ids
+    parent_logs = [r for r in logs_after_first if str(r["source_id"]) == str(parent.id)]
+    assert len(parent_logs) == 1
+    assert float(parent_logs[0]["cost"] or 0) == 0.0
+    assert float(parent_logs[0]["deducted_cost"] or 0) == 0.0
+    log_count_after_first = len(logs_after_first)
+
+    # 2) Replay with same Idempotency-Key & same body returns identical response without re-running or duplicating logs
+    replay = api_client.post(
+        "/sdk/api/v1/new-eval/",
+        body,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem_key,
+    )
+    assert replay.status_code == 200, replay.content
+    assert replay.json() == first_json
+    assert (
+        Evaluation.objects.filter(
+            organization=organization, eval_template=parent
+        ).count()
+        == eval_count_after_first
+    )
+    assert (
+        APICallLog.objects.filter(organization=organization).count()
+        == log_count_after_first
+    )
+
+    # 3) Same Idempotency-Key with different payload -> 409 idempotency_key_reused
+    conflict = api_client.post(
+        "/sdk/api/v1/new-eval/",
+        {
+            "eval_name": parent.name,
+            "inputs": {"output": "different payload", "expected": "different"},
+            "is_async": False,
+        },
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem_key,
+    )
+    assert conflict.status_code == 409, conflict.content
+    assert conflict.json().get("code") == "idempotency_key_reused"

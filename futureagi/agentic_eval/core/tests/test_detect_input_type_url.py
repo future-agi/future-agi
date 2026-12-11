@@ -6,6 +6,7 @@ multi-megabyte objects are never pulled in full."""
 import pytest
 
 from agentic_eval.core.utils import functions as functions_module
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from tfc.utils.ssrf_guard import SsrfResponse
 
 
@@ -55,10 +56,9 @@ def test_url_sniff_identifies_png_magic_with_generic_content_type(monkeypatch):
 
 @pytest.mark.unit
 def test_url_sniff_blocks_private_and_imds_urls():
-    # Real SSRF guard blocks metadata and loopback endpoints before any network I/O.
-    assert functions_module.detect_input_type(
-        "http://169.254.169.254/latest/meta-data/"
-    ) == {"type": "text"}
-    assert functions_module.detect_input_type("http://127.0.0.1:8080/secret.wav") == {
-        "type": "text"
-    }
+    # Real SSRF guard blocks metadata and loopback endpoints before any network I/O
+    # and raises MediaNotAccessibleError instead of falling back to plain text.
+    with pytest.raises(MediaNotAccessibleError):
+        functions_module.detect_input_type("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(MediaNotAccessibleError):
+        functions_module.detect_input_type("http://127.0.0.1:8080/secret.wav")

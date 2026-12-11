@@ -21,6 +21,7 @@ from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.file_processor
     _extract_pdf_text,
     _fetch_text_content,
 )
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from evaluations.engine.instance import create_eval_instance
 from evaluations.engine.preprocessing import preprocess_inputs
@@ -52,7 +53,8 @@ def test_file_processor_and_detect_input_type_block_ssrf_before_network(blocked_
     with patch("tfc.utils.ssrf_guard._open_pinned_pool") as mock_pool:
         assert _extract_pdf_text(blocked_url) is None
         assert _fetch_text_content(blocked_url) is None
-        assert detect_input_type(blocked_url) == {"type": "text"}
+        with pytest.raises(MediaNotAccessibleError):
+            detect_input_type(blocked_url)
         mock_pool.assert_not_called()
 
 
