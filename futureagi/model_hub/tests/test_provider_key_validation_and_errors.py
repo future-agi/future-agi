@@ -12,8 +12,8 @@ import requests
 from model_hub.utils.provider_key_probe import (
     KEY_FORBIDDEN_MESSAGE,
     KEY_MALFORMED_MESSAGE,
-    KEY_PROBE_UNREACHABLE_MESSAGE,
     KEY_REJECTED_MESSAGE,
+    KEY_VERIFICATION_NOT_VERIFIED,
     ProviderKeyValidationError,
     should_validate_provider_keys_on_save,
     validate_provider_api_key,
@@ -92,15 +92,15 @@ def test_validate_provider_api_key_rejects_invalid_and_accepts_valid(settings):
     ):
         validate_provider_api_key("deepgram", "valid-scoped-deepgram-key")
 
-    # Network failure raises typed unreachable error.
+    # Network failure allows saving as explicitly "not_verified" instead of 400.
     with patch(
         "model_hub.utils.provider_key_probe.requests.get",
         side_effect=requests.exceptions.Timeout("timed out"),
     ):
-        with pytest.raises(ProviderKeyValidationError) as exc_info:
+        assert (
             validate_provider_api_key("openrouter", "timeout-key-value")
-        assert str(exc_info.value) == KEY_PROBE_UNREACHABLE_MESSAGE
-        assert exc_info.value.code == "provider_unreachable"
+            == KEY_VERIFICATION_NOT_VERIFIED
+        )
 
 
 def test_validate_provider_api_key_rejects_control_chars_and_skips_when_disabled(
@@ -262,3 +262,46 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
     assert resp.status_code == 200, resp.content
     result = resp.json()["result"]
     assert result["error_message"] == expected_msg
+    assert result["status"] == "failed"
+
+    # Partial failure (1 succeeded + 1 failed) reports status="partial"
+    execution.variable_names = {"topic": ["alpha", "beta"]}
+    execution.output = ["Hello alpha", expected_msg]
+    execution.metadata = [{}, {"error": expected_msg}]
+    execution.save(update_fields=["variable_names", "output", "metadata"])
+    template.variable_names = {"topic": ["alpha", "beta"]}
+    template.save(update_fields=["variable_names"])
+
+    resp_partial = api_client.get(
+        f"/model-hub/prompt-templates/{template.id}/get-run-status/",
+        {"template_version": "v1"},
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert resp_partial.status_code == 200, resp_partial.content
+    partial_result = resp_partial.json()["result"]
+    assert partial_result["status"] == "partial"
+    assert partial_result["error_message"] == expected_msg
+
+
+@pytest.mark.django_db
+def test_api_key_create_saves_unreachable_provider_as_not_verified(
+    monkeypatch, api_client, user, organization, workspace
+):
+    """OME-1798: saving a key when the upstream provider probe times out returns
+    200 with verification_status='not_verified' instead of rejecting with 400."""
+    monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "true")
+    api_client.force_authenticate(user=user)
+    with patch(
+        "model_hub.utils.provider_key_probe.requests.get",
+        side_effect=requests.exceptions.Timeout("upstream unreachable"),
+    ):
+        resp = api_client.post(
+            "/model-hub/api-keys/",
+            {"provider": "openai", "key": "test-unreachable-key-123"},
+            format="json",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["result"]["verification_status"] == KEY_VERIFICATION_NOT_VERIFIED

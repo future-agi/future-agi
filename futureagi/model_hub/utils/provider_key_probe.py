@@ -193,9 +193,9 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
             provider=canonical,
             error_type=type(exc).__name__,
         )
-        raise ProviderKeyValidationError(
-            KEY_PROBE_UNREACHABLE_MESSAGE, code="provider_unreachable"
-        ) from None
+        # Allow saving when the upstream provider is temporarily unreachable,
+        # marking the key explicitly as "not_verified" instead of failing 400.
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     status_code = getattr(response, "status_code", 0)
     if 200 <= status_code < 300:
@@ -229,6 +229,4 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
         provider=canonical,
         status_code=status_code,
     )
-    raise ProviderKeyValidationError(
-        KEY_PROBE_FAILED_MESSAGE, code="provider_validation_failed"
-    )
+    return KEY_VERIFICATION_NOT_VERIFIED

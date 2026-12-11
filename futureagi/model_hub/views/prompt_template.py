@@ -1868,6 +1868,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
             error_message = None
             still_streaming = False
+            failed_count = 0
             for i in range(max_len):
                 cache_key = (
                     f"prompt_template_{template.id}_{version_to_use}_run_prompt_{i}"
@@ -1882,6 +1883,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     data["last_chunk_pos"] = last_chunk_pos
                     if cached_data.get("error"):
                         error_message = cached_data.get("error")
+                        failed_count += 1
 
                     # Any cache entry means that iteration is still streaming
                     still_streaming = True
@@ -1890,11 +1892,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     stored_err = stored_metadata[i].get("error")
                     if stored_err:
                         error_message = stored_err
+                        failed_count += 1
 
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
-            if run_status is None:
+            if not still_streaming and failed_count > 0:
+                run_status = "failed" if failed_count >= max_len else "partial"
+            elif run_status is None:
                 finished = not still_streaming and len(data["output"]) == max_len
                 run_status = "completed" if finished else "running"
 

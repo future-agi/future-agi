@@ -99,4 +99,24 @@ describe("KeyCard validation error surfacing", () => {
     });
     expect(onKeySaved).not.toHaveBeenCalled();
   });
+
+  it("renders 'Not verified' without a green checkmark when verification_status is not_verified (OME-1798)", () => {
+    renderKeyCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        hasKey: true,
+        maskedKey: "sk-****1234",
+        verification_status: "not_verified",
+        type: "string",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    expect(screen.getByTestId("key-not-verified-badge")).toHaveTextContent(
+      "Not verified",
+    );
+    expect(screen.queryByTestId("key-verified-check")).toBeNull();
+  });
 });
