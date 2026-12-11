@@ -770,6 +770,8 @@ def create_eval_instance(
     )
     if jev_selection:
         model = effective_model
+    elif binding_model:
+        model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 
