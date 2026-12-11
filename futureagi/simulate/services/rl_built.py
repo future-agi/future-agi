@@ -315,9 +315,11 @@ def pair_unserved(
     """The scenario keys the pair's sealed bundle says a trainer's sandbox cannot serve, as
     its build listed them (``rl_certify_data``), for the environment's own agent.
 
-    Read before a lock exists, so a lock can split only what will be played. Empty for a
-    pair that is not built from an agent, has no READY bundle, or whose build listed none:
-    such a pair locks as before. No archive is read."""
+    Read before a lock exists, so a lock can split only what will be played. A bundle whose
+    build listed nothing takes what a sandbox of an earlier lock of the same pair and
+    bundle reported instead. Empty for a pair that is not built from an agent, has no READY
+    bundle, or about which neither says anything: such a pair locks as before. No archive
+    is read."""
     kinds = (
         getattr(environment_version, "hash_kind", None),
         getattr(suite_version, "hash_kind", None),
@@ -331,7 +333,7 @@ def pair_unserved(
     from simulate.models.harness_versioning import HarnessAssembledBundle
 
     key = assembly.bundle_key(runtime, environment_version, suite_version)
-    data = (
+    row = (
         HarnessAssembledBundle._base_manager.filter(
             job_id=job.id,
             assembly_key=key,
@@ -339,11 +341,47 @@ def pair_unserved(
             deleted=False,
         )
         .order_by("-updated_at")
-        .values_list("rl_certify_data", flat=True)
+        .values("bundle_digest", "rl_certify_data")
         .first()
     )
+    if row is None:
+        return frozenset()
+    data = row["rl_certify_data"]
     unserved = data.get("unserved") if isinstance(data, dict) else None
-    return frozenset(map(str, unserved)) if isinstance(unserved, dict) else frozenset()
+    if not isinstance(unserved, dict):
+        # A report is about one bundle: a row without a digest has none to match it with.
+        digest = row["bundle_digest"]
+        unserved = (
+            _reported_unserved(job, environment_version, suite_version, digest)
+            if digest
+            else {}
+        )
+    return frozenset(map(str, unserved))
+
+
+def _reported_unserved(
+    job: Any, environment_version: Any, suite_version: Any, digest: str
+) -> dict[str, Any]:
+    """What a sandbox of the newest earlier lock of the pair reported it cannot serve
+    (``remember_unserved``), when that lock ran the bundle ``digest``. ``{}`` without one."""
+    reports = (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment_id=job.id,
+            environment_version_id=environment_version.id,
+            suite_version_id=suite_version.id,
+            rl_unserved__isnull=False,
+        )
+        .order_by("-locked_at")
+        .values_list("rl_unserved", flat=True)
+    )
+    for stored in reports[:5]:
+        if (
+            isinstance(stored, dict)
+            and stored.get("bundle_digest") == digest
+            and isinstance(stored.get("unserved"), dict)
+        ):
+            return stored["unserved"]
+    return {}
 
 
 def _filter_unserved_to_lock(
