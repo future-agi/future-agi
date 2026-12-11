@@ -157,6 +157,14 @@ export default function OverviewPanel({
   const imageRuntimeLabel = containerImage?.runtime
     ? containerImageRuntimeLabel(containerImage.runtime)
     : null;
+  const suppliedArtifactsLabel = (() => {
+    const src = containerImage?.artifactSources;
+    if (!src) return null;
+    const parts = [];
+    if (src.tables === "supplied") parts.push("Tables");
+    if (src.tools === "supplied") parts.push("Tools");
+    return parts.length > 0 ? `${parts.join(" & ")} (supplied)` : null;
+  })();
 
   const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
   const startingData =
@@ -343,6 +351,12 @@ export default function OverviewPanel({
         ) : null}
         {imageRuntimeLabel ? (
           <Fact label={OVERVIEW_COPY.facts.runtime} value={imageRuntimeLabel} />
+        ) : null}
+        {suppliedArtifactsLabel ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.suppliedArtifacts}
+            value={suppliedArtifactsLabel}
+          />
         ) : null}
         {containerImage && onReinspectImage ? (
           <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>

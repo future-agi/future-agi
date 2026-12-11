@@ -82,6 +82,8 @@ export function FoundAgents({
       log={scanLog}
       loading={scanLogQuery.isLoading}
       error={scanLogQuery.error}
+      onRetry={scanLogQuery.refetch}
+      retrying={Boolean(scanLogQuery.isFetching)}
       title={scanLog?.title || "Code scan"}
       subtitle={logSubtitle}
       emptyText="No sandbox log recorded for this scan yet."

@@ -647,7 +647,7 @@ def test_google_profile_fault_stops_sign_in(providers, owner):
 @pytest.mark.parametrize(
     ("model", "method", "reason"),
     [
-        (User, "get", "account_resolution_failed"),
+        (User, "filter", "account_resolution_failed"),
         (AuthToken, "create", "session_issue_failed"),
     ],
 )

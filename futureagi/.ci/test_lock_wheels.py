@@ -6,6 +6,8 @@ import hashlib
 import importlib.util
 import io
 import itertools
+import json
+import os
 import pathlib
 import re
 import subprocess
@@ -504,7 +506,12 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
         # queue-forks: the cache login's fork answer, not the wheels' path.
-        self.assertIn("\n    needs: [changes, lock-wheels, queue-forks]\n", shard)
+        # e2e-images: built with the same wheels (its backend entry places them);
+        # e2e-images-frontend: the single shared frontend this leg runs.
+        self.assertIn(
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            " ".join(shard.split()).replace("[ ", "[").replace(", ]", "]"),
+        )
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)
         self.assertIn(
@@ -782,6 +789,427 @@ class BuiltTest(unittest.TestCase):
                 tags = [w["url"].rsplit("/", 1)[1] for w in entry.get("wheels", [])]
                 linux = [t for t in tags if "linux" in t and "x86_64" in t]
                 self.assertEqual(linux, [], f"{item.name} now has a Linux wheel")
+
+
+class SavedArtifactFallbackTest(unittest.TestCase):
+    REPO = "future-agi/future-agi"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        self.lock = self.dir / "uv.lock"
+        self.lock.write_text(built_lock_text())
+        self.items = lock_wheels.locked_all(self.lock)
+        self.built_items = lock_wheels.built_all(self.lock)
+        self.key = lock_wheels.key(self.items, self.built_items)
+        self.built_wheel = lock_wheels.wheel_name(self.built_items[0])
+
+    def _zip_bytes(self, files: dict[str, bytes]) -> tuple[bytes, str]:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        raw = buf.getvalue()
+        return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def _trusted_payloads(
+        self,
+        raw: bytes,
+        digest: str,
+        *,
+        run_overrides=None,
+        job_overrides=None,
+        artifact_overrides=None,
+    ):
+        artifact = {
+            "id": 77,
+            "name": self.key,
+            "expired": False,
+            "size_in_bytes": len(raw),
+            "digest": digest,
+            "created_at": "2026-12-09T10:02:00Z",
+            "workflow_run": {
+                "id": 9001,
+                "repository_id": 123,
+                "head_repository_id": 123,
+                "head_branch": "dev",
+            },
+            **(artifact_overrides or {}),
+        }
+        run = {
+            "id": 9001,
+            "event": "push",
+            "head_branch": "dev",
+            "path": lock_wheels.WORKFLOW,
+            "repository": {"full_name": self.REPO},
+            "head_repository": {"full_name": self.REPO},
+            **(run_overrides or {}),
+        }
+        job = {
+            "id": 501,
+            "run_id": 9001,
+            "name": lock_wheels.PRODUCER_JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "2026-12-09T10:00:00Z",
+            "completed_at": "2026-12-09T10:03:00Z",
+            **(job_overrides or {}),
+        }
+        return artifact, run, job
+
+    def test_restores_verified_dev_push_artifact_on_cache_miss(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        artifact, run, job = self._trusted_payloads(raw, digest)
+        root = f"repos/{self.REPO}/actions"
+        routes = {
+            f"{root}/artifacts?name={self.key}&per_page=100": json.dumps(
+                {"artifacts": [artifact]}
+            ).encode(),
+            f"{root}/runs/9001": json.dumps(run).encode(),
+            f"{root}/runs/9001/jobs?filter=latest&per_page=100&page=1": json.dumps(
+                {"total_count": 1, "jobs": [job]}
+            ).encode(),
+            f"{root}/artifacts/77/zip": raw,
+        }
+        cache = self.dir / "cache"
+        calls: list[str] = []
+
+        def fake_api(endpoint: str) -> bytes:
+            calls.append(endpoint)
+            return routes[endpoint]
+
+        restored = lock_wheels.restore_saved_artifact(
+            self.key,
+            self.items,
+            self.built_items,
+            cache,
+            api=fake_api,
+            environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+        )
+        self.assertEqual(
+            sorted(restored), sorted([self.items[0].filename, self.built_wheel])
+        )
+        self.assertEqual((cache / self.items[0].filename).read_bytes(), WHEEL)
+        self.assertTrue(
+            lock_wheels.built_ok(cache / self.built_wheel, self.built_items[0])
+        )
+        self.assertEqual(len(calls), 4)
+
+        # Second call sees complete cache and makes ZERO API calls.
+        calls.clear()
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=fake_api,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+        self.assertEqual(calls, [])
+
+    def test_rejects_untrusted_runs_and_tampered_archives(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        base_art, base_run, base_job = self._trusted_payloads(raw, digest)
+        self.assertTrue(
+            lock_wheels.trusted_artifact_run(base_run, self.REPO, [base_job], base_art)
+        )
+        untrusted = [
+            ("pull_request event", {"event": "pull_request"}, {}, {}),
+            ("non-dev branch", {"head_branch": "feature"}, {}, {}),
+            ("wrong workflow", {"path": ".github/workflows/other.yml"}, {}, {}),
+            (
+                "fork head_repository",
+                {"head_repository": {"full_name": "fork/future-agi"}},
+                {},
+                {},
+            ),
+            ("failed plan job", {}, {"conclusion": "failure"}, {}),
+            (
+                "created before job start",
+                {},
+                {},
+                {"created_at": "2026-12-09T09:59:59Z"},
+            ),
+            ("created after job end", {}, {}, {"created_at": "2026-12-09T10:03:01Z"}),
+        ]
+        for label, r_over, j_over, a_over in untrusted:
+            with self.subTest(case=label):
+                art, run, job = self._trusted_payloads(
+                    raw,
+                    digest,
+                    run_overrides=r_over,
+                    job_overrides=j_over,
+                    artifact_overrides=a_over,
+                )
+                self.assertFalse(
+                    lock_wheels.trusted_artifact_run(run, self.REPO, [job], art)
+                )
+
+        # Tampered zip digest, wrong wheel hash, traversal name, or wrong built wheel all raise.
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                raw, "sha256:" + "0" * 64, self.items, self.built_items, self.dir / "c1"
+            )
+        bad_wheel_raw, bad_wheel_digest = self._zip_bytes(
+            {self.items[0].filename: b"tampered", self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                bad_wheel_raw,
+                bad_wheel_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c2",
+            )
+        traversal_raw, traversal_digest = self._zip_bytes(
+            {"../evil.whl": WHEEL, self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                traversal_raw,
+                traversal_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c3",
+            )
+
+    def test_api_errors_fail_open_without_failing_plan(self):
+        cache = self.dir / "cache"
+
+        def boom(_endpoint: str) -> bytes:
+            raise subprocess.CalledProcessError(1, "gh api")
+
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=boom,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+
+    def test_plan_workflow_uses_readonly_merge_group_cache_and_dev_push_upload(self):
+        plan = jobs((ROOT / ".github/workflows/backend-ci.yml").read_text())["plan"]
+        self.assertIn("actions/cache/restore@", plan)
+        self.assertIn("github.event_name == 'merge_group'", plan)
+        self.assertIn("name: ${{ steps.lock-wheels.outputs.key }}", plan)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", plan)
+
+
+class TorchCudaSkipTest(unittest.TestCase):
+    """Non-agentic_eval backend jobs skip the ~2.6 GiB Torch/CUDA wheel stack
+    and preserve an unpruned no-torch uv wheel cache."""
+
+    def test_synthetic_lock_filter_selects_only_torch_and_cuda_packages(self):
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("torchvision", "0.26.0", REGISTRY)
+            + package("torchmetrics", "1.9.0", REGISTRY)
+            + package("torch-fidelity", "0.4.0", REGISTRY)
+            + package("triton", "3.6.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("nvidia-cudnn-cu13", "9.0.0", REGISTRY)
+            + package("cuda-bindings", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+            + package("scipy", "1.14.0", REGISTRY)
+            + package("pytorch-unrelated", "1.0.0", REGISTRY)
+        )
+        self.assertEqual(
+            lock_wheels.torch_cuda_packages(synthetic),
+            [
+                "cuda-bindings",
+                "cuda-toolkit",
+                "nvidia-cublas",
+                "nvidia-cudnn-cu13",
+                "torch",
+                "torch-fidelity",
+                "torchmetrics",
+                "torchvision",
+                "triton",
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = pathlib.Path(tmp) / "uv.lock"
+            lock_path.write_text(synthetic)
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "skip-torch-cuda", str(lock_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                lock_wheels.torch_cuda_packages(synthetic),
+            )
+            lock_path.write_text("[[package]\n")
+            self.assertEqual(lock_wheels.main(["skip-torch-cuda", str(lock_path)]), 1)
+
+    def test_real_lock_torch_cuda_skip_set_has_no_external_non_ml_reverse_deps(self):
+        lock_path = ROOT / "futureagi/uv.lock"
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        skipped = lock_wheels.torch_cuda_all(lock_path)
+        skipped_set = set(skipped)
+        self.assertTrue(lock_wheels.TORCH_CUDA_EXACT <= skipped_set)
+        self.assertTrue(any(name.startswith("nvidia-") for name in skipped))
+        self.assertTrue(any(name.startswith("cuda-") for name in skipped))
+        for name in skipped:
+            self.assertTrue(
+                name in lock_wheels.TORCH_CUDA_EXACT
+                or name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"unexpected package in skip set: {name}",
+            )
+        all_names = {pkg["name"] for pkg in lock["package"]}
+        for name in all_names - skipped_set:
+            self.assertNotIn(name, lock_wheels.TORCH_CUDA_EXACT)
+            self.assertFalse(
+                name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"missed Torch/CUDA package: {name}",
+            )
+        # Fail if any package outside the skip set depends on a skipped package,
+        # except core-backend's own optional `ml` extra.
+        unexpected_rdeps = []
+        for pkg in lock["package"]:
+            pname = pkg["name"]
+            if pname in skipped_set:
+                continue
+            for dep in pkg.get("dependencies", []):
+                if dep["name"] in skipped_set:
+                    unexpected_rdeps.append((pname, "dependencies", dep["name"]))
+            for group, deps in (pkg.get("optional-dependencies") or {}).items():
+                if pname == "core-backend" and group == "ml":
+                    continue
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append(
+                            (pname, f"optional[{group}]", dep["name"])
+                        )
+            for group, deps in (pkg.get("dev-dependencies") or {}).items():
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append((pname, f"dev[{group}]", dep["name"]))
+        self.assertEqual(unexpected_rdeps, [])
+
+    def test_setup_sh_skips_torch_cuda_unless_include_torch_is_true(self):
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name, body in {
+                "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+                "docker": "exit 0",
+            }.items():
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            work = root / "futureagi"
+            work.mkdir()
+            (work / "uv.lock").write_text(synthetic)
+            base_env = {
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "RUNNER_TEMP": str(root),
+                "PROFILE": "tuned",
+            }
+            for include_torch, expected_tail in (
+                (
+                    None,
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                (
+                    "false",
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                ("true", ""),
+            ):
+                with self.subTest(include_torch=include_torch):
+                    (root / "syncs").unlink(missing_ok=True)
+                    env = dict(base_env)
+                    if include_torch is not None:
+                        env["INCLUDE_TORCH"] = include_torch
+                    subprocess.run(
+                        ["bash", str(script)],
+                        env=env,
+                        cwd=work,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    (sync,) = (root / "syncs").read_text().splitlines()
+                    self.assertEqual(
+                        sync,
+                        "sync --frozen --all-extras"
+                        " --no-install-package en-core-web-sm"
+                        " --no-install-package hdbscan"
+                        " --no-compile-bytecode --link-mode hardlink" + expected_tail,
+                    )
+
+    def test_workflow_and_action_wire_include_torch_prune_cache_and_cache_suffix(self):
+        env_action = (
+            ROOT / ".github/actions/backend-test-packages/environment/action.yml"
+        ).read_text()
+        self.assertIn("include-torch:", env_action)
+        self.assertIn("prune-cache: ${{ inputs.include-torch == 'true' }}", env_action)
+        self.assertIn(
+            "cache-suffix: ${{ inputs.include-torch == 'true' && 'full-v2' || 'no-torch-v2' }}",
+            env_action,
+        )
+        self.assertIn("INCLUDE_TORCH: ${{ inputs.include-torch }}", env_action)
+        # Default for include-torch is "false".
+        include_block = env_action.split("\n  include-torch:\n", 1)[1]
+        self.assertIn('default: "false"', include_block)
+
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        all_jobs = jobs(workflow)
+        # Only the shard job passes include-torch, and only for agentic_eval.
+        self.assertIn(
+            "include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}",
+            all_jobs["test"],
+        )
+        for name, job in all_jobs.items():
+            if name != "test":
+                self.assertNotIn(
+                    "include-torch:", job, f"{name} must inherit default false"
+                )
+        db_action = (
+            ROOT / ".github/actions/backend-test-packages/database/action.yml"
+        ).read_text()
+        self.assertNotIn("include-torch:", db_action)
+
+        # saml-multiworker preserves the no-torch wheel cache and skips Torch/CUDA.
+        saml = all_jobs["saml-multiworker"]
+        self.assertIn("prune-cache: false", saml)
+        self.assertIn("cache-suffix: no-torch-v2", saml)
+        self.assertIn("lock_wheels.py skip-torch-cuda uv.lock", saml)
+        self.assertIn('--no-install-package "$pkg"', saml)
 
 
 if __name__ == "__main__":

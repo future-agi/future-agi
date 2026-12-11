@@ -64,6 +64,16 @@ def _cookie_secure():
     return urlsplit(settings.BASE_URL or "").scheme.lower() == "https"
 
 
+def cookie_secure():
+    """Whether sign-in cookies are Secure (the API's public URL is https)."""
+    return _cookie_secure()
+
+
+def cookie_path():
+    """The Path sign-in cookies use, so they work under a path prefix."""
+    return OAUTH_COOKIE_PATH
+
+
 def browser_cookie_name():
     """The browser cookie's name in this environment."""
     return OAUTH_BROWSER_COOKIE_SECURE if _cookie_secure() else OAUTH_BROWSER_COOKIE

@@ -4,6 +4,7 @@ from urllib3.exceptions import HTTPError
 
 from simulate.models import CodeArchive, HarnessAgentVersionRuntime
 from simulate.services.agent_version_steps import snapshot
+from simulate.services.harness_agent_versions import CredentialSet, _encode
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_build_from_agent import _creation
 from simulate.tests.test_build_from_agent import (
@@ -52,6 +53,13 @@ def _holds(version, names):
     ).update(credential_names=names)
 
 
+def _holds_values(version, env_values):
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    runtime.credential_blob = _encode(CredentialSet(env=env_values))
+    runtime.credential_names = sorted(env_values)
+    runtime.save(update_fields=["credential_blob", "credential_names", "updated_at"])
+
+
 class TestConnectedBuildCredentialFiles:
     def test_a_credential_file_the_version_holds_satisfies_its_source(
         self,
@@ -80,6 +88,63 @@ class TestConnectedBuildCredentialFiles:
         gates.scan.return_value = ([], [ADC], 3)
 
         response = _post(client, workspace, _creation(agent))
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, (
+            response.content
+        )
+        assert response.json()["error"] == "credential_file_required"
+
+    def test_a_vertex_off_value_waives_the_credential_file(
+        self,
+        client,  # noqa: F811
+        workspace,
+        gates,  # noqa: F811
+        agent,  # noqa: F811
+        production,  # noqa: F811
+    ):
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+        body = _creation(agent)
+        body["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "false"}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == production.id
+        assert "GOOGLE_APPLICATION_CREDENTIALS_JSON" not in (
+            job.payload["agent"].get("secret_refs") or {}
+        )
+
+    def test_a_vault_stored_vertex_off_value_waives_the_credential_file(
+        self,
+        client,  # noqa: F811
+        workspace,
+        gates,  # noqa: F811
+        agent,  # noqa: F811
+        production,  # noqa: F811
+    ):
+        _holds_values(production, {"GOOGLE_GENAI_USE_VERTEXAI": "false"})
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+
+        job = _job(_post(client, workspace, _creation(agent)))
+
+        assert job.agent_version_id == production.id
+        assert "GOOGLE_APPLICATION_CREDENTIALS_JSON" not in (
+            job.payload["agent"].get("secret_refs") or {}
+        )
+
+    def test_a_request_vertex_on_value_overrides_vault_vertex_off(
+        self,
+        client,  # noqa: F811
+        workspace,
+        gates,  # noqa: F811
+        agent,  # noqa: F811
+        production,  # noqa: F811
+    ):
+        _holds_values(production, {"GOOGLE_GENAI_USE_VERTEXAI": "false"})
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+        body = _creation(agent)
+        body["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "true"}
+
+        response = _post(client, workspace, body)
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, (
             response.content

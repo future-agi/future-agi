@@ -31,6 +31,8 @@ x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
   SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
   # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
   ENV_TYPE: ${ENV_TYPE:-local}
@@ -88,9 +90,10 @@ x-backend-env: &backend-env
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-3600}
+  # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
   ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-7200}
+  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -120,6 +123,7 @@ x-backend-env: &backend-env
   ALK_E2B_TEMPLATE_MEMORY_MB: ${ALK_E2B_TEMPLATE_MEMORY_MB:-8192}
   ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
   ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
+  AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
 
   # LLM gateway + code sandbox + embedding service
   # Compose services must use the gateway's container port. Do not allow an
@@ -321,7 +325,8 @@ services:
   # `docker compose up -d` applies the files before the backend restarts.
   metrics-schema-bootstrap:
     <<: *backend-bootstrap
-    entrypoint: ["python", "-m", "tracer.services.derived_metrics.schema_install"]
+    entrypoint:
+      ["python", "-m", "tracer.services.derived_metrics.schema_install"]
     # --advisory: a failure is logged and exits 0, so only Metrics stays
     # unavailable (metric_schema_not_installed); the rest of the stack starts.
     command: ["--apply", "--advisory"]
@@ -915,6 +920,7 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
