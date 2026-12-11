@@ -281,3 +281,95 @@ func TestBudgetCapRefusesThenReadmitsAfterExpiryDay(t *testing.T) {
 		t.Fatalf("readmitted commit: %+v", st)
 	}
 }
+
+// commitRaceHook calls race just before every pipeline that holds a seen
+// commit's HSETNX is sent, so a test can write the watched keys in between.
+type commitRaceHook struct {
+	race func(ctx context.Context, hsetnx []redis.Cmder)
+}
+
+func (h commitRaceHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h commitRaceHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+
+func (h commitRaceHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		var hsetnx []redis.Cmder
+		for _, c := range cmds {
+			if c.Name() == "hsetnx" {
+				hsetnx = append(hsetnx, c)
+			}
+		}
+		if len(hsetnx) > 0 {
+			h.race(ctx, hsetnx)
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func TestSeenCommitConflictWithTheSameItemIsReused(t *testing.T) {
+	db, ctx := budgetDB(t)
+	other := redis.NewClient(db.r.Options())
+	t.Cleanup(func() { _ = other.Close() })
+	attempts := 0
+	// Another collector commits the same item between this one's read and
+	// its EXEC, which aborts the EXEC.
+	db.r.AddHook(commitRaceHook{race: func(ctx context.Context, hsetnx []redis.Cmder) {
+		attempts++
+		if attempts > 1 {
+			return
+		}
+		for _, c := range hsetnx {
+			a := c.Args()
+			if err := other.HSet(ctx, a[1].(string), a[2].(string), SeenAnyCommitter).Err(); err != nil {
+				t.Error(err)
+			}
+		}
+	}})
+	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
+	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	s.Commit(ctx, []Item{item}, SeenStamp{})
+
+	if attempts != 1 {
+		t.Fatalf("commit pipelines with HSETNX = %d, want 1 (the raced one; the retry has nothing left to write)", attempts)
+	}
+	if st := s.Stats(); st.RedisErrors != 0 {
+		t.Fatalf("a commit conflict resolved by the retry counted as a Redis error: %+v", st)
+	}
+	// A later request reuses the item the other collector committed.
+	later := NewSeenStoreWithOptions(other, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
+	if fresh, reused, _ := later.CheckNew(ctx, []Item{item}); len(fresh) != 0 || reused != 1 {
+		t.Fatalf("committed item not reused: new %v, reused %d", fresh, reused)
+	}
+}
+
+func TestSeenCommitConflictIsRetriedABoundedNumberOfTimes(t *testing.T) {
+	db, ctx := budgetDB(t)
+	other := redis.NewClient(db.r.Options())
+	t.Cleanup(func() { _ = other.Close() })
+	attempts := 0
+	// Every attempt's watched key changes under it (another field of the same
+	// key), so the conflict never clears.
+	db.r.AddHook(commitRaceHook{race: func(ctx context.Context, hsetnx []redis.Cmder) {
+		attempts++
+		key := hsetnx[0].Args()[1].(string)
+		if err := other.HSet(ctx, key, fmt.Sprintf("rival-%d", attempts), SeenAnyCommitter).Err(); err != nil {
+			t.Error(err)
+		}
+	}})
+	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
+	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	s.Commit(ctx, []Item{item}, SeenStamp{})
+
+	if attempts != seenCommitConflictAttempts {
+		t.Fatalf("commit attempts = %d, want %d", attempts, seenCommitConflictAttempts)
+	}
+	if st := s.Stats(); st.RedisErrors != 1 {
+		t.Fatalf("a conflict that outlasts every attempt must count once: %+v", st)
+	}
+	for _, k := range db.r.Keys(ctx, seenKeyPrefix+"*").Val() {
+		if v := db.r.HGet(ctx, k, item.ItemHash).Val(); v != "" {
+			t.Fatalf("aborted commits wrote the item: %s=%q", k, v)
+		}
+	}
+}
