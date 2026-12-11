@@ -1001,6 +1001,20 @@ def _ensure_activities_registered() -> None:
     except ImportError as e:
         log.warning("could_not_load_voice_xl_activities", error=str(e))
 
+    # Verified client call enrichment (Enterprise Edition)
+    try:
+        from ee.voice.temporal.activities.voice_xl import (
+            fetch_verified_client_call_data,
+        )
+
+        register_for_queues(
+            queues=["tasks_xl"],
+            activities=[fetch_verified_client_call_data],
+        )
+        log.info("registered_verified_client_call_activities", count=1)
+    except ImportError as e:
+        log.warning("could_not_load_verified_client_call_activities", error=str(e))
+
     # Register bridge activities
     try:
         from ee.voice.temporal.activities.bridge import run_bridge

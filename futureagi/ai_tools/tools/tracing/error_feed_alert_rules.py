@@ -158,6 +158,8 @@ def _error_result(error: Exception) -> ToolResult:
 
     status = getattr(error, "status_code", None)
     if status == 404:
+        if getattr(error, "field", None) == "project_id":
+            return ToolResult.validation_error(str(error))
         return ToolResult.not_found("Error Feed alert rule", "requested ID")
     if status == 403:
         return ToolResult.permission_denied(str(error))
