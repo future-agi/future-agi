@@ -36,7 +36,6 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
 
-
 # Current facts hold no resource attributes, so a page hydrated from them has no
 # source for the per-session resource-mark flag. Until a page-scoped bounded
 # probe on spans supplies that flag, no bound current-facts read may serve a
