@@ -1105,6 +1105,7 @@ def read_repeat_candidates(
         EvidenceImportCase.objects.filter(
             duplicate_of__in=list(import_of),
             status=EvidenceImportCase.Status.DUPLICATE,
+            evidence_import__environment_id=environment_id,
             evidence_import__deleted=False,
             variant=0,
         )
