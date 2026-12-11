@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import CodeEnvValues from "../forms/CodeEnvValues";
@@ -45,13 +46,19 @@ describe("CodeEnvValues", () => {
     ]);
 
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId("required-mark"),
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId(
+        "required-mark",
+      ),
     ).toBeNull();
 
     expect(
@@ -114,7 +121,9 @@ describe("CodeEnvValues", () => {
 
     const input = screen.getByTestId("env-value-OPENAI_API_KEY");
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toBeInTheDocument();
     fireEvent.change(input, { target: { value: "sk-test" } });
     expect(onValues).toHaveBeenCalledWith({ OPENAI_API_KEY: "sk-test" });
@@ -308,5 +317,110 @@ describe("CodeEnvValues", () => {
     expect(screen.getByTestId("env-scan-note")).toHaveTextContent(
       "We didn't find any keys in your agent's code. If your agent needs keys to run, add them with Paste .env, Upload .env or Add a value.",
     );
+  });
+
+  describe("at least one of a group", () => {
+    const GROUP = {
+      names: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
+      label: "OPENAI_API_KEY or ANTHROPIC_API_KEY",
+    };
+
+    const Typed = (props) => {
+      const [values, setValues] = useState({});
+      return (
+        <CodeEnvValues
+          names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
+          requiredNames={[]}
+          values={values}
+          onValues={setValues}
+          extra={[]}
+          onExtra={vi.fn()}
+          {...props}
+        />
+      );
+    };
+
+    const renderTyped = (props = {}) =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <Typed {...props} />
+        </QueryClientProvider>,
+      );
+
+    it("marks every field of an unmet group with the group's choice", () => {
+      renderTyped({ choiceGroups: [GROUP] });
+
+      GROUP.names.forEach((name) => {
+        expect(screen.getByTestId(`env-error-${name}`)).toHaveTextContent(
+          "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
+        );
+        expect(screen.getByTestId(`env-value-${name}`)).toHaveAttribute(
+          "aria-invalid",
+          "true",
+        );
+      });
+      expect(screen.queryByTestId("env-error-LOG_LEVEL")).toBeNull();
+      expect(screen.getByTestId("env-value-LOG_LEVEL")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
+    });
+
+    it("clears both fields once one of them is filled", () => {
+      renderTyped({ choiceGroups: [GROUP] });
+
+      fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
+        target: { value: "ak-1" },
+      });
+
+      GROUP.names.forEach((name) => {
+        expect(screen.queryByTestId(`env-error-${name}`)).toBeNull();
+        expect(screen.getByTestId(`env-value-${name}`)).toHaveAttribute(
+          "aria-invalid",
+          "false",
+        );
+      });
+    });
+
+    it("keeps a blank-only value counting as unmet", () => {
+      renderTyped({ choiceGroups: [GROUP] });
+
+      fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+        target: { value: "   " },
+      });
+
+      expect(
+        screen.getByTestId("env-error-ANTHROPIC_API_KEY"),
+      ).toHaveTextContent(
+        "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
+      );
+    });
+
+    it("says rejected, not the choice, on a group field the provider rejected", () => {
+      renderTyped({
+        choiceGroups: [GROUP],
+        rejectedNames: ["OPENAI_API_KEY"],
+      });
+
+      expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
+        "The provider rejected this value. Paste a new one.",
+      );
+      expect(
+        screen.getByTestId("env-error-ANTHROPIC_API_KEY"),
+      ).toHaveTextContent(
+        "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
+      );
+    });
+
+    it("shows no choice error without a group", () => {
+      renderTyped();
+
+      expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
+      expect(screen.queryByTestId("env-error-ANTHROPIC_API_KEY")).toBeNull();
+    });
   });
 });

@@ -1307,6 +1307,113 @@ class TestConnectedAgentCreationCheck:
         assert calls.made == [self.CHECKED]
 
 
+def _drawer_build(required_env_names=None):
+    body = {
+        "schema_version": "futureagi.harness-job.v1",
+        "scenario_count": 10,
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+        },
+        "metadata": {"name": "Harbor", "authoring_key": "agent"},
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "visibility": "public",
+            "ref": "main",
+        },
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "credential_values": dict(VALUES),
+    }
+    if required_env_names is not None:
+        body["required_env_names"] = required_env_names
+    return body
+
+
+class TestFormRequiredNames:
+    @pytest.fixture
+    def made(self, monkeypatch):
+        made = []
+        monkeypatch.setattr(
+            service,
+            "check_creation_credentials",
+            lambda *_a, **_k: CreationCheck(
+                report={"checked": True}, required_variable_names=["DB_URL"]
+            ),
+        )
+        monkeypatch.setattr(
+            service,
+            "ensure_environment_agent",
+            lambda _job, **kwargs: made.append(kwargs["check"]),
+        )
+        return made
+
+    def _make(self, user, workspace, form_required_names, **kwargs):
+        payload = {"agent": {"secret_refs": {}, "connector": "auto"}, "metadata": {}}
+        _environment_agent_maker(
+            user.organization,
+            payload,
+            {},
+            None,
+            None,
+            workspace=workspace,
+            form_required_names=form_required_names,
+            **kwargs,
+        )(None)
+
+    def test_the_forms_names_join_the_checks(self, made, user, workspace):
+        self._make(user, workspace, ["Z_KEY", "DB_URL", "A_KEY"])
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["A_KEY", "DB_URL", "Z_KEY"],
+            )
+        ]
+
+    def test_no_form_names_leave_the_check_as_it_was(self, made, user, workspace):
+        self._make(user, workspace, [])
+
+        assert made == [
+            CreationCheck(report={"checked": True}, required_variable_names=["DB_URL"])
+        ]
+
+    def test_a_check_that_did_not_run_keeps_no_names(self, made, user, workspace):
+        self._make(user, workspace, ["A_KEY"], agent_reused=True)
+
+        assert made == [CreationCheck(report={}, required_variable_names=None)]
+
+    def test_a_drawer_build_keeps_the_names_its_form_marked_required(
+        self, client, user, workspace, gates
+    ):
+        job = _job(
+            _post(
+                client,
+                workspace,
+                _drawer_build(
+                    ["FORM_ONLY_KEY", "SIMULATOR_TOKEN", "1BAD", "FORM_ONLY_KEY"]
+                ),
+            )
+        )
+
+        names = _side(job.agent_version_id).required_variable_names
+        assert "FORM_ONLY_KEY" in names
+        assert "SIMULATOR_TOKEN" not in names
+        assert "1BAD" not in names
+        assert names == sorted(set(names))
+        assert "required_env_names" not in job.payload
+
+    def test_a_drawer_build_with_no_form_names_adds_none(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _drawer_build()))
+
+        names = _side(job.agent_version_id).required_variable_names
+        assert names is not None
+        assert "FORM_ONLY_KEY" not in names
+
+
 def _from_version(job, version_id=None):
     version = job.agent_version
     return _body(

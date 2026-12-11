@@ -14,6 +14,7 @@ import UploadConnectFlow from "../UploadConnectFlow";
 const mockConnect = vi.fn();
 const mockUpload = vi.fn();
 const mockUploadSecretFile = vi.fn();
+const mockStopScan = vi.fn();
 const startScanState = vi.hoisted(() => ({
   mutate: () => {},
   isPending: false,
@@ -34,6 +35,8 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ ...startScanState }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+  useStopReplacedScan: () => mockStopScan,
+  useStopScan: () => mockStopScan,
 }));
 
 vi.mock("src/api/simulate-environments/environments", () => ({
@@ -147,6 +150,7 @@ beforeEach(() => {
   mockConnect.mockReset();
   mockUpload.mockReset();
   mockUploadSecretFile.mockReset();
+  mockStopScan.mockReset();
   startScanState.mutate = vi.fn();
   startScanState.isPending = false;
   scanState.data = null;
@@ -354,6 +358,43 @@ describe("UploadConnectFlow", () => {
 
     expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
     expect(startScanState.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a scan that comes back after the upload was replaced", async () => {
+    mockUpload
+      .mockResolvedValueOnce({ source_id: "src-1" })
+      .mockRejectedValueOnce(new Error("rejected"));
+    renderUpload();
+
+    pickFolder("first");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    pickFolder("second");
+    await screen.findByTestId("connect-upload-dropzone-error");
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-old" }),
+    );
+
+    expect(mockStopScan).toHaveBeenCalledWith("scan-old");
+    expect(screen.queryByTestId("found-agent-support")).toBeNull();
+  });
+
+  it("keeps the scan of the upload still shown", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+
+    expect(mockStopScan).not.toHaveBeenCalled();
   });
 
   it("picks the only agent found and doesn't pick it again after the whole folder is chosen", async () => {
