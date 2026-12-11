@@ -402,9 +402,13 @@ export function fixErrorOf(error) {
   const data = error?.response?.data ?? error ?? {};
   const status = error?.response?.status ?? error?.statusCode;
   if (status === 402) {
+    const stringCode =
+      typeof data.error === "string" && /^[a-z][a-z0-9_]*$/.test(data.error)
+        ? data.error
+        : null;
     const entitlement = data.upgrade_required === true;
     return {
-      code: entitlement ? "entitlement" : "usage",
+      code: stringCode || (entitlement ? "entitlement" : "usage"),
       message:
         (typeof data.error === "object" && data.error?.message) ||
         data.message ||

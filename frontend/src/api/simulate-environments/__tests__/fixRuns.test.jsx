@@ -465,6 +465,84 @@ describe("fixErrorOf", () => {
       offerPatch: false,
     });
   });
+
+  it("falls back to usage or entitlement when 402 error is human prose", () => {
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        error: "Insufficient credits to run this epoch.",
+        message: "Insufficient credits to run this epoch.",
+      }),
+    ).toEqual({
+      code: "usage",
+      message: "Insufficient credits to run this epoch.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        upgrade_required: true,
+        error: "Run Epoch is not included on your current plan.",
+        message: "Run Epoch is not included on your current plan.",
+      }),
+    ).toEqual({
+      code: "entitlement",
+      message: "Run Epoch is not included on your current plan.",
+      offerPatch: false,
+    });
+  });
+
+  it("preserves specific 402 and 429 quota and rate-limit error codes", () => {
+    expect(
+      fixErrorOf({
+        statusCode: 402,
+        error: "fix_org_monthly_quota_exceeded",
+        upgrade_required: true,
+        message: "Your plan includes 3 epochs per month (3 used).",
+      }),
+    ).toEqual({
+      code: "fix_org_monthly_quota_exceeded",
+      message: "Your plan includes 3 epochs per month (3 used).",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        response: {
+          status: 402,
+          data: {
+            error: "fix_org_spend_cap_exceeded",
+            message: "Spend cap exceeded.",
+          },
+        },
+      }),
+    ).toEqual({
+      code: "fix_org_spend_cap_exceeded",
+      message: "Spend cap exceeded.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 429,
+        error: "fix_org_queue_limit_exceeded",
+        message: "Too many queued epochs.",
+      }),
+    ).toEqual({
+      code: "fix_org_queue_limit_exceeded",
+      message: "Too many queued epochs.",
+      offerPatch: false,
+    });
+    expect(
+      fixErrorOf({
+        statusCode: 429,
+        error: "fix_start_rate_limited",
+        message: "Too many epochs started this hour (3/hr).",
+      }),
+    ).toEqual({
+      code: "fix_start_rate_limited",
+      message: "Too many epochs started this hour (3/hr).",
+      offerPatch: false,
+    });
+  });
 });
 
 describe("Scenarios tab data", () => {

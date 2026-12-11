@@ -35,6 +35,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     SplitHistory,
+    active_fix_blocker,
     candidate_display_number,
     carried_held_back_keys,
     committed_usd,
@@ -53,6 +54,7 @@ from simulate.selectors.agent_fix import (
     lineage_spent_usd,
     measured_automatically,
     models_called,
+    org_epoch_admission_blocker,
     overridable_regressions,
     recent_lost_models,
     resume_segment,
@@ -79,6 +81,7 @@ from simulate.services.agent_fix_notify import (
 from simulate.services.agent_fix_tree import TreeCheck, require_tree_within_limits
 from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
 from simulate.services.harness_agent_versions import (
+    advisory_xact_lock,
     discard_agent_version,
     make_default,
 )
@@ -830,6 +833,27 @@ def _retry_refused(fix_run: AgentFixRun) -> HostedHarnessError:
     return HostedHarnessError("fix_not_retryable", message, status_code=409)
 
 
+def enforce_org_epoch_admission(
+    organization_id: Any,
+    *,
+    requested_budget_usd: Decimal,
+    count_queue: bool = True,
+    count_monthly_runs: bool = True,
+    check_rate: bool = True,
+) -> None:
+    """Serialize per-org Epoch admission checks and raise on quota, spend, queue, or rate refusal."""
+    advisory_xact_lock(f"simulate.agent_fix.org_admission:{organization_id}")
+    if blocked := org_epoch_admission_blocker(
+        organization_id,
+        requested_budget_usd=requested_budget_usd,
+        count_queue=count_queue,
+        count_monthly_runs=count_monthly_runs,
+        check_rate=check_rate,
+        consume_rate=check_rate,
+    ):
+        raise blocked
+
+
 def create_fix_run(
     source_run: HostedHarnessJob,
     *,
@@ -847,6 +871,10 @@ def create_fix_run(
     """The new fix, its workflow started once it is committed; one active fix per environment.
     ``fix_run_id`` is the id when the caller stored the fix's objects before it exists."""
     environment = source_run.environment
+    if environment is None:
+        raise HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
     parsed = FixRequest.model_validate(request)
     agent = agent_for_version(base_version_id) or agent_for_environment(environment)
     resolved_seen = (
@@ -864,8 +892,23 @@ def create_fix_run(
         seen_models=resolved_seen,
     )
     snapshot = deepcopy(request)
+    is_continuation = parsed.continued_from_budget_usd is not None
+    is_retry = retried_from is not None and not is_continuation
+    requested_budget_usd = Decimal(str(parsed.budget_usd))
     try:
         with transaction.atomic():
+            advisory_xact_lock(
+                f"simulate.agent_fix.org_admission:{environment.organization_id}"
+            )
+            if blocked := active_fix_blocker(environment):
+                raise blocked
+            enforce_org_epoch_admission(
+                environment.organization_id,
+                requested_budget_usd=requested_budget_usd,
+                count_queue=True,
+                count_monthly_runs=retried_from is None,
+                check_rate=not is_retry,
+            )
             fix_run = AgentFixRun.no_workspace_objects.create(
                 **({"id": fix_run_id} if fix_run_id is not None else {}),
                 organization_id=environment.organization_id,

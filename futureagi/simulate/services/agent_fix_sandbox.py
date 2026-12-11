@@ -22,7 +22,6 @@ from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
 from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
-    effective_org_max_running,
     fair_share_pick,
     fix_deadline,
     queue_deadline,
@@ -34,6 +33,7 @@ from simulate.services.agent_fix_runs import (
     schedule_org_queue_changed,
     stop_if_budget_exhausted,
 )
+from simulate.services.harness_usage import effective_org_max_running
 from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_diagnostics import (
     cache_attempt_redaction_values,

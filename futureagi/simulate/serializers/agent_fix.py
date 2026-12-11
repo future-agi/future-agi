@@ -1476,6 +1476,18 @@ class AgentFixMustPassSummarySerializer(serializers.Serializer):
     rerun_with_candidate = serializers.IntegerField(min_value=0)
 
 
+class AgentFixOrgQuotasSerializer(serializers.Serializer):
+    running = serializers.IntegerField(min_value=0)
+    max_running = serializers.IntegerField()
+    queued = serializers.IntegerField(min_value=0)
+    max_queued = serializers.IntegerField()
+    monthly_runs_used = serializers.IntegerField(min_value=0)
+    monthly_runs_limit = serializers.IntegerField()
+    monthly_spend_credits = serializers.FloatField(min_value=0)
+    monthly_spend_limit_credits = serializers.IntegerField()
+    remaining_spend_credits = serializers.FloatField(allow_null=True)
+
+
 class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     source_run = AgentFixLaunchSourceRunSerializer()
     environment = AgentFixLaunchEnvironmentSerializer()
@@ -1519,6 +1531,12 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         default=None,
         help_text="Effective Epoch constraints configured on the agent; null when no"
         " agent version is linked.",
+    )
+    quotas = AgentFixOrgQuotasSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
     )
     must_pass_summary = serializers.SerializerMethodField()
     excluded_without_sub_goal_count = serializers.IntegerField(
