@@ -8,6 +8,7 @@ from django.db.models import F, Q
 
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tracer.utils.langfuse_upsert import (
+    LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
     redact_langfuse_traces,
     upsert_langfuse_trace,
@@ -213,6 +214,7 @@ def sync_integration_connection(connection_id: str):
     # the sync time and the backfill flag so the next run pulls the window again,
     # until _REDACTION_MAX_RUNS runs in a row have tried (see _hold_for_redaction).
     redaction_failed = 0
+    id_refusals = 0
     # The same for traces the backfill pass fetched again. Such a trace stays
     # without spans, so the next backfill pass fetches it again whatever the
     # window: it neither holds the window nor decides the status.
@@ -230,10 +232,12 @@ def sync_integration_connection(connection_id: str):
         # Read once per run. With redaction on, every trace is stored only as its
         # redacted copy; a settings lookup that fails turns redaction on.
         redact_pii = langfuse_pii_redaction_enabled(connection.project)
+        # Scope end user id tokens to this project when signing is configured.
+        project_pk = connection.project_id
         if redact_pii:
             try:
                 # With no traces this only checks that the engines are ready.
-                redact_langfuse_traces([])
+                redact_langfuse_traces([], project_pk)
             except PIIScrubError as e:
                 # Nothing is fetched or stored. The connection stays active and
                 # keeps its last sync time, so the next run pulls this window.
@@ -255,6 +259,12 @@ def sync_integration_connection(connection_id: str):
                 sync_log.completed_at = datetime.now(UTC)
                 sync_log.save()
                 return
+
+        def trace_to_store(full_trace: dict) -> dict:
+            (prepared,) = redact_langfuse_traces(
+                [full_trace], project_pk, redact=redact_pii
+            )
+            return prepared
 
         heartbeat = _SyncHeartbeat(connection_id)
         page = 1
@@ -322,7 +332,7 @@ def sync_integration_connection(connection_id: str):
                         ca_certificate=ca_cert,
                         label=f"trace_detail_{trace_summary['id'][:8]}",
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii)
+                    full_trace = trace_to_store(full_trace)
 
                     # Transform and upsert
                     created, spans_count, scores_count = upsert_langfuse_trace(
@@ -346,6 +356,8 @@ def sync_integration_connection(connection_id: str):
                     total_spans += spans_count
                     total_scores += scores_count
 
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
                 except PIIScrubError as e:
                     # Not stored and not queued for the rate-limit retry below.
                     redaction_failed += 1
@@ -390,7 +402,7 @@ def sync_integration_connection(connection_id: str):
                         label=f"retry_{trace_id[:8]}",
                         max_retries=5,
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii)
+                    full_trace = trace_to_store(full_trace)
                     created, spans_count, scores_count = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -410,6 +422,8 @@ def sync_integration_connection(connection_id: str):
                         total_traces_updated += 1
                     total_spans += spans_count
                     total_scores += scores_count
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
                 except PIIScrubError as e:
                     redaction_failed += 1
                     _log_redaction_failure(connection_id, trace_id, e, stage="retry")
@@ -460,7 +474,7 @@ def sync_integration_connection(connection_id: str):
                         max_retries=5,
                     )
                     if full_trace.get("observations"):
-                        full_trace = _trace_to_store(full_trace, redact_pii)
+                        full_trace = trace_to_store(full_trace)
                         _, spans_count, scores_count = upsert_langfuse_trace(
                             assembled_trace=full_trace,
                             transformer=transformer,
@@ -479,6 +493,8 @@ def sync_integration_connection(connection_id: str):
                             trace_id=inc_trace.external_id,
                         )
                     time.sleep(1)
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
                 except PIIScrubError as e:
                     backfill_redaction_failed += 1
                     _log_redaction_failure(
@@ -501,7 +517,10 @@ def sync_integration_connection(connection_id: str):
         # Traces that could not be redacted were not stored. Say so on the
         # connection until a run stores them.
         redaction_message = _redaction_failure_message(
-            redaction_failed, backfill_redaction_failed, skipped=not hold_window
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=not hold_window,
         )
 
         # Success: update connection state
@@ -530,7 +549,7 @@ def sync_integration_connection(connection_id: str):
         sync_log.status = (
             SyncStatus.SUCCESS if total_traces_fetched > 0 else SyncStatus.NO_NEW_DATA
         )
-        if redaction_failed:
+        if redaction_failed or id_refusals:
             # A new trace that could not be redacted was not stored: the run is
             # not complete, and with nothing stored it failed.
             sync_log.status = (
@@ -553,6 +572,7 @@ def sync_integration_connection(connection_id: str):
             traces_skipped=total_traces_skipped,
             spans=total_spans,
             scores=total_scores,
+            id_refusals=id_refusals,
             redaction_failed=redaction_failed,
             backfill_redaction_failed=backfill_redaction_failed,
         )
@@ -563,6 +583,7 @@ def sync_integration_connection(connection_id: str):
             connection_id=connection_id,
             error=str(e),
             traces_ingested_before_failure=total_traces_fetched,
+            id_refusals=id_refusals,
             redaction_failed=redaction_failed,
             backfill_redaction_failed=backfill_redaction_failed,
             exc_info=True,
@@ -628,7 +649,10 @@ def sync_integration_connection(connection_id: str):
 
         # Keep the notice of traces that failed redaction ahead of the error.
         redaction_message = _redaction_failure_message(
-            redaction_failed, backfill_redaction_failed, skipped=redaction_skipped
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=redaction_skipped,
         )
         if redaction_message:
             connection.status_message = " ".join(
@@ -661,18 +685,6 @@ def sync_integration_connection(connection_id: str):
         sync_log.save()
 
 
-def _trace_to_store(full_trace: dict, redact: bool) -> dict:
-    """The fetched trace as it is stored: its redacted copy when *redact* is on.
-
-    Raises ``PIIScrubError``, which never carries a value, when the engines are
-    unavailable or a value cannot be scrubbed; the caller then stores nothing of
-    the trace.
-    """
-    if not redact:
-        return full_trace
-    return redact_langfuse_traces([full_trace])[0]
-
-
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:
     """Whether this run keeps the sync window for traces that failed redaction.
 
@@ -695,7 +707,11 @@ def _hold_for_redaction(connection, redaction_failed: int) -> bool:
 
 
 def _redaction_failure_message(
-    redaction_failed: int, backfill_redaction_failed: int, *, skipped: bool
+    redaction_failed: int,
+    backfill_redaction_failed: int,
+    id_refusals: int,
+    *,
+    skipped: bool,
 ) -> str:
     """The notice for traces not stored because redaction failed.
 
@@ -704,6 +720,11 @@ def _redaction_failure_message(
     """
     retried = backfill_redaction_failed + (0 if skipped else redaction_failed)
     parts = []
+    if id_refusals:
+        parts.append(
+            "Observation ids are reserved, ambiguous, or would change without a key; "
+            f"{id_refusals} trace(s) not stored."
+        )
     if retried:
         parts.append(
             f"PII redaction failed for {retried} trace(s); they were not stored. "

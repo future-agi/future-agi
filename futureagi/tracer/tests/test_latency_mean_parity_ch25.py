@@ -71,6 +71,9 @@ pytestmark = pytest.mark.integration
 
 PROJECT_ID = "7c1e5a2b-3d4f-4a6b-8c9d-0e1f2a3b4c5d"
 ORGANIZATION_ID = "8d2f6b3c-4e5a-4b7c-9d0e-1f2a3b4c5d6e"
+# The session graph reads and schedules for a request with both ids, as the
+# view passes them.
+WORKSPACE_ID = "9e3a7c4d-5f6b-4c8d-8e1f-2a3b4c5d6e7f"
 MODEL = "mean-parity-model"
 TIER = "gold"
 HOUR_A = datetime(2026, 6, 10, 0, tzinfo=UTC)
@@ -610,6 +613,7 @@ def _read_every_path(analytics, patcher):
                     interval="hour",
                     req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
                     organization_id=ORGANIZATION_ID,
+                    workspace_id=WORKSPACE_ID,
                 ),
             )
             inline_enqueued[f"session/inline/{case}"] = len(enqueued) > before
@@ -625,6 +629,7 @@ def _read_every_path(analytics, patcher):
                     interval="hour",
                     req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
                     organization_id=ORGANIZATION_ID,
+                    workspace_id=WORKSPACE_ID,
                 ),
                 before,
             )
@@ -730,7 +735,25 @@ def _assert_matches_oracle(label, series, oracle):
 # ---------------------------------------------------------------------------
 
 
-def test_seed_holds_versions_tombstones_and_out_of_window_rows(merged):
+_ALL_PATHS = (
+    "trace/inline",
+    "trace/background",
+    "span/inline",
+    "span/background",
+    "charts/inline",
+    "session/background",
+    "users/inline",
+    "users/background",
+)
+_VERSION_COLLAPSING_PATHS = (
+    "charts/inline",
+    "session/background",
+    "users/inline",
+    "users/background",
+)
+
+
+def _check_seed_holds_versions_tombstones_and_out_of_window_rows(merged):
     base, newer, live = merged.base, merged.newer, merged.live
     tombstones = [row for row in newer if row["is_deleted"]]
     reversioned = [row for row in newer if not row["is_deleted"]]
@@ -742,12 +765,11 @@ def test_seed_holds_versions_tombstones_and_out_of_window_rows(merged):
     assert merged.physical == len(base)
 
 
-def test_unmerged_store_still_holds_every_physical_version(unmerged):
+def _check_unmerged_store_still_holds_every_physical_version(unmerged):
     assert unmerged.physical == len(unmerged.base) + len(unmerged.newer)
 
 
-@pytest.mark.parametrize("hour", HOURS, ids=["a", "b", "c"])
-def test_seed_separates_mean_median_and_the_rejected_definitions(merged, hour):
+def _check_seed_separates_mean_median_and_the_rejected_definitions(merged, hour):
     live = merged.live
     in_hour = [
         row["latency_ms"]
@@ -762,14 +784,7 @@ def test_seed_separates_mean_median_and_the_rejected_definitions(merged, hour):
     assert abs(session_oracle(live)[hour][0] - users_oracle(live)[hour][0]) > 0.5
 
 
-# ---------------------------------------------------------------------------
-# Merged store: every path is the oracle
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("store", ["merged", "unmerged"])
-def test_every_path_completes_and_background_paths_ran_on_the_worker(request, store):
-    observed = request.getfixturevalue(store)
+def _check_every_path_completes_and_background_paths_ran_on_the_worker(observed):
     for label, envelope in observed.envelopes.items():
         assert envelope.get("query_status") == "complete", (label, envelope)
     assert observed.scheduled, "no background path was read"
@@ -777,14 +792,14 @@ def test_every_path_completes_and_background_paths_ran_on_the_worker(request, st
         assert ran_on_worker, f"{label} did not run on the background worker"
 
 
-def test_every_latency_envelope_names_the_mean(merged):
+def _check_every_latency_envelope_names_the_mean(merged):
     for label, envelope in merged.envelopes.items():
         if label.startswith("charts/"):
             continue  # The bundle's statistics are stamped by the view.
         assert envelope.get("metric_statistic") == "mean", label
 
 
-def test_unfiltered_latency_requests_run_on_an_empty_filter_set(merged):
+def _check_unfiltered_latency_requests_run_on_an_empty_filter_set(merged):
     """The unfiltered request schedules exactly the date window, nothing else,
     and every scheduled latency snapshot carries the mean marker."""
 
@@ -799,32 +814,11 @@ def test_unfiltered_latency_requests_run_on_an_empty_filter_set(merged):
         assert identity["filters"][0]["column_id"] == "created_at"
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-@pytest.mark.parametrize(
-    "path",
-    [
-        "trace/inline",
-        "trace/background",
-        "span/inline",
-        "span/background",
-        "charts/inline",
-        "session/background",
-        "users/inline",
-        "users/background",
-    ],
-)
-def test_merged_store_every_path_publishes_the_oracle_mean(merged, path, case):
-    label = f"{path}/{case}"
-    _assert_matches_oracle(label, merged.series[label], _oracle_for(label, merged.live))
-
-
-@pytest.mark.parametrize("store", ["merged", "unmerged"])
-def test_an_affordable_session_chart_is_inline_and_equals_the_worker(request, store):
+def _check_an_affordable_session_chart_is_inline_and_equals_the_worker(observed):
     """The unfiltered Sessions latency chart of a small scope runs inline:
     nothing is enqueued, it is the oracle, and it equals the same chart the
     worker computes, bucket by bucket (same statement, same numbers)."""
 
-    observed = request.getfixturevalue(store)
     assert observed.inline_enqueued == {"session/inline/none": False}
     label = "session/inline/none"
     assert observed.envelopes[label]["query_status"] == "complete"
@@ -839,23 +833,7 @@ def test_an_affordable_session_chart_is_inline_and_equals_the_worker(request, st
         assert inline[hour][1] == background[hour][1], hour
 
 
-@pytest.mark.parametrize("case", list(_ALWAYS_TRUE))
-@pytest.mark.parametrize(
-    "path",
-    [
-        "trace/inline",
-        "trace/background",
-        "span/inline",
-        "span/background",
-        "charts/inline",
-        "session/background",
-        "users/inline",
-        "users/background",
-    ],
-)
-@pytest.mark.parametrize("store", ["merged", "unmerged"])
-def test_unfiltered_equals_an_always_true_filter(request, store, path, case):
-    observed = request.getfixturevalue(store)
+def _check_unfiltered_equals_an_always_true_filter(observed, path, case):
     unfiltered = observed.series[f"{path}/none"]
     filtered = observed.series[f"{path}/{case}"]
     for hour in HOURS:
@@ -865,7 +843,7 @@ def test_unfiltered_equals_an_always_true_filter(request, store, path, case):
         assert traffic == other_traffic, (hour, traffic, other_traffic)
 
 
-def test_skewed_bucket_is_not_the_median(merged):
+def _check_skewed_bucket_is_not_the_median(merged):
     in_hour = [
         row["latency_ms"]
         for row in merged.live
@@ -879,19 +857,61 @@ def test_skewed_bucket_is_not_the_median(merged):
 
 
 # ---------------------------------------------------------------------------
+# Merged store: every path is the oracle
+# ---------------------------------------------------------------------------
+
+
+def test_merged_store_latency_mean_parity(merged, subtests):
+    """Run all 48 merged-store parity checks against one ``merged`` fixture build."""
+    with subtests.test(msg="seed-contents"):
+        _check_seed_holds_versions_tombstones_and_out_of_window_rows(merged)
+    for hour, hour_id in zip(HOURS, ("a", "b", "c"), strict=True):
+        with subtests.test(msg="seed-separates-definitions", hour=hour_id):
+            _check_seed_separates_mean_median_and_the_rejected_definitions(merged, hour)
+    with subtests.test(msg="paths-complete-and-scheduled"):
+        _check_every_path_completes_and_background_paths_ran_on_the_worker(merged)
+    with subtests.test(msg="envelopes-name-mean"):
+        _check_every_latency_envelope_names_the_mean(merged)
+    with subtests.test(msg="unfiltered-empty-filter-set"):
+        _check_unfiltered_latency_requests_run_on_an_empty_filter_set(merged)
+    for path in _ALL_PATHS:
+        for case in FILTER_CASES:
+            label = f"{path}/{case}"
+            with subtests.test(msg="oracle-mean", path=path, case=case):
+                _assert_matches_oracle(
+                    label, merged.series[label], _oracle_for(label, merged.live)
+                )
+    with subtests.test(msg="session-inline-equals-worker"):
+        _check_an_affordable_session_chart_is_inline_and_equals_the_worker(merged)
+    for path in _ALL_PATHS:
+        for case in _ALWAYS_TRUE:
+            with subtests.test(msg="always-true-filter", path=path, case=case):
+                _check_unfiltered_equals_an_always_true_filter(merged, path, case)
+    with subtests.test(msg="skewed-bucket-not-median"):
+        _check_skewed_bucket_is_not_the_median(merged)
+
+
+# ---------------------------------------------------------------------------
 # Unmerged store: the version-collapsing paths are still the oracle
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", FILTER_CASES)
-@pytest.mark.parametrize(
-    "path",
-    ["charts/inline", "session/background", "users/inline", "users/background"],
-)
-def test_unmerged_store_version_collapsing_paths_publish_the_oracle_mean(
-    unmerged, path, case
-):
-    label = f"{path}/{case}"
-    _assert_matches_oracle(
-        label, unmerged.series[label], _oracle_for(label, unmerged.live)
-    )
+def test_unmerged_store_latency_mean_parity(unmerged, subtests):
+    """Run all 31 unmerged-store parity checks against one ``unmerged`` fixture build."""
+    with subtests.test(msg="physical-versions"):
+        _check_unmerged_store_still_holds_every_physical_version(unmerged)
+    with subtests.test(msg="paths-complete-and-scheduled"):
+        _check_every_path_completes_and_background_paths_ran_on_the_worker(unmerged)
+    with subtests.test(msg="session-inline-equals-worker"):
+        _check_an_affordable_session_chart_is_inline_and_equals_the_worker(unmerged)
+    for path in _ALL_PATHS:
+        for case in _ALWAYS_TRUE:
+            with subtests.test(msg="always-true-filter", path=path, case=case):
+                _check_unfiltered_equals_an_always_true_filter(unmerged, path, case)
+    for path in _VERSION_COLLAPSING_PATHS:
+        for case in FILTER_CASES:
+            label = f"{path}/{case}"
+            with subtests.test(msg="version-collapsing-oracle", path=path, case=case):
+                _assert_matches_oracle(
+                    label, unmerged.series[label], _oracle_for(label, unmerged.live)
+                )

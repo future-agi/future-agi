@@ -69,6 +69,7 @@ from simulate.services.agent_overview import (
     recent_agent_runs,
     version_list_context,
 )
+from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
@@ -856,6 +857,12 @@ class AgentDefinitionDetailView(APIView):
                         agent,
                         workspace=workspace,
                         listed_environments=listed_envs_by_agent.get(agent.id, []),
+                    ),
+                    "tracing_setup": agent_tracing_setup(
+                        agent,
+                        versions=versions,
+                        runtimes=context["runtimes"],
+                        workspace=workspace,
                     ),
                 },
                 status=status.HTTP_200_OK,
