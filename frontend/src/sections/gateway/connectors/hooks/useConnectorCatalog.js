@@ -42,9 +42,9 @@ const CATALOG_PAGE_CONCURRENCY = 6;
 
 async function fetchCatalog({ onPartial, signal } = {}) {
   const fetchPage = async (page) => {
-    const { data } = await axios.get(endpoints.gateway.connectorCatalog, {
-      params: { limit: PAGE_SIZE, page },
-    });
+    const config = { params: { limit: PAGE_SIZE, page } };
+    if (signal) config.signal = signal;
+    const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
     return data;
   };
 
@@ -57,12 +57,12 @@ async function fetchCatalog({ onPartial, signal } = {}) {
   registerCatalogHostSelectors(apps);
 
   if (!first.next) {
-    return { apps, catalog };
+    return { apps, catalog, _partial: false };
   }
 
   // Render page 1 immediately so the connectors grid clears "Loading apps..."
   // as soon as the first page returns, then append pages 2..N progressively.
-  onPartial?.({ apps: [...apps], catalog });
+  onPartial?.({ apps: [...apps], catalog, _partial: true });
 
   const totalPages = Number.isInteger(first.total_pages)
     ? Math.min(first.total_pages, MAX_PAGES)
@@ -86,10 +86,10 @@ async function fetchCatalog({ onPartial, signal } = {}) {
         catalog = data.catalog || catalog;
       }
       if (i + CATALOG_PAGE_CONCURRENCY < remainingPages.length) {
-        onPartial?.({ apps: [...apps], catalog });
+        onPartial?.({ apps: [...apps], catalog, _partial: true });
       }
     }
-    return { apps, catalog };
+    return { apps, catalog, _partial: false };
   }
 
   // Fallback for cursor-only responses that omit `total_pages`.
@@ -102,9 +102,9 @@ async function fetchCatalog({ onPartial, signal } = {}) {
     registerCatalogHostSelectors(pageApps);
     catalog = data.catalog || catalog;
     if (!data.next || (Number.isInteger(data.total_pages) && page >= data.total_pages)) break;
-    onPartial?.({ apps: [...apps], catalog });
+    onPartial?.({ apps: [...apps], catalog, _partial: true });
   }
-  return { apps, catalog };
+  return { apps, catalog, _partial: false };
 }
 
 // `enabled` false holds the read (the page sets it while the deployment
@@ -117,6 +117,7 @@ export function useConnectorCatalog({
   upstreamOAuth = false,
   k2Apps = false,
 } = {}) {
+  const queryClient = useQueryClient();
   const features = useMCPReleaseFeatures(gatewayId);
   // Read whenever the catalog is shown (also while the status loads or
   // fails, as v1.56 did); a catalog switch that is off holds the read.
@@ -151,7 +152,13 @@ export function useConnectorCatalog({
       const result = await fetchCatalog({
         signal,
         onPartial: (snapshot) => {
-          if (mountedRef.current && !signal?.aborted) {
+          if (signal?.aborted) return;
+          // Push partial page snapshots straight into React Query's cache so
+          // all mounted observers (including across React 18 StrictMode
+          // double-mounts or deduped queryFn calls) render page 1 immediately
+          // and keep search usable while pages 2..N stream in.
+          queryClient.setQueryData(queryKey, snapshot);
+          if (mountedRef.current) {
             setProgressive({ keySig, data: snapshot });
           }
         },
@@ -166,17 +173,65 @@ export function useConnectorCatalog({
   });
 
   if (!catalog || !enabled) {
-    return { ...query, data: undefined };
+    return { ...query, data: undefined, isLoadingMore: false, isComplete: false };
   }
   const partialData =
     progressive && progressive.keySig === keySig ? progressive.data : undefined;
   const data = query.data ?? partialData;
+  const isPartial = Boolean(data?._partial) || Boolean(partialData && !query.data);
   return {
     ...query,
     data,
     isLoading: query.isLoading && !data,
-    isLoadingMore: Boolean(partialData && !query.data && query.isFetching),
+    isLoadingMore: Boolean(isPartial && query.isFetching),
+    isComplete: Boolean(query.data && !query.data._partial),
   };
+}
+
+// Server-side catalog search while remaining pages 2..N are still streaming in,
+// so users can search the entire catalog immediately from page 1 without waiting
+// for the final catalog page to arrive.
+export function useConnectorCatalogSearch({
+  enabled = true,
+  search = "",
+  gatewayId,
+  orgId,
+  viewerId,
+  upstreamOAuth = false,
+  k2Apps = false,
+} = {}) {
+  const trimmed = String(search || "").trim();
+  const [debounced, setDebounced] = useState(trimmed);
+  useEffect(() => {
+    if (!trimmed) {
+      setDebounced("");
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDebounced(trimmed), 150);
+    return () => window.clearTimeout(timer);
+  }, [trimmed]);
+
+  return useQuery({
+    queryKey: [
+      ...CATALOG_QUERY_KEY,
+      "search",
+      debounced,
+      gatewayId,
+      upstreamOAuth,
+      k2Apps,
+      ...(orgId || viewerId ? [orgId, viewerId] : []),
+    ],
+    queryFn: async ({ signal }) => {
+      const config = { params: { limit: PAGE_SIZE, page: 1, q: debounced } };
+      if (signal) config.signal = signal;
+      const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
+      const apps = (data.results || []).map(enrichFallbackCatalogApp);
+      registerCatalogHostSelectors(apps);
+      return { apps, catalog: data.catalog || null };
+    },
+    enabled: Boolean(enabled && debounced),
+    staleTime: 15_000,
+  });
 }
 
 // `awaitMCP`: the caller settles only once the organization's saved MCP

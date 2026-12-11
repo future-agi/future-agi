@@ -196,6 +196,8 @@ DATA_INVALID = "connector_catalog_data_invalid"
 OAUTH_NOT_ENABLED = "connector_oauth_not_enabled"
 # An audited unreachable (NXDOMAIN / NODATA) or placeholder/demo connector host.
 ENDPOINT_UNREACHABLE = "connector_endpoint_unreachable"
+# A REST runtime connector whose deployment has not set AGENTCC_CONNECTORS_RUNTIME_URL.
+REST_RUNTIME_NOT_CONFIGURED = "rest_runtime_not_configured"
 # 409: Future AGI platform-managed vendor key is not configured for this app.
 MANAGED_VENDOR_KEY_NOT_CONFIGURED = "managed_vendor_key_not_configured"
 # What a gateway has not built yet: an app whose every provider is refused
@@ -2204,6 +2206,26 @@ def _app_record(
             for plan, _ in held
         )
     )
+    rest_runtime_missing = (
+        coming_soon
+        and bool(held)
+        and not servers
+        and not all_unreachable
+        and any(
+            isinstance(plan, Unavailable)
+            and plan.code == KIND_NOT_SERVED
+            and record.get("kind") == "rest"
+            and "AGENTCC_CONNECTORS_RUNTIME_URL" in plan.message
+            for plan, record in held
+        )
+    )
+    unavailable_reason = (
+        unreachable_hosts.ENDPOINT_UNREACHABLE_REASON
+        if all_unreachable
+        else REST_RUNTIME_NOT_CONFIGURED
+        if rest_runtime_missing
+        else None
+    )
     shown = {
         **entry.card,
         **(
@@ -2211,8 +2233,8 @@ def _app_record(
                 "status": "coming_soon",
                 "default_provider": None,
                 **(
-                    {"unavailable_reason": unreachable_hosts.ENDPOINT_UNREACHABLE_REASON}
-                    if all_unreachable
+                    {"unavailable_reason": unavailable_reason}
+                    if unavailable_reason
                     else {}
                 ),
             }

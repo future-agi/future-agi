@@ -90,6 +90,14 @@ describe("createAssertionMinter", () => {
     expect(error.code).toBe("viewer_refused");
   });
 
+  it("maps 403 workspace_required to MINT_STATE.NO_WORKSPACE", async () => {
+    const post = hostRejection(403, { code: "workspace_required" });
+    const error = await failureOf(createAssertionMinter({ post }));
+    expect(error.state).toBe(MINT_STATE.NO_WORKSPACE);
+    expect(error.status).toBe(403);
+    expect(error.code).toBe("workspace_required");
+  });
+
   it("treats a network failure as unavailable", async () => {
     const post = vi.fn(async () => {
       throw { message: "Network Error" };

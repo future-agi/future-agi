@@ -214,3 +214,52 @@ def test_a_fault_in_the_session_lookup_is_a_server_error(user, fault):
     }
     written = json.dumps(logs, default=str) + response.content.decode()
     assert _carries(written, session["access"], session["refresh"]) is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "origin,extra_headers,expected_status",
+    [
+        ("http://localhost:3000", {}, 200),
+        ("http://127.0.0.1:3000", {}, 200),
+        ("http://localhost:3080", {}, 200),
+        ("http://127.0.0.1:3080", {}, 200),
+        (
+            "https://proxy.selfhosted.test",
+            {
+                "HTTP_X_FORWARDED_HOST": "proxy.selfhosted.test",
+                "HTTP_X_FORWARDED_PROTO": "https",
+            },
+            200,
+        ),
+        ("https://evil.example", {}, 400),
+        (
+            "https://evil.example",
+            {
+                "HTTP_X_FORWARDED_HOST": "evil.example",
+                "HTTP_X_FORWARDED_PROTO": "https",
+            },
+            400,
+        ),
+        (None, {}, 400),
+    ],
+)
+def test_self_hosted_ws_ticket_origin_validation(
+    user, settings, origin, extra_headers, expected_status
+):
+    settings.APP_BASE_URL = "http://localhost:3000"
+    settings.ALLOWED_HOSTS = ["localhost", "127.0.0.1", "proxy.selfhosted.test"]
+    session, _row = _sign_in(user)
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {session['access']}", **extra_headers}
+    if origin is not None:
+        headers["HTTP_ORIGIN"] = origin
+
+    response = APIClient().post(
+        reverse("handoff-ws-ticket"),
+        {"path": SOCKET_PATH, "query": {}},
+        format="json",
+        **headers,
+    )
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        assert "ticket" in response.json()

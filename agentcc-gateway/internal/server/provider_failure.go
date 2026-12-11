@@ -25,8 +25,12 @@ import (
 // circuit breaker, request logs and billing all see the provider's error as
 // the adapter built it.
 
-// codeProviderAuthFailed is the code of a provider's 401 or 403.
+// codeProviderAuthFailed is the code of a provider's 401 or credential-level 403.
 const codeProviderAuthFailed = "provider_auth_failed"
+
+// codeProviderModelNotPermitted is the code of a provider's model/policy-level 403
+// (e.g. a banned or unpermitted model while the saved provider API key works).
+const codeProviderModelNotPermitted = "provider_model_not_permitted"
 
 // stampProvider records on err, a provider call's error, the ID of the
 // provider that was called, when err is that provider's own failure and no
@@ -135,6 +139,14 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		out.Code = models.CodeProviderError
 	}
 	who := providerLabel(name)
+
+	if status == http.StatusForbidden && routing.IsModelPolicyForbidden(e) {
+		out.Status = http.StatusForbidden
+		out.Type = models.ErrTypeUpstream
+		out.Code = codeProviderModelNotPermitted
+		out.Message = fmt.Sprintf("%s did not permit this model for this account (HTTP 403): %s", who, providerMessage)
+		return out
+	}
 
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed

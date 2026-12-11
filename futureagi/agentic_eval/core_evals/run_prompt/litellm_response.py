@@ -1507,7 +1507,9 @@ class RunPrompt:
                 "prompt_tokens": chunk.usage.prompt_tokens,
                 "total_tokens": chunk.usage.total_tokens,
             },
-            "cost": calculate_total_cost(chunk.model, dict(chunk.usage)),
+            "cost": calculate_total_cost(
+                self._cost_model_name(chunk.model), dict(chunk.usage)
+            ),
             "response_time": end_time - start_time,
         }
 
@@ -1535,6 +1537,19 @@ class RunPrompt:
         }
 
         return response_content, value_info
+
+    def _cost_model_name(self, response_model: str | None) -> str:
+        """Prefer the requested provider-qualified model key (e.g.
+        ``openrouter/openai/gpt-4o-mini``) whenever it matches a catalog row
+        before falling back to a stripped upstream ``response.model`` string."""
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            get_model_info,
+        )
+
+        requested = (self.model or "").strip() if isinstance(self.model, str) else ""
+        if requested and get_model_info(requested) is not None:
+            return requested
+        return response_model or requested
 
     def _regular_response(self, payload, start_time):
         if (
@@ -1613,7 +1628,9 @@ class RunPrompt:
                 "prompt_tokens": prompt_tokens,
                 "total_tokens": total_tokens,
             },
-            "cost": calculate_total_cost(response.model, dict(response.usage)),
+            "cost": calculate_total_cost(
+                self._cost_model_name(response.model), dict(response.usage)
+            ),
             "response_time": completion_time,  # Assuming a static time or calculated elsewhere
         }
 
@@ -3250,7 +3267,9 @@ class RunPrompt:
                 "prompt_tokens": chunk.usage.prompt_tokens,
                 "total_tokens": chunk.usage.total_tokens,
             },
-            "cost": calculate_total_cost(chunk.model, dict(chunk.usage)),
+            "cost": calculate_total_cost(
+                self._cost_model_name(chunk.model), dict(chunk.usage)
+            ),
             "response_time": end_time - start_time,
         }
 

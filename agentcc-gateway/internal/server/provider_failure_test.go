@@ -115,3 +115,55 @@ func TestModelSuggestionHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderFailure_ModelLevel403IsNotProviderAuth(t *testing.T) {
+	banned := &models.APIError{
+		Status:         http.StatusForbidden,
+		ProviderStatus: http.StatusForbidden,
+		Type:           models.ErrTypeUpstream,
+		Code:           "provider_403",
+		Message:        "Model google/gemini-4-neon-20261118 is banned",
+		Provider:       "qa-frontier",
+	}
+	got := attributeProviderFailure(banned, "qa-frontier", credentialOrg)
+	if got.Status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", got.Status)
+	}
+	if got.Code == codeProviderAuthFailed {
+		t.Fatalf("model-level 403 must not report %q", codeProviderAuthFailed)
+	}
+	if got.Code != codeProviderModelNotPermitted {
+		t.Fatalf("code = %q, want %q", got.Code, codeProviderModelNotPermitted)
+	}
+	gotMeta, ok := got.Metadata.(map[string]any)
+	if !ok {
+		t.Fatalf("metadata type = %T, want map[string]any", got.Metadata)
+	}
+	if gotMeta["error_class"] != routing.ClientClassModelNotPermitted {
+		t.Fatalf("error_class = %v, want %q", gotMeta["error_class"], routing.ClientClassModelNotPermitted)
+	}
+	if gotMeta["provider_message"] != "Model google/gemini-4-neon-20261118 is banned" {
+		t.Fatalf("provider_message = %v, want upstream reason preserved", gotMeta["provider_message"])
+	}
+	if class, _ := routing.ClassifyError(banned, http.StatusForbidden); class != models.ErrClassPolicy {
+		t.Fatalf("ClassifyError = %q, want %q", class, models.ErrClassPolicy)
+	}
+
+	// Genuine key rejection on 403 or 401 MUST stay 502 provider_auth_failed.
+	badKey403 := &models.APIError{
+		Status:         http.StatusForbidden,
+		ProviderStatus: http.StatusForbidden,
+		Type:           models.ErrTypeUpstream,
+		Code:           "invalid_api_key",
+		Message:        "Invalid API key provided",
+		Provider:       "qa-frontier",
+	}
+	gotAuth := attributeProviderFailure(badKey403, "qa-frontier", credentialOrg)
+	if gotAuth.Status != http.StatusBadGateway || gotAuth.Code != codeProviderAuthFailed {
+		t.Fatalf("bad key 403 = (%d, %q), want (502, %q)", gotAuth.Status, gotAuth.Code, codeProviderAuthFailed)
+	}
+	gotAuthMeta, ok := gotAuth.Metadata.(map[string]any)
+	if !ok || gotAuthMeta["error_class"] != routing.ClientClassProviderAuth {
+		t.Fatalf("bad key 403 error_class = %v, want %q", gotAuth.Metadata, routing.ClientClassProviderAuth)
+	}
+}

@@ -84,6 +84,9 @@ func classifyAPIError(e *models.APIError, status int) (models.ErrorClass, models
 			status = n
 		}
 	}
+	if status == http.StatusForbidden && IsModelPolicyForbidden(e) {
+		return models.ErrClassPolicy, models.OriginUpstream
+	}
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
 		if isContentFilter(e) {
 			return models.ErrClassContentFilter, models.OriginUpstream
@@ -264,10 +267,95 @@ func isQuotaExhausted(e *models.APIError) bool {
 
 // Values of metadata.error_class on a provider failure the client gets.
 const (
-	ClientClassContextLength   = "context_length"
-	ClientClassProviderCredits = "provider_credits"
-	ClientClassProviderAuth    = "provider_auth"
+	ClientClassContextLength     = "context_length"
+	ClientClassProviderCredits   = "provider_credits"
+	ClientClassProviderAuth      = "provider_auth"
+	ClientClassModelNotPermitted = "model_not_permitted"
 )
+
+// modelPolicyForbiddenCodes are upstream 403 codes/types that indicate a
+// model-level or policy-level refusal rather than a bad API key.
+var modelPolicyForbiddenCodes = map[string]bool{
+	"model_not_allowed":                     true,
+	"model_banned":                          true,
+	"model_access_denied":                   true,
+	"model_not_permitted":                   true,
+	"model_disabled":                        true,
+	"unsupported_country_region_territory":  true,
+	"moderation_blocked":                    true,
+	"policy_violation":                      true,
+	"data_policy":                           true,
+}
+
+// modelPolicyForbiddenPhrases are upstream 403 message substrings that indicate
+// a specific model or policy restriction while the provider API key itself may
+// be valid for other models (e.g. OpenRouter "Model ... is banned").
+var modelPolicyForbiddenPhrases = []string{
+	"is banned",
+	"model banned",
+	"banned model",
+	"model is not allowed",
+	"model not allowed",
+	"model is not permitted",
+	"model not permitted",
+	"model is disabled",
+	"model disabled",
+	"model is restricted",
+	"model restricted",
+	"does not have access to model",
+	"do not have access to model",
+	"no access to model",
+	"not authorized to access model",
+	"not authorized to use model",
+	"not authorized to use this model",
+	"not allowed to use this model",
+	"account is not allowed to use",
+	"country, region, or territory not supported",
+	"unsupported region",
+	"data policy",
+	"zero data retention",
+	"moderation",
+}
+
+// authCredentialPhrases identify credential/key rejections that must remain
+// provider_auth even if other words appear.
+var authCredentialPhrases = []string{
+	"invalid api key",
+	"invalid_api_key",
+	"incorrect api key",
+	"api key not valid",
+	"invalid auth",
+	"authentication failed",
+	"api key is revoked",
+	"api key has been revoked",
+	"api key expired",
+}
+
+// IsModelPolicyForbidden reports whether an upstream HTTP 403 error describes
+// a model-level ban, account model-access restriction, or policy/region block
+// rather than an invalid or rejected provider API key.
+func IsModelPolicyForbidden(e *models.APIError) bool {
+	if e == nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(e.Code))
+	errType := strings.ToLower(strings.TrimSpace(e.Type))
+	msg := strings.ToLower(e.Message)
+	for _, p := range authCredentialPhrases {
+		if strings.Contains(msg, p) {
+			return false
+		}
+	}
+	if modelPolicyForbiddenCodes[code] || modelPolicyForbiddenCodes[errType] {
+		return true
+	}
+	for _, p := range modelPolicyForbiddenPhrases {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // ClientErrorClass is the cause class a client is told for e, a provider's
 // own failure answered with HTTP status: one of the ClientClass values, or ""
@@ -282,6 +370,10 @@ func ClientErrorClass(e *models.APIError, status int) string {
 		return ClientClassProviderCredits
 	case models.ErrClassAuth:
 		return ClientClassProviderAuth
+	case models.ErrClassPolicy:
+		if status == http.StatusForbidden && IsModelPolicyForbidden(e) {
+			return ClientClassModelNotPermitted
+		}
 	case models.ErrClassRateLimited:
 		if isQuotaExhausted(e) {
 			return ClientClassProviderCredits

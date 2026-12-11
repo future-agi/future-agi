@@ -19,8 +19,6 @@ from django.apps import apps
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from tfc.constants.levels import Level
-from tfc.permissions.utils import get_org_membership
 
 from ee.usage.services.retention_policy import (
     RetentionPolicyError,
@@ -28,6 +26,8 @@ from ee.usage.services.retention_policy import (
     get_org_retention_summary,
     preview_retention_change,
 )
+from tfc.constants.levels import Level
+from tfc.permissions.utils import get_org_membership
 
 
 def _cloud_retention_active() -> bool:
@@ -114,6 +114,7 @@ class RetentionPolicyView(APIView):
         summary = get_org_retention_summary(
             org,
             is_admin=_is_org_billing_admin(membership),
+            self_hosted=not _cloud_retention_active(),
         )
         return Response({"status": True, "result": summary}, status=200)
 
@@ -141,6 +142,7 @@ class RetentionPolicyView(APIView):
                 org,
                 request.data if isinstance(request.data, dict) else {},
                 actor=request.user,
+                self_hosted=True,
             )
         except RetentionPolicyError as exc:
             return Response(
@@ -171,6 +173,7 @@ class RetentionPolicyPreviewView(APIView):
             preview = preview_retention_change(
                 org,
                 request.data if isinstance(request.data, dict) else {},
+                self_hosted=not _cloud_retention_active(),
             )
         except RetentionPolicyError as exc:
             return Response(
@@ -202,6 +205,7 @@ class RetentionPolicyUpdateView(APIView):
                 org,
                 request.data if isinstance(request.data, dict) else {},
                 actor=request.user,
+                self_hosted=not _cloud_retention_active(),
             )
         except RetentionPolicyError as exc:
             return Response(

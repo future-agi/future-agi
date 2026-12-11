@@ -23,6 +23,10 @@ const MINT_FAILURE_COPY = {
     title: "Viewers can't use Omega Console",
     body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
   },
+  [MINT_STATE.NO_WORKSPACE]: {
+    title: "No workspace access",
+    body: "You don't have access to a workspace in this organization yet. Ask an organization owner or admin to add you to a workspace.",
+  },
   [MINT_STATE.UNAVAILABLE]: {
     title: "Omega Console can't sign you in right now",
     body: "Future AGI couldn't start an Omega Console session. Try again in a moment.",
@@ -99,6 +103,17 @@ export const VIEWER_COPY = Object.freeze({
   check: "Check again",
   checking: "Checking…",
   still: "You're still a viewer in this workspace.",
+  failed:
+    "Future AGI couldn't check your access just now. Try again in a moment.",
+});
+
+// An invited member with no workspace seat (403 workspace_required).
+export const NO_WORKSPACE_COPY = Object.freeze({
+  title: "No workspace access",
+  body: "You don't have access to a workspace in this organization yet. Ask an organization owner or admin to add you to a workspace.",
+  check: "Check again",
+  checking: "Checking…",
+  still: "You still don't have access to a workspace in this organization.",
   failed:
     "Future AGI couldn't check your access just now. Try again in a moment.",
 });

@@ -17,6 +17,11 @@ vi.mock("src/utils/axios", () => ({
     get: vi.fn(),
     post: vi.fn(),
   },
+  endpoints: {
+    gateway: {
+      mcpTools: (id) => `/agentcc/gateways/${id}/mcp-tools/`,
+    },
+  },
 }));
 
 vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
@@ -30,6 +35,8 @@ vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
 }));
 
 beforeEach(() => {
+  axios.get.mockReset();
+  axios.get.mockResolvedValue({ data: { result: [] } });
   axios.post.mockReset();
 });
 
@@ -302,5 +309,82 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(drawer).toHaveTextContent(
       /2 connectable connectors \(1 verified, 3 catalog-listed/i,
     );
+  });
+
+  it("shows live discovered tool counts for remote MCP connectors in Direct mode and falls back to discovered-at-runtime instead of 0 schemas", async () => {
+    const remoteApps = [
+      {
+        id: "aws-knowledge-mcp",
+        name: "AWS Knowledge MCP Server",
+        servers: [
+          {
+            server_id: "aws-knowledge-mcp",
+            catalog_ref: "aws-knowledge-mcp/vendor@1.0.0",
+            connected: true,
+          },
+        ],
+        providers: [{ id: "vendor", tier: "listed", tools: [] }],
+      },
+      {
+        id: "context7",
+        name: "Context7",
+        servers: [
+          {
+            server_id: "context7",
+            catalog_ref: "context7/vendor@1.0.0",
+            connected: true,
+          },
+        ],
+        providers: [{ id: "vendor", tier: "listed", tools: [] }],
+      },
+    ];
+
+    // Case 1: remote MCP tools not loaded yet -> never displays "Direct tools (0 schemas)"
+    axios.get.mockResolvedValueOnce({ data: { result: [] } });
+    const { unmount } = renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={vi.fn()}
+        gatewayId="gw-remote-empty"
+        baseUrl="https://gw.example.com/v1"
+        apps={remoteApps}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
+    );
+    expect(
+      screen.getByRole("button", { name: /Direct tools \(discovered at runtime\)/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Direct tools \(0 schemas\)/i)).toBeNull();
+    unmount();
+
+    // Case 2: live MCP inventory returns 5 AWS + 2 Context7 = 7 tools -> displays "Direct tools (7 schemas)"
+    const liveTools = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        server_id: "aws-knowledge-mcp",
+        name: `aws_tool_${i + 1}`,
+      })),
+      ...Array.from({ length: 2 }, (_, i) => ({
+        server_id: "context7",
+        name: `ctx_tool_${i + 1}`,
+      })),
+    ];
+    axios.get.mockResolvedValueOnce({ data: { result: liveTools } });
+    renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={vi.fn()}
+        gatewayId="gw-remote-live"
+        baseUrl="https://gw.example.com/v1"
+        apps={remoteApps}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
+    );
+    expect(
+      await screen.findByRole("button", { name: /Direct tools \(7 schemas\)/i }),
+    ).toBeInTheDocument();
   });
 });

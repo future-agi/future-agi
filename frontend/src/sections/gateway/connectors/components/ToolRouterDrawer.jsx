@@ -17,9 +17,10 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { GatewayDetailDrawer } from "../../components/frame";
+import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
-import { isConnected, summarizeCatalogCounts } from "../catalog-model";
+import { appToolCount, isConnected, summarizeCatalogCounts } from "../catalog-model";
 import { PARITY_APP_TOOLS as APP_TOOLS } from "../parity-tools-catalog.generated";
 import {
   UNSERVED_REST_TOOL_CONNECTORS,
@@ -119,6 +120,53 @@ export default function ToolRouterDrawer({
   const [savedBundle, setSavedBundle] = useState(null);
   const [copied, setCopied] = useState(false);
 
+  const liveToolsQuery = useMCPTools(gatewayId || "default", {
+    enabled: Boolean(open && tab === "virtual-mcp" && connectedServers.length > 0),
+    meta: { errorHandled: true },
+  });
+
+  const connectorToolCounts = useMemo(() => {
+    const counts = new Map();
+    if (Array.isArray(apps)) {
+      for (const app of apps) {
+        if (!app) continue;
+        const appCount = appToolCount(app);
+        for (const srv of app.servers || []) {
+          const sid = srv?.server_id || app.id;
+          if (!sid) continue;
+          const srvCount = Array.isArray(srv?.tools) && srv.tools.length > 0
+            ? srv.tools.length
+            : Number.isFinite(srv?.tool_count) && srv.tool_count > 0
+              ? Number(srv.tool_count)
+              : appCount > 0
+                ? appCount
+                : 0;
+          if (srvCount > 0) {
+            counts.set(sid, srvCount);
+          }
+        }
+      }
+    }
+    const rawTools = liveToolsQuery.data;
+    const toolList = Array.isArray(rawTools)
+      ? rawTools
+      : Array.isArray(rawTools?.tools)
+        ? rawTools.tools
+        : [];
+    if (toolList.length > 0) {
+      const byServer = new Map();
+      for (const tool of toolList) {
+        const sid = tool?.server_id || tool?.server;
+        if (!sid) continue;
+        byServer.set(sid, (byServer.get(sid) || 0) + 1);
+      }
+      for (const [sid, count] of byServer.entries()) {
+        if (count > 0) counts.set(sid, count);
+      }
+    }
+    return counts;
+  }, [apps, liveToolsQuery.data]);
+
   const bundleSlug = useMemo(
     () => slugifyBundleName(bundleName),
     [bundleName],
@@ -154,6 +202,7 @@ export default function ToolRouterDrawer({
         requireApprovalForWrite: requireWriteApproval,
         baseUrl,
         allowDynamicConnectors: connectedServers.length > 0,
+        connectorToolCounts,
       }),
     [
       bundleName,
@@ -164,6 +213,7 @@ export default function ToolRouterDrawer({
       requireWriteApproval,
       baseUrl,
       connectedServers.length,
+      connectorToolCounts,
     ],
   );
 
@@ -477,7 +527,11 @@ export default function ToolRouterDrawer({
                   Dynamic BM25-IDF router (3 meta-tools)
                 </ToggleButton>
                 <ToggleButton value="direct">
-                  Direct tools ({bundlePlan.totalTools} schemas)
+                  {bundlePlan.hasDynamicTools
+                    ? bundlePlan.totalTools > 0
+                      ? `Direct tools (${bundlePlan.totalTools}+ schemas)`
+                      : "Direct tools (discovered at runtime)"
+                    : `Direct tools (${bundlePlan.totalTools} schemas)`}
                 </ToggleButton>
               </ToggleButtonGroup>
             </Box>
@@ -562,7 +616,13 @@ export default function ToolRouterDrawer({
                   Exposed tools
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  {bundlePlan.exposedTools} / {bundlePlan.totalTools}
+                  {bundlePlan.hasDynamicTools && bundlePlan.totalTools === 0
+                    ? bundleMode === "router"
+                      ? "3 (meta-tools)"
+                      : "Discovered at runtime"
+                    : bundlePlan.hasDynamicTools
+                      ? `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}+`
+                      : `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}`}
                 </Typography>
               </Box>
               <Box>
@@ -570,7 +630,13 @@ export default function ToolRouterDrawer({
                   Schema budget
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  {bundlePlan.exposedTokens.toLocaleString()} tok
+                  {bundleMode === "direct" &&
+                  bundlePlan.hasDynamicTools &&
+                  bundlePlan.totalTools === 0
+                    ? "Dynamic"
+                    : bundleMode === "direct" && bundlePlan.hasDynamicTools
+                      ? `~${bundlePlan.exposedTokens.toLocaleString()}+ tok`
+                      : `${bundlePlan.exposedTokens.toLocaleString()} tok`}
                 </Typography>
               </Box>
             </Box>

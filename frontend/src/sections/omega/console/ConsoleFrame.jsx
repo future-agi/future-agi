@@ -34,8 +34,9 @@ import {
   consoleOrigin,
 } from "./console-config";
 import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
-import { MINT_STATE } from "./session-assertion";
+import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
 import { useHostNavigateMessages } from "./use-host-navigate";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
@@ -69,7 +70,14 @@ const isAdminLevel = (value) =>
   Number(value) >= ADMIN_LEVEL;
 const ADMIN_ROLES = new Set(["Owner", "Admin", "workspace_admin"]);
 
-export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
+const fallbackMinter = createAssertionMinter();
+
+export default function ConsoleFrame({
+  src,
+  mintAssertion,
+  onViewerRefused,
+  onNoWorkspaceRefused,
+}) {
   const expectedOrigin = useMemo(() => consoleOrigin(src), [src]);
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
@@ -130,11 +138,24 @@ export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
 
-  // The exchange refused a viewer: the page swaps the frame for its panel.
+  // The exchange refused a viewer or a member without a workspace seat:
+  // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
   const viewerRefused = key.mintFailure === MINT_STATE.VIEWER;
+  const noWorkspaceRefused = key.mintFailure === MINT_STATE.NO_WORKSPACE;
+  const [workspaceRetried, setWorkspaceRetried] = useState(false);
   useEffect(() => {
     if (viewerRefused) onViewerRefused?.();
   }, [viewerRefused, onViewerRefused]);
+  useEffect(() => {
+    if (noWorkspaceRefused) {
+      setWorkspaceRetried(false);
+      onNoWorkspaceRefused?.();
+    }
+  }, [noWorkspaceRefused, onNoWorkspaceRefused]);
+  const checkWorkspaceAccess = useCallback(
+    () => (mintAssertion || fallbackMinter)({ count: 1 }),
+    [mintAssertion],
+  );
 
   // When the Console points at a same-origin path (default /omega/console/),
   // probe it so an unconfigured deployment that returns 404 degrades
@@ -173,6 +194,25 @@ export default function ConsoleFrame({ src, mintAssertion, onViewerRefused }) {
 
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
+
+  if (noWorkspaceRefused && !workspaceRetried) {
+    return (
+      <Box
+        data-testid="omega-tab-console"
+        data-state="no-workspace"
+        sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
+      >
+        <Helmet>
+          <title>{title}</title>
+        </Helmet>
+        <ConsoleViewerPanel
+          variant="no-workspace"
+          checkAccess={checkWorkspaceAccess}
+          onAllowed={() => setWorkspaceRetried(true)}
+        />
+      </Box>
+    );
+  }
 
   if (notConfigured) {
     const { address } = consoleAddress(src);
@@ -292,4 +332,5 @@ ConsoleFrame.propTypes = {
   src: PropTypes.string.isRequired,
   mintAssertion: PropTypes.func,
   onViewerRefused: PropTypes.func,
+  onNoWorkspaceRefused: PropTypes.func,
 };

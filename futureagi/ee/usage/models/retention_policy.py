@@ -10,12 +10,13 @@ Gateway logs, Eval results, Simulation recordings) with:
 
 from __future__ import annotations
 
-from accounts.models.organization import Organization
-from accounts.models.user import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
+
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 
 
@@ -49,6 +50,9 @@ RETENTION_DATA_TYPE_ALIASES: dict[str, str] = {
 GATEWAY_LOG_STORAGE_MODE_ALIASES: dict[str, str] = {
     "off": GatewayLogStorageModeChoices.OFF,
     "zdr": GatewayLogStorageModeChoices.OFF,
+    "on": GatewayLogStorageModeChoices.RAW_050,
+    "store": GatewayLogStorageModeChoices.RAW_050,
+    "default": GatewayLogStorageModeChoices.RAW_050,
     "raw": GatewayLogStorageModeChoices.RAW_050,
     "raw_050": GatewayLogStorageModeChoices.RAW_050,
     "indexed": GatewayLogStorageModeChoices.OBSERVE_100,

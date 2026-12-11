@@ -178,10 +178,18 @@ const toModelId = (value) => {
   return value == null ? "" : String(value).trim();
 };
 
+// Split comma- or newline-separated model IDs consistently across paste,
+// Add model button, and Autocomplete freeSolo Enter commits.
+const splitModelTokens = (value) =>
+  toModelId(value)
+    .split(/[,\r\n]/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+
 // Manual input is explicit user text; discovered and saved lists use only the
 // server-admitted response via serverModelIds. No second admission regex here.
 const normalizeModels = (list) =>
-  Array.isArray(list) ? list.map(toModelId).filter(Boolean) : [];
+  Array.isArray(list) ? list.flatMap(splitModelTokens) : [];
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -908,10 +916,7 @@ const AddProviderDialog = ({
   };
 
   const addManualModels = (text) => {
-    const tokens = text
-      .split(/[,\r\n]/)
-      .map((id) => id.trim())
-      .filter(Boolean);
+    const tokens = splitModelTokens(text);
     if (!tokens.length) return;
     setModels((prev) => Array.from(new Set([...prev, ...tokens])));
     setModelInput("");

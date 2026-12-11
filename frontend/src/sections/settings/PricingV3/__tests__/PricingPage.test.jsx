@@ -795,4 +795,42 @@ describe("PricingPage — Plans", () => {
       );
     });
   });
+
+  it("polls and recovers cleanly when checkout confirm returns 409 billing lock conflict", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/settings/pricing?upgrade=success&session_id=cs_test_409",
+    );
+    mockPut
+      .mockRejectedValueOnce({
+        statusCode: 409,
+        code: "conflict",
+        result: "Another billing change is in progress. Try again shortly.",
+      })
+      .mockResolvedValueOnce({ data: { status: true } });
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve(withPlan({ current_plan: "team" }));
+      }
+      return Promise.resolve(MOCK_PLANS_RESPONSE);
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    await waitFor(() => {
+      expect(mockPut).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        session_id: "cs_test_409",
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Plan updated successfully!",
+        { variant: "success" },
+      );
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/Another billing change is in progress/i),
+      { variant: "error" },
+    );
+  });
 });

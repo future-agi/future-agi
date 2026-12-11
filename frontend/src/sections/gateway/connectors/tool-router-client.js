@@ -375,6 +375,7 @@ export function buildVirtualMcpBundlePlan({
   savedSlug,
   savedEndpointPath,
   allowDynamicConnectors = false,
+  connectorToolCounts = null,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
@@ -393,12 +394,30 @@ export function buildVirtualMcpBundlePlan({
         }),
     ),
   );
-  const totalTools = uniqueConnectors.reduce(
-    (sum, id) =>
-      sum +
-      (index.reachableToolConnectors.has(id) ? APP_TOOLS[id]?.length || 0 : 0),
-    0,
-  );
+  const liveCountOf = (id) => {
+    if (!connectorToolCounts) return null;
+    const raw =
+      connectorToolCounts instanceof Map
+        ? connectorToolCounts.get(id)
+        : connectorToolCounts[id];
+    return Number.isFinite(raw) && raw > 0 ? Number(raw) : null;
+  };
+  let totalTools = 0;
+  let dynamicConnectorCount = 0;
+  for (const id of uniqueConnectors) {
+    const liveCount = liveCountOf(id);
+    if (liveCount !== null) {
+      totalTools += liveCount;
+    } else if (
+      index.reachableToolConnectors.has(id) &&
+      (APP_TOOLS[id]?.length || 0) > 0
+    ) {
+      totalTools += APP_TOOLS[id].length;
+    } else {
+      dynamicConnectorCount += 1;
+    }
+  }
+  const hasDynamicTools = dynamicConnectorCount > 0;
   const fullCatalogTokens = index.totalCatalogTokens;
   const exposedTools = mode === "router" ? 3 : totalTools;
   const exposedTokens =
@@ -452,6 +471,8 @@ export function buildVirtualMcpBundlePlan({
     connectors: uniqueConnectors,
     requireApprovalForWrite: Boolean(requireApprovalForWrite),
     totalTools,
+    dynamicConnectorCount,
+    hasDynamicTools,
     exposedTools,
     exposedTokens,
     fullCatalogTokens,

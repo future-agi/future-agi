@@ -68,6 +68,31 @@ class HandoffRefusedResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+_SELF_HOSTED_PROXY_PORTS = frozenset({3080})
+
+
+def _normalize_origin(raw):
+    """Return normalized ``scheme://host[:port]`` or None for malformed inputs."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    parts = urlsplit(text)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        return None
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
 def _app_origin():
     """scheme://host[:port] of the configured app, or None when unset."""
     base = getattr(settings, "APP_BASE_URL", "") or ""
@@ -75,6 +100,63 @@ def _app_origin():
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
     return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+def _allowed_ws_origins(request):
+    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+
+    Always requires ``APP_BASE_URL`` to be configured. Includes ``APP_BASE_URL``
+    and ``FRONTEND_URL`` (when set). On self-hosted loopback deployments
+    (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also permits the
+    loopback twin (``localhost`` <-> ``127.0.0.1``), the documented self-hosted
+    proxy origin (port ``3080`` on loopback), and an explicit proxy
+    ``X-Forwarded-Host`` whose hostname is listed in ``ALLOWED_HOSTS``
+    (non-wildcard) or loopback. Arbitrary origins are never allowed.
+    """
+    app_origin = _app_origin()
+    if app_origin is None:
+        return set()
+
+    allowed = {app_origin}
+    frontend_origin = _normalize_origin(getattr(settings, "FRONTEND_URL", ""))
+    if frontend_origin:
+        allowed.add(frontend_origin)
+
+    app_parts = urlsplit(app_origin)
+    app_host = (app_parts.hostname or "").lower()
+    is_loopback_app = app_host in _LOOPBACK_HOSTS
+    if is_loopback_app:
+        port_suffix = f":{app_parts.port}" if app_parts.port else ""
+        for host in _LOOPBACK_HOSTS:
+            allowed.add(f"{app_parts.scheme}://{host}{port_suffix}")
+        for proxy_port in _SELF_HOSTED_PROXY_PORTS:
+            for host in _LOOPBACK_HOSTS:
+                allowed.add(f"{app_parts.scheme}://{host}:{proxy_port}")
+
+    raw_fwd_host = (request.META.get("HTTP_X_FORWARDED_HOST") or "").split(",")[0].strip()
+    if raw_fwd_host:
+        raw_proto = (
+            (request.META.get("HTTP_X_FORWARDED_PROTO") or "")
+            .split(",")[0]
+            .strip()
+            .lower()
+        )
+        if raw_proto not in ("http", "https"):
+            raw_proto = "https" if request.is_secure() else "http"
+        fwd_origin = _normalize_origin(f"{raw_proto}://{raw_fwd_host}")
+        if fwd_origin:
+            fwd_host = (urlsplit(fwd_origin).hostname or "").lower()
+            explicit_hosts = {
+                h.strip().lower().lstrip(".")
+                for h in (getattr(settings, "ALLOWED_HOSTS", ()) or ())
+                if isinstance(h, str) and h.strip() and "*" not in h
+            }
+            if fwd_host in explicit_hosts or (
+                is_loopback_app and fwd_host in _LOOPBACK_HOSTS
+            ):
+                allowed.add(fwd_origin)
+
+    return allowed
 
 
 def _refused():
@@ -237,8 +319,10 @@ class WebSocketTicketView(HandoffRedeemView):
         operation_description="Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.",
     )
     def post(self, request):
-        expected_origin = _app_origin()
-        if expected_origin is None or request.headers.get("Origin") != expected_origin:
+        allowed_origins = _allowed_ws_origins(request)
+        raw_origin = request.headers.get("Origin")
+        origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
+        if not allowed_origins or origin is None or origin not in allowed_origins:
             return _refused()
         try:
             data = request.data

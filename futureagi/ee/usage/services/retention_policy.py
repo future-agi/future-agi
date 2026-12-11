@@ -205,7 +205,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
         try:
             from ee.cloud.billing.billing_v2_views import (
                 _subscription as _v2_subscription,
+            )
+            from ee.cloud.billing.billing_v2_views import (
                 catalog as _v2_catalog,
+            )
+            from ee.cloud.billing.billing_v2_views import (
                 state_for as _v2_state_for,
             )
 
@@ -302,6 +306,7 @@ def _get_measured_stored_gb_30d(
 
     try:
         from django.db.models import Sum
+
         from ee.usage.models.usage import UsageDailyRollup
 
         cutoff = timezone.now().date() - timedelta(days=30)
@@ -431,6 +436,7 @@ def get_org_retention_summary(
     *,
     is_admin: bool = True,
     stored_gb_map: dict[str, Decimal | float | int] | None = None,
+    self_hosted: bool = False,
 ) -> dict[str, Any]:
     """Build the canonical retention policy summary for an organization.
 
@@ -447,7 +453,11 @@ def get_org_retention_summary(
         if gw_policy is not None
         else GatewayLogStorageModeChoices.OFF
     )
-    gw_rate = GATEWAY_LOG_STORAGE_RATES_USD_PER_GB.get(gw_mode, Decimal("0.00"))
+    gw_rate = (
+        Decimal("0.00")
+        if self_hosted
+        else GATEWAY_LOG_STORAGE_RATES_USD_PER_GB.get(gw_mode, Decimal("0.00"))
+    )
     gw_gb = volumes[RetentionDataTypeChoices.GATEWAY_LOGS]
     gw_monthly_usd = _q2(gw_gb * gw_rate) if gw_mode != GatewayLogStorageModeChoices.OFF else Decimal("0.00")
 
@@ -618,6 +628,7 @@ def preview_retention_change(
     *,
     stored_gb_map: dict[str, Decimal | float | int] | None = None,
     now: datetime | None = None,
+    self_hosted: bool = False,
 ) -> dict[str, Any]:
     """Validate and preview incremental monthly cost + shortening grace window."""
     now = now or timezone.now()
@@ -628,7 +639,8 @@ def preview_retention_change(
 
     updates, proposed_gw_mode = _parse_retention_mutation_payload(payload)
     if (
-        proposed_gw_mode is not None
+        not self_hosted
+        and proposed_gw_mode is not None
         and proposed_gw_mode != GatewayLogStorageModeChoices.OFF
         and plan_cfg.plan_key == "developer"
     ):
@@ -717,7 +729,11 @@ def preview_retention_change(
 
     gw_preview: dict[str, Any] | None = None
     if proposed_gw_mode is not None:
-        gw_rate = GATEWAY_LOG_STORAGE_RATES_USD_PER_GB[proposed_gw_mode]
+        gw_rate = (
+            Decimal("0.00")
+            if self_hosted
+            else GATEWAY_LOG_STORAGE_RATES_USD_PER_GB[proposed_gw_mode]
+        )
         gw_gb = volumes[RetentionDataTypeChoices.GATEWAY_LOGS]
         gw_monthly = _q2(gw_gb * gw_rate) if proposed_gw_mode != GatewayLogStorageModeChoices.OFF else Decimal("0.00")
         gw_preview = {
@@ -770,13 +786,15 @@ def apply_retention_change(
     actor=None,
     stored_gb_map: dict[str, Decimal | float | int] | None = None,
     now: datetime | None = None,
+    self_hosted: bool = False,
 ) -> dict[str, Any]:
     """Validate, persist, and invalidate caches for an org's retention policy update."""
     now = now or timezone.now()
     plan_cfg = resolve_org_plan_config(organization)
     updates, proposed_gw_mode = _parse_retention_mutation_payload(payload)
     if (
-        proposed_gw_mode is not None
+        not self_hosted
+        and proposed_gw_mode is not None
         and proposed_gw_mode != GatewayLogStorageModeChoices.OFF
         and plan_cfg.plan_key == "developer"
     ):
@@ -900,7 +918,12 @@ def apply_retention_change(
         gateway_log_storage_mode=proposed_gw_mode,
         actor_id=getattr(actor, "pk", None),
     )
-    return get_org_retention_summary(organization, is_admin=True, stored_gb_map=stored_gb_map)
+    return get_org_retention_summary(
+        organization,
+        is_admin=True,
+        stored_gb_map=stored_gb_map,
+        self_hosted=self_hosted,
+    )
 
 
 def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:

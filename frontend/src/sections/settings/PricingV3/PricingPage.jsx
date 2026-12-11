@@ -871,7 +871,18 @@ export default function PricingPage() {
   const [downgradeOpen, setDowngradeOpen] = useState(false);
   const [legacyCancelOpen, setLegacyCancelOpen] = useState(false);
   const [ratesOpen, setRatesOpen] = useState(false);
+  const [confirmingUpgrade, setConfirmingUpgrade] = useState(false);
   const queryClient = useQueryClient();
+
+  // Everything a plan or add-on change moves: Plans, Billing's plan card and
+  // estimate, the billing settings (add-ons, hard cap) and Usage's plan line.
+  const refreshBilling = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: CUSTOM_BILLING_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  }, [queryClient]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -879,25 +890,107 @@ export default function PricingPage() {
     const sessionId = params.get("session_id");
 
     if (upgrade === "success" && sessionId) {
-      axios
-        .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
-        .then(() => {
-          enqueueSnackbar("Plan updated successfully!", { variant: "success" });
-          refreshBilling();
-          window.history.replaceState({}, "", window.location.pathname);
-        })
-        .catch((err) => {
+      let cancelled = false;
+      let timerId = null;
+      const MAX_CONFLICT_RETRIES = 6;
+      const RETRY_DELAYS_MS = [1500, 2000, 2500, 3000, 3500, 4000];
+
+      const finishConfirmed = () => {
+        if (cancelled) return;
+        setConfirmingUpgrade(false);
+        enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+        refreshBilling();
+        window.history.replaceState({}, "", window.location.pathname);
+      };
+
+      const checkWebhookActivated = async () => {
+        try {
+          const res = await axios.get(endpoints.settings.v2.plansAndAddons);
+          const current = res?.data?.result?.current_plan || res?.data?.current_plan;
+          if (current && current !== "developer") {
+            return true;
+          }
+        } catch {
+          // Ignore polling read error and fall back to PUT retry.
+        }
+        return false;
+      };
+
+      const confirmCheckout = async (attempt = 0) => {
+        if (cancelled) return;
+        try {
+          const res = await axios.put(endpoints.settings.v2.upgradeToPayg, {
+            session_id: sessionId,
+          });
+          if (cancelled) return;
+          if (res?.status === 202) {
+            setConfirmingUpgrade(true);
+            if (attempt < MAX_CONFLICT_RETRIES) {
+              const delay =
+                RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+              timerId = window.setTimeout(async () => {
+                if (cancelled) return;
+                if (await checkWebhookActivated()) {
+                  finishConfirmed();
+                  return;
+                }
+                confirmCheckout(attempt + 1);
+              }, delay);
+              return;
+            }
+          }
+          finishConfirmed();
+        } catch (err) {
+          if (cancelled) return;
+          const status = err?.statusCode ?? err?.response?.status ?? null;
+          const code = err?.code ?? err?.response?.data?.code ?? null;
+          const isLockConflict = status === 409 || code === "conflict";
+          if (isLockConflict) {
+            setConfirmingUpgrade(true);
+            refreshBilling();
+            if (await checkWebhookActivated()) {
+              finishConfirmed();
+              return;
+            }
+            if (attempt < MAX_CONFLICT_RETRIES) {
+              const delay =
+                RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+              timerId = window.setTimeout(() => {
+                if (!cancelled) confirmCheckout(attempt + 1);
+              }, delay);
+              return;
+            }
+            // Exhausted retries while webhook held lock; refresh state and inform user calmly.
+            setConfirmingUpgrade(false);
+            refreshBilling();
+            enqueueSnackbar(
+              "Payment received — your plan is activating. Refresh shortly if it has not updated yet.",
+              { variant: "info" },
+            );
+            window.history.replaceState({}, "", window.location.pathname);
+            return;
+          }
+          setConfirmingUpgrade(false);
           enqueueSnackbar(
             err?.result ||
               err?.response?.data?.result ||
               "Failed to confirm upgrade",
             { variant: "error" },
           );
-        });
-    } else if (upgrade === "cancelled") {
+        }
+      };
+
+      confirmCheckout(0);
+      return () => {
+        cancelled = true;
+        if (timerId !== null) window.clearTimeout(timerId);
+      };
+    }
+    if (upgrade === "cancelled") {
       enqueueSnackbar("Upgrade cancelled", { variant: "info" });
       window.history.replaceState({}, "", window.location.pathname);
     }
+    return undefined;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Read only for the Security Pack fallback (see resolveSecurityPack), so
@@ -941,16 +1034,6 @@ export default function PricingPage() {
       );
     },
   });
-
-  // Everything a plan or add-on change moves: Plans, Billing's plan card and
-  // estimate, the billing settings (add-ons, hard cap) and Usage's plan line.
-  const refreshBilling = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-    queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
-    queryClient.invalidateQueries({ queryKey: CUSTOM_BILLING_QUERY_KEY });
-    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
-  }, [queryClient]);
 
   const addonMutation = useMutation({
     mutationFn: ({ addon, action }) =>
@@ -1189,6 +1272,16 @@ export default function PricingPage() {
         scopedCredits={scopedCredits}
         compact
       />
+
+      {confirmingUpgrade && (
+        <Alert
+          severity="info"
+          data-testid="pricing-confirming-upgrade-banner"
+          sx={{ mb: 2 }}
+        >
+          Payment received — activating your plan…
+        </Alert>
+      )}
 
       {legacyPlan && !planChangeLocked && (
         <LegacyPlanBanner

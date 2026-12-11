@@ -94,6 +94,7 @@ import {
 } from "./removal-hold";
 import {
   useConnectorCatalog,
+  useConnectorCatalogSearch,
   useRefreshConnectorState,
   useRefreshRemovalState,
 } from "./hooks/useConnectorCatalog";
@@ -549,6 +550,8 @@ export default function IntegrationsSection() {
   const {
     data,
     isLoading: catalogLoading,
+    isLoadingMore: catalogLoadingMore,
+    isComplete: catalogComplete,
     isFetching: catalogFetching,
     isPaused: catalogPaused,
     isStale: catalogStale,
@@ -777,10 +780,40 @@ export default function IntegrationsSection() {
   const ownAppStorable = upstreamOAuth && Boolean(ownAppRoutes());
   const managedInstantEnabled =
     hosted === true || mcpStatus?.features?.managed_connectors === true;
+  const rawSearchParam = readConnectorFilters(searchParams).search;
+  const serverSearchRead = useConnectorCatalogSearch({
+    enabled: Boolean(
+      !mcpOff &&
+        catalog &&
+        rawSearchParam.trim() &&
+        !catalogComplete &&
+        (catalogLoadingMore || Boolean(data?.apps?.length)),
+    ),
+    search: rawSearchParam,
+    gatewayId,
+    orgId,
+    viewerId,
+    upstreamOAuth,
+    k2Apps,
+  });
+  const mergedRawApps = useMemo(() => {
+    const base = data?.apps || [];
+    const extra = serverSearchRead.data?.apps;
+    if (!Array.isArray(extra) || extra.length === 0) return base;
+    const seen = new Set(base.map((app) => app?.id));
+    const combined = [...base];
+    for (const app of extra) {
+      if (app?.id && !seen.has(app.id)) {
+        seen.add(app.id);
+        combined.push(app);
+      }
+    }
+    return combined;
+  }, [data?.apps, serverSearchRead.data?.apps]);
   const apps = useMemo(
     () =>
       catalog
-        ? connectableApps(data?.apps, {
+        ? connectableApps(mergedRawApps, {
             ownAppStorable,
             upstreamOAuth,
             k2Apps,
@@ -789,7 +822,7 @@ export default function IntegrationsSection() {
           })
         : [],
     [
-      data,
+      mergedRawApps,
       catalog,
       ownAppStorable,
       upstreamOAuth,
@@ -1393,9 +1426,15 @@ export default function IntegrationsSection() {
   const connectedEmpty = filters.view === "connected" && connectedCount === 0;
   const needsSignInEmpty =
     filters.view === "needs-sign-in" && needsSignInCount === 0;
+  const serverSearching = Boolean(
+    hasQuery &&
+      !catalogComplete &&
+      (serverSearchRead.isLoading || serverSearchRead.isFetching),
+  );
   const noMatch =
     !connectedEmpty &&
     !needsSignInEmpty &&
+    !serverSearching &&
     apps.length > 0 &&
     visible.length === 0;
   const addressProblem =
@@ -1593,6 +1632,12 @@ export default function IntegrationsSection() {
         </>
       );
     }
+  } else if (serverSearching && visible.length === 0) {
+    body = (
+      <Box sx={{ minHeight: 160 }}>
+        <Typography role="status">Searching apps…</Typography>
+      </Box>
+    );
   } else if (noMatch) {
     const suggestion = catalogCorrection(scoped, filters, readiness);
     const reset = hasQuery

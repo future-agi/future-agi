@@ -43,11 +43,17 @@ export default function ConsoleFramePage({ src, mintAssertion }) {
   // "Check again" admitted this user, so a stale levels-based "viewer" is
   // ignored for as long as this page stays open.
   const [admitted, setAdmitted] = useState(false);
+  const [noWorkspace, setNoWorkspace] = useState(false);
 
   const onViewerRefused = useCallback(() => {
     rememberViewerRefusal(workspaceId);
     setAdmitted(false);
   }, [workspaceId]);
+
+  const onNoWorkspaceRefused = useCallback(() => {
+    setNoWorkspace(true);
+    setAdmitted(false);
+  }, []);
 
   const checkAccess = useCallback(
     () => (mintAssertion || defaultMinter)({ count: 1 }),
@@ -55,10 +61,30 @@ export default function ConsoleFramePage({ src, mintAssertion }) {
   );
   const onAllowed = useCallback(() => {
     forgetViewerRefusal(workspaceId);
+    setNoWorkspace(false);
     setAdmitted(true);
   }, [workspaceId]);
 
   if (redirect) return <Navigate to={redirect} replace />;
+
+  if (noWorkspace && !admitted) {
+    return (
+      <Box
+        data-testid="omega-tab-console"
+        data-state="no-workspace"
+        sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
+      >
+        <Helmet>
+          <title>{CONSOLE_LABEL}</title>
+        </Helmet>
+        <ConsoleViewerPanel
+          variant="no-workspace"
+          checkAccess={checkAccess}
+          onAllowed={onAllowed}
+        />
+      </Box>
+    );
+  }
 
   if (access === CONSOLE_ACCESS.VIEWER && !admitted) {
     return (
@@ -80,6 +106,7 @@ export default function ConsoleFramePage({ src, mintAssertion }) {
       src={frameSrc}
       mintAssertion={mintAssertion}
       onViewerRefused={onViewerRefused}
+      onNoWorkspaceRefused={onNoWorkspaceRefused}
     />
   );
 }

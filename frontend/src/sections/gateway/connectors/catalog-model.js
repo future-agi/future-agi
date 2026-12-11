@@ -667,6 +667,8 @@ const HELD_REASONS = {
   google_coming_soon: "Google sign-in is not open in this deployment yet.",
   [UNREACHABLE_HOST_REASON]:
     "This app's upstream endpoint is currently unreachable.",
+  rest_runtime_not_configured:
+    "This app requires the connectors runtime, which is not configured on this deployment (set AGENTCC_CONNECTORS_RUNTIME_URL).",
   managed_not_configured:
     "This managed connector requires platform-managed credentials that are not configured on this deployment.",
 };
@@ -787,9 +789,12 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         (item.providers?.length || item.servers?.length),
     )
     .map((item) => ({ id: item.id, name: item.name }));
-  const opener = gate
-    ? `ask whoever runs this deployment to open ${gate.account} sign-in`
-    : `ask whoever runs this deployment when ${app.name} opens`;
+  const opener =
+    app?.unavailable_reason === "rest_runtime_not_configured"
+      ? "ask your deployment operator to configure the connectors runtime (AGENTCC_CONNECTORS_RUNTIME_URL)"
+      : gate
+        ? `ask whoever runs this deployment to open ${gate.account} sign-in`
+        : `ask whoever runs this deployment when ${app.name} opens`;
   const job = known?.job;
   if (!instead.length) {
     return {

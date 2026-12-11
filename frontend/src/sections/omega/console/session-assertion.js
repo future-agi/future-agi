@@ -21,16 +21,19 @@ export const MAX_KEYS_PER_MINT = 8;
 const ASSERTION_PREFIX = "omega_delegate_";
 const MAX_TOKEN_LENGTH = 8192;
 
-// Same values as lane platform's OMEGA_STATE, plus the viewer's refusal.
+// Same values as lane platform's OMEGA_STATE, plus the viewer & workspace refusals.
 export const MINT_STATE = Object.freeze({
   SIGNED_OUT: "signed-out",
   REFUSED: "refused",
   // The exchange refused a viewer (403 omega_viewer_not_admitted, CP P10).
   VIEWER: "viewer",
+  // The user has no accessible workspace in this organization (403 workspace_required).
+  NO_WORKSPACE: "no-workspace",
   UNAVAILABLE: "unavailable",
 });
 
 export const VIEWER_REFUSAL_CODE = "omega_viewer_not_admitted";
+export const WORKSPACE_REQUIRED_CODE = "workspace_required";
 
 export class AssertionMintError extends Error {
   constructor({ state, status = null, code = null, retryAfter = null }) {
@@ -62,6 +65,9 @@ function describeFailure(error) {
 function stateFor(status, code) {
   if (status === 401) return MINT_STATE.SIGNED_OUT;
   if (status === 403 && code === VIEWER_REFUSAL_CODE) return MINT_STATE.VIEWER;
+  if (status === 403 && code === WORKSPACE_REQUIRED_CODE) {
+    return MINT_STATE.NO_WORKSPACE;
+  }
   // No compatible role, or a stale workspace selection.
   if (status === 403) return MINT_STATE.REFUSED;
   // 429, 503 (delegation is not configured here), other 5xx or no response.

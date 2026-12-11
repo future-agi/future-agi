@@ -674,4 +674,37 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
     expect(pageState()).toBe(EMBED_STATUS.connected);
     expect(chrome.setFrameShown).toHaveBeenLastCalledWith(true);
   });
+
+  it("shows 'No workspace access' instead of 'Future AGI is unavailable' on 403 workspace_required", async () => {
+    const mintAssertion = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new AssertionMintError({
+          state: MINT_STATE.NO_WORKSPACE,
+          status: 403,
+          code: "workspace_required",
+        }),
+      )
+      .mockResolvedValueOnce({
+        token: TOKEN,
+        tokens: [TOKEN],
+        expiresAt: Date.now() + 60_000,
+      });
+
+    renderPage({ mintAssertion });
+    spyOnFrame();
+    await post(HELLO);
+
+    expect(await screen.findByText("No workspace access")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Ask an organization owner or admin to add you to a workspace/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Future AGI is unavailable/i)).toBeNull();
+    expect(screen.queryByTitle("Omega Console")).toBeNull();
+    expect(pageState()).toBe("no-workspace");
+
+    // Once granted a workspace seat, "Check again" restores the Console frame.
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.getByTitle("Omega Console")).toBeInTheDocument());
+  });
 });

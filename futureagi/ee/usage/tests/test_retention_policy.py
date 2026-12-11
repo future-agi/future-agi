@@ -5,7 +5,7 @@ Incremental Pricing, Tier-Included Floors, 7-Day Shortening Grace, RBAC & Tenant
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,7 +35,6 @@ from ee.usage.services.retention_policy import (
     preview_retention_change,
 )
 from ee.usage.views.retention_policy import (
-    IsOrgBillingAdmin,
     RetentionPolicyPreviewView,
     RetentionPolicyUpdateView,
     RetentionPolicyView,
@@ -194,7 +193,7 @@ class TestMigrationAndUrlWiring:
             data_type=RetentionDataTypeChoices.TRACES,
             retention_days=90,
             pending_days=180,
-            pending_effective_at=datetime(2026, 12, 17, tzinfo=dt_timezone.utc),
+            pending_effective_at=datetime(2026, 12, 17, tzinfo=UTC),
         )
         with pytest.raises(ValidationError):
             row.clean()
@@ -331,7 +330,7 @@ class TestRetentionPolicyUpgradesAndFloors:
         biz_org = _make_org("org-grace", "Grace Org", plan_key="business")
         apply_retention_change(biz_org, {"data_type": "traces", "days": 365}, stored_gb_map={})
 
-        fixed_now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=dt_timezone.utc)
+        fixed_now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
         preview = preview_retention_change(
             biz_org,
             {"data_type": "traces", "days": 90},
@@ -491,3 +490,55 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         resp_b = RetentionPolicyView.as_view()(req_b_get)
         assert resp_b.status_code == 200
         assert resp_b.data["result"]["retention_days"]["traces"] == 30
+
+    def test_self_hosted_developer_org_can_toggle_gateway_logs_off_and_back_on(
+        self, retention_env
+    ):
+        org = _make_org("org-standalone", "Standalone Org", plan_key="developer")
+        admin, mem = _make_user("u-standalone", "owner@standalone.test", org, level=Level.OWNER)
+        retention_env.memberships["u-standalone"] = mem
+        factory = APIRequestFactory()
+
+        # Step 1: Turn gateway logs OFF -> 200
+        req_off = factory.post(
+            "/usage/v2/retention/update/",
+            {"gateway_log_storage_mode": "off"},
+            format="json",
+        )
+        force_authenticate(req_off, user=admin)
+        resp_off = RetentionPolicyUpdateView.as_view()(req_off)
+        assert resp_off.status_code == 200
+        assert resp_off.data["result"]["gateway_log_storage_mode"] == "off"
+
+        # Step 2: Re-enable gateway logging with raw_050 on Standalone -> 200 (never 403 upgrade_required)
+        req_on = factory.post(
+            "/usage/v2/retention/update/",
+            {"gateway_log_storage_mode": "raw_050"},
+            format="json",
+        )
+        force_authenticate(req_on, user=admin)
+        resp_on = RetentionPolicyUpdateView.as_view()(req_on)
+        assert resp_on.status_code == 200
+        assert resp_on.data["result"]["gateway_log_storage_mode"] == "raw_050"
+        assert resp_on.data["result"]["gateway_log_storage"]["usd_per_gb"] == 0.0
+
+        # Step 3: Preview and switch to observe_100 / store alias -> 200 on Standalone
+        req_prev = factory.post(
+            "/usage/v2/retention/preview/",
+            {"gateway_log_storage_mode": "observe_100"},
+            format="json",
+        )
+        force_authenticate(req_prev, user=admin)
+        resp_prev = RetentionPolicyPreviewView.as_view()(req_prev)
+        assert resp_prev.status_code == 200
+        assert resp_prev.data["result"]["gateway_log_storage"]["gateway_log_storage_mode"] == "observe_100"
+
+        req_store = factory.post(
+            "/usage/v2/retention/update/",
+            {"gateway_log_storage_mode": "store"},
+            format="json",
+        )
+        force_authenticate(req_store, user=admin)
+        resp_store = RetentionPolicyUpdateView.as_view()(req_store)
+        assert resp_store.status_code == 200
+        assert resp_store.data["result"]["gateway_log_storage_mode"] == "raw_050"
