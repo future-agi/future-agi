@@ -1994,3 +1994,37 @@ def test_rl_ui_sessions_do_not_n_plus_one_on_grading(lock, user, workspace):
             and 'WHERE "simulate_rlsession"."id" =' in q["sql"]
         ]
         assert lazy_grading == []
+
+
+def test_outside_replay_reads_moves_stored_as_json_text():
+    from simulate.services.rl_ui import _outside_replay
+
+    session = SimpleNamespace(
+        first_message="Where is my order?",
+        speech_tool="say",
+        moves=[
+            {
+                "tool": "lookup_order",
+                "arguments": json.dumps({"order_id": "A1"}),
+                "ok": True,
+                "output": json.dumps({"status": "shipped"}),
+            },
+            {
+                "tool": "say",
+                "arguments": json.dumps({"message": "It has shipped."}),
+                "ok": True,
+                "output": json.dumps(
+                    {"result": None, "customer": "Thanks!", "conversation_ended": False}
+                ),
+            },
+            {"tool": "say", "arguments": "not json", "ok": True, "output": "plain reply"},
+        ],
+    )
+    replay = _outside_replay(session)
+    assert replay[0] == {"role": "customer", "text": "Where is my order?"}
+    assert replay[1]["role"] == "tool"
+    assert replay[1]["arguments"] == {"order_id": "A1"}
+    assert replay[2] == {"role": "agent", "text": "It has shipped."}
+    assert replay[3] == {"role": "customer", "text": "Thanks!"}
+    assert replay[4] == {"role": "customer", "text": "plain reply"}
+    assert len(replay) == 5

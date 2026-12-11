@@ -986,6 +986,16 @@ def _resolve_attempt(
     raise _attempt_not_found()
 
 
+def _json_value(value: Any) -> Any:
+    """Moves store arguments and outputs as JSON text; read them back, keeping text that isn't JSON."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
 def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
     """Build replay steps from ``first_message``, ``speech_tool`` moves, and tool calls."""
     replay: list[dict[str, Any]] = []
@@ -996,12 +1006,14 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
         if not isinstance(move, Mapping):
             continue
         tool = str(move.get("tool") or "")
-        args = move.get("arguments") or {}
+        args = _json_value(move.get("arguments")) or {}
         if tool == speech_tool:
             agent_msg = args.get("message") if isinstance(args, Mapping) else None
             if agent_msg:
                 replay.append({"role": "agent", "text": str(agent_msg)})
-            customer_msg = move.get("output")
+            customer_msg = _json_value(move.get("output"))
+            if isinstance(customer_msg, Mapping):
+                customer_msg = customer_msg.get("customer")
             if customer_msg:
                 replay.append({"role": "customer", "text": str(customer_msg)})
         elif tool == "end_conversation":
