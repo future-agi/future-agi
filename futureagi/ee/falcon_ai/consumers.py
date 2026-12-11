@@ -1,6 +1,7 @@
 import asyncio
 import time
 import uuid
+from typing import Any, cast
 from urllib.parse import parse_qs
 
 import structlog
@@ -781,7 +782,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 organization=self.organization,
                 workspace=self.workspace,
             )
-            setattr(tool_context, "interactive_falcon_socket", True)
+            cast(Any, tool_context).interactive_falcon_socket = True
 
             # Resolve skill from DB if skill_id provided
             skill = None

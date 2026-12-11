@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any, cast
 
 from ai_tools.base import ToolContext
 from tfc.middleware.workspace_context import (
@@ -21,7 +22,7 @@ def _set_require_workspace() -> None:
     from tfc.middleware import workspace_context as wc
 
     if "require_workspace" in inspect.signature(set_workspace_context).parameters:
-        getattr(wc, "set_workspace_context")(require_workspace=True)
+        cast(Any, set_workspace_context)(require_workspace=True)
         return
     flag = getattr(wc, "_workspace_scope_required", None)
     if flag is not None:
@@ -35,7 +36,7 @@ def current_tool_context():
         get_current_organization(),
         get_current_workspace(),
     )
-    setattr(ctx, "background_analysis", _background_analysis.get())
+    cast(Any, ctx).background_analysis = _background_analysis.get()
     return ctx
 
 
