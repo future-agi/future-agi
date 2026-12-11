@@ -1284,6 +1284,20 @@ ALK_HOSTED_SIMULATOR_SECRET_ENV = {
     "SIMULATOR_TTS_PROVIDER": "SIMULATOR_TTS_PROVIDER",
     "SIMULATOR_TTS_MODEL": "SIMULATOR_TTS_MODEL",
 }
+# Hosted cloud browser provider credentials are platform configuration for Future AGI-managed
+# browser provider accounts, resolved only at sandbox launch and never persisted on
+# HostedHarnessJob. Maps RemoteBrowserProvider value -> host environment variable name.
+ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+    "browserbase": "ALK_BROWSERBASE_API_KEY",
+    "steel": "ALK_STEEL_API_KEY",
+    "anchor": "ALK_ANCHOR_API_KEY",
+}
+# Operator-configured provider clients for the periodic remote-browser orphan sweeper.
+# Accepts a dotted import path (via env var) to a callable/mapping, a callable returning
+# {provider_name: client}, or a direct mapping; None disables provider sweeping.
+ALK_REMOTE_BROWSER_SWEEPER_CLIENTS = (
+    os.getenv("ALK_REMOTE_BROWSER_SWEEPER_CLIENTS") or None
+)
 # The platform's own outbound dialer: the LiveKit SIP trunk that places the PSTN call for a
 # phone target. Platform configuration, never customer input, so an empty value means no phone
 # run can be started and preflight says so rather than the run failing after authoring is paid for.
@@ -1415,6 +1429,19 @@ AGENT_FIX_MAX_SANDBOX_ATTEMPTS = int(os.getenv("AGENT_FIX_MAX_SANDBOX_ATTEMPTS",
 # Conversations a fix's check run holds at once. Every run of a fix asks for the same, so
 # its arms stay comparable.
 AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "6"))
+# Pack multiple Epoch check-run repeats (trials=N) into one sandbox to cut peak E2B
+# sandboxes per Epoch. Canonical values: "" / "off" (default, unpacked), "candidate", "all".
+AGENT_FIX_PACK_REPEATS_MODES = frozenset({"off", "candidate", "all"})
+AGENT_FIX_PACK_REPEATS = os.getenv("AGENT_FIX_PACK_REPEATS", "").strip().lower()
+if (
+    AGENT_FIX_PACK_REPEATS
+    and AGENT_FIX_PACK_REPEATS not in AGENT_FIX_PACK_REPEATS_MODES
+):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        f"AGENT_FIX_PACK_REPEATS must be one of {sorted(AGENT_FIX_PACK_REPEATS_MODES)} or empty"
+    )
 # The engine reports at least every minute; silent this long, it is treated as dead.
 AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS = int(
     os.getenv("AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS", "600")
@@ -1467,6 +1494,16 @@ AGENT_FIX_MAX_CHANGES_BYTES = int(
 )
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
+)
+# Steady-state poll backoff and mid-run diagnostics cadence for simulation_only runs.
+HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS", "15")
+)
+HOSTED_HARNESS_SIM_POLL_MAX_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_MAX_SECONDS", "60")
+)
+HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS = int(
+    os.getenv("HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS", "300")
 )
 
 # Scenario parallelism (W>1) admission belt (C4 §5, decisions D12/D23/D24).

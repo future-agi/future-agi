@@ -9,6 +9,7 @@ import {
 } from "src/api/simulate-environments/versions";
 import { named } from "./agents/agentVersionStatus";
 import { WORKSPACE_COPY } from "./workspace.constants";
+import { isBenchmarkAwaitingAgent } from "../benchmarks/benchmarkCopy";
 
 // A version label; a long version name is cut off.
 const strongSx = {
@@ -87,8 +88,10 @@ export default function VersionBar({
   action = null,
   building = false,
 }) {
-  const subject = env?.testSubject;
-  const enabled = Boolean(env?.versioning?.enabled);
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
+  const subject = unconnectedBenchmark ? null : env?.testSubject;
+  const enabled = !unconnectedBenchmark && Boolean(env?.versioning?.enabled);
   const { data, error } = useEnvironmentVersions(env?.id, {
     enabled,
   });
@@ -194,7 +197,7 @@ export default function VersionBar({
               <Dot />
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 <HistoryLink kind="suite" onHistory={onHistory}>
-                  {versionBar.suitePrefix}{" "}
+                  {benchmarkLocked ? "tasks" : versionBar.suitePrefix}{" "}
                   <OverflowTooltip title={named(suiteV)}>
                     <Box component="span" sx={strongSx}>
                       {named(suiteV)}
@@ -315,17 +318,21 @@ export default function VersionBar({
         <Tooltip
           arrow
           title={
-            fromSuite
-              ? versionBar.defaultSuiteTooltip(named(suiteV))
-              : versionBar.scenariosTooltip
+            benchmarkLocked
+              ? "Tasks belong to the locked benchmark release, so the same set runs against any agent version"
+              : fromSuite
+                ? versionBar.defaultSuiteTooltip(named(suiteV))
+                : versionBar.scenariosTooltip
           }
         >
           <Typography
             sx={{ typography: "s3", color: "text.subtitle", cursor: "default" }}
           >
             {building && !fromSuite && scenarioCount > 0
-              ? `Building ${scenarioCount} scenario${scenarioCount === 1 ? "" : "s"}`
-              : versionBar.scenariosShared(scenarioCount)}
+              ? `Building ${scenarioCount} ${benchmarkLocked ? "task" : "scenario"}${scenarioCount === 1 ? "" : "s"}`
+              : benchmarkLocked
+                ? `${scenarioCount} task${scenarioCount === 1 ? "" : "s"}`
+                : versionBar.scenariosShared(scenarioCount)}
           </Typography>
         </Tooltip>
       )}
@@ -429,6 +436,8 @@ VersionBar.propTypes = {
       active_version: PropTypes.string,
     }),
     counts: PropTypes.shape({ scenarios: PropTypes.number }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
+    benchmarkRelease: PropTypes.shape({ isLocked: PropTypes.bool }),
   }),
   // Opens the History tab on a kind; the versions stay plain text without it.
   onHistory: PropTypes.func,

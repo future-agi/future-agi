@@ -2750,3 +2750,108 @@ def test_a_trial_that_ended_without_completing_its_call_still_gets_its_worker_re
     # A worker's end state is what the trial's ending made it, so a call that did not complete is read too.
     [scheduled] = read_workers.call_args_list
     assert scheduled.kwargs["start_delay"].total_seconds() == 35
+
+
+@pytest.mark.django_db
+def test_receipt_with_overlong_sub_goal_reason_is_accepted_and_stored_truncated(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="overlong-sub-goal-reason-key",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    headers = _headers(capability)
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Overlong reason",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "long-reason-case",
+                    "name": "Customer",
+                    "situation": "Asks about policy",
+                    "outcome": "Agent explains policy",
+                }
+            ],
+        },
+        format="json",
+        **headers,
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["long-reason-case"],
+        },
+        format="json",
+        **headers,
+    )
+    assert begin.status_code == 200, begin.content
+    scenario = provisioned["scenarios"][0]
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "long-reason-case",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": "failed",
+        "sub_goals": [
+            {
+                "name": "policy_followed",
+                "held": False,
+                "reason": "r" * 5000,
+                "judged": True,
+                "verdict": "fail",
+            },
+            {
+                "name": "short_goal",
+                "held": True,
+                "reason": "Kept intact.",
+                "judged": False,
+                "verdict": "pass",
+            },
+        ],
+        "evaluations": [],
+        "call": None,
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    with (
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        result = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
+    assert result.status_code == 200, result.content
+
+    stored_receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    assert stored_receipt.body["sub_goals"][0]["reason"] == "r" * 2000
+    assert stored_receipt.body["sub_goals"][1]["reason"] == "Kept intact."
+
+    registration = job.scenario_registrations.select_related("call_execution").get()
+    call = registration.call_execution
+    stored_goals = call.call_metadata["hosted_harness_receipt"]["sub_goals"]
+    assert stored_goals[0]["reason"] == "r" * 2000
+    assert stored_goals[1]["reason"] == "Kept intact."
+    eval_outputs_by_name = {
+        entry["name"]: entry for entry in call.eval_outputs.values()
+    }
+    assert eval_outputs_by_name["policy_followed"]["reason"] == "r" * 2000
+    assert eval_outputs_by_name["short_goal"]["reason"] == "Kept intact."
