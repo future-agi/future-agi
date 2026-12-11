@@ -489,6 +489,7 @@ def test_sync_keys_revokes_tracked_orphan_key_instead_of_adopting_it(
 ) -> None:
     """A tracked orphan key is never adopted as an active local key by sync_keys;
     sync_keys revokes it on the gateway and clears tracking only on success."""
+
     # Step 1: Produce a real tracked orphan key via provision_key exhaustion.
     def fail_create_db_and_revoke(request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and request.url.path == "/-/keys":
