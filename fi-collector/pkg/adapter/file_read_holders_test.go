@@ -1,7 +1,9 @@
 package adapter
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -64,8 +66,9 @@ func TestSplitChecksContainerTextAndMapsForFileEvidence(t *testing.T) {
 }
 
 func TestSplitDropsUnreadHolderTextWithAnEscapedMark(t *testing.T) {
-	// Cut short, so it does not read as an object; the mark's "_" is escaped.
-	text := `{"fi.skill.files_read.path": "` + privatePath
+	// Cut short, so it does not read as an object; the mark's "_" is written
+	// as a JSON unicode escape, split into two literals here.
+	text := `{"fi.skill.files` + `\` + `u005fread.path": "` + privatePath
 	attrsString, overflow := splitAttrs(func(m pcommon.Map) { m.PutStr("eval_attributes", text) })
 	if got, ok := attrsString["eval_attributes"]; ok {
 		t.Fatalf("unread text naming the namespace was kept: %q", got)
@@ -79,6 +82,66 @@ func TestSplitMatchesHolderTextKeysAsStored(t *testing.T) {
 	attrsString, overflow := splitAttrs(func(m pcommon.Map) { m.PutStr("eval_attributes", text) })
 	if got, want := attrsString["eval_attributes"], `{"normal":"kept"}`; got != want {
 		t.Fatalf("eval_attributes = %q, want %q", got, want)
+	}
+	assertNoPath(t, attrsString, overflow)
+}
+
+func TestSplitStoresACleanedContainerHoldingANonFiniteValue(t *testing.T) {
+	_, overflow := splitAttrs(func(m pcommon.Map) {
+		skill := m.PutEmptyMap("fi").PutEmptyMap("skill")
+		skill.PutEmptyMap("files_read").PutStr("path", privatePath)
+		skill.PutDouble("score", math.NaN())
+	})
+	// The row's overflow still encodes: the value stays text, as it does
+	// anywhere else in the overflow.
+	encoded := OverflowToJSON(overflow)
+	if want := `{"fi":{"skill":{"score":"NaN"}}}`; encoded != want {
+		t.Fatalf("overflow = %s, want %s", encoded, want)
+	}
+}
+
+func TestSplitChecksAHolderKeySplitByNUL(t *testing.T) {
+	text := `{"files_read": {"path": "` + privatePath + `"}, "other": 1}`
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) { m.PutStr("fi.sk\x00ill", text) })
+	if got, want := attrsString["fi.sk\x00ill"], `{"other":1}`; got != want {
+		t.Fatalf("fi.skill = %q, want %q", got, want)
+	}
+	assertNoPath(t, attrsString, overflow)
+}
+
+func TestSplitChecksAnEvalAttributesMap(t *testing.T) {
+	_, overflow := splitAttrs(func(m pcommon.Map) {
+		held := m.PutEmptyMap("eval_attributes")
+		held.PutStr("fi.skill.files_read.path", privatePath)
+		held.PutStr("normal", "kept")
+	})
+	if got, want := fmt.Sprint(overflow["eval_attributes"]), "map[normal:kept]"; got != want {
+		t.Fatalf("eval_attributes = %s, want %s", got, want)
+	}
+}
+
+func TestSplitDropsAnOrdinalNestedUnderAContainer(t *testing.T) {
+	// Ordinals stay only at the top of an attribute map, under the exact key.
+	text := `{"skill": {"files_read": {"ordinal": [1]}}, "other": 1}`
+	attrsString, _ := splitAttrs(func(m pcommon.Map) { m.PutStr("fi", text) })
+	if got, want := attrsString["fi"], `{"other":1}`; got != want {
+		t.Fatalf("fi = %q, want %q", got, want)
+	}
+}
+
+func TestSplitDropsHolderTextEncodedMoreThanTwice(t *testing.T) {
+	// Read as the Python checks read it: two layers of JSON text at most.
+	text := `{"fi.skill.files_read.path": "` + privatePath + `"}`
+	for i := 0; i < 2; i++ {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text = string(encoded)
+	}
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) { m.PutStr("eval_attributes", text) })
+	if got, ok := attrsString["eval_attributes"]; ok {
+		t.Fatalf("text encoded three times was kept: %q", got)
 	}
 	assertNoPath(t, attrsString, overflow)
 }

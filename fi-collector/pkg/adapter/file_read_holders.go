@@ -260,17 +260,70 @@ func holderText(text string, inner string) (any, bool, bool) {
 	return encoded, true, true
 }
 
+// encodable keeps a changed value only when it can be written as JSON, so a
+// cleaned value never stops the row it belongs to from being stored.
+func encodable(value any, keep, changed bool) (any, bool, bool) {
+	if changed && keep {
+		if _, ok := encodeJSON(value); !ok {
+			return nil, false, true
+		}
+	}
+	return value, keep, changed
+}
+
 // checkFileReadHolder applies the checks above to the value of a holder key:
 // it returns the value to store, whether to keep the key, and whether the
-// value changed. Split stores an unchanged value as it stores any other.
+// value changed. Split stores an unchanged value as it stores any other. A
+// map or a list is read as otelValueToJSON reads it for the overflow, so a
+// value that is not finite stays text there.
 func checkFileReadHolder(key string, v pcommon.Value) (any, bool, bool) {
 	inner := holderPrefix(key)
 	switch v.Type() {
 	case pcommon.ValueTypeStr:
 		return holderText(v.Str(), inner)
 	case pcommon.ValueTypeMap, pcommon.ValueTypeSlice:
-		return holderValue(v.AsRaw(), inner)
+		return encodable(holderValue(otelValueToJSON(v), inner))
 	default:
 		return nil, true, false
 	}
+}
+
+// IsFileReadContainer reports whether key is one of the two container keys
+// that hold the namespace as a nested value, fi and fi.skill, with NUL
+// characters removed. Resource and event attributes are checked for these
+// keys, as the Python writers check them (nonspan_attributes).
+func IsFileReadContainer(key string) bool {
+	switch strings.ReplaceAll(key, "\x00", "") {
+	case "fi", "fi.skill":
+		return true
+	}
+	return false
+}
+
+// FileReadContainerText checks the value of a container key and returns it
+// as text (a map or a list written as JSON, as AsString writes it), whether
+// to keep the key, and whether the value changed.
+func FileReadContainerText(key string, v pcommon.Value) (string, bool, bool) {
+	value, keep, changed := checkFileReadHolder(key, v)
+	if !changed {
+		return "", true, false
+	}
+	if !keep {
+		return "", false, true
+	}
+	if text, ok := value.(string); ok {
+		return text, true, true
+	}
+	text, ok := encodeJSON(value)
+	if !ok {
+		return "", false, true
+	}
+	return text, true, true
+}
+
+// CheckFileReadContainerValue checks the value of a container key in a map
+// read with AsRaw: it returns the value to store, whether to keep the key,
+// and whether the value changed.
+func CheckFileReadContainerValue(key string, value any) (any, bool, bool) {
+	return encodable(holderValue(value, holderPrefix(key)))
 }

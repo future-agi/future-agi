@@ -89,6 +89,39 @@ func TestConvertFileReadEvidence(t *testing.T) {
 	}
 }
 
+// Resource and event attributes keep no file evidence nested in a container
+// (fi or fi.skill, a map or JSON text, matched with NUL characters removed);
+// the rest of the container is stored.
+func TestConvertFileReadEvidenceNestedInContainers(t *testing.T) {
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	span := rs.ScopeSpans().At(0).Spans().At(0)
+	resource := rs.Resource().Attributes()
+	skill := resource.PutEmptyMap("fi").PutEmptyMap("skill")
+	skill.PutEmptyMap("files_read").PutStr("path", "private-value")
+	skill.PutStr("load", "resource-kept")
+	resource.PutStr("fi.sk\x00ill", `{"files_read": {"path": "private-value"}, "other": "text-kept"}`)
+	event := span.Events().AppendEmpty().Attributes().PutEmptyMap("fi.skill")
+	event.PutEmptyMap("files_read").PutStr("path", "private-value")
+	event.PutStr("load", "event-kept")
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence nested in a container reached storage: %s", wire)
+	}
+	for _, kept := range []string{"resource-kept", "text-kept", "event-kept"} {
+		if !strings.Contains(string(wire), kept) {
+			t.Errorf("%s was not stored", kept)
+		}
+	}
+}
+
 func TestConvertMinimalGenAISpan(t *testing.T) {
 	rows, err := Convert(buildOTLPSpan())
 	if err != nil {
