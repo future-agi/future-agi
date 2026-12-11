@@ -117,6 +117,9 @@ beforeEach(() => {
   // Capture the elements the component creates so a test can fail them.
   window.Audio = function FakeAudio() {
     const el = new RealAudio();
+    // jsdom implements no playback; teardown pauses and reloads each element.
+    el.pause = vi.fn();
+    el.load = vi.fn();
     medias.push(el);
     return el;
   };
@@ -471,6 +474,71 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
       expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
     );
   });
+
+  // The two ways a player is torn down: rebuilt in place, or unmounted.
+  const TEAR_DOWNS = [
+    [
+      "rebuilt",
+      ({ rerender }) =>
+        rerender(
+          <MultiTrackAudioPlayer trackUrls={TRACKS} id="call-1" height={80} />,
+        ),
+    ],
+    ["unmounted", ({ unmount }) => unmount()],
+  ];
+
+  it.each(TEAR_DOWNS)(
+    "stops every media element it owns when the player is %s",
+    (_, tearDown) => {
+      const view = renderPlayer();
+      const owned = [...medias];
+      const sourceAtReload = new Map();
+      owned.forEach((media, index) => {
+        // The multitrack points each element at its recording.
+        media.setAttribute("src", TRACKS[index].url);
+        media.load.mockImplementation(() => {
+          sourceAtReload.set(media, media.getAttribute("src"));
+        });
+      });
+
+      tearDown(view);
+
+      owned.forEach((media) => {
+        expect(media.pause).toHaveBeenCalledTimes(1);
+        expect(media.load).toHaveBeenCalledTimes(1);
+        // Reloaded with no source, which is what drops the request.
+        expect(sourceAtReload.get(media)).toBeNull();
+        expect(media.hasAttribute("src")).toBe(false);
+      });
+    },
+  );
+
+  it.each(TEAR_DOWNS)(
+    "destroys a player whose load finishes after it is %s",
+    (_, tearDown) => {
+      const view = renderPlayer();
+      const stale = latest();
+      // How many wavesurfers each destroy() reaches.
+      const reached = [];
+      vi.spyOn(stale, "destroy").mockImplementation(() => {
+        reached.push(stale.wavesurfers.length);
+      });
+
+      tearDown(view);
+      expect(reached).toEqual([0]);
+      const others = instances.filter((instance) => instance !== stale);
+      others.forEach((instance) => vi.spyOn(instance, "destroy"));
+
+      // The library's load cannot be cancelled: it still builds the
+      // wavesurfers and reports canplay after teardown.
+      act(() => stale.arrive());
+      expect(reached).toEqual([0, TRACKS.length]);
+      // Any replacement is left to finish its own load.
+      others.forEach((instance) =>
+        expect(instance.destroy).not.toHaveBeenCalled(),
+      );
+    },
+  );
 });
 
 describe("MultiTrackAudioPlayer — wavesurfer readiness", () => {
