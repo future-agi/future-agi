@@ -71,8 +71,8 @@ report() {
     tail -n 200 "$f" | redact
   done
   echo "--- compose ps"
-  timeout 30 bin/e2e compose ps 2>&1 | redact
-  for s in $(timeout 30 bin/e2e compose ps --services 2>/dev/null | grep -E '^(postgres|clickhouse|backend|app)$'); do
+  timeout 30 bin/e2e compose ps -a 2>&1 | redact
+  for s in $(timeout 30 bin/e2e compose ps -a --services 2>/dev/null | grep -E '^(postgres|clickhouse|backend|app)$'); do
     echo "--- compose logs $s (last 100 lines)"
     timeout 30 bin/e2e compose logs --no-color --tail 100 "$s" 2>&1 | redact
   done
@@ -206,6 +206,48 @@ if [[ $FOUND == true ]]; then
     FOUND=false
   fi
 fi
+
+# quiesce_stack: stop services the scratch migrate never touches (API, workers,
+# PeerDB CDC, Kafka, mocks, gateway, UI) after the test suite ends so Postgres
+# and Django get full runner CPU/memory during the fresh migrate. Containers
+# stay stopped (never removed), so post-step log capture still works. Only the
+# four infra services migrations can reach (postgres, redis, clickhouse,
+# temporal) — or app's supervisord + redis + temporal on standalone — remain up.
+quiesce_stack() {
+  [[ ${QUIESCE_STACK:-true} == true ]] || return 0
+  local running svc app_running=false
+  local -a stop=()
+  running=$(caught quiesce-ps 30 bin/e2e compose ps --status running --services || true)
+  case $stack in
+    distributed | error-feed)
+      while IFS= read -r svc; do
+        case "$svc" in
+          "" | postgres | redis | clickhouse | temporal) ;;
+          *) stop+=("$svc") ;;
+        esac
+      done <<< "$running"
+      ;;
+    standalone)
+      while IFS= read -r svc; do
+        case "$svc" in
+          "") ;;
+          app) app_running=true ;;
+          postgres | clickhouse) ;;
+          *) stop+=("$svc") ;;
+        esac
+      done <<< "$running"
+      if [[ $app_running == true ]]; then
+        logged quiesce-app 60 bin/e2e compose exec -T app \
+          supervisorctl stop api collector gateway sandbox web objects || true
+      fi
+      ;;
+  esac
+  if [[ -n ${stop[0]:-} ]]; then
+    logged quiesce-stack 60 bin/e2e compose stop -t 5 "${stop[@]}" || true
+  fi
+}
+
+quiesce_stack
 
 migrate e2e_scratch_fresh "$work/fresh.sql.gz"
 fresh_rows=$(seed_digest e2e_scratch_fresh)

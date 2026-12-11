@@ -915,3 +915,78 @@ def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
     assert "touch /etc/futureagi/static-collected" in dockerfile
     assert "find tfc/logs logs -mindepth 1 -delete" in dockerfile
     assert "chown -R appuser:appuser static" in dockerfile
+
+
+def _run_temporal_worker_branch(
+    tmp_path: Path,
+    *,
+    env_type: str = "local",
+    reload: str | None = None,
+    all_queues: str = "false",
+    task_queue: str = "default",
+) -> subprocess.CompletedProcess[str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    worker_stub = bin_dir / "temporal-worker"
+    worker_stub.write_text('#!/bin/bash\necho "CALL:temporal-worker $*"\n')
+    worker_stub.chmod(0o755)
+    watch_stub = tmp_path / "watchfiles"
+    watch_stub.write_text('#!/bin/bash\necho "CALL:watchfiles $*"\n')
+    watch_stub.chmod(0o755)
+    (tmp_path / "tfc").mkdir(exist_ok=True)
+
+    source = ENTRYPOINT.read_text()
+    defaults = source[
+        source.index("GRANIAN_RELOAD=") : source.index("DB_WAIT_TIMEOUT=")
+    ]
+    tail = source[source.index("should_register_temporal_schedules()") :]
+    script = tmp_path / "run.sh"
+    reload_line = "" if reload is None else f'TEMPORAL_WORKER_RELOAD="{reload}"\n'
+    script.write_text(
+        "set -e\n"
+        f'ENV_TYPE="{env_type}"\n'
+        'SERVICE_TYPE="temporal-worker"\n'
+        'NO_STARTUP_DB_MUTATIONS="true"\n'
+        f'TEMPORAL_ALL_QUEUES="{all_queues}"\n'
+        f'TEMPORAL_TASK_QUEUE="{task_queue}"\n'
+        f"{reload_line}"
+        f"{defaults}\n"
+        f"{tail}\n"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_entrypoint_temporal_worker_reload_false_bypasses_watchfiles(tmp_path):
+    all_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="true", task_queue="default"
+    )
+    assert all_q.returncode == 0, all_q.stderr
+    assert "CALL:temporal-worker --task-queue default --all-queues" in all_q.stdout
+    assert "CALL:watchfiles" not in all_q.stdout
+
+    single_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="false", task_queue="simulation_runner"
+    )
+    assert single_q.returncode == 0, single_q.stderr
+    assert "CALL:temporal-worker --task-queue simulation_runner" in single_q.stdout
+    assert "--all-queues" not in single_q.stdout
+    assert "CALL:watchfiles" not in single_q.stdout
+
+
+def test_entrypoint_temporal_worker_reload_defaults_to_watchfiles_in_dev(tmp_path):
+    completed = _run_temporal_worker_branch(
+        tmp_path, env_type="local", reload=None, all_queues="true"
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:watchfiles --filter python" in completed.stdout
+    assert "--all-queues" in completed.stdout
+    assert "CALL:temporal-worker" not in completed.stdout
