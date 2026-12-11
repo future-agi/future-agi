@@ -752,3 +752,146 @@ def test_daytona_refuses_require_isolation():
                 require_isolation=True,
             ),
         )
+
+
+def _rich_e2b_module(sandbox_cls):
+    base_err = type("SandboxException", (Exception,), {})
+    return SimpleNamespace(
+        Sandbox=sandbox_cls,
+        SandboxException=base_err,
+        SandboxNotFoundException=type("SandboxNotFoundException", (base_err,), {}),
+        FileNotFoundException=type("FileNotFoundException", (base_err,), {}),
+        RateLimitException=type("RateLimitException", (base_err,), {}),
+        AuthenticationException=type("AuthenticationException", (Exception,), {}),
+        InvalidArgumentException=type("InvalidArgumentException", (base_err,), {}),
+        TemplateException=type("TemplateException", (base_err,), {}),
+        TimeoutException=type("TimeoutException", (base_err,), {}),
+        NotEnoughSpaceException=type("NotEnoughSpaceException", (base_err,), {}),
+    )
+
+
+def test_e2b_exception_translation_maps_429_and_status_codes(settings, monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    class _ErrorSandbox:
+        exc_to_raise = None
+
+        @classmethod
+        def create(cls, **_kwargs):
+            raise cls.exc_to_raise
+
+    fake_e2b = _rich_e2b_module(_ErrorSandbox)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+
+    provider = E2BSandboxRuntimeProvider()
+
+    _ErrorSandbox.exc_to_raise = fake_e2b.RateLimitException("429: too many sandboxes")
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+
+    _ErrorSandbox.exc_to_raise = fake_e2b.SandboxException("429: concurrent limit")
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+
+    cases = [
+        (fake_e2b.AuthenticationException("401: bad key"), 401),
+        (fake_e2b.InvalidArgumentException("400: bad arg"), 400),
+        (fake_e2b.TemplateException("422: bad template"), 422),
+        (fake_e2b.TimeoutException("408: timed out"), 408),
+        (fake_e2b.NotEnoughSpaceException("507: full"), 507),
+        (fake_e2b.SandboxException("403: forbidden"), 403),
+    ]
+    for sdk_exc, expected_status in cases:
+        _ErrorSandbox.exc_to_raise = sdk_exc
+        with pytest.raises(SandboxProviderError) as exc_info:
+            provider.create(_spec(), timeout=60)
+        assert not isinstance(exc_info.value, SandboxCapacityError)
+        assert exc_info.value.status_code == expected_status
+
+
+def test_e2b_init_failure_with_failed_kill_attaches_unverified_sandbox_id(
+    settings, monkeypatch
+):
+    fake_e2b = None
+
+    class _FailingInitCommands:
+        def run(self, *_args, **_kwargs):
+            raise fake_e2b.SandboxException("500: init failed")
+
+    class _UnkillableSandbox:
+        sandbox_id = "e2b-leaked-99"
+        traffic_access_token = "tok"
+
+        def __init__(self):
+            self.commands = _FailingInitCommands()
+
+        def kill(self):
+            raise fake_e2b.SandboxException("503: kill failed")
+
+    class _SandboxCls:
+        @classmethod
+        def create(cls, **_kwargs):
+            return _UnkillableSandbox()
+
+    fake_e2b = _rich_e2b_module(_SandboxCls)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+
+    provider = E2BSandboxRuntimeProvider()
+    with pytest.raises(SandboxProviderError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.unverified_sandbox_id == "e2b-leaked-99"
+
+
+def test_daytona_rate_limit_maps_to_sandbox_capacity_error_with_retry_after(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    class _DaytonaError(Exception):
+        def __init__(self, message, *, status_code=None, headers=None):
+            super().__init__(message)
+            self.status_code = status_code
+            self.headers = headers or {}
+
+    class _DaytonaRateLimitError(_DaytonaError):
+        pass
+
+    class _RateLimitedClient:
+        def __init__(self, _config):
+            pass
+
+        def create(self, _params, *, timeout):
+            raise _DaytonaRateLimitError(
+                "rate limited", status_code=429, headers={"Retry-After": "12"}
+            )
+
+    fake_daytona = _fake_daytona_module()
+    fake_daytona.Daytona = _RateLimitedClient
+    fake_daytona.DaytonaError = _DaytonaError
+    fake_daytona.DaytonaRateLimitError = _DaytonaRateLimitError
+    monkeypatch.setitem(sys.modules, "daytona", fake_daytona)
+    settings.DAYTONA_API_KEY = "key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+
+    provider = DaytonaSandboxRuntimeProvider()
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.retry_after_seconds == 12.0

@@ -62,6 +62,7 @@ from simulate.serializers.call_workers_v3 import (
 )
 from simulate.serializers.harness_environment import HarnessCapabilityReportSerializer
 from simulate.serializers.harness_job import (
+    CapacityQueueSerializer,
     HarnessRunReadinessSelectionSerializer,
     RunCostSummarySerializer,
     RunStopSerializer,
@@ -528,6 +529,11 @@ class RunExecutionSerializer(serializers.Serializer):
             "Re-gradable eval edits or tool-call evaluation turned on since this "
             "run was graded; null when unchanged or not re-gradable."
         ),
+    )
+    capacity_queue = CapacityQueueSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Capacity queue state and ordinal position while waiting for a sandbox; null otherwise.",
     )
     # The run's scenarios with no filter, as its runs list row counts them; sent
     # by the calls endpoint.
@@ -1183,6 +1189,14 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    from simulate.services.sandbox_admission import get_capacity_queue_summary
+
+    return get_capacity_queue_summary(job)
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1194,6 +1208,7 @@ def _execution_payload(
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
     cost: dict[str, Any] | None = _UNSET,
+    capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
     version = run_agent_version(execution)
@@ -1283,6 +1298,11 @@ def _execution_payload(
         else None,
         "regrade_available": None if coding_agent else regrade_available,
         "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
+        "capacity_queue": (
+            _execution_capacity_queue(job)
+            if capacity_queue is _UNSET
+            else capacity_queue
+        ),
     }
 
 

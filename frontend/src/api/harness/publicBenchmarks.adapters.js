@@ -215,6 +215,7 @@ export const benchmarkImportFromApi = (raw) => {
 export const ACTIVE_BENCHMARK_JOB_STATUSES = new Set([
   "received",
   "queued",
+  "waiting_for_capacity",
   "admitted",
   "provisioning",
   "running",

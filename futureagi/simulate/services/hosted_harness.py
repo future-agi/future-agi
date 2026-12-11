@@ -2961,6 +2961,7 @@ def rerun_calls_in_run(
             "attempt_cycle_start": job.current_attempt_number + 1,
         }
         next_metadata.pop("usage_limit", None)
+        next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
@@ -3252,6 +3253,7 @@ def resume_run(
             "attempt_cycle_start": job.current_attempt_number + 1,
         }
         next_metadata.pop("usage_limit", None)
+        next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
@@ -3824,6 +3826,56 @@ def _check_subfolder_echo(
     )
 
 
+def prepare_launch_before_sandbox(
+    job_id: uuid.UUID | str,
+    *,
+    snapshot_digest: str | None = None,
+) -> tuple[HostedHarnessJob, int, list[uuid.UUID]]:
+    """Run pre-sandbox validation, delivered-retry settlement, parallelism admission, and
+    stale-attempt superseding before creating a provider sandbox."""
+    not_registered: NothingToLaunch | None = None
+    with transaction.atomic():
+        job, current = _lock_job_and_current_attempt(job_id)
+        launched = attempt_already_launched(job, current)
+        if launched is not None:
+            not_registered = AlreadyLaunched(launched)
+        else:
+            delivered = _settle_delivered_retry(job, current)
+            if delivered is not None:
+                not_registered = RetryAlreadyDelivered(delivered)
+            else:
+                admitted_parallelism = _apply_parallelism_admission(
+                    job, snapshot_digest
+                )
+                _rebudget_for_admitted(job, admitted_parallelism)
+                job.save(update_fields=["payload", "updated_at"])
+                stale_ids: list[uuid.UUID] = []
+                if job.current_attempt_number:
+                    stale_qs = HostedHarnessAttempt.no_workspace_objects.filter(
+                        job=job,
+                        attempt_number__lte=job.current_attempt_number,
+                        state__in=(
+                            HostedHarnessAttempt.State.REGISTERED,
+                            HostedHarnessAttempt.State.PROVISIONING,
+                            HostedHarnessAttempt.State.RUNNING,
+                            HostedHarnessAttempt.State.FINALIZING,
+                            HostedHarnessAttempt.State.CLEANING_UP,
+                        ),
+                    )
+                    stale_ids = list(
+                        stale_qs.filter(
+                            provider_ref__isnull=False,
+                            cleanup_verified_at__isnull=True,
+                        )
+                        .exclude(provider_ref="")
+                        .values_list("id", flat=True)
+                    )
+                    stale_qs.update(state=HostedHarnessAttempt.State.SUPERSEDED)
+    if not_registered is not None:
+        raise not_registered
+    return job, admitted_parallelism, stale_ids
+
+
 def register_attempt(
     job_id: uuid.UUID | str,
     *,
@@ -3832,6 +3884,8 @@ def register_attempt(
     snapshot_name: str | None = None,
     snapshot_digest: str | None = None,
     resume_launched: bool = False,
+    attempt_id: uuid.UUID | None = None,
+    initial_state: str | None = None,
 ) -> AttemptCapability:
     """Register a job's next attempt. A retry reads its calls here, under the job's lock,
     not only at cleanup: a result that landed in between takes its call out, and when
@@ -3858,6 +3912,8 @@ def register_attempt(
                     provider_ref=provider_ref,
                     snapshot_name=snapshot_name,
                     snapshot_digest=snapshot_digest,
+                    attempt_id=attempt_id,
+                    initial_state=initial_state,
                 )
             not_registered = RetryAlreadyDelivered(delivered)
     raise not_registered
@@ -3897,6 +3953,8 @@ _AWAITING_LAUNCH = frozenset(
     {
         HostedHarnessJob.State.RECEIVED,
         HostedHarnessJob.State.QUEUED,
+        HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+        HostedHarnessJob.State.ADMITTED,
         HostedHarnessJob.State.RETRY_WAIT,
     }
 )
@@ -3968,7 +4026,21 @@ def _settle_delivered_retry(
     result since cleanup: the job is then ended as record_cleanup ends one whose results
     are all in, and nothing is left to run.
     """
-    if previous is None or job.state != HostedHarnessJob.State.RETRY_WAIT:
+    from simulate.services.sandbox_admission import (
+        CAPACITY_WAIT_FROM_KEY,
+        CAPACITY_WAIT_FROM_RETRY,
+    )
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    retry_wait_origin = job.state == HostedHarnessJob.State.RETRY_WAIT or (
+        job.state
+        in {
+            HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+            HostedHarnessJob.State.ADMITTED,
+        }
+        and metadata.get(CAPACITY_WAIT_FROM_KEY) == CAPACITY_WAIT_FROM_RETRY
+    )
+    if previous is None or not retry_wait_origin:
         return None
     missing = executions_without_result(job, previous.attempt_number)
     if missing != []:
@@ -3999,14 +4071,23 @@ def _register_attempt(
     provider_ref: str | None = None,
     snapshot_name: str | None = None,
     snapshot_digest: str | None = None,
+    attempt_id: uuid.UUID | None = None,
+    initial_state: str | None = None,
 ) -> AttemptCapability:
     from simulate.services.harness_releases import reset_approval
+    from simulate.services.sandbox_admission import CAPACITY_WAIT_FROM_KEY
 
     now = timezone.now()
     token = secrets.token_urlsafe(32)
     fence = secrets.token_urlsafe(32)
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
+        if (job.payload or {}).get("metadata", {}).get(CAPACITY_WAIT_FROM_KEY):
+            payload = dict(job.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            metadata.pop(CAPACITY_WAIT_FROM_KEY, None)
+            payload["metadata"] = metadata
+            job.payload = payload
         # AUTHORITATIVE W>1 admission gate (C4 §4 pin ii / §5, decision D23).
         # register_attempt is the single chokepoint every attempt crosses — fresh
         # create, rerun_saved, harness_sandbox.rerun, and gateway retry all reach
@@ -4036,16 +4117,21 @@ def _register_attempt(
             ).update(state=HostedHarnessAttempt.State.SUPERSEDED)
         runnable_deadline = now + timedelta(seconds=_active_attempt_budget_seconds(job))
         expires_at = runnable_deadline + timedelta(seconds=_TOKEN_TAIL_SECONDS)
-        attempt = HostedHarnessAttempt.no_workspace_objects.create(
-            job=job,
-            attempt_number=attempt_number,
-            token_hash=hash_secret(token),
-            fence_hash=hash_secret(fence),
-            expires_at=expires_at,
-            provider_ref=provider_ref,
-            snapshot_name=snapshot_name,
-            snapshot_digest=snapshot_digest,
-        )
+        attempt_kwargs: dict[str, Any] = {
+            "job": job,
+            "attempt_number": attempt_number,
+            "token_hash": hash_secret(token),
+            "fence_hash": hash_secret(fence),
+            "expires_at": expires_at,
+            "provider_ref": provider_ref,
+            "snapshot_name": snapshot_name,
+            "snapshot_digest": snapshot_digest,
+        }
+        if attempt_id is not None:
+            attempt_kwargs["id"] = attempt_id
+        if initial_state is not None and job.cancel_requested_at is None:
+            attempt_kwargs["state"] = initial_state
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(**attempt_kwargs)
         job.current_attempt_number = attempt_number
         if attempt_number == 1:
             _freeze_build_pin(job)
@@ -4213,6 +4299,7 @@ def delete_environment(
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
+    inline_canceled_ids = []
     parent_cancel_id = None
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -4263,21 +4350,38 @@ def delete_environment(
             .order_by("id")
         )
         for child in active_children:
+            was_waiting = child.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
             child = request_cancellation(child, DELETE_CANCEL_REASON)
             if child.state not in _TERMINAL_STATES:
                 jobs_to_cancel.append(str(child.id))
+            elif was_waiting:
+                inline_canceled_ids.append(str(child.id))
 
         if locked.state in _TERMINAL_STATES:
             _soft_delete(locked)
         elif _never_started(locked):
             _close_unstarted(locked, reason)
         else:
+            was_waiting = locked.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
             locked = request_cancellation(locked, reason)
             if locked.state in _TERMINAL_STATES:
-                _soft_delete(locked)
+                if not locked.deleted:
+                    _soft_delete(locked)
+                if was_waiting:
+                    inline_canceled_ids.append(str(locked.id))
             else:
                 parent_cancel_id = str(locked.id)
                 jobs_to_cancel.append(parent_cancel_id)
+
+    for job_id in inline_canceled_ids:
+        try:
+            cancel_hosted_harness_gateway_workflow(job_id)
+        except Exception:
+            logger.warning(
+                "hosted_harness_inline_cancel_signal_failed",
+                job_id=job_id,
+                exc_info=True,
+            )
 
     for job_id in jobs_to_cancel:
         try:
@@ -4453,6 +4557,66 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 ]
             )
             return locked
+        if locked.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY:
+            from simulate.models import SandboxSlot
+            from simulate.services.sandbox_admission import (
+                acquire_admission_advisory_lock,
+            )
+
+            acquire_admission_advisory_lock()
+            latest_attempt = (
+                HostedHarnessAttempt.no_workspace_objects.filter(
+                    job=locked, attempt_number=locked.current_attempt_number
+                ).first()
+                if locked.current_attempt_number
+                else None
+            )
+            no_uncleaned_attempt = (
+                latest_attempt is None or latest_attempt.cleanup_verified_at is not None
+            )
+            has_live_slot = SandboxSlot.no_workspace_objects.filter(
+                kind=SandboxSlot.Kind.HOSTED_JOB,
+                owner_id=str(locked.id),
+                state__in=(SandboxSlot.State.ACQUIRING, SandboxSlot.State.ACTIVE),
+            ).exists()
+            if no_uncleaned_attempt and not has_live_slot:
+                now = timezone.now()
+                SandboxSlot.no_workspace_objects.filter(
+                    kind=SandboxSlot.Kind.HOSTED_JOB,
+                    owner_id=str(locked.id),
+                    state=SandboxSlot.State.WAITING,
+                ).update(
+                    state=SandboxSlot.State.RELEASED,
+                    released_at=now,
+                    release_reason="canceled",
+                    updated_at=now,
+                )
+                locked.cancel_requested_at = now
+                locked.cancel_reason = reason
+                locked.state = HostedHarnessJob.State.CANCELED
+                locked.current_stage = HostedHarnessJob.State.CANCELED
+                locked.terminal_at = now
+                locked.cancel_confirmed_at = now
+                locked.cancel_confirmed_by = (
+                    HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+                )
+                hidden_fields = finish_deferred_delete(locked)
+                locked.save(
+                    update_fields=[
+                        "cancel_requested_at",
+                        "cancel_reason",
+                        "state",
+                        "current_stage",
+                        "terminal_at",
+                        "cancel_confirmed_at",
+                        "cancel_confirmed_by",
+                        "updated_at",
+                        *hidden_fields,
+                        *(["payload"] if closed_review else []),
+                    ]
+                )
+                project_terminal_job_onto_run(locked, now)
+                return locked
         locked.cancel_requested_at = timezone.now()
         locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
@@ -5465,6 +5629,10 @@ def record_cleanup(
         )
         now = timezone.now()
         attempt.cleanup_verified_at = attempt.cleanup_verified_at or now
+        if verified_absent and attempt.provider_ref:
+            from simulate.services.sandbox_admission import release_slot_by_provider_ref
+
+            release_slot_by_provider_ref(attempt.provider_ref, reason="deleted")
         canceled = _keep_accepted_cancel(attempt)
         if canceled:
             retry_pending = False
@@ -5492,7 +5660,10 @@ def record_cleanup(
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
-        if attempt.attempt_number < job.current_attempt_number:
+        if (
+            attempt.attempt_number < job.current_attempt_number
+            or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        ):
             return job
         # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
         if (

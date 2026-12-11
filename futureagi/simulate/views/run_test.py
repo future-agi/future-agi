@@ -1771,7 +1771,29 @@ class TestExecutionCancelView(APIView):
         ).first()
         if hosted_job is not None:
             reason = "user_canceled"
-            request_cancellation(hosted_job, reason)
+            was_waiting = (
+                hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+            )
+            canceled_job = request_cancellation(hosted_job, reason)
+            if canceled_job.state == HostedHarnessJob.State.CANCELED:
+                if (
+                    was_waiting
+                    or canceled_job.cancel_confirmed_by
+                    == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+                ):
+                    try:
+                        cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+                    except Exception:
+                        logger.warning(
+                            "hosted simulation waiting workflow cancel signal failed job=%s",
+                            hosted_job.id,
+                            exc_info=True,
+                        )
+                return {
+                    "success": True,
+                    "message": "Hosted simulation cancelled",
+                    "test_execution_id": test_execution_id,
+                }
             try:
                 cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
             except Exception:
@@ -6218,6 +6240,35 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             stops = stop_summaries(test_execution.id for test_execution in page_list)
             unfinished, reasons = unfinished_and_status_reasons(page_list)
+            live_exec_ids = [
+                te.id
+                for te in page_list
+                if te.status
+                in {
+                    TestExecution.ExecutionStatus.PENDING,
+                    TestExecution.ExecutionStatus.RUNNING,
+                }
+            ]
+            capacity_queues: dict[str, dict] = {}
+            if live_exec_ids:
+                from simulate.models import HostedHarnessJob
+                from simulate.services.sandbox_admission import (
+                    batch_capacity_queue_summaries,
+                )
+
+                waiting_job_map = dict(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        test_execution_id__in=live_exec_ids,
+                        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+                    ).values_list("test_execution_id", "id")
+                )
+                if waiting_job_map:
+                    by_job = batch_capacity_queue_summaries(waiting_job_map.values())
+                    capacity_queues = {
+                        str(te_id): by_job[str(job_id)]
+                        for te_id, job_id in waiting_job_map.items()
+                        if str(job_id) in by_job
+                    }
 
             for test_execution in page_list:
                 # Use annotated values instead of querying
@@ -6408,6 +6459,7 @@ class RunTestExecutionsView(APIView):
                         "stop": stops.get(str(test_execution.id)),
                         "unfinished": unfinished.get(test_execution.id),
                         "status_reason": reasons.get(test_execution.id),
+                        "capacity_queue": capacity_queues.get(str(test_execution.id)),
                         "run_number": run_numbers.get(test_execution.id),
                         "default_baseline": baselines.get(str(test_execution.id)),
                     }

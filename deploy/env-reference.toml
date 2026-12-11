@@ -575,6 +575,54 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`daytona` or `e2b`. Any other value is refused."
 
     [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT"]
+    default = "`100`"
+    setups = ["S", "D", "H"]
+    text = "Configured provider concurrent sandbox limit across the platform. Set the same value in shared backend common env on every pod that admits sandboxes (API pods for RL and chat, `default` worker pods for reconciliation and RL boot, and `simulation_runner` worker pods for hosted jobs, Epoch, reading, and chat). Verify written E2B contract concurrent and create-rate limits before setting in production. Must be a positive integer."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT"]
+    default = "`10`"
+    setups = ["S", "D", "H"]
+    text = "Percentage headroom (`0`..`50`) held back below `HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT`. Effective ceiling is `max(1, limit * (100 - pct) // 100)`. Must match across all admitting backend and worker pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT"]
+    default = "`5`"
+    setups = ["S", "D", "H"]
+    text = "Default per-organization concurrent hosted job cap when no override or plan tier mapping applies. Must be a positive integer and match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_JOBS_BY_PLAN"]
+    default = '`{"free": 2, "pro": 5, "growth": 10, "enterprise": 20}`'
+    setups = ["S", "D", "H"]
+    text = "JSON object mapping lowercase plan tier names to positive integer concurrent hosted job caps. Must match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES"]
+    default = "`{}`"
+    setups = ["S", "D", "H"]
+    text = "Optional JSON object mapping organization UUIDs to positive integer concurrent hosted job caps. Overrides plan tier defaults. Must match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS"]
+    default = "`5`, `15`"
+    setups = ["S", "D", "H"]
+    text = "Minimum (`position <= 5`) and maximum (`position > 5`) poll intervals in seconds while a hosted job waits for sandbox capacity. Both must be positive integers with `max >= min`, matching across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_WAIT_SECONDS"]
+    default = "`900`"
+    setups = ["S", "D", "H"]
+    text = "Maximum expected wait in seconds before a queued hosted run displays a plain-English long-wait notice (`capacity_queue.wait_exceeded = true`) and emits a deduplicated ops alert while staying queued unless canceled by the user. Must be a positive integer and match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS"]
+    default = "`20`, `600`, `900`"
+    setups = ["S", "D", "H"]
+    text = "Thresholds and repeat cooldown (seconds) for deduplicated hosted sandbox queue-depth and oldest-wait ops alerts. Default `HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS` (`600`) intentionally precedes `HOSTED_SANDBOX_MAX_WAIT_SECONDS` (`900`) by 5 minutes for early ops warning; all three are independently tunable positive integers."
+
+    [[part.section.row]]
     keys = ["DAYTONA_API_KEY"]
     default = "empty"
     setups = ["S", "D", "H"]

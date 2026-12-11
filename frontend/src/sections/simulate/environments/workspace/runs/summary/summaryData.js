@@ -37,6 +37,7 @@ export function buildSummaryRow(run, scores) {
     status: run?.status,
     lifecycleState: run?.runState ?? null,
     runState: run?.runState ?? run?.status,
+    capacityQueue: run?.capacityQueue ?? null,
     statusReason: run?.statusReason ?? null,
     stop: run?.stop ?? null,
     stoppable: !!run?.stoppable,
@@ -78,6 +79,7 @@ export function sameRunVersion(a, b, versionOf = versionKeyOf) {
 
 const NON_BASELINE_STATES = new Set([
   "queued",
+  "waiting_for_capacity",
   "booting",
   "running",
   "grading",
@@ -114,7 +116,9 @@ export function baselineForRow(row, pickedBaseline = null) {
   }
   const base = row.defaultBaseline;
   if (!base || base.id === row.id) return null;
-  return base.ordinal != null && row.ordinal != null && base.ordinal < row.ordinal
+  return base.ordinal != null &&
+    row.ordinal != null &&
+    base.ordinal < row.ordinal
     ? base
     : null;
 }
@@ -172,9 +176,7 @@ export function buildRunFilterFields(rows, activeFilters = {}) {
     activeFilters && typeof activeFilters === "object" ? activeFilters : {};
   const activeValuesFor = (key) => {
     const pos = Array.isArray(active[key]) ? active[key] : [];
-    const neg = Array.isArray(active[`${key}_not`])
-      ? active[`${key}_not`]
-      : [];
+    const neg = Array.isArray(active[`${key}_not`]) ? active[`${key}_not`] : [];
     return [...pos, ...neg];
   };
   const choicesFor = (key) => [

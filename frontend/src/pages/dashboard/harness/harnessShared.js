@@ -4,6 +4,7 @@
 // stop hardcoding these literals.
 export const HARNESS_STAGE = {
   QUEUED: "queued",
+  WAITING_FOR_CAPACITY: "waiting_for_capacity",
   AWAITING_USER_INPUT: "awaiting_user_input",
   RUNNING: "running",
   FINALIZING: "finalizing",
@@ -291,9 +292,20 @@ export const designProgress = (conversation) => {
 };
 
 // The answers that workbench takes as yes; any other keeps the binding open.
-const ADAPTATION_YES = new Set(["yes", "y", "true", "approve", "approved", "ok"]);
+const ADAPTATION_YES = new Set([
+  "yes",
+  "y",
+  "true",
+  "approve",
+  "approved",
+  "ok",
+]);
 export const isAdaptationYes = (answer) =>
-  ADAPTATION_YES.has(String(answer || "").trim().toLowerCase());
+  ADAPTATION_YES.has(
+    String(answer || "")
+      .trim()
+      .toLowerCase(),
+  );
 
 export const BINDING_MODE_LABELS = {
   canonical: "Canonical",

@@ -5,7 +5,9 @@ import contextlib
 import inspect
 import math
 import threading
+from typing import Any
 
+import structlog
 from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 from temporalio import activity
@@ -19,13 +21,215 @@ from simulate.temporal.types.hosted_harness_gateway import (
     MAX_POLL_CAP_SECONDS,
     MAX_POLL_INITIAL_SECONDS,
     HostedHarnessAttemptInput,
+    HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayInput,
+    HostedHarnessGatewayOutput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
     HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from tfc.temporal.common.heartbeat import Heartbeater
+
+logger = structlog.get_logger(__name__)
+
+
+@activity.defn(name="acquire_hosted_harness_slot")
+async def acquire_hosted_harness_slot(
+    input: HostedHarnessSlotAcquireInput,
+) -> HostedHarnessSlotAcquireOutput:
+    from simulate.services.sandbox_admission import try_acquire_hosted_job_slot
+    from simulate.services.sandbox_limits import OrgSandboxLimitDisabled
+
+    def _acquire() -> HostedHarnessSlotAcquireOutput:
+        decision = try_acquire_hosted_job_slot(
+            input.job_id,
+            create_timeout_seconds=input.create_timeout_seconds,
+        )
+        return HostedHarnessSlotAcquireOutput(
+            admitted=decision.admitted,
+            slot_id=decision.slot_id,
+            canceled=decision.canceled,
+            settled=decision.settled,
+            attempt_id=decision.attempt_id,
+            retry_after_seconds=decision.retry_after_seconds,
+        )
+
+    try:
+        result: HostedHarnessSlotAcquireOutput = await _run_db(_acquire)
+        return result
+    except OrgSandboxLimitDisabled as exc:
+        raise ApplicationError(
+            exc.message,
+            {
+                "code": exc.code,
+                "message": exc.message,
+                "domain": "environment",
+                "retryable": False,
+            },
+            type="OrgSandboxLimitDisabled",
+            non_retryable=True,
+        ) from exc
+
+
+@activity.defn(name="cancel_waiting_hosted_harness_job")
+async def cancel_waiting_hosted_harness_job(
+    input: HostedHarnessCancelWaitingInput,
+) -> HostedHarnessGatewayOutput:
+    from simulate.models import HostedHarnessJob, SandboxSlot
+    from simulate.services.hosted_harness import (
+        TERMINAL_JOB_STATES,
+        request_cancellation,
+    )
+    from simulate.services.sandbox_admission import release_pending_slots
+
+    def _cancel_waiting() -> HostedHarnessGatewayOutput:
+        job = HostedHarnessJob._base_manager.filter(id=input.job_id).first()
+        if job is None or job.deleted:
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, input.job_id, reason="canceled"
+            )
+            return HostedHarnessGatewayOutput(
+                job_id=input.job_id, state=HostedHarnessJob.State.CANCELED
+            )
+        if job.state in TERMINAL_JOB_STATES:
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, input.job_id, reason="canceled"
+            )
+            return HostedHarnessGatewayOutput(job_id=input.job_id, state=job.state)
+        canceled = request_cancellation(job, input.reason)
+        if canceled.state != HostedHarnessJob.State.CANCELED:
+            from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+            canceled = HostedHarnessGateway(require_provider=False).cancel(
+                canceled, reason=canceled.cancel_reason or input.reason
+            )
+        release_pending_slots(
+            SandboxSlot.Kind.HOSTED_JOB, input.job_id, reason="canceled"
+        )
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state=canceled.state)
+
+    result: HostedHarnessGatewayOutput = await _run_db(_cancel_waiting)
+    return result
+
+
+@activity.defn(name="recover_or_release_hosted_harness_launch")
+async def recover_or_release_hosted_harness_launch(
+    input: HostedHarnessLaunchRecoveryInput,
+) -> HostedHarnessLaunchRecoveryOutput:
+    """Resume any live attempt after a worker crash, or release the orphaned ACQUIRING slot
+    without prematurely failing the job."""
+    from django.db import transaction
+
+    from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
+    from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+    from simulate.services.hosted_harness_gateway import (
+        _release_remote_browser_semaphore_best_effort,
+    )
+    from simulate.services.sandbox_admission import (
+        _reconcile_provider,
+        delete_provider_sandbox_confirm_gone,
+        release_slot,
+    )
+
+    def _inspect() -> tuple[
+        HostedHarnessLaunchRecoveryOutput,
+        str | None,
+        str | None,
+        HostedHarnessJob | None,
+    ]:
+        with transaction.atomic():
+            job = (
+                HostedHarnessJob._base_manager.select_for_update()
+                .filter(id=input.job_id)
+                .first()
+            )
+            terminal_job: HostedHarnessJob | None = None
+            target_state: str
+            if job is None or job.deleted:
+                target_state = HostedHarnessJob.State.CANCELED
+                release_reason = "canceled"
+                terminal_job = job
+            elif job.state in TERMINAL_JOB_STATES:
+                target_state = job.state
+                release_reason = "terminal"
+                terminal_job = job
+            else:
+                attempt = job.attempts.order_by("-attempt_number").first()
+                if (
+                    attempt
+                    and attempt.provider_ref
+                    and attempt.cleanup_verified_at is None
+                ):
+                    return (
+                        HostedHarnessLaunchRecoveryOutput(
+                            state=job.state, attempt_id=str(attempt.id)
+                        ),
+                        None,
+                        None,
+                        None,
+                    )
+                target_state = job.state
+                release_reason = "pre_attempt_retry"
+
+            if input.slot_id:
+                slot = (
+                    SandboxSlot._base_manager.filter(id=input.slot_id)
+                    .values("state", "provider_ref")
+                    .first()
+                )
+                if (
+                    slot is not None
+                    and slot["state"] == SandboxSlot.State.ACTIVE
+                    and slot["provider_ref"]
+                    and not HostedHarnessAttempt.no_workspace_objects.filter(
+                        provider_ref=slot["provider_ref"]
+                    ).exists()
+                ):
+                    return (
+                        HostedHarnessLaunchRecoveryOutput(state=target_state),
+                        str(slot["provider_ref"]),
+                        release_reason,
+                        terminal_job,
+                    )
+
+            release_slot(input.slot_id, reason=release_reason, fence_expired=True)
+            return (
+                HostedHarnessLaunchRecoveryOutput(state=target_state),
+                None,
+                None,
+                terminal_job,
+            )
+
+    def _cleanup_orphan(provider_ref: str, release_reason: str) -> None:
+        provider = _reconcile_provider()
+        if provider is None:
+            return
+        try:
+            gone = delete_provider_sandbox_confirm_gone(provider, provider_ref)
+        except Exception:
+            logger.exception(
+                "hosted_harness_orphan_sandbox_delete_failed",
+                slot_id=input.slot_id,
+                provider_ref=provider_ref,
+            )
+            return
+        if gone:
+            release_slot(input.slot_id, reason=release_reason, fence_expired=True)
+
+    outcome: HostedHarnessLaunchRecoveryOutput
+    orphan_ref: str | None
+    release_reason: str | None
+    terminal_job: HostedHarnessJob | None
+    outcome, orphan_ref, release_reason, terminal_job = await _run_db(_inspect)
+    if orphan_ref and release_reason:
+        await _run_db(_cleanup_orphan, orphan_ref, release_reason)
+    if terminal_job is not None:
+        await _run_db(_release_remote_browser_semaphore_best_effort, terminal_job)
+    return outcome
 
 
 @activity.defn(name="launch_hosted_harness_job")
@@ -39,25 +243,59 @@ async def launch_hosted_harness_job(
         HostedHarnessGateway,
         _LaunchCancelled,
     )
+    from simulate.services.sandbox_admission import (
+        SandboxCapacityDeferred,
+        release_slot,
+    )
 
     cancel_event = threading.Event()
     in_temporal_activity = activity.in_activity()
 
-    def _launch() -> str:
+    def _launch() -> HostedHarnessLaunchOutput:
         try:
-            job = HostedHarnessJob.no_workspace_objects.select_related(
-                "organization"
-            ).get(id=input.job_id)
-            gateway = HostedHarnessGateway()
-            if "cancel_event" in inspect.signature(gateway.launch).parameters:
-                attempt = gateway.launch(
-                    job,
-                    endpoint_base_url=input.endpoint_base_url,
-                    cancel_event=cancel_event,
+            job = (
+                HostedHarnessJob._base_manager.select_related("organization")
+                .filter(id=input.job_id)
+                .first()
+            )
+            if job is None or job.deleted:
+                release_slot(input.slot_id, reason="deleted", fence_expired=True)
+                raise ApplicationError(
+                    "Hosted harness job was deleted before launch",
+                    {
+                        "code": "job_deleted",
+                        "message": "Hosted harness job was deleted before launch",
+                        "domain": "infrastructure",
+                        "retryable": False,
+                    },
+                    type="HostedHarnessNonRetryableError",
+                    non_retryable=True,
                 )
-            else:
-                attempt = gateway.launch(job, endpoint_base_url=input.endpoint_base_url)
-            return str(attempt.id)
+            gateway = HostedHarnessGateway()
+            params = inspect.signature(gateway.launch).parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            launch_kwargs: dict[str, Any] = {
+                "endpoint_base_url": input.endpoint_base_url,
+            }
+            if accepts_var_kw or "slot_id" in params:
+                launch_kwargs["slot_id"] = input.slot_id
+            if accepts_var_kw or "supports_capacity_deferral" in params:
+                launch_kwargs["supports_capacity_deferral"] = (
+                    input.supports_capacity_deferral
+                )
+            if accepts_var_kw or "cancel_event" in params:
+                launch_kwargs["cancel_event"] = cancel_event
+            try:
+                attempt = gateway.launch(job, **launch_kwargs)
+            except SandboxCapacityDeferred as deferred:
+                return HostedHarnessLaunchOutput(
+                    attempt_id=None,
+                    capacity_deferred=True,
+                    retry_after_seconds=deferred.retry_after_seconds,
+                )
+            return HostedHarnessLaunchOutput(attempt_id=str(attempt.id))
         finally:
             close_old_connections()
 
@@ -76,7 +314,7 @@ async def launch_hosted_harness_job(
                 )
                 watcher = asyncio.create_task(_watch_cancel())
             try:
-                attempt_id = await _run_db(_launch)
+                result: HostedHarnessLaunchOutput = await _run_db(_launch)
             except asyncio.CancelledError:
                 cancel_event.set()
                 raise
@@ -114,7 +352,7 @@ async def launch_hosted_harness_job(
         ) from exc
     if in_temporal_activity and activity.is_cancelled():
         raise asyncio.CancelledError
-    return HostedHarnessLaunchOutput(attempt_id=attempt_id)
+    return result
 
 
 def _refusal_domain(code: str) -> str:
@@ -137,9 +375,6 @@ async def record_hosted_harness_launch_failure(
         release_certify_claim_best_effort,
     )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
-    from simulate.services.hosted_harness_gateway import (
-        _release_remote_browser_semaphore_best_effort,
-    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
@@ -189,39 +424,67 @@ async def record_hosted_harness_launch_failure(
                 ),
             ).update(error_message=job.failure["message"])
         release_certify_claim_best_effort(job)
-        _release_remote_browser_semaphore_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
     def _recover() -> HostedHarnessLaunchRecoveryOutput:
-        from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+        from simulate.services.hosted_harness_gateway import (
+            HostedHarnessGateway,
+            _release_remote_browser_semaphore_best_effort,
+        )
+        from simulate.services.sandbox_admission import release_slot
 
+        terminal_job: HostedHarnessJob | None = None
+        outcome: HostedHarnessLaunchRecoveryOutput | None = None
         with transaction.atomic():
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=input.job_id
+            job = (
+                HostedHarnessJob._base_manager.select_for_update()
+                .filter(id=input.job_id)
+                .first()
             )
-            if job.state in {
+            if job is None or job.deleted:
+                release_slot(input.slot_id, reason="canceled", fence_expired=True)
+                terminal_job = job
+                outcome = HostedHarnessLaunchRecoveryOutput(
+                    state=HostedHarnessJob.State.CANCELED
+                )
+            elif job.state in {
                 HostedHarnessJob.State.COMPLETED,
                 HostedHarnessJob.State.FAILED,
                 HostedHarnessJob.State.CANCELED,
             }:
-                return HostedHarnessLaunchRecoveryOutput(state=job.state)
-            # A launch response can be lost with the sandbox still live. Let its
-            # attempt protocol finish cleanup before projecting a terminal state.
-            attempt = job.attempts.order_by("-attempt_number").first()
-            if attempt and attempt.provider_ref and attempt.cleanup_verified_at is None:
-                return HostedHarnessLaunchRecoveryOutput(
-                    state=job.state, attempt_id=str(attempt.id)
-                )
-            if job.cancel_requested_at is None:
-                return _fail(job)
+                release_slot(input.slot_id, reason="terminal", fence_expired=True)
+                terminal_job = job
+                outcome = HostedHarnessLaunchRecoveryOutput(state=job.state)
+            else:
+                # A launch response can be lost with the sandbox still live. Let its
+                # attempt protocol finish cleanup before projecting a terminal state.
+                attempt = job.attempts.order_by("-attempt_number").first()
+                if (
+                    attempt
+                    and attempt.provider_ref
+                    and attempt.cleanup_verified_at is None
+                ):
+                    return HostedHarnessLaunchRecoveryOutput(
+                        state=job.state, attempt_id=str(attempt.id)
+                    )
+                release_slot(input.slot_id, reason="launch_failed", fence_expired=True)
+                if job.cancel_requested_at is None:
+                    outcome = _fail(job)
+                    terminal_job = job
+        if outcome is not None:
+            if terminal_job is not None:
+                _release_remote_browser_semaphore_best_effort(terminal_job)
+            return outcome
         # No live sandbox: finish the stop outside the row lock.
+        assert job is not None
         job = HostedHarnessGateway(require_provider=False).cancel(
             job, reason=job.cancel_reason or "user_canceled"
         )
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
-    return await _run_db(_recover)
+    result: HostedHarnessLaunchRecoveryOutput = await _run_db(_recover)
+    return result
 
 
 def _bounded_poll_seconds(

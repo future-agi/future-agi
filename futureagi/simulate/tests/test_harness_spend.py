@@ -188,6 +188,7 @@ def test_one_attempt_growing_does_not_disturb_another(organization):
     assert spend["total_usd"] == 1.9
 
 
+@pytest.mark.django_db
 def test_the_ledger_is_read_before_the_only_delete_that_exists(monkeypatch):
     """Pins the ordering, so a reordered or second deletion path fails here."""
     from simulate.services import hosted_harness_gateway as gateway

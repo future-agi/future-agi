@@ -82,55 +82,150 @@ def execute_source_request(payload: dict) -> dict:
             status_code=503,
             retryable=True,
         ) from exc
+    import random
+    import time
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
+    )
+
     sandbox = None
+    slot = None
+    owner_id = str(uuid.uuid4())
+    loop_started_at = timezone.now()
+    spec = SandboxLaunchSpec(
+        cpu_units=1,
+        memory_mb=1024,
+        disk_gb=2,
+        ttl_seconds=300,
+        os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
+        labels={"futureagi.environment-sources": "1"},
+        runtime_name=client.runtime_name,
+    )
     try:
-        sandbox = client.create(
-            SandboxLaunchSpec(
-                cpu_units=1,
-                memory_mb=1024,
-                disk_gb=2,
-                ttl_seconds=300,
-                os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
-                labels={"futureagi.environment-sources": "1"},
-                runtime_name=client.runtime_name,
-            ),
-            timeout=client.create_timeout_seconds,
-        )
-        sandbox.fs.upload_file(request, "/work/source-request.json")
-        overlay = _alk_source_overlay()
-        command = ""
-        env = None
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            command = (
-                "mkdir -p /work/alk-src && "
-                "tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
+        for attempt_idx in range(6):
+            slot = acquire_platform_slot(
+                SandboxSlot.Kind.SOURCE_HELPER,
+                owner_id,
+                organization_id=None,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                caller_enqueued_at=loop_started_at,
             )
-            env = {"PYTHONPATH": "/work/alk-src"}
-        run = sandbox.process.exec(
-            command + "python -m fi.alk.studio.environment_sources "
-            "/work/source-request.json > /work/source-response.json",
-            env=env,
-            timeout=240,
-        )
-        # The exit code is read first: a processor that died writes no answer.
-        if run.exit_code not in {0, 1}:
-            _log_processor_failure(run, "the processor exited with an error")
-            raise ValueError("source processor exited with an error")
-        body = sandbox.fs.download_file("/work/source-response.json", 30)
-        if not body or not body.strip():
-            _log_processor_failure(run, "the processor wrote no response")
-            raise ValueError("empty response")
-        if len(body) > MAX_RESPONSE_BYTES:
-            raise ValueError("response too large")
-        try:
-            response = json.loads(body)
-        except ValueError:
-            _log_processor_failure(run, "the processor wrote an unreadable response")
-            raise
-        if not isinstance(response, dict):
-            raise ValueError("invalid response")
-        return _validated_response(response, operation)
+            if slot is None:
+                if attempt_idx == 5:
+                    raise HostedHarnessError(
+                        "sandbox_capacity_full",
+                        "Environment source processing is temporarily at capacity; retry shortly.",
+                        status_code=429,
+                        retryable=True,
+                    )
+                time.sleep(random.uniform(2.0, 5.0))
+                continue
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+            try:
+                with slot_lease_heartbeat(
+                    slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+                ):
+                    sandbox = client.create(spec, timeout=client.create_timeout_seconds)
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.SOURCE_HELPER,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                set_provider_cooldown(retry_after)
+                if attempt_idx == 5:
+                    raise HostedHarnessError(
+                        "sandbox_capacity_full",
+                        "Environment source processing is temporarily at capacity; retry shortly.",
+                        status_code=429,
+                        retryable=True,
+                    ) from exc
+                time.sleep(random.uniform(2.0, min(10.0, retry_after)))
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.SOURCE_HELPER,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                raise
+        assert sandbox is not None and slot is not None
+        sandbox_ref = str(getattr(sandbox, "id", "") or "")
+        if sandbox_ref:
+            activate_slot(
+                slot.id,
+                provider_ref=sandbox_ref,
+                ttl_seconds=spec.ttl_seconds,
+                kind=SandboxSlot.Kind.SOURCE_HELPER,
+                owner_id=owner_id,
+            )
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(request, "/work/source-request.json")
+            overlay = _alk_source_overlay()
+            command = ""
+            env = None
+            if overlay is not None:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                command = (
+                    "mkdir -p /work/alk-src && "
+                    "tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
+                )
+                env = {"PYTHONPATH": "/work/alk-src"}
+            run = sandbox.process.exec(
+                command + "python -m fi.alk.studio.environment_sources "
+                "/work/source-request.json > /work/source-response.json",
+                env=env,
+                timeout=240,
+            )
+            # The exit code is read first: a processor that died writes no answer.
+            if run.exit_code not in {0, 1}:
+                _log_processor_failure(run, "the processor exited with an error")
+                raise ValueError("source processor exited with an error")
+            body = sandbox.fs.download_file("/work/source-response.json", 30)
+            if not body or not body.strip():
+                _log_processor_failure(run, "the processor wrote no response")
+                raise ValueError("empty response")
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise ValueError("response too large")
+            try:
+                response = json.loads(body)
+            except ValueError:
+                _log_processor_failure(
+                    run, "the processor wrote an unreadable response"
+                )
+                raise
+            if not isinstance(response, dict):
+                raise ValueError("invalid response")
+            return _validated_response(response, operation)
     except HostedHarnessError:
         raise
     except Exception as exc:
@@ -142,9 +237,19 @@ def execute_source_request(payload: dict) -> dict:
         ) from exc
     finally:
         if sandbox is not None:
+            absent = False
             try:
                 sandbox.delete()
+                absent = True
+            except SandboxNotFoundError:
+                absent = True
             except (RuntimeError, OSError, HTTPError) as exc:
                 logging.getLogger(__name__).warning(
                     "Source processor sandbox cleanup failed (%s)", type(exc).__name__
                 )
+            if absent:
+                sandbox_ref = str(getattr(sandbox, "id", "") or "")
+                if sandbox_ref:
+                    release_slot_by_provider_ref(sandbox_ref, reason="deleted")
+                elif slot is not None:
+                    release_slot(slot.id, reason="deleted")

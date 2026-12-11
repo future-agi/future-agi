@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+import uuid
+from datetime import timedelta
 from typing import Any
 
 from django.db import close_old_connections
@@ -32,16 +35,33 @@ def _last_attempt() -> bool:
     max_retries=SCAN_MAX_RETRIES,
     queue="simulation_runner",
 )
-def scan_agent_source(scan_id: str) -> str:
+def scan_agent_source(scan_id: str, *, capacity_hops: int = 0) -> str:
     """Find the agents in one scan's source; the input is its id only."""
     from simulate.models import AgentScan
-    from simulate.services.agent_reading_sandbox import fail_scan, scan_source
+    from simulate.services.agent_reading_sandbox import (
+        capacity_wait_mode,
+        fail_scan,
+        scan_source,
+    )
     from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
 
     close_old_connections()
     try:
         try:
-            scan_source(scan_id)
+            with capacity_wait_mode(
+                deadline_monotonic=time.monotonic() + SCAN_TIME_LIMIT_SECONDS
+            ):
+                scan_source(scan_id)
+        except AgentReadingCapacityDeferred:
+            if capacity_hops < 4:
+                scan_agent_source.apply_async(
+                    args=[str(scan_id)],
+                    kwargs={"capacity_hops": capacity_hops + 1},
+                    task_id=f"agent-scan-{scan_id}-cap-{uuid.uuid4().hex[:8]}",
+                    start_delay=timedelta(seconds=30),
+                )
+            return "capacity_deferred"
         except Exception as exc:
             if _last_attempt():
                 fail_scan(

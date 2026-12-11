@@ -162,6 +162,9 @@ def test_split_runner_queues_register_isolated_workflows_and_activities_without_
 
     assert poll_workflows == {"HostedHarnessGatewayWorkflow"}
     assert poll_activities == {
+        "acquire_hosted_harness_slot",
+        "cancel_waiting_hosted_harness_job",
+        "recover_or_release_hosted_harness_launch",
         "poll_hosted_harness_attempt",
         "cancel_hosted_harness_attempt",
         "record_hosted_harness_launch_failure",
@@ -172,6 +175,9 @@ def test_split_runner_queues_register_isolated_workflows_and_activities_without_
         "SimulationRunnerWorkflow",
     } <= runner_workflows
     assert {
+        "acquire_hosted_harness_slot",
+        "cancel_waiting_hosted_harness_job",
+        "recover_or_release_hosted_harness_launch",
         "launch_hosted_harness_job",
         "poll_hosted_harness_attempt",
         "cancel_hosted_harness_attempt",

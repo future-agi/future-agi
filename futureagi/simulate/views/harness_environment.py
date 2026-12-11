@@ -3261,9 +3261,23 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
+        from simulate.services.sandbox_admission import batch_capacity_queue_summaries
+
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         costs = run_cost_summaries(runs)
+        waiting_jobs = {
+            run.id: str(run.hosted_harness_job.id)
+            for run in runs
+            if getattr(run, "hosted_harness_job", None) is not None
+            and run.hosted_harness_job.state
+            == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        }
+        queue_by_job = (
+            batch_capacity_queue_summaries(waiting_jobs.values())
+            if waiting_jobs
+            else {}
+        )
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = {
                 **_execution_payload(
@@ -3274,6 +3288,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     resume=resumes[run.id],
                     connected_calls=connected[str(run.id)],
                     cost=costs[run.id],
+                    capacity_queue=queue_by_job.get(waiting_jobs.get(run.id, "")),
                 ),
                 **line.pop("scenario_totals"),
             }

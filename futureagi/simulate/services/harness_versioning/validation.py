@@ -953,6 +953,7 @@ def overdue(job: HostedHarnessJob) -> bool:
     return (
         certify_only(job)
         and job.state in _LIVE_STATES
+        and job.state != HostedHarnessJob.State.WAITING_FOR_CAPACITY
         and check_deadline(job) <= timezone.now()
         and (job.cancel_requested_at is None or job.cancel_reason == CHECK_TIMED_OUT)
     )

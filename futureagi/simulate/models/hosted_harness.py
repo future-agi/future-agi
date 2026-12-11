@@ -24,6 +24,7 @@ class HostedHarnessJob(BaseModel):
     class State(models.TextChoices):
         RECEIVED = "received", "Received"
         QUEUED = "queued", "Queued"
+        WAITING_FOR_CAPACITY = "waiting_for_capacity", "Waiting for capacity"
         ADMITTED = "admitted", "Admitted"
         PROVISIONING = "provisioning", "Provisioning"
         RUNNING = "running", "Running"

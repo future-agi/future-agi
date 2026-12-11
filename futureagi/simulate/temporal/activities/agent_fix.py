@@ -62,7 +62,9 @@ async def release_agent_fix_sandbox(input: AgentFixInput) -> None:
     from simulate.services.agent_fix_sandbox import release
 
     async with Heartbeater():
-        await _run_db(release, input.fix_run_id, segment=input.segment)
+        await _run_db(
+            release, input.fix_run_id, segment=input.segment, release_acquiring=True
+        )
 
 
 @activity.defn(name="close_agent_fix_run")

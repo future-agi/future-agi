@@ -1692,6 +1692,7 @@ def test_missing_world_snapshot_stops_before_sandbox_launch(monkeypatch):
     assert exc.value.code == "source_world_snapshot_missing"
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exit):
     from unittest.mock import Mock

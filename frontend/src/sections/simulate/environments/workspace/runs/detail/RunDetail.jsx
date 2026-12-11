@@ -60,7 +60,13 @@ import {
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
-import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
+import {
+  ACTIVE_EXECUTION_STATUSES,
+  formatQueuePosition,
+  formatWaitDuration,
+  runColorValue,
+  waitingCapacityLabel,
+} from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -612,7 +618,11 @@ export default function RunDetail({
               />
             )}
             {status && (
-              <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+              <StatusChip
+                status={status}
+                label={waitingCapacityLabel(status, identity?.capacityQueue)}
+                tip={stopTipOf(identity?.stop)}
+              />
             )}
             <ReliabilityHeadline
               executionId={executionId}
@@ -1022,6 +1032,63 @@ export default function RunDetail({
         />
       )}
 
+      {status === "waiting_for_capacity" &&
+        !stopNotice?.live &&
+        (() => {
+          const cq = identity?.capacityQueue;
+          const posText = formatQueuePosition(cq?.position);
+          if (cq?.wait_exceeded === true) {
+            const durationText = formatWaitDuration(cq?.max_wait_seconds);
+            const prefix = durationText
+              ? `Waiting longer than expected (over ${durationText})`
+              : "Waiting longer than expected";
+            const message = posText
+              ? `${prefix} — ${posText}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`
+              : `${prefix}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`;
+            return (
+              <Alert
+                severity="warning"
+                data-testid="run-capacity-queue-notice"
+                icon={<Iconify icon="solar:clock-circle-linear" width={18} />}
+                sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
+              >
+                <Box
+                  component="span"
+                  data-testid="run-capacity-wait-exceeded-notice"
+                >
+                  {message}
+                </Box>
+              </Alert>
+            );
+          }
+          const message =
+            cq?.reason === "org_capacity"
+              ? posText
+                ? `Waiting for capacity — ${posText} for your organization. Your run will start automatically when a slot frees up.`
+                : "Waiting for capacity for your organization. Your run will start automatically when a slot frees up."
+              : posText
+                ? `Waiting for capacity — ${posText}. Your run will start automatically when a sandbox frees up.`
+                : "Waiting for capacity. Your run will start automatically when a sandbox frees up.";
+          return (
+            <Typography
+              data-testid="run-capacity-queue-notice"
+              sx={{
+                mx: 2,
+                mt: 1.5,
+                px: 1.5,
+                py: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                typography: "s2",
+                color: "text.secondary",
+                flexShrink: 0,
+              }}
+            >
+              {message}
+            </Typography>
+          );
+        })()}
       {stopNotice?.live && (
         <Typography
           data-testid="run-stop-notice"

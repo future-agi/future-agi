@@ -5,6 +5,7 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -181,6 +182,42 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     return spec, env, material, timeout
 
 
+_CAPACITY_WAIT_STATE = threading.local()
+
+
+def _capacity_wait_locals() -> threading.local:
+    return _CAPACITY_WAIT_STATE
+
+
+@contextmanager
+def capacity_wait_mode(
+    *,
+    yield_on_capacity: bool = False,
+    environment_id: str | None = None,
+    deadline_monotonic: float | None = None,
+):
+    state = _capacity_wait_locals()
+    prev = getattr(state, "config", None)
+    state.config = (yield_on_capacity, environment_id, deadline_monotonic)
+    try:
+        yield
+    finally:
+        state.config = prev
+
+
+def _heartbeat_if_in_activity() -> None:
+    try:
+        from temporalio import activity
+    except ImportError:
+        return
+    if not activity.in_activity():
+        return
+    try:
+        activity.heartbeat("waiting_for_sandbox_capacity")
+    except RuntimeError:
+        logger.debug("agent_reading_activity_heartbeat_skipped", exc_info=True)
+
+
 @contextmanager
 def _sandbox(
     source_archive: bytes,
@@ -190,61 +227,213 @@ def _sandbox(
     on_created: Callable[[Any], None] | None = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out."""
+    import random
+    import time
+    import uuid as uuid_mod
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        AgentReadingCapacityDeferred,
+        SandboxCapacityDeferred,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        release_waiting_slots_by_prefix,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
+        upsert_waiting_slot,
+    )
+
     provider = _provider()
     spec, env, material, timeout = _launch_spec(provider, labels)
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    yield_on_capacity, environment_id, deadline_monotonic = getattr(
+        _capacity_wait_locals(), "config", None
+    ) or (False, None, None)
+
+    call_hex = uuid_mod.uuid4().hex[:12]
+    owner_id = (
+        f"design:{environment_id}:{call_hex}"
+        if environment_id
+        else str(uuid_mod.uuid4())
+    )
+    loop_started_at = timezone.now()
+    attempt_wait = 0
+    sandbox = None
+
+    while True:
+        slot = acquire_platform_slot(
+            SandboxSlot.Kind.AGENT_READING,
+            owner_id,
+            organization_id=None,
+            lease_seconds=ACQUIRING_LEASE_SECONDS,
+            caller_enqueued_at=loop_started_at,
+        )
+        if slot is None:
+            if yield_on_capacity:
+                raise SandboxCapacityDeferred(
+                    "agent reading waiting for platform capacity",
+                    retry_after_seconds=10.0,
+                )
+            if deadline_monotonic is not None and (
+                deadline_monotonic - time.monotonic() < 300.0
+            ):
+                if environment_id:
+                    upsert_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id,
+                        retry_after_seconds=15.0,
+                    )
+                raise AgentReadingCapacityDeferred(retry_after_seconds=15.0)
+            if environment_id:
+                upsert_waiting_slot(SandboxSlot.Kind.AGENT_READING, owner_id)
+            attempt_wait += 1
+            floor = min(5.0 * (2 ** min(attempt_wait - 1, 3)), 15.0)
+            _heartbeat_if_in_activity()
+            time.sleep(random.uniform(floor * 0.5, floor))
+            continue
+
+        if environment_id:
+            release_waiting_slots_by_prefix(
+                SandboxSlot.Kind.AGENT_READING,
+                f"design:{environment_id}:",
+                reason="admitted",
+            )
+        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+        try:
+            with slot_lease_heartbeat(
+                slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+            break
+        except SandboxCapacityError as exc:
+            retry_after = float(exc.retry_after_seconds or 5.0)
+            if exc.unverified_sandbox_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=exc.unverified_sandbox_id,
+                    ttl_seconds=spec.ttl_seconds,
+                    kind=SandboxSlot.Kind.AGENT_READING,
+                    owner_id=owner_id,
+                )
+            else:
+                release_slot(slot.id, reason="rate_limited")
+            set_provider_cooldown(retry_after)
+            if yield_on_capacity:
+                raise SandboxCapacityDeferred(
+                    str(exc), retry_after_seconds=retry_after
+                ) from exc
+            if deadline_monotonic is not None and (
+                deadline_monotonic - time.monotonic() < 300.0
+            ):
+                if environment_id:
+                    upsert_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id,
+                        wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                        retry_after_seconds=retry_after,
+                    )
+                raise AgentReadingCapacityDeferred(
+                    retry_after_seconds=retry_after
+                ) from exc
+            if environment_id:
+                upsert_waiting_slot(
+                    SandboxSlot.Kind.AGENT_READING,
+                    owner_id,
+                    wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                )
+            attempt_wait += 1
+            floor = max(min(5.0 * (2 ** min(attempt_wait - 1, 3)), 60.0), retry_after)
+            _heartbeat_if_in_activity()
+            time.sleep(random.uniform(floor * 0.5, floor))
+            continue
+        except Exception as exc:
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            if unverified_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=unverified_id,
+                    ttl_seconds=spec.ttl_seconds,
+                    kind=SandboxSlot.Kind.AGENT_READING,
+                    owner_id=owner_id,
+                )
+            else:
+                release_slot(slot.id, reason="create_failed")
+            raise
+
+    activate_slot(
+        slot.id,
+        provider_ref=str(sandbox.id),
+        ttl_seconds=spec.ttl_seconds,
+        kind=SandboxSlot.Kind.AGENT_READING,
+        owner_id=owner_id,
+    )
     try:
         if on_created is not None:
             on_created(sandbox)
-        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
-        sandbox.fs.upload_file(
-            json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
-            "/work/job.json",
-        )
-        sandbox.fs.upload_file(b"{}", SECRETS_PATH)
-        sandbox.fs.upload_file(
-            json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
-            SIMULATOR_SECRETS_PATH,
-        )
-        for path, body in (files or {}).items():
-            sandbox.fs.upload_file(body, path)
-        overlay = _alk_source_overlay()
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            env = {**env, "PYTHONPATH": "/work/alk-src"}
-        prepared = sandbox.process.exec(
-            (
-                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
-                " && rm /work/alk-src.tar.gz && "
-                if overlay is not None
-                else ""
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+            sandbox.fs.upload_file(
+                json.dumps(
+                    job_document, sort_keys=True, separators=(",", ":")
+                ).encode(),
+                "/work/job.json",
             )
-            + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
-            "chown -R svc-control:svc-control /work/source && "
-            "chmod -R a-w /work/source && "
-            f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
-            timeout=_PREPARE_TIMEOUT,
-        )
-        if prepared.exit_code:
-            logger.warning(
-                "reading_source_prepare_failed",
-                exit_code=prepared.exit_code,
-                output_tail=str(prepared.result or "")[-500:],
+            sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+            sandbox.fs.upload_file(
+                json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+                SIMULATOR_SECRETS_PATH,
             )
-            raise HostedHarnessError(
-                "reading_source_prepare_failed",
-                "The source couldn't be prepared for reading. Try again.",
-                status_code=502,
-                retryable=True,
+            for path, body in (files or {}).items():
+                sandbox.fs.upload_file(body, path)
+            overlay = _alk_source_overlay()
+            if overlay is not None:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                env = {**env, "PYTHONPATH": "/work/alk-src"}
+            prepared = sandbox.process.exec(
+                (
+                    "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+                    " && rm /work/alk-src.tar.gz && "
+                    if overlay is not None
+                    else ""
+                )
+                + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+                "chown -R svc-control:svc-control /work/source && "
+                "chmod -R a-w /work/source && "
+                f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+                timeout=_PREPARE_TIMEOUT,
             )
-        yield sandbox, env, timeout
+            if prepared.exit_code:
+                logger.warning(
+                    "reading_source_prepare_failed",
+                    exit_code=prepared.exit_code,
+                    output_tail=str(prepared.result or "")[-500:],
+                )
+                raise HostedHarnessError(
+                    "reading_source_prepare_failed",
+                    "The source couldn't be prepared for reading. Try again.",
+                    status_code=502,
+                    retryable=True,
+                )
+            yield sandbox, env, timeout
     finally:
+        absent = False
         try:
-            provider.delete(sandbox, timeout=120, wait=True)
+            absent = provider.delete(sandbox, timeout=120, wait=True) is not False
+        except SandboxNotFoundError:
+            absent = True
         except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
             logger.warning(
                 "reading_sandbox_not_deleted", sandbox=str(sandbox.id), exc_info=True
             )
+        if absent:
+            release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
 
 
 def run_reading(

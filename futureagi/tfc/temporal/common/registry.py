@@ -876,10 +876,13 @@ def _ensure_activities_registered() -> None:
             advance_evidence_reproduce,
         )
         from simulate.temporal.activities.hosted_harness_gateway import (
+            acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
+            cancel_waiting_hosted_harness_job,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
+            recover_or_release_hosted_harness_launch,
         )
         from simulate.temporal.activities.hosted_runner import (
             build_runner_job,
@@ -899,6 +902,9 @@ def _ensure_activities_registered() -> None:
             build_runner_job,
             run_hosted_sdk_job,
             finalize_hosted_execution,
+            acquire_hosted_harness_slot,
+            cancel_waiting_hosted_harness_job,
+            recover_or_release_hosted_harness_launch,
             launch_hosted_harness_job,
             record_hosted_harness_launch_failure,
             poll_hosted_harness_attempt,
@@ -934,6 +940,9 @@ def _ensure_activities_registered() -> None:
         register_for_queues(
             queues=[QUEUE_RUNNER_POLL],
             activities=[
+                acquire_hosted_harness_slot,
+                cancel_waiting_hosted_harness_job,
+                recover_or_release_hosted_harness_launch,
                 poll_hosted_harness_attempt,
                 cancel_hosted_harness_attempt,
                 record_hosted_harness_launch_failure,

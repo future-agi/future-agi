@@ -600,7 +600,7 @@ def _boot(session: RlSession) -> RlSession:
     try:
         ready = rl_sessions.ensure_booting(session)
     except HostedHarnessError as exc:
-        if exc.code == "rl_session_limit":
+        if exc.code in {"rl_session_limit", "sandbox_capacity_full"}:
             raise _Wait(timedelta(seconds=rl_sessions.CAPACITY_RETRY_SECONDS)) from exc
         if exc.code == "rl_admissions_closed":
             raise _Wait(ADMISSIONS_RETRY) from exc

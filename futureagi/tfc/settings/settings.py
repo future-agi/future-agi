@@ -1670,6 +1670,93 @@ if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
     raise ImproperlyConfigured(
         "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
     )
+
+
+def _sandbox_int_range(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a whole number between {minimum} and {maximum}, not {value!r}"
+        ) from exc
+    if number < minimum or number > maximum:
+        raise ImproperlyConfigured(
+            f"{name} must be between {minimum} and {maximum}, not {value!r}"
+        )
+    return number
+
+
+def _sandbox_positive_int_map(
+    name: str, default: dict[str, int], *, allow_empty: bool = False
+) -> dict[str, int]:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return dict(default)
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} must be valid JSON") from exc
+    if not isinstance(parsed, dict) or (not allow_empty and not parsed):
+        raise ImproperlyConfigured(f"{name} must be a JSON object")
+    out: dict[str, int] = {}
+    for key, val in parsed.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ImproperlyConfigured(f"{name} keys must be non-empty strings")
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            raise ImproperlyConfigured(
+                f"{name}[{key!r}] must be a positive whole number, not {val!r}"
+            )
+        out[key.strip().lower()] = val
+    return out
+
+
+HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = _rl_positive_int(
+    "HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT", 100
+)
+HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
+    "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT", 10, minimum=0, maximum=50
+)
+HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
+)
+HOSTED_SANDBOX_MAX_JOBS_BY_PLAN = _sandbox_positive_int_map(
+    "HOSTED_SANDBOX_MAX_JOBS_BY_PLAN",
+    {"free": 2, "pro": 5, "growth": 10, "enterprise": 20},
+)
+HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = _sandbox_positive_int_map(
+    "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES", {}, allow_empty=True
+)
+HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS", 15
+)
+if HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS < HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS must be >= HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS"
+    )
+HOSTED_SANDBOX_MAX_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900
+)
+HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20
+)
+HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600
+)
+HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900
+)
 # Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
 # organization's own environment. policy_only on a ready release is never gated.
 RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)

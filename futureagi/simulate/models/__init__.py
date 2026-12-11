@@ -100,6 +100,7 @@ from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
+from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
 from .simulation_phone_number import SimulationPhoneNumber
@@ -220,5 +221,6 @@ __all__ = [
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
+    "SandboxSlot",
     "SimulationRunPolicy",
 ]

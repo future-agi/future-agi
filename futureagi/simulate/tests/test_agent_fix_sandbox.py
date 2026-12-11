@@ -1175,3 +1175,55 @@ def test_budget_exhaustion_prevents_relaunching_a_lost_engine(fix_run, provider)
     fix_run.refresh_from_db()
     assert fix_run.state == AgentFixRun.State.OUT_OF_BUDGET
     assert provider.specs == []
+
+
+def test_capacity_wait_reverts_preserving_started_at_on_resumed_segment_and_sets_flag(
+    fix_run, provider, monkeypatch
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    original_started = timezone.now() - timedelta(minutes=20)
+    original_segment_ts = (timezone.now() - timedelta(minutes=10)).isoformat()
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        state=AgentFixRun.State.QUEUED,
+        started_at=original_started,
+        engine_notes={
+            "resume_segment": 1,
+            "segment_started_at": original_segment_ts,
+        },
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_sandbox.acquire_platform_slot",
+        lambda *args, **kwargs: None,
+    )
+    result = launch(str(fix_run.id), segment=1)
+    assert result.observation == Observation.WAITING
+    assert result.capacity_wait is True
+    fix_run.refresh_from_db()
+    assert fix_run.state == AgentFixRun.State.QUEUED
+    assert fix_run.started_at == original_started
+    assert fix_run.engine_notes["segment_started_at"] == original_segment_ts
+
+    # Provider 429 during create also sets capacity_wait=True.
+    from simulate.services import sandbox_admission
+
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_sandbox.acquire_platform_slot",
+        sandbox_admission.acquire_platform_slot,
+    )
+    monkeypatch.setattr(
+        provider,
+        "create",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            SandboxCapacityError("429", retry_after_seconds=5.0)
+        ),
+    )
+    result_429 = launch(str(fix_run.id), segment=1)
+    assert result_429.observation == Observation.WAITING
+    assert result_429.capacity_wait is True
+    fix_run.refresh_from_db()
+    assert fix_run.started_at == original_started

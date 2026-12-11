@@ -105,6 +105,7 @@ export function buildRunIdentity(row, envName = null) {
     finishedAt: row.finishedAt ?? null,
     status: row.status,
     runState: row.runState,
+    capacityQueue: row.capacityQueue ?? null,
     scenarioIds: row.scenarioIds ?? [],
     trials: row.trials ?? 1,
   };
@@ -229,11 +230,14 @@ export function useRunDetail(
       (outcomes.no_score ?? 0) +
       (outcomes.error ?? 0) +
       (outcomes.cancelled ?? 0);
+    const waitingForCapacity =
+      execution.capacity_queue?.state === "waiting_for_capacity";
     // Safety net: if every counted call has ended and none are live/in-flight,
     // never show a stale "Queued" status or an active Stop button.
     const allCallsEnded =
       totalCalls > 0 && liveCalls === 0 && terminalCalls >= totalCalls;
     const staleQueued =
+      !waitingForCapacity &&
       allCallsEnded &&
       (execution.status === "pending" || execution.status === "queued");
     const runStateStatus = staleQueued
@@ -278,12 +282,15 @@ export function useRunDetail(
           connectedCalls: execution?.connected_calls ?? 0,
         },
         execution.status_reason,
+        execution.capacity_queue,
       ),
+      capacityQueue: execution.capacity_queue ?? null,
       statusReason: execution.status_reason ?? null,
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable:
-        !allCallsEnded && STOPPABLE_EXECUTION_STATUSES.has(execution.status),
+        (waitingForCapacity || !allCallsEnded) &&
+        STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
       scoringPending,

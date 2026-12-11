@@ -1292,6 +1292,9 @@ def serialize_job(
         public_metadata["customization_can_continue"] = recoverable_customization(
             job, conversation
         )
+    from simulate.services.sandbox_admission import get_capacity_queue_summary
+
+    capacity_queue = get_capacity_queue_summary(job)
     consumption = harness_consumption(job, turn_totals=turn_totals)
     public_failure = _public_failure(job.failure)
     failure_summary = (
@@ -1331,7 +1334,12 @@ def serialize_job(
         },
         "status": {
             "state": job.state,
-            "stage": design_phase(job) or job.current_stage,
+            "stage": (
+                HostedHarnessJob.State.WAITING_FOR_CAPACITY
+                if job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+                else (design_phase(job) or job.current_stage)
+            ),
+            "capacity_queue": capacity_queue,
             "updated_at": job.updated_at.isoformat(),
             "attempt": attempt.attempt_number if attempt else 0,
             "attempt_started_at": attempt.created_at.isoformat() if attempt else None,
@@ -4785,8 +4793,22 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         reason = request.validated_data["reason"]
-        if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
-            # Ended at once (a parked copy): no workflow or sandbox is left to stop.
+        was_waiting = job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        canceled_job = request_cancellation(job, reason)
+        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+            if (
+                was_waiting
+                or canceled_job.cancel_confirmed_by
+                == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+            ):
+                try:
+                    cancel_hosted_harness_gateway_workflow(str(job.id))
+                except Exception:
+                    logger.warning(
+                        "hosted harness waiting workflow cancel signal failed job=%s",
+                        job.id,
+                        exc_info=True,
+                    )
             job.refresh_from_db()
             return Response(serialize_job(job))
         try:

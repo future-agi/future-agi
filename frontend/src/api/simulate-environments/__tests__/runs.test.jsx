@@ -882,10 +882,9 @@ describe("listRunFilterIndex and useRunFilterIndex", () => {
     const failure = new Error("index unavailable");
     axios.get.mockRejectedValueOnce(failure);
     const env = { platform: { runTestId: "rt1" } };
-    const { result } = renderHook(
-      () => useRunFilterIndex(env, { runs: [] }),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useRunFilterIndex(env, { runs: [] }), {
+      wrapper: makeWrapper(),
+    });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.error).toBe(failure);
@@ -931,5 +930,31 @@ describe("runSimulationTarget", () => {
   it("routes to the product Run Simulation entry when platform ids are absent", () => {
     expect(runSimulationTarget({})).toBe(paths.dashboard.simulate.test);
     expect(runSimulationTarget(null)).toBe(paths.dashboard.simulate.test);
+  });
+});
+
+describe("executionToRun capacity queue", () => {
+  it("maps capacity_queue onto runState and capacityQueue without overriding timed_out", () => {
+    const waiting = {
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "org_capacity",
+    };
+    const row = executionToRun({
+      id: "ex-wait",
+      status: "Pending",
+      capacity_queue: waiting,
+    });
+    expect(row.runState).toBe("waiting_for_capacity");
+    expect(row.capacityQueue).toEqual(waiting);
+    expect(row.stoppable).toBe(true);
+
+    const timedOut = executionToRun({
+      id: "ex-to",
+      status: "Failed",
+      status_reason: "timed_out",
+      capacity_queue: waiting,
+    });
+    expect(timedOut.runState).toBe("timed_out");
   });
 });

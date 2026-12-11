@@ -146,7 +146,9 @@ export function executionToRun(raw) {
           }
         : null,
       raw?.status_reason,
+      raw?.capacity_queue,
     ),
+    capacityQueue: raw?.capacity_queue ?? null,
     statusReason: raw?.status_reason ?? null,
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
@@ -295,7 +297,9 @@ export function useEnvironmentRuns(
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
-  const pageIds = ids ? ids.slice(page * pageSize, (page + 1) * pageSize) : null;
+  const pageIds = ids
+    ? ids.slice(page * pageSize, (page + 1) * pageSize)
+    : null;
   const pageIdsKey = pageIds?.join(",") ?? null;
 
   const query = useQuery({

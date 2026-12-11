@@ -312,6 +312,7 @@ export const WORLD_RUNTIME_DESCRIPTIONS = {
 const BENCHMARK_JOB_STATUS_LABELS = {
   received: "Received",
   queued: "Queued",
+  waiting_for_capacity: "Waiting for capacity",
   admitted: "Admitted",
   provisioning: "Provisioning",
   running: "Running",
@@ -338,7 +339,12 @@ export const IMPORT_PROGRESS_STEPS = [
   "Building the environment",
 ];
 
-const PARITY_STATUS_STEP = { received: 0, queued: 0, admitted: 1 };
+const PARITY_STATUS_STEP = {
+  received: 0,
+  queued: 0,
+  waiting_for_capacity: 0,
+  admitted: 1,
+};
 
 function importProgressLine(index) {
   return `Step ${index + 1} of ${IMPORT_PROGRESS_STEPS.length} · ${IMPORT_PROGRESS_STEPS[index]}…`;

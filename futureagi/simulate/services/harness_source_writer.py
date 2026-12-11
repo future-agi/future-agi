@@ -63,55 +63,165 @@ def author_additions(owner, files, pin, cases):
         },
         allowed_domains=tuple(sorted(domains)),
     )
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    import random
+    import time
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
+    )
+
+    owner_id = str(uuid.uuid4())
+    loop_started_at = timezone.now()
+    sandbox = None
+    slot = None
+    for attempt_idx in range(6):
+        slot = acquire_platform_slot(
+            SandboxSlot.Kind.SOURCE_HELPER,
+            owner_id,
+            organization_id=getattr(owner, "organization_id", None),
+            lease_seconds=ACQUIRING_LEASE_SECONDS,
+            caller_enqueued_at=loop_started_at,
+        )
+        if slot is None:
+            if attempt_idx == 5:
+                raise HostedHarnessError(
+                    "sandbox_capacity_full",
+                    "Sandbox capacity is temporarily full; retry shortly.",
+                    status_code=429,
+                    retryable=True,
+                )
+            time.sleep(random.uniform(2.0, 5.0))
+            continue
+        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+        try:
+            with slot_lease_heartbeat(
+                slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+            break
+        except SandboxCapacityError as exc:
+            retry_after = float(exc.retry_after_seconds or 5.0)
+            if exc.unverified_sandbox_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=exc.unverified_sandbox_id,
+                    ttl_seconds=ttl,
+                    kind=SandboxSlot.Kind.SOURCE_HELPER,
+                    owner_id=owner_id,
+                    organization_id=getattr(owner, "organization_id", None),
+                )
+            else:
+                release_slot(slot.id, reason="rate_limited")
+            set_provider_cooldown(retry_after)
+            if attempt_idx == 5:
+                raise HostedHarnessError(
+                    "sandbox_capacity_full",
+                    "Sandbox capacity is temporarily full; retry shortly.",
+                    status_code=429,
+                    retryable=True,
+                ) from exc
+            time.sleep(random.uniform(2.0, min(10.0, retry_after)))
+            continue
+        except Exception as exc:
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            if unverified_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=unverified_id,
+                    ttl_seconds=ttl,
+                    kind=SandboxSlot.Kind.SOURCE_HELPER,
+                    owner_id=owner_id,
+                    organization_id=getattr(owner, "organization_id", None),
+                )
+            else:
+                release_slot(slot.id, reason="create_failed")
+            raise
+    assert sandbox is not None and slot is not None
+    sandbox_ref = str(getattr(sandbox, "id", "") or "")
+    if sandbox_ref:
+        activate_slot(
+            slot.id,
+            provider_ref=sandbox_ref,
+            ttl_seconds=ttl,
+            kind=SandboxSlot.Kind.SOURCE_HELPER,
+            owner_id=owner_id,
+            organization_id=getattr(owner, "organization_id", None),
+        )
     try:
-        sandbox.fs.upload_file(archives.pack_archive(files), "/work/current-suite.tgz")
-        sandbox.fs.upload_file(
-            json.dumps(
-                {
-                    "pin": pin,
-                    "evidence": {
-                        "documents": [],
-                        "records": [],
-                        "cases": [
-                            {k: v for k, v in case.items() if k != "proof_digest"}
-                            for case in cases
-                        ],
-                    },
-                }
-            ).encode(),
-            "/work/approved-cases.json",
-        )
-        overlay = gateway._alk_source_overlay()
-        prepare = ""
-        if overlay:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            prepare = "mkdir -p /work/alk-src && tar xzf /work/alk-src.tar.gz -C /work/alk-src && export PYTHONPATH=/work/alk-src && "
-        result = sandbox.process.exec(
-            prepare
-            + "mkdir -p /work/current /work/additions && tar xzf /work/current-suite.tgz -C /work/current && "
-            "python -m fi.alk.harness.reviewed_append /work/current /work/approved-cases.json /work/additions && "
-            "tar czf /work/additions.tgz -C /work/additions .",
-            env=env,
-            timeout=ttl - 15,
-        )
-        if result.exit_code:
-            raise HostedHarnessError(
-                "source_writer_failed",
-                "The ALK scenario writer could not prove the additions.",
-                status_code=422,
+        with slot_lease_heartbeat(slot.id, acquiring=False):
+            sandbox.fs.upload_file(
+                archives.pack_archive(files), "/work/current-suite.tgz"
             )
-        return archives.read_archive(
-            sandbox.fs.download_file("/work/additions.tgz", 300)
-        )
+            sandbox.fs.upload_file(
+                json.dumps(
+                    {
+                        "pin": pin,
+                        "evidence": {
+                            "documents": [],
+                            "records": [],
+                            "cases": [
+                                {k: v for k, v in case.items() if k != "proof_digest"}
+                                for case in cases
+                            ],
+                        },
+                    }
+                ).encode(),
+                "/work/approved-cases.json",
+            )
+            overlay = gateway._alk_source_overlay()
+            prepare = ""
+            if overlay:
+                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+                prepare = "mkdir -p /work/alk-src && tar xzf /work/alk-src.tar.gz -C /work/alk-src && export PYTHONPATH=/work/alk-src && "
+            result = sandbox.process.exec(
+                prepare
+                + "mkdir -p /work/current /work/additions && tar xzf /work/current-suite.tgz -C /work/current && "
+                "python -m fi.alk.harness.reviewed_append /work/current /work/approved-cases.json /work/additions && "
+                "tar czf /work/additions.tgz -C /work/additions .",
+                env=env,
+                timeout=ttl - 15,
+            )
+            if result.exit_code:
+                raise HostedHarnessError(
+                    "source_writer_failed",
+                    "The ALK scenario writer could not prove the additions.",
+                    status_code=422,
+                )
+            return archives.read_archive(
+                sandbox.fs.download_file("/work/additions.tgz", 300)
+            )
     finally:
         # A provider cleanup outage must preserve both a downloaded result and
         # any original writer exception. The sandbox also has a bounded TTL.
+        absent = False
         try:
             sandbox.delete()
+            absent = True
+        except SandboxNotFoundError:
+            absent = True
         except (RuntimeError, OSError, HTTPError) as error:
             logger.warning(
                 "Reviewed writer sandbox cleanup failed for job %s (%s)",
                 owner.pk,
                 type(error).__name__,
             )
+        if absent:
+            if sandbox_ref:
+                release_slot_by_provider_ref(sandbox_ref, reason="deleted")
+            else:
+                release_slot(slot.id, reason="deleted")
