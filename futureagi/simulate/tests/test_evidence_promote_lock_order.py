@@ -58,8 +58,7 @@ pytestmark = pytest.mark.django_db
 
 def _env_locked(queries: CaptureQueriesContext) -> bool:
     return any(
-        "FOR UPDATE" in query["sql"]
-        and HostedHarnessJob._meta.db_table in query["sql"]
+        "FOR UPDATE" in query["sql"] and HostedHarnessJob._meta.db_table in query["sql"]
         for query in queries.captured_queries
     )
 
