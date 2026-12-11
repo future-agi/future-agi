@@ -46,6 +46,7 @@ describe("harnessJobToRow", () => {
     ["cleaning_up", ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.FINALIZING],
     ["queued", ENV_STATUS.BUILDING],
+    ["waiting_for_capacity", ENV_STATUS.WAITING_FOR_CAPACITY],
     ["generating_environment", ENV_STATUS.BUILDING],
   ])("maps stage %s to status %s", (stage, status) => {
     expect(harnessJobToRow(item({ stage })).status).toBe(status);

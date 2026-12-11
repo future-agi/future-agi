@@ -265,4 +265,25 @@ describe("SummaryTable unfinished calls flag", () => {
     expect(onOpenRun).toHaveBeenCalledTimes(1);
     expect(onOpenRun).toHaveBeenCalledWith(flaggedRow);
   });
+
+  it("renders Waiting for capacity with queue position in the Status column", () => {
+    const waitingRow = buildSummaryRow({
+      id: "ex-waiting",
+      executionId: "ex-waiting",
+      ordinal: 4,
+      label: "Run 4",
+      status: "running",
+      runState: "waiting_for_capacity",
+      capacityQueue: {
+        state: "waiting_for_capacity",
+        position: 2,
+        reason: "platform_capacity",
+      },
+    });
+    render(<SummaryTable evals={[]} rows={[waitingRow]} />);
+    const row = screen.getByText("Run 4").closest("tr");
+    expect(
+      within(row).getByText("Waiting for capacity · 2nd in line"),
+    ).toBeInTheDocument();
+  });
 });

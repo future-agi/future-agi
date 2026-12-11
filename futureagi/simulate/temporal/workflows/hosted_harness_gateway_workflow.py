@@ -10,17 +10,27 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
+    HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayCheckpoint,
     HostedHarnessGatewayInput,
     HostedHarnessGatewayOutput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
     HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 
 # At roughly 11 history events per poll, leave room below Temporal's 51,200 limit.
 _MAX_POLL_TURNS = 2_000
+_MAX_WAIT_TURNS = 500
+_SANDBOX_ADMISSION_PATCH = "hosted-harness-sandbox-admission-v1"
+_ACQUIRE_NON_RETRYABLE = [
+    "OrgSandboxLimitDisabled",
+    "HostedHarnessNonRetryableError",
+]
 
 
 @workflow.defn
@@ -32,57 +42,103 @@ class HostedHarnessGatewayWorkflow:
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    async def _wait_or_cancel(self, seconds: float) -> None:
+        try:
+            await workflow.wait_condition(
+                lambda: self.cancel_requested,
+                timeout=timedelta(seconds=max(0.1, float(seconds))),
+            )
+        except TimeoutError:
+            pass
+
+    @staticmethod
+    def _extract_failure_cause(exc: ActivityError) -> tuple[dict, bool]:
+        cause: dict = {}
+        non_retryable = False
+        if isinstance(exc.cause, ApplicationError):
+            non_retryable = bool(exc.cause.non_retryable)
+            if exc.cause.details:
+                named = exc.cause.details[0]
+                if isinstance(named, dict):
+                    cause = named
+                    if cause.get("retryable") is False:
+                        non_retryable = True
+        return cause, non_retryable
+
     @workflow.run
     async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
         turns = 0
-        attempt_id = None
+        wait_turns = 0
+        attempt_id: str | None = None
         backoff = input.initial_backoff_seconds
+        rate_limit_retries = 0
+        pre_attempt_failures = 0
         if input.checkpoint is not None:
             attempt_id = input.checkpoint.attempt_id
             backoff = input.checkpoint.backoff_seconds
+            rate_limit_retries = input.checkpoint.rate_limit_retries
+            pre_attempt_failures = input.checkpoint.pre_attempt_failures
             # A cancel signal can also arrive before run() starts.
             if input.checkpoint.cancel_requested:
                 self.cancel_requested = True
             input = replace(input, checkpoint=None)
 
+        use_admission = workflow.patched(_SANDBOX_ADMISSION_PATCH)
+
         while True:
-            try:
-                if attempt_id is None:
-                    launched = await workflow.execute_activity(
-                        "launch_hosted_harness_job",
-                        input,
-                        task_queue=QUEUE_RUNNER,
-                        # A cold build can exceed twenty minutes; a short timeout
-                        # would cancel it and restart the build.
-                        start_to_close_timeout=timedelta(minutes=45),
-                        retry_policy=RetryPolicy(
-                            maximum_attempts=input.max_infrastructure_attempts,
-                            initial_interval=timedelta(seconds=1),
-                            maximum_interval=timedelta(seconds=15),
-                        ),
-                        result_type=HostedHarnessLaunchOutput,
-                    )
-                    if launched.attempt_id is None:
-                        wait_seconds = (
-                            launched.wait_seconds
-                            if launched.wait_seconds is not None
-                            else 5.0
-                        )
-                        try:
-                            await workflow.wait_condition(
-                                lambda: self.cancel_requested,
-                                timeout=timedelta(seconds=max(1.0, wait_seconds)),
+            if attempt_id is None:
+                if use_admission:
+                    while attempt_id is None:
+                        if wait_turns > 0 and (
+                            wait_turns >= min(_MAX_WAIT_TURNS, _MAX_POLL_TURNS)
+                            or workflow.info().is_continue_as_new_suggested()
+                        ):
+                            workflow.continue_as_new(
+                                replace(
+                                    input,
+                                    checkpoint=HostedHarnessGatewayCheckpoint(
+                                        attempt_id=None,
+                                        backoff_seconds=backoff,
+                                        cancel_requested=self.cancel_requested,
+                                        rate_limit_retries=rate_limit_retries,
+                                        pre_attempt_failures=pre_attempt_failures,
+                                    ),
+                                )
                             )
-                        except TimeoutError:
-                            pass
                         if self.cancel_requested:
+                            return await workflow.execute_activity(
+                                "cancel_waiting_hosted_harness_job",
+                                HostedHarnessCancelWaitingInput(job_id=input.job_id),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=2),
+                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                result_type=HostedHarnessGatewayOutput,
+                            )
+                        try:
+                            acquired = await workflow.execute_activity(
+                                "acquire_hosted_harness_slot",
+                                HostedHarnessSlotAcquireInput(job_id=input.job_id),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=1),
+                                retry_policy=RetryPolicy(
+                                    maximum_attempts=0,
+                                    initial_interval=timedelta(seconds=2),
+                                    maximum_interval=timedelta(seconds=30),
+                                    non_retryable_error_types=_ACQUIRE_NON_RETRYABLE,
+                                ),
+                                result_type=HostedHarnessSlotAcquireOutput,
+                            )
+                        except ActivityError as exc:
+                            if isinstance(exc.cause, CancelledError):
+                                raise
+                            cause, _ = self._extract_failure_cause(exc)
                             recovery = await workflow.execute_activity(
                                 "record_hosted_harness_launch_failure",
                                 HostedHarnessLaunchFailureInput(
                                     job_id=input.job_id,
-                                    code="launch_stopped",
-                                    message="canceled while waiting for bundle certification",
-                                    domain="environment",
+                                    code=str(cause.get("code") or ""),
+                                    message=str(cause.get("message") or ""),
+                                    domain=str(cause.get("domain") or ""),
                                     retryable=False,
                                 ),
                                 task_queue=QUEUE_RUNNER,
@@ -90,63 +146,268 @@ class HostedHarnessGatewayWorkflow:
                                 retry_policy=RetryPolicy(maximum_attempts=3),
                                 result_type=HostedHarnessLaunchRecoveryOutput,
                             )
-                            if recovery.attempt_id is None:
-                                return HostedHarnessGatewayOutput(
-                                    job_id=input.job_id, state=recovery.state
-                                )
-                            attempt_id = recovery.attempt_id
-                        else:
-                            turns += 1
-                            if (
-                                turns >= _MAX_POLL_TURNS
-                                or workflow.info().is_continue_as_new_suggested()
-                            ):
-                                workflow.continue_as_new(
-                                    replace(
-                                        input,
-                                        checkpoint=HostedHarnessGatewayCheckpoint(
-                                            attempt_id=None,
-                                            backoff_seconds=backoff,
-                                            cancel_requested=self.cancel_requested,
-                                        ),
-                                    )
-                                )
+                            return HostedHarnessGatewayOutput(
+                                job_id=input.job_id, state=recovery.state
+                            )
+
+                        if acquired.canceled:
+                            return HostedHarnessGatewayOutput(
+                                job_id=input.job_id, state="canceled"
+                            )
+                        if acquired.settled:
+                            return HostedHarnessGatewayOutput(
+                                job_id=input.job_id, state="completed"
+                            )
+                        if not acquired.admitted:
+                            wait_turns += 1
+                            await self._wait_or_cancel(
+                                acquired.retry_after_seconds or 5.0
+                            )
                             continue
-                    else:
-                        attempt_id = launched.attempt_id
-            except ActivityError as exc:
-                if isinstance(exc.cause, CancelledError):
-                    raise
-                # The launch's last failure, when it named its cause.
-                cause = {}
-                if isinstance(exc.cause, ApplicationError) and exc.cause.details:
-                    named = exc.cause.details[0]
-                    cause = named if isinstance(named, dict) else {}
-                recovery = await workflow.execute_activity(
-                    "record_hosted_harness_launch_failure",
-                    HostedHarnessLaunchFailureInput(
-                        job_id=input.job_id,
-                        code=str(cause.get("code") or ""),
-                        message=str(cause.get("message") or ""),
-                        domain=str(cause.get("domain") or ""),
-                        retryable=cause.get("retryable") is not False,
-                    ),
-                    task_queue=QUEUE_RUNNER,
-                    start_to_close_timeout=timedelta(minutes=1),
-                    retry_policy=RetryPolicy(maximum_attempts=3),
-                    result_type=HostedHarnessLaunchRecoveryOutput,
-                )
-                workflow.logger.error(
-                    "Hosted harness launch exhausted retries for job %s", input.job_id
-                )
-                if recovery.attempt_id is None:
-                    return HostedHarnessGatewayOutput(
-                        job_id=input.job_id, state=recovery.state
-                    )
-                # The activity response may have been lost after the sandbox
-                # and attempt were recorded. Resume polling that same attempt
-                # rather than creating a second sandbox or abandoning a live call.
-                attempt_id = recovery.attempt_id
+
+                        if self.cancel_requested:
+                            await workflow.execute_activity(
+                                "recover_or_release_hosted_harness_launch",
+                                HostedHarnessLaunchRecoveryInput(
+                                    job_id=input.job_id, slot_id=acquired.slot_id
+                                ),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=1),
+                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                result_type=HostedHarnessLaunchRecoveryOutput,
+                            )
+                            return await workflow.execute_activity(
+                                "cancel_waiting_hosted_harness_job",
+                                HostedHarnessCancelWaitingInput(job_id=input.job_id),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=2),
+                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                result_type=HostedHarnessGatewayOutput,
+                            )
+
+                        try:
+                            launched = await workflow.execute_activity(
+                                "launch_hosted_harness_job",
+                                replace(
+                                    input,
+                                    supports_capacity_deferral=True,
+                                    slot_id=acquired.slot_id,
+                                ),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=45),
+                                retry_policy=RetryPolicy(maximum_attempts=1),
+                                result_type=HostedHarnessLaunchOutput,
+                            )
+                            if launched.capacity_deferred:
+                                rate_limit_retries += 1
+                                wait_turns += 1
+                                floor = max(
+                                    min(5.0 * (2 ** (rate_limit_retries - 1)), 60.0),
+                                    float(launched.retry_after_seconds or 5.0),
+                                )
+                                delay = workflow.random().uniform(floor * 0.5, floor)
+                                await self._wait_or_cancel(delay)
+                                continue
+                            if launched.attempt_id is None:
+                                wait_seconds = (
+                                    launched.wait_seconds
+                                    if launched.wait_seconds is not None
+                                    else 5.0
+                                )
+                                await self._wait_or_cancel(max(1.0, float(wait_seconds)))
+                                if self.cancel_requested:
+                                    recovery = await workflow.execute_activity(
+                                        "record_hosted_harness_launch_failure",
+                                        HostedHarnessLaunchFailureInput(
+                                            job_id=input.job_id,
+                                            code="launch_stopped",
+                                            message="canceled while waiting for bundle certification",
+                                            domain="environment",
+                                            retryable=False,
+                                            slot_id=acquired.slot_id,
+                                        ),
+                                        task_queue=QUEUE_RUNNER,
+                                        start_to_close_timeout=timedelta(minutes=1),
+                                        retry_policy=RetryPolicy(maximum_attempts=3),
+                                        result_type=HostedHarnessLaunchRecoveryOutput,
+                                    )
+                                    if recovery.attempt_id is None:
+                                        return HostedHarnessGatewayOutput(
+                                            job_id=input.job_id, state=recovery.state
+                                        )
+                                    attempt_id = recovery.attempt_id
+                                    break
+                                wait_turns += 1
+                                continue
+                            attempt_id = launched.attempt_id
+                        except ActivityError as exc:
+                            if isinstance(exc.cause, CancelledError):
+                                raise
+                            cause, non_retryable = self._extract_failure_cause(exc)
+                            if non_retryable:
+                                recovery = await workflow.execute_activity(
+                                    "record_hosted_harness_launch_failure",
+                                    HostedHarnessLaunchFailureInput(
+                                        job_id=input.job_id,
+                                        code=str(cause.get("code") or ""),
+                                        message=str(cause.get("message") or ""),
+                                        domain=str(cause.get("domain") or ""),
+                                        retryable=False,
+                                        slot_id=acquired.slot_id,
+                                    ),
+                                    task_queue=QUEUE_RUNNER,
+                                    start_to_close_timeout=timedelta(minutes=1),
+                                    retry_policy=RetryPolicy(maximum_attempts=3),
+                                    result_type=HostedHarnessLaunchRecoveryOutput,
+                                )
+                                if recovery.attempt_id is None:
+                                    return HostedHarnessGatewayOutput(
+                                        job_id=input.job_id, state=recovery.state
+                                    )
+                                attempt_id = recovery.attempt_id
+                                break
+
+                            pre_attempt_failures += 1
+                            recovered = await workflow.execute_activity(
+                                "recover_or_release_hosted_harness_launch",
+                                HostedHarnessLaunchRecoveryInput(
+                                    job_id=input.job_id, slot_id=acquired.slot_id
+                                ),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=1),
+                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                result_type=HostedHarnessLaunchRecoveryOutput,
+                            )
+                            if recovered.attempt_id is not None:
+                                attempt_id = recovered.attempt_id
+                                break
+                            if recovered.state in {"completed", "failed", "canceled"}:
+                                return HostedHarnessGatewayOutput(
+                                    job_id=input.job_id, state=recovered.state
+                                )
+                            if pre_attempt_failures >= max(
+                                1, input.max_infrastructure_attempts
+                            ):
+                                recovery = await workflow.execute_activity(
+                                    "record_hosted_harness_launch_failure",
+                                    HostedHarnessLaunchFailureInput(
+                                        job_id=input.job_id,
+                                        code=str(cause.get("code") or ""),
+                                        message=str(cause.get("message") or ""),
+                                        domain=str(cause.get("domain") or ""),
+                                        retryable=cause.get("retryable") is not False,
+                                        slot_id=acquired.slot_id,
+                                    ),
+                                    task_queue=QUEUE_RUNNER,
+                                    start_to_close_timeout=timedelta(minutes=1),
+                                    retry_policy=RetryPolicy(maximum_attempts=3),
+                                    result_type=HostedHarnessLaunchRecoveryOutput,
+                                )
+                                workflow.logger.error(
+                                    "Hosted harness launch exhausted retries for job %s",
+                                    input.job_id,
+                                )
+                                if recovery.attempt_id is None:
+                                    return HostedHarnessGatewayOutput(
+                                        job_id=input.job_id, state=recovery.state
+                                    )
+                                attempt_id = recovery.attempt_id
+                                break
+                            wait_turns += 1
+                            await self._wait_or_cancel(
+                                min(15.0, float(2**pre_attempt_failures))
+                            )
+                else:
+                    try:
+                        launched = await workflow.execute_activity(
+                            "launch_hosted_harness_job",
+                            input,
+                            task_queue=QUEUE_RUNNER,
+                            # A cold build can exceed twenty minutes; a short timeout
+                            # would cancel it and restart the build.
+                            start_to_close_timeout=timedelta(minutes=45),
+                            retry_policy=RetryPolicy(
+                                maximum_attempts=input.max_infrastructure_attempts,
+                                initial_interval=timedelta(seconds=1),
+                                maximum_interval=timedelta(seconds=15),
+                            ),
+                            result_type=HostedHarnessLaunchOutput,
+                        )
+                        if launched.attempt_id is None:
+                            wait_seconds = (
+                                launched.wait_seconds
+                                if launched.wait_seconds is not None
+                                else 5.0
+                            )
+                            await self._wait_or_cancel(max(1.0, float(wait_seconds)))
+                            if self.cancel_requested:
+                                recovery = await workflow.execute_activity(
+                                    "record_hosted_harness_launch_failure",
+                                    HostedHarnessLaunchFailureInput(
+                                        job_id=input.job_id,
+                                        code="launch_stopped",
+                                        message="canceled while waiting for bundle certification",
+                                        domain="environment",
+                                        retryable=False,
+                                    ),
+                                    task_queue=QUEUE_RUNNER,
+                                    start_to_close_timeout=timedelta(minutes=1),
+                                    retry_policy=RetryPolicy(maximum_attempts=3),
+                                    result_type=HostedHarnessLaunchRecoveryOutput,
+                                )
+                                if recovery.attempt_id is None:
+                                    return HostedHarnessGatewayOutput(
+                                        job_id=input.job_id, state=recovery.state
+                                    )
+                                attempt_id = recovery.attempt_id
+                            else:
+                                turns += 1
+                                if (
+                                    turns >= _MAX_POLL_TURNS
+                                    or workflow.info().is_continue_as_new_suggested()
+                                ):
+                                    workflow.continue_as_new(
+                                        replace(
+                                            input,
+                                            checkpoint=HostedHarnessGatewayCheckpoint(
+                                                attempt_id=None,
+                                                backoff_seconds=backoff,
+                                                cancel_requested=self.cancel_requested,
+                                            ),
+                                        )
+                                    )
+                                continue
+                        else:
+                            attempt_id = launched.attempt_id
+                    except ActivityError as exc:
+                        if isinstance(exc.cause, CancelledError):
+                            raise
+                        cause, _ = self._extract_failure_cause(exc)
+                        recovery = await workflow.execute_activity(
+                            "record_hosted_harness_launch_failure",
+                            HostedHarnessLaunchFailureInput(
+                                job_id=input.job_id,
+                                code=str(cause.get("code") or ""),
+                                message=str(cause.get("message") or ""),
+                                domain=str(cause.get("domain") or ""),
+                                retryable=cause.get("retryable") is not False,
+                            ),
+                            task_queue=QUEUE_RUNNER,
+                            start_to_close_timeout=timedelta(minutes=1),
+                            retry_policy=RetryPolicy(maximum_attempts=3),
+                            result_type=HostedHarnessLaunchRecoveryOutput,
+                        )
+                        workflow.logger.error(
+                            "Hosted harness launch exhausted retries for job %s",
+                            input.job_id,
+                        )
+                        if recovery.attempt_id is None:
+                            return HostedHarnessGatewayOutput(
+                                job_id=input.job_id, state=recovery.state
+                            )
+                        attempt_id = recovery.attempt_id
+
+            assert attempt_id is not None
             attempt_input = HostedHarnessAttemptInput(attempt_id=attempt_id)
             while True:
                 # No outstanding activity or timer. A per-turn patch lets old
@@ -203,11 +464,6 @@ class HostedHarnessGatewayWorkflow:
                         result_type=HostedHarnessPollOutput,
                     )
                 except ActivityError as exc:
-                    # Polling only observes/reconciles durable provider state.
-                    # A temporarily slow sandbox API must not kill the workflow
-                    # while the guest is still running. Temporal already applied
-                    # the bounded activity retry policy; wait, then observe again.
-                    # Cancellation remains terminal and is handled by Temporal.
                     if isinstance(exc.cause, CancelledError):
                         raise
                     workflow.logger.warning(
@@ -222,11 +478,10 @@ class HostedHarnessGatewayWorkflow:
                         job_id=input.job_id, state=outcome.state
                     )
                 if outcome.retryable:
-                    # Guest hit a retryable infrastructure failure and the
-                    # gateway parked the job in RETRY_WAIT. Back off, then
-                    # relaunch a fresh attempt (new sandbox + capability token).
                     break
                 await workflow.sleep(timedelta(seconds=15))
             await workflow.sleep(timedelta(seconds=backoff))
             backoff = min(backoff * 2, input.max_backoff_seconds)
             attempt_id = None
+            pre_attempt_failures = 0
+            rate_limit_retries = 0

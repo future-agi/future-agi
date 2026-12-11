@@ -24,4 +24,24 @@ describe("BuildStrip", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/so far/)).toBeNull();
   });
+
+  it("shows Waiting for capacity with queue position and hides build steps", () => {
+    render(
+      <BuildStrip
+        name="support"
+        step={stepOfStage("waiting_for_capacity", { readsAgent: false })}
+        startedAt={null}
+        capacityQueue={{
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(/Waiting for capacity · 3rd in line/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Step 1 of/)).toBeNull();
+    expect(screen.queryByText(/so far/)).toBeNull();
+  });
 });

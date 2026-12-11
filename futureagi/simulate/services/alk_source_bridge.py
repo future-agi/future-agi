@@ -82,19 +82,106 @@ def execute_source_request(payload: dict) -> dict:
             status_code=503,
             retryable=True,
         ) from exc
+    import random
+    import time
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        set_provider_cooldown,
+    )
+
     sandbox = None
+    slot = None
+    owner_id = str(uuid.uuid4())
+    loop_started_at = timezone.now()
+    spec = SandboxLaunchSpec(
+        cpu_units=1,
+        memory_mb=1024,
+        disk_gb=2,
+        ttl_seconds=300,
+        os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
+        labels={"futureagi.environment-sources": "1"},
+        runtime_name=client.runtime_name,
+    )
     try:
-        sandbox = client.create(
-            SandboxLaunchSpec(
-                cpu_units=1,
-                memory_mb=1024,
-                disk_gb=2,
-                ttl_seconds=300,
-                os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
-                labels={"futureagi.environment-sources": "1"},
-                runtime_name=client.runtime_name,
-            ),
-            timeout=client.create_timeout_seconds,
+        for attempt_idx in range(6):
+            slot = acquire_platform_slot(
+                SandboxSlot.Kind.SOURCE_HELPER,
+                owner_id,
+                organization_id=None,
+                lease_seconds=client.create_timeout_seconds + 60,
+                caller_enqueued_at=loop_started_at,
+            )
+            if slot is None:
+                if attempt_idx == 5:
+                    raise HostedHarnessError(
+                        "sandbox_capacity_full",
+                        "Environment source processing is temporarily at capacity; retry shortly.",
+                        status_code=429,
+                        retryable=True,
+                    )
+                time.sleep(random.uniform(2.0, 5.0))
+                continue
+            refresh_acquiring_lease(
+                slot.id, ttl_seconds=client.create_timeout_seconds + 60
+            )
+            try:
+                sandbox = client.create(spec, timeout=client.create_timeout_seconds)
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.SOURCE_HELPER,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                set_provider_cooldown(retry_after)
+                if attempt_idx == 5:
+                    raise HostedHarnessError(
+                        "sandbox_capacity_full",
+                        "Environment source processing is temporarily at capacity; retry shortly.",
+                        status_code=429,
+                        retryable=True,
+                    ) from exc
+                time.sleep(random.uniform(2.0, min(10.0, retry_after)))
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.SOURCE_HELPER,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                raise
+        assert sandbox is not None and slot is not None
+        activate_slot(
+            slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=spec.ttl_seconds,
+            kind=SandboxSlot.Kind.SOURCE_HELPER,
+            owner_id=owner_id,
         )
         sandbox.fs.upload_file(request, "/work/source-request.json")
         overlay = _alk_source_overlay()
@@ -142,9 +229,14 @@ def execute_source_request(payload: dict) -> dict:
         ) from exc
     finally:
         if sandbox is not None:
+            absent = False
             try:
-                sandbox.delete()
+                absent = client.delete(sandbox, timeout=120, wait=True) is not False
+            except SandboxNotFoundError:
+                absent = True
             except (RuntimeError, OSError, HTTPError) as exc:
                 logging.getLogger(__name__).warning(
                     "Source processor sandbox cleanup failed (%s)", type(exc).__name__
                 )
+            if absent:
+                release_slot_by_provider_ref(str(sandbox.id), reason="deleted")

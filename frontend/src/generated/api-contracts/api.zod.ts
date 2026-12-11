@@ -68259,6 +68259,7 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
     .enum([
       "received",
       "queued",
+      "waiting_for_capacity",
       "admitted",
       "provisioning",
       "running",
@@ -68276,6 +68277,7 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
     .enum([
       "received",
       "queued",
+      "waiting_for_capacity",
       "admitted",
       "provisioning",
       "running",
@@ -78654,6 +78656,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .describe(
             "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
           ),
+        capacity_queue: zod
+          .object({
+            state: zod.enum(["waiting_for_capacity"]),
+            position: zod.number().min(1),
+            reason: zod.enum([
+              "platform_capacity",
+              "org_capacity",
+              "provider_rate_limited",
+            ]),
+            queued_at: zod.string().datetime({ offset: true }),
+          })
+          .optional(),
         scenarios_total: zod.number().optional(),
         scenarios_passed: zod.number().optional(),
         scenarios_flaky: zod.number().optional(),
@@ -93093,6 +93107,7 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   state: zod.enum([
     "received",
     "queued",
+    "waiting_for_capacity",
     "admitted",
     "provisioning",
     "running",
@@ -96164,6 +96179,18 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
   status: zod.object({
     state: zod.string().min(1),
     stage: zod.string().min(1),
+    capacity_queue: zod
+      .object({
+        state: zod.enum(["waiting_for_capacity"]),
+        position: zod.number().min(1),
+        reason: zod.enum([
+          "platform_capacity",
+          "org_capacity",
+          "provider_rate_limited",
+        ]),
+        queued_at: zod.string().datetime({ offset: true }),
+      })
+      .optional(),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
     attempt_started_at: zod
@@ -97766,6 +97793,18 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
   status: zod.object({
     state: zod.string().min(1),
     stage: zod.string().min(1),
+    capacity_queue: zod
+      .object({
+        state: zod.enum(["waiting_for_capacity"]),
+        position: zod.number().min(1),
+        reason: zod.enum([
+          "platform_capacity",
+          "org_capacity",
+          "provider_rate_limited",
+        ]),
+        queued_at: zod.string().datetime({ offset: true }),
+      })
+      .optional(),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
     attempt_started_at: zod
@@ -98186,6 +98225,18 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
   status: zod.object({
     state: zod.string().min(1),
     stage: zod.string().min(1),
+    capacity_queue: zod
+      .object({
+        state: zod.enum(["waiting_for_capacity"]),
+        position: zod.number().min(1),
+        reason: zod.enum([
+          "platform_capacity",
+          "org_capacity",
+          "provider_rate_limited",
+        ]),
+        queued_at: zod.string().datetime({ offset: true }),
+      })
+      .optional(),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
     attempt_started_at: zod
@@ -109844,6 +109895,18 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
           ),
+        capacity_queue: zod
+          .object({
+            state: zod.enum(["waiting_for_capacity"]),
+            position: zod.number().min(1),
+            reason: zod.enum([
+              "platform_capacity",
+              "org_capacity",
+              "provider_rate_limited",
+            ]),
+            queued_at: zod.string().datetime({ offset: true }),
+          })
+          .optional(),
         run_number: zod
           .number()
           .optional()
@@ -116565,6 +116628,18 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .describe(
         "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
       ),
+    capacity_queue: zod
+      .object({
+        state: zod.enum(["waiting_for_capacity"]),
+        position: zod.number().min(1),
+        reason: zod.enum([
+          "platform_capacity",
+          "org_capacity",
+          "provider_rate_limited",
+        ]),
+        queued_at: zod.string().datetime({ offset: true }),
+      })
+      .optional(),
     scenarios_total: zod.number().optional(),
     scenarios_passed: zod.number().optional(),
     scenarios_flaky: zod.number().optional(),

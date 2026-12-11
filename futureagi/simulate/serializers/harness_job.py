@@ -1825,9 +1825,19 @@ class HarnessJobInfoSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField(allow_null=True)
 
 
+class CapacityQueueSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(choices=("waiting_for_capacity",))
+    position = serializers.IntegerField(min_value=1)
+    reason = serializers.ChoiceField(
+        choices=("platform_capacity", "org_capacity", "provider_rate_limited"),
+    )
+    queued_at = serializers.DateTimeField()
+
+
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
+    capacity_queue = CapacityQueueSerializer(allow_null=True, required=False)
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
     attempt_started_at = serializers.CharField(

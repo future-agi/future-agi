@@ -79,9 +79,33 @@ class SandboxPreview:
 
 
 class SandboxProviderError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.unverified_sandbox_id = unverified_sandbox_id
+
+
+class SandboxCapacityError(SandboxProviderError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = 429,
+        retry_after_seconds: float | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status_code,
+            unverified_sandbox_id=unverified_sandbox_id,
+        )
+        self.retry_after_seconds = retry_after_seconds
 
 
 class SandboxNotFoundError(SandboxProviderError):

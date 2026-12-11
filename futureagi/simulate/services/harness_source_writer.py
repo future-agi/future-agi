@@ -63,7 +63,100 @@ def author_additions(owner, files, pin, cases):
         },
         allowed_domains=tuple(sorted(domains)),
     )
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    import random
+    import time
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        set_provider_cooldown,
+    )
+
+    owner_id = str(uuid.uuid4())
+    loop_started_at = timezone.now()
+    sandbox = None
+    slot = None
+    for attempt_idx in range(6):
+        slot = acquire_platform_slot(
+            SandboxSlot.Kind.SOURCE_HELPER,
+            owner_id,
+            organization_id=getattr(owner, "organization_id", None),
+            lease_seconds=provider.create_timeout_seconds + 60,
+            caller_enqueued_at=loop_started_at,
+        )
+        if slot is None:
+            if attempt_idx == 5:
+                raise HostedHarnessError(
+                    "sandbox_capacity_full",
+                    "Sandbox capacity is temporarily full; retry shortly.",
+                    status_code=429,
+                    retryable=True,
+                )
+            time.sleep(random.uniform(2.0, 5.0))
+            continue
+        refresh_acquiring_lease(
+            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
+        )
+        try:
+            sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+            break
+        except SandboxCapacityError as exc:
+            retry_after = float(exc.retry_after_seconds or 5.0)
+            if exc.unverified_sandbox_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=exc.unverified_sandbox_id,
+                    ttl_seconds=ttl,
+                    kind=SandboxSlot.Kind.SOURCE_HELPER,
+                    owner_id=owner_id,
+                    organization_id=getattr(owner, "organization_id", None),
+                )
+            else:
+                release_slot(slot.id, reason="rate_limited")
+            set_provider_cooldown(retry_after)
+            if attempt_idx == 5:
+                raise HostedHarnessError(
+                    "sandbox_capacity_full",
+                    "Sandbox capacity is temporarily full; retry shortly.",
+                    status_code=429,
+                    retryable=True,
+                ) from exc
+            time.sleep(random.uniform(2.0, min(10.0, retry_after)))
+            continue
+        except Exception as exc:
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            if unverified_id:
+                activate_slot(
+                    slot.id,
+                    provider_ref=unverified_id,
+                    ttl_seconds=ttl,
+                    kind=SandboxSlot.Kind.SOURCE_HELPER,
+                    owner_id=owner_id,
+                    organization_id=getattr(owner, "organization_id", None),
+                )
+            else:
+                release_slot(slot.id, reason="create_failed")
+            raise
+    assert sandbox is not None and slot is not None
+    activate_slot(
+        slot.id,
+        provider_ref=str(sandbox.id),
+        ttl_seconds=ttl,
+        kind=SandboxSlot.Kind.SOURCE_HELPER,
+        owner_id=owner_id,
+        organization_id=getattr(owner, "organization_id", None),
+    )
     try:
         sandbox.fs.upload_file(archives.pack_archive(files), "/work/current-suite.tgz")
         sandbox.fs.upload_file(
@@ -107,11 +200,16 @@ def author_additions(owner, files, pin, cases):
     finally:
         # A provider cleanup outage must preserve both a downloaded result and
         # any original writer exception. The sandbox also has a bounded TTL.
+        absent = False
         try:
-            sandbox.delete()
+            absent = provider.delete(sandbox, timeout=120, wait=True) is not False
+        except SandboxNotFoundError:
+            absent = True
         except (RuntimeError, OSError, HTTPError) as error:
             logger.warning(
                 "Reviewed writer sandbox cleanup failed for job %s (%s)",
                 owner.pk,
                 type(error).__name__,
             )
+        if absent:
+            release_slot_by_provider_ref(str(sandbox.id), reason="deleted")

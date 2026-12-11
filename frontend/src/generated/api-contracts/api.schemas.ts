@@ -30283,6 +30283,30 @@ export interface HarnessJobInfoApi {
   test_execution_id: string;
 }
 
+export type CapacityQueueApiState =
+  (typeof CapacityQueueApiState)[keyof typeof CapacityQueueApiState];
+
+export const CapacityQueueApiState = {
+  waiting_for_capacity: "waiting_for_capacity",
+} as const;
+
+export type CapacityQueueApiReason =
+  (typeof CapacityQueueApiReason)[keyof typeof CapacityQueueApiReason];
+
+export const CapacityQueueApiReason = {
+  platform_capacity: "platform_capacity",
+  org_capacity: "org_capacity",
+  provider_rate_limited: "provider_rate_limited",
+} as const;
+
+export interface CapacityQueueApi {
+  state: CapacityQueueApiState;
+  /** @minimum 1 */
+  position: number;
+  reason: CapacityQueueApiReason;
+  queued_at: string;
+}
+
 export type HarnessJobStatusApiCancelConfirmedBy =
   (typeof HarnessJobStatusApiCancelConfirmedBy)[keyof typeof HarnessJobStatusApiCancelConfirmedBy];
 
@@ -30327,6 +30351,7 @@ export interface HarnessJobStatusApi {
   state: string;
   /** @minLength 1 */
   stage: string;
+  capacity_queue?: CapacityQueueApi;
   /** @minLength 1 */
   updated_at: string;
   attempt: number;
@@ -31047,6 +31072,7 @@ export type HarnessBenchmarkImportApiParityJobStatus =
 export const HarnessBenchmarkImportApiParityJobStatus = {
   received: "received",
   queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
   admitted: "admitted",
   provisioning: "provisioning",
   running: "running",
@@ -31065,6 +31091,7 @@ export type HarnessBenchmarkImportApiLockJobStatus =
 export const HarnessBenchmarkImportApiLockJobStatus = {
   received: "received",
   queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
   admitted: "admitted",
   provisioning: "provisioning",
   running: "running",
@@ -35530,6 +35557,7 @@ export interface RunExecutionApi {
   fix_run?: RunFixRunApi;
   must_pass_failed?: string[];
   regrade_available?: RunRegradeAvailableApi;
+  capacity_queue?: CapacityQueueApi;
   scenarios_total?: number;
   scenarios_passed?: number;
   scenarios_flaky?: number;
@@ -39678,6 +39706,7 @@ export type HarnessVerifyCreateResponseApiState =
 export const HarnessVerifyCreateResponseApiState = {
   received: "received",
   queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
   admitted: "admitted",
   provisioning: "provisioning",
   running: "running",
@@ -39701,6 +39730,7 @@ export type HarnessVerifyResultApiState =
 export const HarnessVerifyResultApiState = {
   received: "received",
   queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
   admitted: "admitted",
   provisioning: "provisioning",
   running: "running",
@@ -45228,6 +45258,7 @@ export interface TestExecutionItemResponseApi {
   unfinished?: RunUnfinishedApi | null;
   /** Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs. */
   readonly status_reason?: TestExecutionItemResponseApiStatusReason;
+  capacity_queue?: CapacityQueueApi;
   /** 1-based chronological ordinal of the run within its run test. */
   readonly run_number?: number;
   default_baseline?: DefaultBaselineResponseApi;

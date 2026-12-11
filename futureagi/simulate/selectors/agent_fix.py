@@ -42,6 +42,7 @@ from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Greatest, Now
 from django.db.models.lookups import Exact, GreaterThan, IsNull
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
 from simulate.models import (
@@ -328,6 +329,9 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     )
 
 
+_MAX_CAPACITY_WAIT_PAUSE_SECONDS = 6 * 60 * 60
+
+
 def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
     """When a fix still waiting for room fails, or None when queue waits have no cap.
 
@@ -348,8 +352,15 @@ def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
         minutes * 60 + settings.AGENT_FIX_TOKEN_GRACE_SECONDS,
     )
+    capacity_pause = float(notes.get("capacity_wait_seconds") or 0.0)
+    started_raw = notes.get("capacity_wait_started_at")
+    if isinstance(started_raw, str) and started_raw:
+        started_at = parse_datetime(started_raw)
+        if started_at is not None:
+            capacity_pause += max(0.0, (timezone.now() - started_at).total_seconds())
+    capacity_pause = min(max(0.0, capacity_pause), _MAX_CAPACITY_WAIT_PAUSE_SECONDS)
     anchor = parse_note_datetime(notes, "queued_at") or fix_run.created_at
-    return anchor + timedelta(seconds=wait)
+    return anchor + timedelta(seconds=wait + capacity_pause)
 
 
 def recent_lost_models(engine_notes: dict[str, Any] | None) -> dict[str, str]:

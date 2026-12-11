@@ -304,9 +304,17 @@ def _past_give_up(
 ) -> bool:
     """Whether the oldest command has waited too long. A chat process that polled after
     it was queued was still working on it, so the wait counts from its last poll."""
+    from simulate.models import SandboxSlot
     from simulate.services.harness_versioning.rebuild import waiting_since
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
 
     since = waiting_since(conversation, oldest)
+    if now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS):
+        return True
+    if has_fresh_waiting_slot(
+        SandboxSlot.Kind.CHAT, owner_id=str(conversation.id), now=now
+    ):
+        return False
     # Only the process's own polls make a lease active; a start sets it to starting.
     last_poll = (
         lease.heartbeat_at
@@ -315,9 +323,7 @@ def _past_give_up(
         and lease.heartbeat_at is not None
         else since
     )
-    return now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS) or (
-        now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
-    )
+    return now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
 
 
 def recover_stalled_conversations(

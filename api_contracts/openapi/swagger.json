@@ -201919,6 +201919,44 @@
                 }
             }
         },
+        "CapacityQueue": {
+            "required": [
+                "state",
+                "position",
+                "reason",
+                "queued_at"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "waiting_for_capacity"
+                    ]
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "platform_capacity",
+                        "org_capacity",
+                        "provider_rate_limited"
+                    ]
+                },
+                "queued_at": {
+                    "title": "Queued at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessJobStatus": {
             "required": [
                 "state",
@@ -201942,6 +201980,9 @@
                     "title": "Stage",
                     "type": "string",
                     "minLength": 1
+                },
+                "capacity_queue": {
+                    "$ref": "#/definitions/CapacityQueue"
                 },
                 "updated_at": {
                     "title": "Updated at",
@@ -204453,6 +204494,7 @@
                     "enum": [
                         "received",
                         "queued",
+                        "waiting_for_capacity",
                         "admitted",
                         "provisioning",
                         "running",
@@ -204478,6 +204520,7 @@
                     "enum": [
                         "received",
                         "queued",
+                        "waiting_for_capacity",
                         "admitted",
                         "provisioning",
                         "running",
@@ -214806,6 +214849,9 @@
                 "regrade_available": {
                     "$ref": "#/definitions/RunRegradeAvailable"
                 },
+                "capacity_queue": {
+                    "$ref": "#/definitions/CapacityQueue"
+                },
                 "scenarios_total": {
                     "title": "Scenarios total",
                     "type": "integer"
@@ -224660,6 +224706,7 @@
                     "enum": [
                         "received",
                         "queued",
+                        "waiting_for_capacity",
                         "admitted",
                         "provisioning",
                         "running",
@@ -224695,6 +224742,7 @@
                     "enum": [
                         "received",
                         "queued",
+                        "waiting_for_capacity",
                         "admitted",
                         "provisioning",
                         "running",
@@ -237231,6 +237279,9 @@
                     ],
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "capacity_queue": {
+                    "$ref": "#/definitions/CapacityQueue"
                 },
                 "run_number": {
                     "title": "Run number",

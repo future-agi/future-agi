@@ -92,6 +92,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
     ),
     ScheduleConfig(
+        schedule_id="reconcile-sandbox-slots",
+        activity_name="reconcile_sandbox_slots",
+        interval_seconds=60,
+        queue="default",
+        description="Expire stale sandbox leases, release reconciled slots, and redispatch deferred design readings",
+    ),
+    ScheduleConfig(
         schedule_id="advance-rl-test-evaluations",
         activity_name="advance_rl_test_evaluations",
         interval_seconds=30,

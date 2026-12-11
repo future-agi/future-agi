@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shlex
 import uuid
 from collections.abc import Callable, Iterator, Sequence
@@ -9,6 +10,7 @@ import structlog
 from django.conf import settings
 
 from .base import (
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -29,15 +31,52 @@ from .command_env import hosted_command_env
 logger = structlog.get_logger(__name__)
 
 
-def _translate_error(exc: Exception) -> SandboxProviderError | None:
-    from e2b import FileNotFoundException, SandboxException, SandboxNotFoundException
+_E2B_STATUS_PREFIX_RE = re.compile(r"^(\d{3}):")
 
+
+def _parse_e2b_status_code(exc: Exception) -> int | None:
     status_code = getattr(exc, "status_code", None)
-    if isinstance(exc, SandboxNotFoundException):
-        return SandboxNotFoundError(str(exc), status_code=status_code)
-    if isinstance(exc, FileNotFoundException):
-        return SandboxFileNotFoundError(str(exc), status_code=status_code)
-    if isinstance(exc, SandboxException):
+    if isinstance(status_code, int):
+        return status_code
+    match = _E2B_STATUS_PREFIX_RE.match(str(exc).strip())
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def _translate_error(exc: Exception) -> SandboxProviderError | None:
+    import e2b
+
+    sandbox_not_found = getattr(e2b, "SandboxNotFoundException", None)
+    file_not_found = getattr(e2b, "FileNotFoundException", None)
+    rate_limit = getattr(e2b, "RateLimitException", None)
+    auth_error = getattr(e2b, "AuthenticationException", None)
+    invalid_arg = getattr(e2b, "InvalidArgumentException", None)
+    template_error = getattr(e2b, "TemplateException", None)
+    timeout_error = getattr(e2b, "TimeoutException", None)
+    not_enough_space = getattr(e2b, "NotEnoughSpaceException", None)
+    sandbox_error = getattr(e2b, "SandboxException", None)
+
+    status_code = _parse_e2b_status_code(exc)
+    if rate_limit is not None and isinstance(exc, rate_limit):
+        return SandboxCapacityError(str(exc), status_code=status_code or 429)
+    if auth_error is not None and isinstance(exc, auth_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 401)
+    if invalid_arg is not None and isinstance(exc, invalid_arg):
+        return SandboxProviderError(str(exc), status_code=status_code or 400)
+    if template_error is not None and isinstance(exc, template_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 422)
+    if sandbox_not_found is not None and isinstance(exc, sandbox_not_found):
+        return SandboxNotFoundError(str(exc), status_code=status_code or 404)
+    if file_not_found is not None and isinstance(exc, file_not_found):
+        return SandboxFileNotFoundError(str(exc), status_code=status_code or 404)
+    if timeout_error is not None and isinstance(exc, timeout_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 408)
+    if not_enough_space is not None and isinstance(exc, not_enough_space):
+        return SandboxProviderError(str(exc), status_code=status_code or 507)
+    if sandbox_error is not None and isinstance(exc, sandbox_error):
+        if status_code == 429:
+            return SandboxCapacityError(str(exc), status_code=429)
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
@@ -478,11 +517,24 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     "E2B sandbox runtime initialization failed",
                     status_code=502,
                 )
-        except Exception:
+        except Exception as exc:
             try:
                 _call(sandbox.kill)
-            except Exception:
+            except SandboxNotFoundError:
                 pass
+            except Exception:
+                sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
+                logger.warning(
+                    "e2b_init_cleanup_kill_failed",
+                    sandbox_id=sandbox_id,
+                    exc_info=True,
+                )
+                if sandbox_id and isinstance(exc, SandboxProviderError):
+                    exc.unverified_sandbox_id = sandbox_id
+                elif sandbox_id:
+                    raise SandboxProviderError(
+                        str(exc), unverified_sandbox_id=sandbox_id
+                    ) from exc
             raise
         return E2BSandbox(sandbox, spec.os_user)
 

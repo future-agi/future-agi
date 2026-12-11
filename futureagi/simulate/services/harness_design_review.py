@@ -515,9 +515,20 @@ def fail_stale_reading(job: HostedHarnessJob) -> bool:
         or job.state != HostedHarnessJob.State.RECEIVED
     ):
         return False
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
     from simulate.tasks.harness_agent_versions import DESIGN_READING_DEADLINE_SECONDS
 
-    cutoff = timezone.now() - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS)
+    now = timezone.now()
+    hard_cap_cutoff = now - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS * 4)
+    if has_fresh_waiting_slot(
+        SandboxSlot.Kind.AGENT_READING,
+        owner_id_prefix=f"design:{job.id}:",
+        now=now,
+    ) and not _reading_started_before(review, hard_cap_cutoff):
+        return False
+
+    cutoff = now - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS)
     if not _reading_started_before(review, cutoff):
         return False
     failed = fail_design_reading(
@@ -533,15 +544,20 @@ def fail_stale_reading(job: HostedHarnessJob) -> bool:
 
 
 def sweep_stale_readings() -> dict[str, int]:
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
+    from simulate.tasks.harness_agent_versions import schedule_design_reading
+
     job_ids = list(
         HostedHarnessJob.no_workspace_objects.filter(
             state=HostedHarnessJob.State.RECEIVED,
             payload__metadata__design_review__status=READING,
         ).values_list("id", flat=True)
     )
-    counts = {"checked": 0, "failed": 0}
+    counts = {"checked": 0, "failed": 0, "redispatched": 0}
     for job_id in job_ids:
         counts["checked"] += 1
+        redispatch = False
         try:
             with transaction.atomic():
                 job = (
@@ -549,8 +565,17 @@ def sweep_stale_readings() -> dict[str, int]:
                     .filter(id=job_id)
                     .first()
                 )
-                if job is not None and fail_stale_reading(job):
-                    counts["failed"] += 1
+                if job is not None:
+                    if fail_stale_reading(job):
+                        counts["failed"] += 1
+                    elif has_fresh_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id_prefix=f"design:{job.id}:",
+                    ):
+                        redispatch = True
+            if redispatch:
+                schedule_design_reading(str(job_id))
+                counts["redispatched"] += 1
         except Exception:
             logger.exception("design_reading_sweep_failed", environment_id=str(job_id))
     return counts

@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import posixpath
+import random
 import re
 import secrets
 import shlex
@@ -56,6 +57,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessSecret,
+    SandboxSlot,
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
@@ -117,6 +119,7 @@ from simulate.services.hosted_harness import (
     keep_delivered_attempt,
     launched_attempt,
     platform_set_failure,
+    prepare_launch_before_sandbox,
     record_cleanup,
     register_attempt,
     request_cancellation,
@@ -145,6 +148,7 @@ from simulate.services.hosted_harness_diagnostics import (
 )
 from simulate.services.hosted_sandbox import (
     SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxCapacityError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -156,6 +160,20 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     get_sandbox_provider,
+)
+from simulate.services.sandbox_admission import (
+    SandboxCapacityDeferred,
+    acquire_platform_slot,
+    activate_slot,
+    defer_slot_for_rate_limit,
+    get_waiting_slot_enqueued_at,
+    refresh_acquiring_lease,
+    release_slot,
+    release_slot_by_provider_ref,
+    renew_slot_lease,
+    set_provider_cooldown,
+    try_acquire_hosted_job_slot,
+    upsert_waiting_slot,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -4881,21 +4899,185 @@ class HostedHarnessGateway:
                     pass
 
     def launch(
-        self, job: HostedHarnessJob, *, endpoint_base_url: str
+        self,
+        job: HostedHarnessJob,
+        *,
+        endpoint_base_url: str,
+        slot_id: str | None = None,
+        supports_capacity_deferral: bool = False,
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
+        slot_state: dict[str, Any] = {"slot_id": slot_id, "handled": False}
         try:
-            return self._launch(job, endpoint_base_url=endpoint_base_url)
+            attempt, handled = self._launch_with_slot(
+                job,
+                endpoint_base_url=endpoint_base_url,
+                slot_id=slot_id,
+                supports_capacity_deferral=supports_capacity_deferral,
+                slot_state=slot_state,
+            )
+            if handled:
+                slot_state["handled"] = True
+            return attempt
         except bundle_cache.CertifyWaitRequired:
+            active_slot_id = slot_state["slot_id"]
+            if active_slot_id and not slot_state["handled"]:
+                release_slot(active_slot_id, reason="certify_wait")
+                slot_state["handled"] = True
             raise
         except Exception:
             bundle_cache.release_certify_claim_best_effort(job)
             raise
+        finally:
+            active_slot_id = slot_state["slot_id"]
+            if active_slot_id and not slot_state["handled"]:
+                release_slot(active_slot_id, reason="phase_a_exited")
 
-    def _launch(
-        self, job: HostedHarnessJob, *, endpoint_base_url: str
+    def _acquire_slot_inline_for_launch(
+        self,
+        job: HostedHarnessJob,
+        *,
+        supports_capacity_deferral: bool,
+    ) -> str:
+        attempts = 1 if supports_capacity_deferral else 4
+        for attempt_idx in range(attempts):
+            decision = try_acquire_hosted_job_slot(
+                job.id, create_timeout_seconds=self.client.create_timeout_seconds
+            )
+            if decision.canceled:
+                raise LaunchStopped()
+            if decision.settled and decision.attempt_id:
+                settled = HostedHarnessAttempt.no_workspace_objects.select_related(
+                    "job"
+                ).get(id=decision.attempt_id)
+                raise NothingToLaunch(settled)
+            if decision.admitted and decision.slot_id:
+                return decision.slot_id
+            if supports_capacity_deferral:
+                raise SandboxCapacityDeferred(
+                    "sandbox capacity temporarily full",
+                    retry_after_seconds=decision.retry_after_seconds or 5.0,
+                )
+            if attempt_idx + 1 < attempts:
+                floor = max(5.0, min(15.0, decision.retry_after_seconds or 5.0))
+                time.sleep(random.uniform(floor * 0.5, floor))
+        raise HostedHarnessError(
+            "sandbox_capacity_full",
+            "Hosted sandbox capacity is temporarily full; retry shortly.",
+            status_code=429,
+            retryable=True,
+        )
+
+    def _record_launch_failure(
+        self,
+        attempt: HostedHarnessAttempt,
+        exc: Exception,
+        *,
+        sandbox: Any = None,
+        unverified_sandbox_id: str | None = None,
     ) -> HostedHarnessAttempt:
+        provider_status_code = getattr(exc, "status_code", None)
+        provider_reason = None
+        provider_message = str(exc).lower()
+        if (
+            "organization is suspended" in provider_message
+            and "depleted credits" in provider_message
+        ):
+            provider_reason = "organization_suspended_depleted_credits"
+        details: dict[str, Any] = {
+            "provider": self.client.name,
+            "exception_type": type(exc).__name__,
+        }
+        if isinstance(provider_status_code, int):
+            details["provider_status_code"] = provider_status_code
+        if provider_reason:
+            details["provider_reason"] = provider_reason
+        attempt.terminal_stage = "failed"
+        if isinstance(exc, HostedHarnessError):
+            attempt.terminal_failure = {
+                "domain": "environment",
+                "stage": (
+                    "validating_environment"
+                    if exc.code in _BUNDLE_CACHE_FAILURES
+                    else "acquiring_source"
+                ),
+                "code": exc.code,
+                "message": exc.message,
+                "details": details,
+            }
+        else:
+            attempt.terminal_failure = {
+                "domain": "infrastructure",
+                "stage": "queued",
+                "code": "sandbox_launch_failed",
+                "message": "sandbox failed before the guest entrypoint started",
+                "details": details,
+            }
+        attempt.state = HostedHarnessAttempt.State.FAILED
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "state",
+                "updated_at",
+            ]
+        )
+        provider_rejects_retry = (
+            isinstance(provider_status_code, int)
+            and 400 <= provider_status_code < 500
+            and provider_status_code not in {408, 429}
+        )
+        retry_pending = (
+            not provider_rejects_retry
+            and (not isinstance(exc, HostedHarnessError) or exc.retryable)
+            and self._should_retry(attempt, "infrastructure")
+        )
+        if sandbox is None and not unverified_sandbox_id:
+            job = record_cleanup(
+                attempt.id,
+                provider_ref="",
+                verified_absent=True,
+                retry_pending=retry_pending,
+                details={"provider": self.client.name, "sandbox_created": False},
+            )
+            if job.state in _ENDED_JOB_STATES or retry_pending:
+                _release_remote_browser_semaphore_best_effort(job)
+        else:
+            job = self._delete_and_record(attempt, retry_pending=retry_pending)
+        forget_attempt_redaction_values(attempt.id)
+        attempt.job = job
+        return attempt
+
+    def _delete_superseded_attempts_by_ids(self, attempt_ids: list[uuid.UUID]) -> None:
+        if not attempt_ids:
+            return
+        stale = HostedHarnessAttempt.no_workspace_objects.filter(
+            id__in=attempt_ids,
+            provider_ref__isnull=False,
+            cleanup_verified_at__isnull=True,
+        ).exclude(provider_ref="")
+        for attempt in stale:
+            try:
+                self._delete_and_record(attempt)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "superseded sandbox cleanup failed attempt=%s provider_ref=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                )
+
+    def _launch_with_slot(
+        self,
+        job: HostedHarnessJob,
+        *,
+        endpoint_base_url: str,
+        slot_id: str | None = None,
+        supports_capacity_deferral: bool = False,
+        slot_state: dict[str, Any] | None = None,
+    ) -> tuple[HostedHarnessAttempt, bool]:
+        if slot_state is None:
+            slot_state = {"slot_id": slot_id, "handled": False}
         from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import (
             certify_only,
@@ -4911,7 +5093,7 @@ class HostedHarnessGateway:
         # it acquires source, stamps a commit or touches the job.
         launched = launched_attempt(job.id)
         if launched is not None:
-            return launched
+            return launched, False
         provided_bundle = bool(
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
@@ -4937,7 +5119,10 @@ class HostedHarnessGateway:
             and bundle_cache.assembled_bundle_ready(job)
         ):
             # Certified meanwhile, by a run or another validation: nothing to launch.
-            return self._complete_without_sandbox(job, endpoint_base_url)
+            if slot_id:
+                release_slot(slot_id, reason="no_sandbox_needed")
+                slot_state["handled"] = True
+            return self._complete_without_sandbox(job, endpoint_base_url), True
         reviewed = reviewed_builds.launch_material(job)
         if not provided_bundle and not reviewed:
             certify_wait = bundle_cache.peek_certify_wait(job)
@@ -4963,7 +5148,10 @@ class HostedHarnessGateway:
             and bundle_cache.assembled_bundle_ready(job)
         ):
             # Certified while waiting or racing: complete without starting a sandbox.
-            return self._complete_without_sandbox(job, endpoint_base_url)
+            if slot_id:
+                release_slot(slot_id, reason="no_sandbox_needed")
+                slot_state["handled"] = True
+            return self._complete_without_sandbox(job, endpoint_base_url), True
         if (
             validation
             and not provided_bundle
@@ -5340,84 +5528,95 @@ class HostedHarnessGateway:
                     "configured resource profile does not match the selected sandbox runtime",
                     status_code=503,
                 )
+            # Phase A: Handle pre-sandbox refusal errors before creating any provider sandbox.
+            prelaunch_error = (
+                connector_error or assembly_error or seed_error or install_egress_error
+            )
+            if prelaunch_error is not None:
+                if slot_id:
+                    release_slot(slot_id, reason="prelaunch_error")
+                    slot_state["handled"] = True
+                try:
+                    capability = register_attempt(
+                        job.id,
+                        endpoint_base_url=endpoint_base_url,
+                        snapshot_name=selected_snapshot,
+                        snapshot_digest=registered_snapshot_digest,
+                        resume_launched=True,
+                    )
+                except NothingToLaunch as settled:
+                    if settled.attempt is None:
+                        raise
+                    if (
+                        getattr(settled.attempt.job, "state", None)
+                        in _ENDED_JOB_STATES
+                    ):
+                        _release_remote_browser_semaphore_best_effort(
+                            settled.attempt.job
+                        )
+                    return settled.attempt, True
+                attempt = capability.attempt
+                if commit_sha:
+                    attempt.source_digest = (
+                        f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
+                    )
+                attempt.save(
+                    update_fields=["source_digest", "bundle_digest", "updated_at"]
+                )
+                return self._record_launch_failure(attempt, prelaunch_error), True
+
             try:
-                capability = register_attempt(
-                    job.id,
-                    endpoint_base_url=endpoint_base_url,
-                    snapshot_name=selected_snapshot,
-                    snapshot_digest=registered_snapshot_digest,
-                    resume_launched=True,
+                prepared_job, admitted_parallelism, stale_ids = (
+                    prepare_launch_before_sandbox(
+                        job.id,
+                        snapshot_digest=registered_snapshot_digest,
+                    )
                 )
             except NothingToLaunch as settled:
-                # Every call this retry was for delivered its result after cleanup, or an
-                # earlier launch of this step already settled the job or started its guest:
-                # nothing is launched, and the workflow polls the attempt handed back. A
-                # stopped job with no attempt has none to hand back: the launch fails
-                # (non-retryable) and the workflow's recovery finishes the stop.
                 if settled.attempt is None:
                     raise
                 if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
                     _release_remote_browser_semaphore_best_effort(settled.attempt.job)
-                return settled.attempt
-        except BaseException:
-            _release_remote_browser_semaphore_best_effort(job)
-            raise
-        attempt = capability.attempt
-        # The document was built before registration, which may have dropped calls whose
-        # results landed after cleanup: the guest is sent only what is left.
-        dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
-        if policy is not None:
-            rl_attempt = int(attempt.attempt_number or 1)
-            metadata = dict(dispatch_payload.get("metadata") or {})
-            policy_endpoint = dict(metadata.get("policy_endpoint") or {})
-            policy_endpoint["rl_attempt"] = rl_attempt
-            metadata["policy_endpoint"] = policy_endpoint
-            metadata["rl_attempt"] = rl_attempt
-            dispatch_payload["metadata"] = metadata
-        if design is not None:
-            dispatch_payload["metadata"] = design.guest_metadata(
-                dispatch_payload["metadata"], attempt.id
+                return settled.attempt, False
+
+            job = prepared_job
+            self._delete_superseded_attempts_by_ids(stale_ids)
+
+            dispatch_payload = scope_dispatch_to_registered(dispatch_payload, job)
+            pending_attempt_id = uuid.uuid4()
+            next_attempt_number = int(job.current_attempt_number or 0) + 1
+            if policy is not None:
+                metadata = dict(dispatch_payload.get("metadata") or {})
+                policy_endpoint = dict(metadata.get("policy_endpoint") or {})
+                policy_endpoint["rl_attempt"] = next_attempt_number
+                metadata["policy_endpoint"] = policy_endpoint
+                metadata["rl_attempt"] = next_attempt_number
+                dispatch_payload["metadata"] = metadata
+            if design is not None:
+                dispatch_payload["metadata"] = design.guest_metadata(
+                    dispatch_payload["metadata"], pending_attempt_id
+                )
+            elif customization is not None:
+                dispatch_payload["metadata"] = with_design_attempt(
+                    dispatch_payload["metadata"], pending_attempt_id
+                )
+
+            dispatch_runtime = dict(dispatch_payload["runtime"])
+            dispatch_runtime["parallelism"] = admitted_parallelism
+            dispatch_runtime["cpu_units"] = capacity.cpu_units
+            dispatch_runtime["memory_mb"] = capacity.memory_mb
+            if "disk_gb" in dispatch_runtime:
+                dispatch_runtime["disk_gb"] = capacity.disk_gb
+            dispatch_payload["runtime"] = dispatch_runtime
+
+            ttl_seconds = _execution_ttl_seconds(
+                job.payload["runtime"], self.client.name
             )
-        elif customization is not None:
-            # A copy runs the same design control process, which needs its attempt too.
-            dispatch_payload["metadata"] = with_design_attempt(
-                dispatch_payload["metadata"], attempt.id
+            unrestricted = bool(
+                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
             )
-        self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
-        dispatch_runtime = dict(dispatch_payload["runtime"])
-        dispatch_runtime["parallelism"] = capability.admitted_parallelism
-        dispatch_runtime["cpu_units"] = capacity.cpu_units
-        dispatch_runtime["memory_mb"] = capacity.memory_mb
-        if "disk_gb" in dispatch_runtime:
-            dispatch_runtime["disk_gb"] = capacity.disk_gb
-        dispatch_payload["runtime"] = dispatch_runtime
-        cache_attempt_redaction_values(
-            attempt.id,
-            redaction_values(
-                {**secrets_map, **simulator_env},
-                extra=export_plan.redaction_values,
-            ),
-        )
-        # Record provenance digests on the attempt.
-        if commit_sha:
-            attempt.source_digest = (
-                f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
-            )
-        attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
-        ttl_seconds = _execution_ttl_seconds(
-            attempt.job.payload["runtime"], self.client.name
-        )
-        allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
-        sandbox = None
-        try:
-            if connector_error is not None:
-                raise connector_error
-            if assembly_error is not None:
-                raise assembly_error
-            if seed_error is not None:
-                raise seed_error
-            if install_egress_error is not None:
-                raise install_egress_error
+            allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
+
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,
@@ -5441,7 +5640,7 @@ class HostedHarnessGateway:
                 os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
                 labels={
                     "futureagi.job": str(job.id),
-                    "futureagi.attempt": str(attempt.id),
+                    "futureagi.attempt": str(pending_attempt_id),
                     **_surface_launch_labels(
                         dispatch_payload, contract=authored_contract_data(job)
                     ),
@@ -5451,17 +5650,250 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
-            sandbox = self.client.create(
-                launch_spec, timeout=self.client.create_timeout_seconds
+
+            # Acquire or refresh the ACQUIRING slot immediately before provider.create().
+            if not slot_id:
+                try:
+                    slot_id = self._acquire_slot_inline_for_launch(
+                        job, supports_capacity_deferral=supports_capacity_deferral
+                    )
+                except NothingToLaunch as settled:
+                    if settled.attempt is None:
+                        raise
+                    if (
+                        getattr(settled.attempt.job, "state", None)
+                        in _ENDED_JOB_STATES
+                    ):
+                        _release_remote_browser_semaphore_best_effort(
+                            settled.attempt.job
+                        )
+                    return settled.attempt, False
+                slot_state["slot_id"] = slot_id
+                slot_state["handled"] = False
+            if not refresh_acquiring_lease(
+                slot_id, ttl_seconds=self.client.create_timeout_seconds + 60
+            ):
+                raise SandboxCapacityDeferred(
+                    "sandbox acquiring lease expired before create",
+                    retry_after_seconds=5.0,
+                )
+            live_job = (
+                HostedHarnessJob._base_manager.filter(id=job.id)
+                .values("deleted", "cancel_requested_at", "state")
+                .first()
             )
-            if not self._record_created_sandbox(attempt, sandbox):
-                # A Stop landed (or the job settled) while the sandbox was created.
+            if (
+                live_job is None
+                or live_job["deleted"]
+                or live_job["cancel_requested_at"] is not None
+                or live_job["state"] in _ENDED_JOB_STATES
+                or live_job["state"] == HostedHarnessJob.State.CLEANING_UP
+            ):
+                raise LaunchStopped()
+
+            # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
+            sandbox = None
+            inline_rate_limit_retries = 0 if supports_capacity_deferral else 3
+            while True:
+                try:
+                    sandbox = self.client.create(
+                        launch_spec, timeout=self.client.create_timeout_seconds
+                    )
+                    break
+                except SandboxCapacityError as exc:
+                    retry_after = float(exc.retry_after_seconds or 5.0)
+                    if exc.unverified_sandbox_id:
+                        activate_slot(
+                            slot_id,
+                            provider_ref=exc.unverified_sandbox_id,
+                            ttl_seconds=ttl_seconds,
+                            kind=SandboxSlot.Kind.HOSTED_JOB,
+                            owner_id=str(job.id),
+                            organization_id=job.organization_id,
+                            is_fix_check_run=bool(job.fix_run_id),
+                        )
+                        defer_slot_for_rate_limit(
+                            None, job=job, retry_after_seconds=retry_after
+                        )
+                        slot_id = None
+                        slot_state["slot_id"] = None
+                        slot_state["handled"] = True
+                    else:
+                        defer_slot_for_rate_limit(
+                            slot_id, job=job, retry_after_seconds=retry_after
+                        )
+                        slot_state["handled"] = True
+                    if (
+                        not supports_capacity_deferral
+                        and inline_rate_limit_retries > 0
+                    ):
+                        inline_rate_limit_retries -= 1
+                        floor = max(5.0, min(15.0, retry_after))
+                        time.sleep(random.uniform(floor * 0.5, floor))
+                        slot_id = self._acquire_slot_inline_for_launch(
+                            job, supports_capacity_deferral=False
+                        )
+                        slot_state["slot_id"] = slot_id
+                        slot_state["handled"] = False
+                        refresh_acquiring_lease(
+                            slot_id,
+                            ttl_seconds=self.client.create_timeout_seconds + 60,
+                        )
+                        continue
+                    raise SandboxCapacityDeferred(
+                        str(exc), retry_after_seconds=retry_after
+                    ) from exc
+                except Exception as exc:
+                    unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                    if unverified_id:
+                        activate_slot(
+                            slot_id,
+                            provider_ref=unverified_id,
+                            ttl_seconds=ttl_seconds,
+                            kind=SandboxSlot.Kind.HOSTED_JOB,
+                            owner_id=str(job.id),
+                            organization_id=job.organization_id,
+                            is_fix_check_run=bool(job.fix_run_id),
+                        )
+                    else:
+                        release_slot(slot_id, reason="create_failed")
+                    slot_state["handled"] = True
+                    try:
+                        capability = register_attempt(
+                            job.id,
+                            endpoint_base_url=endpoint_base_url,
+                            provider_ref=unverified_id,
+                            snapshot_name=selected_snapshot,
+                            snapshot_digest=registered_snapshot_digest,
+                            resume_launched=True,
+                            attempt_id=pending_attempt_id,
+                        )
+                    except NothingToLaunch as settled:
+                        if settled.attempt is None:
+                            raise
+                        if (
+                            getattr(settled.attempt.job, "state", None)
+                            in _ENDED_JOB_STATES
+                        ):
+                            _release_remote_browser_semaphore_best_effort(
+                                settled.attempt.job
+                            )
+                        return settled.attempt, True
+                    attempt = capability.attempt
+                    if commit_sha:
+                        attempt.source_digest = (
+                            f"sha256:{commit_sha}"
+                            if len(commit_sha) == 64
+                            else commit_sha
+                        )
+                    attempt.save(
+                        update_fields=["source_digest", "bundle_digest", "updated_at"]
+                    )
+                    return (
+                        self._record_launch_failure(
+                            attempt,
+                            exc,
+                            sandbox=None,
+                            unverified_sandbox_id=unverified_id,
+                        ),
+                        True,
+                    )
+
+            # Phase C: Activate slot and atomically register PROVISIONING attempt.
+            activate_slot(
+                slot_id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=ttl_seconds,
+                kind=SandboxSlot.Kind.HOSTED_JOB,
+                owner_id=str(job.id),
+                organization_id=job.organization_id,
+                is_fix_check_run=bool(job.fix_run_id),
+            )
+            slot_state["handled"] = True
+            try:
+                capability = register_attempt(
+                    job.id,
+                    endpoint_base_url=endpoint_base_url,
+                    provider_ref=str(sandbox.id),
+                    snapshot_name=selected_snapshot,
+                    snapshot_digest=registered_snapshot_digest,
+                    resume_launched=True,
+                    attempt_id=pending_attempt_id,
+                    initial_state=HostedHarnessAttempt.State.PROVISIONING,
+                )
+            except LaunchStopped:
                 bundle_cache.release_certify_claim_best_effort(job)
-                return self._end_stopped_launch(attempt, sandbox)
-            if certify and not provided_bundle:
-                # Refresh the certification lease after sandbox creation so a slow create
-                # cannot let the claim expire before uploads and the first poll complete.
-                bundle_cache.renew_certify_claim(job)
+                refreshed = HostedHarnessJob._base_manager.filter(id=job.id).first()
+                if (
+                    refreshed is not None
+                    and not refreshed.deleted
+                    and refreshed.state not in _ENDED_JOB_STATES
+                ):
+                    from simulate.services.hosted_harness import _register_attempt
+
+                    stopped_cap = _register_attempt(
+                        job.id,
+                        endpoint_base_url=endpoint_base_url,
+                        provider_ref=str(sandbox.id),
+                        snapshot_name=selected_snapshot,
+                        snapshot_digest=registered_snapshot_digest,
+                        attempt_id=pending_attempt_id,
+                    )
+                    return self._end_stopped_launch(stopped_cap.attempt, sandbox), True
+                try:
+                    if self.client.delete(sandbox, timeout=120, wait=True):
+                        release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                except SandboxNotFoundError:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                except Exception:
+                    logger.exception(
+                        "stopped launch cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                raise
+            except NothingToLaunch as settled:
+                try:
+                    if self.client.delete(sandbox, timeout=120, wait=True):
+                        release_slot_by_provider_ref(
+                            str(sandbox.id), reason="superseded"
+                        )
+                except SandboxNotFoundError:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="superseded")
+                except Exception:
+                    logger.exception(
+                        "unneeded launch sandbox cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                if settled.attempt is None:
+                    raise
+                if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                    _release_remote_browser_semaphore_best_effort(settled.attempt.job)
+                return settled.attempt, True
+        except BaseException:
+            _release_remote_browser_semaphore_best_effort(job)
+            raise
+
+        attempt = capability.attempt
+        cache_attempt_redaction_values(
+            attempt.id,
+            redaction_values(
+                {**secrets_map, **simulator_env},
+                extra=export_plan.redaction_values,
+            ),
+        )
+        if commit_sha:
+            attempt.source_digest = (
+                f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
+            )
+        attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
+        if certify and not provided_bundle:
+            # Refresh the certification lease after sandbox creation so a slow create
+            # cannot let the claim expire before uploads and the first poll complete.
+            bundle_cache.renew_certify_claim(job)
+
+        try:
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -5537,6 +5969,7 @@ class HostedHarnessGateway:
             # Provider creation and uploads can consume much of the initial lease. Re-arm
             # providers with mutable leases before exposing a full-duration capability.
             self.client.renew_ttl(sandbox, ttl_seconds)
+            renew_slot_lease(str(sandbox.id), ttl_seconds)
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
@@ -5938,7 +6371,7 @@ class HostedHarnessGateway:
                         job_id=str(job.id),
                         exception_type=type(exc).__name__,
                     )
-                    return attempt
+                    return attempt, True
             if harness_builds:
                 # A build from an approved design was asked for above, once decided.
                 if not seeded_build:
@@ -5955,96 +6388,15 @@ class HostedHarnessGateway:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
             if certify and not provided_bundle:
                 bundle_cache.renew_certify_claim(job)
-            return attempt
+            return attempt, True
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
             bundle_cache.release_certify_claim_best_effort(job)
-            return self._end_stopped_launch(attempt, sandbox)
+            return self._end_stopped_launch(attempt, sandbox), True
         except Exception as exc:
             bundle_cache.release_certify_claim_best_effort(job)
-            provider_status_code = getattr(exc, "status_code", None)
-            provider_reason = None
-            provider_message = str(exc).lower()
-            if (
-                "organization is suspended" in provider_message
-                and "depleted credits" in provider_message
-            ):
-                provider_reason = "organization_suspended_depleted_credits"
-            details = {
-                "provider": self.client.name,
-                "exception_type": type(exc).__name__,
-            }
-            if isinstance(provider_status_code, int):
-                details["provider_status_code"] = provider_status_code
-            if provider_reason:
-                details["provider_reason"] = provider_reason
-            attempt.terminal_stage = "failed"
-            if isinstance(exc, HostedHarnessError):
-                # A platform-side refusal (missing/rejected credentials, bad source) is the
-                # user's environment to fix; keep its typed code instead of blaming the sandbox.
-                attempt.terminal_failure = {
-                    "domain": "environment",
-                    "stage": (
-                        "validating_environment"
-                        if exc.code in _BUNDLE_CACHE_FAILURES
-                        else "acquiring_source"
-                    ),
-                    "code": exc.code,
-                    "message": exc.message,
-                    "details": details,
-                }
-            else:
-                attempt.terminal_failure = {
-                    "domain": "infrastructure",
-                    "stage": "queued",
-                    "code": "sandbox_launch_failed",
-                    "message": "sandbox failed before the guest entrypoint started",
-                    "details": details,
-                }
-            attempt.state = HostedHarnessAttempt.State.FAILED
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_failure",
-                    "state",
-                    "updated_at",
-                ]
-            )
-            # A provider 4xx is an account/request policy decision, not transient
-            # infrastructure. Retrying the identical launch only delays the useful diagnosis.
-            # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
-            # for the job's bounded durable retry policy.
-            provider_rejects_retry = (
-                isinstance(provider_status_code, int)
-                and 400 <= provider_status_code < 500
-                and provider_status_code not in {408, 429}
-            )
-            retry_pending = (
-                not provider_rejects_retry
-                and (not isinstance(exc, HostedHarnessError) or exc.retryable)
-                and self._should_retry(attempt, "infrastructure")
-            )
-            if sandbox is None:
-                job = record_cleanup(
-                    attempt.id,
-                    provider_ref="",
-                    verified_absent=True,
-                    retry_pending=retry_pending,
-                    details={"provider": self.client.name, "sandbox_created": False},
-                )
-                if job.state in _ENDED_JOB_STATES or retry_pending:
-                    _release_remote_browser_semaphore_best_effort(job)
-            else:
-                job = self._delete_and_record(attempt, retry_pending=retry_pending)
-            forget_attempt_redaction_values(attempt.id)
-            # Launch failures are part of the same durable retry protocol as guest crashes.
-            # Returning the recorded attempt lets the workflow observe RETRY_WAIT and create a
-            # genuinely fresh attempt after its configured backoff.  Raising here delegates to
-            # Temporal's activity retry, which can rerun launch after the first attempt has
-            # already been marked terminal and leave the job in a poisoned state.
-            attempt.job = job
-            return attempt
+            return self._record_launch_failure(attempt, exc, sandbox=sandbox), True
 
     @staticmethod
     def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
@@ -6090,8 +6442,11 @@ class HostedHarnessGateway:
         sandbox was recorded (as the direct fallback cancel can) does not run again, and
         nothing else deletes it: the sandbox then lasts until its launch TTL ends.
         """
+        deleted = False
         try:
-            self.client.delete(sandbox, timeout=120, wait=True)
+            deleted = self.client.delete(sandbox, timeout=120, wait=True) is not False
+        except SandboxNotFoundError:
+            deleted = True
         except Exception:  # noqa: BLE001 - logged with the sandbox to find
             logger.exception(
                 "hosted stopped launch could not delete sandbox "
@@ -6099,6 +6454,8 @@ class HostedHarnessGateway:
                 attempt.id,
                 sandbox.id,
             )
+        if deleted:
+            release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
         attempt.job.refresh_from_db()
         return attempt
 
@@ -6408,6 +6765,13 @@ class HostedHarnessGateway:
                 claim_ref=claim_ref,
                 start_fence=start_fence,
             )
+        except SandboxCapacityDeferred:
+            self._defer_chat_start(
+                conversation.id,
+                fence_hash,
+                organization_id=job.organization_id,
+            )
+            return None
         except Exception as exc:
             code = getattr(exc, "code", None)
             self._fail_chat_start(
@@ -6442,6 +6806,36 @@ class HostedHarnessGateway:
                 claim_again=False,
             )
         return started
+
+    @staticmethod
+    @transaction.atomic
+    def _defer_chat_start(
+        conversation_id: Any,
+        fence_hash: str,
+        *,
+        organization_id: Any = None,
+    ) -> None:
+        chat = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .filter(id=conversation_id)
+            .first()
+        )
+        if chat is None:
+            return
+        HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=chat,
+            state=HostedHarnessConversationLease.State.STARTING,
+            fence_hash=fence_hash,
+        ).update(
+            state=HostedHarnessConversationLease.State.EXPIRED,
+            updated_at=timezone.now(),
+        )
+        upsert_waiting_slot(
+            SandboxSlot.Kind.CHAT,
+            str(chat.id),
+            organization_id=organization_id,
+            wait_reason=SandboxSlot.WaitReason.PLATFORM_CAPACITY,
+        )
 
     @staticmethod
     @transaction.atomic
@@ -6502,31 +6896,38 @@ class HostedHarnessGateway:
     def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
         try:
-            return self.client.delete(
-                self.client.get(
-                    provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
-                ),
-                timeout=120,
-                wait=True,
+            deleted = bool(
+                self.client.delete(
+                    self.client.get(
+                        provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+                    ),
+                    timeout=120,
+                    wait=True,
+                )
             )
         except SandboxNotFoundError:
-            return True
+            deleted = True
         except Exception:
             logger.exception(
                 "retired conversation sandbox deletion failed conversation=%s",
                 conversation_id,
             )
             return False
+        if deleted:
+            release_slot_by_provider_ref(provider_ref, reason="deleted")
+        return deleted
 
     def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
         ref = str(sandbox.id)
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
+                release_slot_by_provider_ref(ref, reason="failed_chat_setup")
                 return
             # Some providers return no acknowledgement even when deletion worked.
             self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
         except SandboxNotFoundError:
+            release_slot_by_provider_ref(ref, reason="failed_chat_setup")
             return
         except Exception:
             logger.exception(
@@ -6555,6 +6956,7 @@ class HostedHarnessGateway:
                 lease.conversation_id,
             )
             return
+        renew_slot_lease(lease.provider_ref, ttl_seconds)
         HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
             expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
             updated_at=timezone.now(),
@@ -6655,9 +7057,65 @@ class HostedHarnessGateway:
             allowed_domains=tuple(sorted(allowed_domains)),
         )
 
-        sandbox = self.client.create(
-            launch_spec,
-            timeout=self.client.create_timeout_seconds,
+        chat_owner = str(conversation.id)
+        caller_enqueued_at = (
+            get_waiting_slot_enqueued_at(SandboxSlot.Kind.CHAT, chat_owner)
+            or getattr(conversation, "created_at", None)
+        )
+        chat_slot = acquire_platform_slot(
+            SandboxSlot.Kind.CHAT,
+            chat_owner,
+            organization_id=job.organization_id,
+            lease_seconds=self.client.create_timeout_seconds + 60,
+            caller_enqueued_at=caller_enqueued_at,
+        )
+        if chat_slot is None:
+            raise SandboxCapacityDeferred("chat sandbox waiting for platform capacity")
+        refresh_acquiring_lease(
+            chat_slot.id, ttl_seconds=self.client.create_timeout_seconds + 60
+        )
+        try:
+            sandbox = self.client.create(
+                launch_spec,
+                timeout=self.client.create_timeout_seconds,
+            )
+        except SandboxCapacityError as exc:
+            if exc.unverified_sandbox_id:
+                activate_slot(
+                    chat_slot.id,
+                    provider_ref=exc.unverified_sandbox_id,
+                    ttl_seconds=ttl_seconds,
+                    kind=SandboxSlot.Kind.CHAT,
+                    owner_id=chat_owner,
+                    organization_id=job.organization_id,
+                )
+            else:
+                release_slot(chat_slot.id, reason="rate_limited")
+            set_provider_cooldown(float(exc.retry_after_seconds or 5.0))
+            raise SandboxCapacityDeferred(
+                str(exc), retry_after_seconds=float(exc.retry_after_seconds or 5.0)
+            ) from exc
+        except Exception as exc:
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            if unverified_id:
+                activate_slot(
+                    chat_slot.id,
+                    provider_ref=unverified_id,
+                    ttl_seconds=ttl_seconds,
+                    kind=SandboxSlot.Kind.CHAT,
+                    owner_id=chat_owner,
+                    organization_id=job.organization_id,
+                )
+            else:
+                release_slot(chat_slot.id, reason="create_failed")
+            raise
+        activate_slot(
+            chat_slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=ttl_seconds,
+            kind=SandboxSlot.Kind.CHAT,
+            owner_id=chat_owner,
+            organization_id=job.organization_id,
         )
         capability = None
         started = False
@@ -9080,6 +9538,8 @@ class HostedHarnessGateway:
                     )
                     return
         if absent:
+            if provider_ref and not provider_ref.startswith("pending:"):
+                release_slot_by_provider_ref(provider_ref, reason="deleted")
             lease.state = HostedHarnessConversationLease.State.EXPIRED
             lease.save(update_fields=["state", "updated_at"])
 

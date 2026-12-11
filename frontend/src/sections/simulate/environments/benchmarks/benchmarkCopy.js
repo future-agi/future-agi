@@ -237,6 +237,7 @@ export const WORLD_RUNTIME_DESCRIPTIONS = {
 const BENCHMARK_JOB_STATUS_LABELS = {
   received: "Received",
   queued: "Queued",
+  waiting_for_capacity: "Waiting for capacity",
   admitted: "Admitted",
   provisioning: "Provisioning",
   running: "Running",
@@ -259,6 +260,7 @@ export function parityProgressCopyOf(status) {
     !status ||
     status === "received" ||
     status === "queued" ||
+    status === "waiting_for_capacity" ||
     status === "admitted"
   ) {
     return BENCHMARK_COPY.parityQueuedE2B;
@@ -270,7 +272,12 @@ export function parityProgressCopyOf(status) {
 }
 
 export function lockProgressCopyOf(status) {
-  if (status === "received" || status === "queued" || status === "admitted") {
+  if (
+    status === "received" ||
+    status === "queued" ||
+    status === "waiting_for_capacity" ||
+    status === "admitted"
+  ) {
     return BENCHMARK_COPY.lockQueuedE2B;
   }
   if (status === "provisioning") {

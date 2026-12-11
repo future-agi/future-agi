@@ -42,6 +42,11 @@ export const RUN_STATUS = {
   not_seen: { role: "neutral", label: "Not seen after this move" },
   ambiguous: { role: "warning", label: "Ordering uncertain" },
   queued: { role: "neutral", label: "Queued", shape: "hollow" },
+  waiting_for_capacity: {
+    role: "warning",
+    label: "Waiting for capacity",
+    shape: "hollow",
+  },
   pending: { role: "neutral", label: "Pending", shape: "hollow" },
   booting: { role: "info", label: "Provisioning", shape: "live" },
   reading: { role: "info", label: "Reading the agent", shape: "live" },

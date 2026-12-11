@@ -18,7 +18,7 @@ from django.db.models import Count, F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.models import AgentFixRun
+from simulate.models import AgentFixRun, SandboxSlot
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
 from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
@@ -48,6 +48,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
+    SandboxCapacityError,
     SandboxCommandRequest,
     SandboxLaunchSpec,
     SandboxNotFoundError,
@@ -56,6 +57,18 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.sandbox_admission import (
+    acquire_platform_slot,
+    activate_slot,
+    pre_resolve_waiting_org_limits,
+    refresh_acquiring_lease,
+    release_acquiring_slot,
+    release_slot,
+    release_slot_by_provider_ref,
+    renew_slot_lease,
+    set_provider_cooldown,
+)
+from simulate.services.sandbox_limits import effective_platform_limit
 from simulate.temporal.client import signal_agent_fix_admitted
 from simulate.temporal.types.agent_fix import AgentFixLaunch, Observation
 from simulate.utils.websocket_notifications import schedule_epoch_update
@@ -90,14 +103,89 @@ def _redaction_cache_key(fix_run_id: Any, attempt: int) -> str:
     return f"epoch:{fix_run_id}:{attempt}"
 
 
+def _agent_fix_platform_cap() -> int:
+    platform_limit = effective_platform_limit()
+    half_cap = max(1, platform_limit // 2) if platform_limit >= 2 else 1
+    return min(int(settings.AGENT_FIX_MAX_RUNNING), half_cap)
+
+
+def _revert_for_capacity_wait(
+    fix_run_id: Any,
+    *,
+    claimed_now: bool,
+    prior_started_at: datetime | None = None,
+    prior_segment_started_at: Any = None,
+) -> None:
+    now = timezone.now()
+    with transaction.atomic():
+        locked = (
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(id=fix_run_id)
+            .first()
+        )
+        if locked is None:
+            return
+        notes = dict(locked.engine_notes or {})
+        if not notes.get("capacity_wait_started_at"):
+            notes["capacity_wait_started_at"] = now.isoformat()
+        fields = ["engine_notes", "updated_at"]
+        if claimed_now and locked.state == AgentFixRun.State.RUNNING:
+            locked.state = AgentFixRun.State.QUEUED
+            fields.append("state")
+            if prior_started_at is None:
+                locked.started_at = None
+                fields.append("started_at")
+            if prior_segment_started_at is None:
+                notes.pop("segment_started_at", None)
+            else:
+                notes["segment_started_at"] = prior_segment_started_at
+        locked.engine_notes = notes
+        locked.save(update_fields=fields)
+
+
+def _clear_capacity_wait_marker(fix_run_id: Any) -> None:
+    now = timezone.now()
+    with transaction.atomic():
+        locked = (
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(id=fix_run_id)
+            .first()
+        )
+        if locked is None:
+            return
+        notes = dict(locked.engine_notes or {})
+        started_raw = notes.pop("capacity_wait_started_at", None)
+        if not started_raw:
+            return
+        started = parse_datetime(str(started_raw))
+        elapsed = (
+            max(0.0, (now - started).total_seconds()) if started is not None else 0.0
+        )
+        notes["capacity_wait_seconds"] = (
+            float(notes.get("capacity_wait_seconds") or 0.0) + elapsed
+        )
+        locked.engine_notes = notes
+        locked.save(update_fields=["engine_notes", "updated_at"])
+
+
 def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
     """Start the fix's engine in a new sandbox: the first time, or again after the previous
     engine died. Says why instead when there is none."""
-    refusal = claim(fix_run_id, segment=segment)
+    prior_row = (
+        AgentFixRun.no_workspace_objects.filter(id=fix_run_id)
+        .values("started_at", "engine_notes")
+        .first()
+    )
+    prior_started_at = prior_row["started_at"] if prior_row is not None else None
+    prior_notes = (
+        prior_row["engine_notes"]
+        if prior_row is not None and isinstance(prior_row["engine_notes"], Mapping)
+        else {}
+    )
+    prior_segment_started_at = prior_notes.get("segment_started_at")
+    refusal, claimed_now = _claim(fix_run_id, segment=segment)
     if refusal is not None:
         return AgentFixLaunch(observation=refusal)
-    release(fix_run_id, segment=segment)
-    provider = _provider()
     fix_run = AgentFixRun.no_workspace_objects.get(id=fix_run_id)
     if segment is not None and resume_segment(fix_run) != segment:
         logger.info(
@@ -107,8 +195,83 @@ def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
             current_segment=resume_segment(fix_run),
         )
         return AgentFixLaunch(observation=Observation.ENDED)
+    if fix_run.sandbox_ref:
+        release(fix_run_id, segment=segment, release_acquiring=False)
+        fix_run.refresh_from_db()
+    provider = _provider()
     spec = _launch_spec(fix_run, provider)
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, dict) else {}
+    wait_started = (
+        parse_datetime(str(notes.get("capacity_wait_started_at") or ""))
+        if notes.get("capacity_wait_started_at")
+        else None
+    )
+    org_limits = pre_resolve_waiting_org_limits()
+    slot = acquire_platform_slot(
+        SandboxSlot.Kind.AGENT_FIX,
+        str(fix_run.id),
+        organization_id=fix_run.organization_id,
+        lease_seconds=provider.create_timeout_seconds + 60,
+        max_kind_concurrent=_agent_fix_platform_cap(),
+        caller_enqueued_at=wait_started or fix_run.created_at,
+        pre_resolved_org_limits=org_limits,
+    )
+    if slot is None:
+        _revert_for_capacity_wait(
+            fix_run.id,
+            claimed_now=claimed_now,
+            prior_started_at=prior_started_at,
+            prior_segment_started_at=prior_segment_started_at,
+        )
+        return AgentFixLaunch(observation=Observation.WAITING)
+    try:
+        _clear_capacity_wait_marker(fix_run.id)
+        refresh_acquiring_lease(
+            slot.id, ttl_seconds=provider.create_timeout_seconds + 60
+        )
+        sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    except SandboxCapacityError as exc:
+        if exc.unverified_sandbox_id:
+            activate_slot(
+                slot.id,
+                provider_ref=exc.unverified_sandbox_id,
+                ttl_seconds=LEASE_SECONDS,
+                kind=SandboxSlot.Kind.AGENT_FIX,
+                owner_id=str(fix_run.id),
+                organization_id=fix_run.organization_id,
+            )
+        else:
+            release_slot(slot.id, reason="rate_limited")
+        set_provider_cooldown(float(exc.retry_after_seconds or 5.0))
+        _revert_for_capacity_wait(
+            fix_run.id,
+            claimed_now=claimed_now,
+            prior_started_at=prior_started_at,
+            prior_segment_started_at=prior_segment_started_at,
+        )
+        return AgentFixLaunch(observation=Observation.WAITING)
+    except Exception as exc:
+        unverified_id = getattr(exc, "unverified_sandbox_id", None)
+        if unverified_id:
+            activate_slot(
+                slot.id,
+                provider_ref=unverified_id,
+                ttl_seconds=LEASE_SECONDS,
+                kind=SandboxSlot.Kind.AGENT_FIX,
+                owner_id=str(fix_run.id),
+                organization_id=fix_run.organization_id,
+            )
+        else:
+            release_slot(slot.id, reason="create_failed")
+        raise
+    activate_slot(
+        slot.id,
+        provider_ref=str(sandbox.id),
+        ttl_seconds=LEASE_SECONDS,
+        kind=SandboxSlot.Kind.AGENT_FIX,
+        owner_id=str(fix_run.id),
+        organization_id=fix_run.organization_id,
+    )
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         sandbox_ref=sandbox.id, updated_at=timezone.now()
     )
@@ -515,10 +678,16 @@ def _look(
                 exc_info=True,
             )
     provider.renew_ttl(sandbox, LEASE_SECONDS)
+    renew_slot_lease(fix_run.sandbox_ref, LEASE_SECONDS)
     return Observation.RUNNING
 
 
-def release(fix_run_id: str, *, segment: int | None = None) -> None:
+def release(
+    fix_run_id: str,
+    *,
+    segment: int | None = None,
+    release_acquiring: bool = False,
+) -> None:
     """Delete the fix's sandbox, if it has one. Safe to repeat."""
     fix_run = AgentFixRun.no_workspace_objects.filter(id=fix_run_id).first()
     if (
@@ -541,12 +710,14 @@ def release(fix_run_id: str, *, segment: int | None = None) -> None:
         if sandbox_ref:
             provider = _provider()
             sandbox = None
+            absent = False
             try:
                 sandbox = provider.get(
                     sandbox_ref, request_timeout=_PROVIDER_TIMEOUT_SECONDS
                 )
             except SandboxNotFoundError:
                 sandbox = None
+                absent = True
             if sandbox is not None:
                 command_id = (
                     (fix_run.engine_notes or {}).get("_sandbox_command_id")
@@ -569,20 +740,26 @@ def release(fix_run_id: str, *, segment: int | None = None) -> None:
                             exc_info=True,
                         )
                 try:
-                    provider.delete(sandbox, timeout=120, wait=True)
+                    absent = provider.delete(sandbox, timeout=120, wait=True) is not False
                 except SandboxNotFoundError:
-                    pass
-                if fix_run is not None:
+                    absent = True
+                if fix_run is not None and absent:
                     _save_fix_engine_notes(
                         fix_run.id, attempt=attempt_num, cleaned_at=timezone.now()
                     )
-            AgentFixRun.no_workspace_objects.filter(
-                id=fix_run_id, sandbox_ref=sandbox_ref
-            ).update(sandbox_ref="", updated_at=timezone.now())
-            logger.info(
-                "agent_fix_sandbox_released",
-                fix_run=str(fix_run_id),
-                sandbox=sandbox_ref,
+            if absent:
+                release_slot_by_provider_ref(sandbox_ref, reason="deleted")
+                AgentFixRun.no_workspace_objects.filter(
+                    id=fix_run_id, sandbox_ref=sandbox_ref
+                ).update(sandbox_ref="", updated_at=timezone.now())
+                logger.info(
+                    "agent_fix_sandbox_released",
+                    fix_run=str(fix_run_id),
+                    sandbox=sandbox_ref,
+                )
+        if release_acquiring:
+            release_acquiring_slot(
+                SandboxSlot.Kind.AGENT_FIX, str(fix_run_id), reason="workflow_release"
             )
     finally:
         forget_attempt_redaction_values(_redaction_cache_key(fix_run_id, attempt_num))
@@ -748,6 +925,13 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
     """Take the run's next step (a sandbox, or its first step writing variations), or say
     why it gets none. The previous sandbox's credentials stop working here, before anything
     new exists. A fix held back by the caps stays queued, and its deadline has not started."""
+    refusal, _claimed_now = _claim(fix_run_id, segment=segment)
+    return refusal
+
+
+def _claim(
+    fix_run_id: str, *, segment: int | None = None
+) -> tuple[Observation | None, bool]:
     initial = (
         AgentFixRun.no_workspace_objects.filter(id=fix_run_id)
         .values_list("id", "state", "engine_notes")
@@ -765,8 +949,9 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
             expected_segment=segment,
             current_segment=resume_segment(initial_notes),
         )
-        return Observation.ENDED
+        return Observation.ENDED, False
     needs_admission = initial_state == AgentFixRun.State.QUEUED
+    claimed_now = False
     with transaction.atomic():
         promoted_ids: set[UUID] = set()
         if needs_admission:
@@ -778,6 +963,7 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
                     skip_signal_segment=segment,
                 )
             )
+            claimed_now = target_id in promoted_ids
         fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(id=target_id)
         if segment is not None and resume_segment(fix_run) != segment:
             logger.info(
@@ -786,10 +972,10 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
                 expected_segment=segment,
                 current_segment=resume_segment(fix_run),
             )
-            return Observation.ENDED
+            return Observation.ENDED, False
         settled = _settled(fix_run)
         if settled is not None:
-            return settled
+            return settled, False
         held_back = fix_run.state == AgentFixRun.State.QUEUED
         if not held_back and fix_run.id not in promoted_ids:
             fix_run.token_hash = ""
@@ -815,7 +1001,7 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
     if held_back:
         q_deadline = queue_deadline(fix_run)
         if q_deadline is None or timezone.now() < q_deadline:
-            return Observation.WAITING
+            return Observation.WAITING, False
         failure = {
             "code": "fix_queue_timeout",
             "message": "too many epochs are running; try again later",
@@ -832,9 +1018,9 @@ def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
             message = f"{message}; last error: {last_error}"
         failure = {"code": "fix_engine_died", "message": message}
     else:
-        return None
+        return None, claimed_now
     close_fix_run(fix_run.id, end_state, failure=failure, expected_segment=segment)
-    return Observation.ENDED
+    return Observation.ENDED, False
 
 
 def _settled(fix_run: AgentFixRun) -> Observation | None:

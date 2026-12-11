@@ -6,17 +6,21 @@ from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
+    HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayInput,
     HostedHarnessGatewayOutput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
     HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows import hosted_harness_gateway_workflow as gateway
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
@@ -27,6 +31,24 @@ from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
 class TransientPollActivities:
     def __init__(self) -> None:
         self.poll_calls = 0
+
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-1")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
 
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(
@@ -60,7 +82,14 @@ async def test_poll_retry_exhaustion_does_not_kill_running_guest(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[activities.launch, activities.poll, activities.cancel],
+            activities=[
+                activities.acquire,
+                activities.recover,
+                activities.cancel_waiting,
+                activities.launch,
+                activities.poll,
+                activities.cancel,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             result = await env.client.execute_workflow(
@@ -85,7 +114,27 @@ async def test_poll_retry_exhaustion_does_not_kill_running_guest(
 class FailedLaunchActivities:
     def __init__(self) -> None:
         self.launch_calls = 0
+        self.recover_calls = 0
         self.recorded_job_id = None
+
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-fail")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        self.recover_calls += 1
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
 
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(
@@ -114,7 +163,13 @@ async def test_exhausted_launch_marks_job_failed_instead_of_leaving_it_queued(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[activities.launch, activities.record],
+            activities=[
+                activities.acquire,
+                activities.recover,
+                activities.cancel_waiting,
+                activities.launch,
+                activities.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             result = await env.client.execute_workflow(
@@ -163,7 +218,14 @@ async def test_lost_launch_response_resumes_existing_attempt_instead_of_abandoni
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[activities.launch, activities.record, activities.poll],
+            activities=[
+                activities.acquire,
+                activities.recover,
+                activities.cancel_waiting,
+                activities.launch,
+                activities.record,
+                activities.poll,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             result = await env.client.execute_workflow(
@@ -185,16 +247,37 @@ async def test_lost_launch_response_resumes_existing_attempt_instead_of_abandoni
 
 
 class LongRunningActivities:
-    def __init__(self, *, settle_on=9, retry_on=(), after_turn=None):
+    def __init__(self, *, settle_on=9, retry_on=(), after_turn=None, on_launch=None):
         self.settle_on = settle_on
         self.retry_on = retry_on
         self.after_turn = after_turn
+        self.on_launch = on_launch
         self.launches = 0
         self.turns: list[tuple[str, str, str]] = []
+
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-long")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
 
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(self, _: HostedHarnessGatewayInput) -> HostedHarnessLaunchOutput:
         self.launches += 1
+        if self.on_launch is not None:
+            await self.on_launch()
         return HostedHarnessLaunchOutput(attempt_id=f"attempt-{self.launches}")
 
     @activity.defn(name="poll_hosted_harness_attempt")
@@ -237,12 +320,19 @@ async def _run_long_job(options, acts, *, cancel=False):
             task_queue=QUEUE_RUNNER,
         )
         if cancel:
-            await handle.signal(HostedHarnessGatewayWorkflow.cancel)
+            acts.on_launch = lambda: handle.signal(HostedHarnessGatewayWorkflow.cancel)
         async with Worker(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, acts.cancel],
+            activities=[
+                acts.acquire,
+                acts.recover,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                acts.cancel,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,  # Replay the recorded prefix on each task.
         ):
@@ -326,6 +416,337 @@ async def test_retry_after_rollover_uses_the_next_backoff(
     ] == [2]
 
 
+class AdmissionScenarioActivities:
+    def __init__(
+        self,
+        *,
+        wait_turns: int = 0,
+        rate_limit_deferrals: int = 0,
+        launch_failures_by_call: set[int] | None = None,
+        retry_after_attempt_one: bool = False,
+    ) -> None:
+        self.wait_turns = wait_turns
+        self.rate_limit_deferrals = rate_limit_deferrals
+        self.launch_failures_by_call = set(launch_failures_by_call or ())
+        self.retry_after_attempt_one = retry_after_attempt_one
+        self.acquire_calls = 0
+        self.launch_calls = 0
+        self.recover_calls = 0
+        self.record_calls = 0
+        self.cancel_waiting_calls = 0
+        self.acquire_run_ids: list[str] = []
+        self.poll_calls = 0
+
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        self.acquire_calls += 1
+        self.acquire_run_ids.append(activity.info().workflow_run_id)
+        if self.acquire_calls <= self.wait_turns:
+            return HostedHarnessSlotAcquireOutput(
+                admitted=False,
+                retry_after_seconds=2.0,
+            )
+        return HostedHarnessSlotAcquireOutput(
+            admitted=True, slot_id=f"slot-{self.acquire_calls}"
+        )
+
+    @activity.defn(name="launch_hosted_harness_job")
+    async def launch(
+        self, input: HostedHarnessGatewayInput
+    ) -> HostedHarnessLaunchOutput:
+        assert input.supports_capacity_deferral is True
+        self.launch_calls += 1
+        if self.launch_calls <= self.rate_limit_deferrals:
+            return HostedHarnessLaunchOutput(
+                attempt_id=None,
+                capacity_deferred=True,
+                retry_after_seconds=2.0,
+            )
+        if self.launch_calls in self.launch_failures_by_call:
+            raise ApplicationError("transient sandbox error")
+        return HostedHarnessLaunchOutput(attempt_id=f"attempt-{self.launch_calls}")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        self.recover_calls += 1
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="record_hosted_harness_launch_failure")
+    async def record(
+        self, _input: HostedHarnessLaunchFailureInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        self.record_calls += 1
+        return HostedHarnessLaunchRecoveryOutput(state="failed")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        self.cancel_waiting_calls += 1
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
+
+    @activity.defn(name="poll_hosted_harness_attempt")
+    async def poll(self, _input: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+        self.poll_calls += 1
+        if self.retry_after_attempt_one and self.poll_calls == 1:
+            return HostedHarnessPollOutput(
+                done=False, state="retry_wait", retryable=True
+            )
+        return HostedHarnessPollOutput(done=True, state="completed")
+
+    @activity.defn(name="cancel_hosted_harness_attempt")
+    async def cancel(
+        self, _input: HostedHarnessAttemptInput
+    ) -> HostedHarnessPollOutput:
+        return HostedHarnessPollOutput(done=True, state="canceled")
+
+    def all(self):
+        return [
+            self.acquire,
+            self.launch,
+            self.recover,
+            self.record,
+            self.cancel_waiting,
+            self.poll,
+            self.cancel,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_capacity_wait_and_429_deferral_do_not_burn_infrastructure_attempts(
+    temporal_test_server_options,
+):
+    acts = AdmissionScenarioActivities(wait_turns=2, rate_limit_deferrals=5)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-429-defer",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-429-defer-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+
+    assert result.state == "completed"
+    assert acts.acquire_calls == 8
+    assert acts.launch_calls == 6
+    assert acts.record_calls == 0
+
+    await Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_resets_pre_attempt_failure_counter(
+    temporal_test_server_options,
+):
+    # Launch #1 fails (counter=1 < 2), #2 succeeds -> attempt 1 returns retry_wait
+    # (counter resets to 0!), #3 fails (counter=1 < 2), #4 succeeds and completes.
+    acts = AdmissionScenarioActivities(
+        launch_failures_by_call={1, 3},
+        retry_after_attempt_one=True,
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            result = await env.client.execute_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-reset-counter",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-reset-counter-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+
+    assert result.state == "completed"
+    assert acts.launch_calls == 4
+    assert acts.recover_calls == 2
+    assert acts.record_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_cancel_while_waiting_for_capacity_creates_zero_sandboxes(
+    temporal_test_server_options,
+):
+    acts = AdmissionScenarioActivities(wait_turns=20)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        handle = await env.client.start_workflow(
+            HostedHarnessGatewayWorkflow.run,
+            HostedHarnessGatewayInput(
+                job_id="job-cancel-wait",
+                endpoint_base_url="https://example.test",
+                max_infrastructure_attempts=2,
+                initial_backoff_seconds=1,
+                max_backoff_seconds=2,
+            ),
+            id=f"hosted-cancel-wait-{uuid.uuid4()}",
+            task_queue=QUEUE_RUNNER,
+        )
+        await handle.signal(HostedHarnessGatewayWorkflow.cancel)
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            result = await handle.result()
+
+    assert result.state == "canceled"
+    assert acts.launch_calls == 0
+    assert acts.cancel_waiting_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_capacity_wait_rollover_continues_as_new_with_none_attempt_id(
+    temporal_test_server_options, monkeypatch
+):
+    monkeypatch.setattr(gateway, "_MAX_WAIT_TURNS", 2, raising=False)
+    acts = AdmissionScenarioActivities(wait_turns=4)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=acts.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            result = await env.client.execute_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-wait-rollover",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-wait-rollover-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+
+    assert result.state == "completed"
+    assert acts.launch_calls == 1
+    assert len(set(acts.acquire_run_ids)) > 1
+
+
+@workflow.defn(name="HostedHarnessGatewayWorkflow")
+class _LegacyPrePatchGatewayWorkflow:
+    """Reproduces the exact pre-admission command sequence for Replayer verification."""
+
+    def __init__(self) -> None:
+        self.cancel_requested = False
+
+    @workflow.signal
+    def cancel(self) -> None:
+        self.cancel_requested = True
+
+    @workflow.run
+    async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
+        from datetime import timedelta
+
+        from temporalio.common import RetryPolicy
+
+        launched = await workflow.execute_activity(
+            "launch_hosted_harness_job",
+            input,
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=45),
+            retry_policy=RetryPolicy(
+                maximum_attempts=input.max_infrastructure_attempts,
+                initial_interval=timedelta(seconds=1),
+                maximum_interval=timedelta(seconds=15),
+            ),
+            result_type=HostedHarnessLaunchOutput,
+        )
+        outcome = await workflow.execute_activity(
+            "poll_hosted_harness_attempt",
+            HostedHarnessAttemptInput(attempt_id=launched.attempt_id),
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=RetryPolicy(
+                maximum_attempts=3,
+                initial_interval=timedelta(seconds=1),
+                maximum_interval=timedelta(seconds=15),
+            ),
+            result_type=HostedHarnessPollOutput,
+        )
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state=outcome.state)
+
+
+@pytest.mark.asyncio
+async def test_replayer_accepts_pre_patch_gateway_history(
+    temporal_test_server_options,
+):
+    acts = TransientPollActivities()
+    acts.poll_calls = 3  # Settle on first poll.
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyPrePatchGatewayWorkflow],
+            activities=[acts.launch, acts.poll],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyPrePatchGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-pre-patch",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                ),
+                id=f"hosted-pre-patch-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await handle.result()
+            pre_patch_history = await handle.fetch_history()
+
+    assert result.state == "completed"
+    await Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(pre_patch_history)
+
+
 class CertifyWaitActivities:
     def __init__(self, *, wait_turns: int = 3, wait_seconds: float = 5.0) -> None:
         self.wait_turns = wait_turns
@@ -356,6 +777,24 @@ class CertifyWaitActivities:
         self.failure_records.append(input)
         return HostedHarnessLaunchRecoveryOutput(state="canceled")
 
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-cert-wait")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, _input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=_input.job_id, state="canceled")
+
 
 @pytest.mark.asyncio
 async def test_workflow_waits_for_sibling_cert_without_burning_retries(
@@ -369,7 +808,7 @@ async def test_workflow_waits_for_sibling_cert_without_burning_retries(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, acts.record],
+            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -424,7 +863,7 @@ async def test_workflow_cancel_signal_wakes_sibling_cert_wait_immediately(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, acts.record],
+            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             handle = await env.client.start_workflow(
@@ -480,7 +919,7 @@ async def test_workflow_cert_wait_rolls_over_via_continue_as_new(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, acts.record],
+            activities=[acts.acquire, acts.recover, acts.cancel_waiting, acts.launch, acts.poll, acts.record],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):

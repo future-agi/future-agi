@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+import uuid
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -59,15 +62,21 @@ def schedule_agent_preflight(version_id: Any):
     max_retries=1,
     queue="simulation_runner",
 )
-def read_harness_agent_version_document(version_id: str) -> str:
+def read_harness_agent_version_document(
+    version_id: str, *, capacity_hops: int = 0
+) -> str:
     """Read an environment-made agent version only to store its document; the
     version's check and its environments never wait for it. A version on its
     parent's code takes the parent's document instead of a reading. Every check
     start schedules it while no document is stored; each schedule is a new
     workflow run, which its retry and any request while it runs share. The
     reading's charge is keyed by that run, as a check's is by its own."""
-    from simulate.services.agent_reading_sandbox import read_version
+    from simulate.services.agent_reading_sandbox import (
+        capacity_wait_mode,
+        read_version,
+    )
     from simulate.services.agent_version_steps import reuse_parent_reading
+    from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
     from tfc.logging.temporal.context import try_activity_info
 
     close_old_connections()
@@ -75,11 +84,24 @@ def read_harness_agent_version_document(version_id: str) -> str:
         if reuse_parent_reading(version_id) is not None:
             return "reused"
         info = try_activity_info()
-        return read_version(
-            version_id,
-            document_only=True,
-            check_id=info.workflow_run_id if info else None,
-        ).status
+        try:
+            with capacity_wait_mode(
+                deadline_monotonic=time.monotonic() + READING_ACTIVITY_TIMEOUT_SECONDS
+            ):
+                return read_version(
+                    version_id,
+                    document_only=True,
+                    check_id=info.workflow_run_id if info else None,
+                ).status
+        except AgentReadingCapacityDeferred:
+            if capacity_hops < 4:
+                read_harness_agent_version_document.apply_async(
+                    args=[str(version_id)],
+                    kwargs={"capacity_hops": capacity_hops + 1},
+                    task_id=f"harness-agent-document-{version_id}-cap-{uuid.uuid4().hex[:8]}",
+                    start_delay=timedelta(seconds=30),
+                )
+            return "capacity_deferred"
     finally:
         close_old_connections()
 
@@ -112,6 +134,7 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
         ReadOutcome,
         read_version_contract,
     )
+    from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
     from tfc.logging.temporal.context import try_activity_info
 
     info = try_activity_info()
@@ -121,6 +144,8 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
             check_id=info.workflow_run_id if info else None,
             environment_id=context.get("environment_id"),
         )
+    except AgentReadingCapacityDeferred:
+        raise
     except Exception as exc:
         retryable = bool(getattr(exc, "retryable", True))
         if retryable and _retries_left(info):
@@ -148,17 +173,26 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
     queue="simulation_runner",
 )
 def read_agent_for_design_review(job_id: str) -> str:
+    from simulate.services.agent_reading_sandbox import capacity_wait_mode
     from simulate.services.harness_design_review import (
         open_review_after_reading,
         reading_version_id,
     )
+    from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
 
     close_old_connections()
     try:
         version_id = reading_version_id(job_id)
         if version_id is None:
             return "closed"
-        outcome = _read_contract(version_id, environment_id=job_id)
+        try:
+            with capacity_wait_mode(
+                environment_id=str(job_id),
+                deadline_monotonic=time.monotonic() + READING_ACTIVITY_TIMEOUT_SECONDS,
+            ):
+                outcome = _read_contract(version_id, environment_id=job_id)
+        except AgentReadingCapacityDeferred:
+            return "capacity_deferred"
         failed = outcome.status == "failed"
         return open_review_after_reading(
             job_id,
@@ -186,10 +220,28 @@ def schedule_design_reading(job_id: Any):
     max_retries=DESIGN_READING_ATTEMPTS - 1,
     queue="simulation_runner",
 )
-def read_harness_agent_version_contract(version_id: str) -> str:
+def read_harness_agent_version_contract(
+    version_id: str, *, capacity_hops: int = 0
+) -> str:
+    from simulate.services.agent_reading_sandbox import capacity_wait_mode
+    from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
+
     close_old_connections()
     try:
-        outcome = _read_contract(version_id)
+        try:
+            with capacity_wait_mode(
+                deadline_monotonic=time.monotonic() + READING_ACTIVITY_TIMEOUT_SECONDS
+            ):
+                outcome = _read_contract(version_id)
+        except AgentReadingCapacityDeferred:
+            if capacity_hops < 4:
+                read_harness_agent_version_contract.apply_async(
+                    args=[str(version_id)],
+                    kwargs={"capacity_hops": capacity_hops + 1},
+                    task_id=f"harness-agent-contract-{version_id}-cap-{uuid.uuid4().hex[:8]}",
+                    start_delay=timedelta(seconds=30),
+                )
+            return "capacity_deferred"
         if outcome.status == "failed":
             logger.warning(
                 "agent_contract_reading_failed",

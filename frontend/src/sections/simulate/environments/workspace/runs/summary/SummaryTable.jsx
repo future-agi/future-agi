@@ -14,7 +14,7 @@ import { fDateTime, formatDuration } from "src/utils/format-time";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { STATUS_META, runColor } from "../runs.constants";
+import { STATUS_META, runColor, waitingCapacityLabel } from "../runs.constants";
 import StatusChip from "../StatusChip";
 import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
@@ -205,9 +205,7 @@ function SummaryRow({
     against?.label ??
     (against?.ordinal != null ? `Run ${against.ordinal}` : null);
   const scenarioPassDelta =
-    against &&
-    row.scenarioPassRate != null &&
-    against.scenarioPassRate != null
+    against && row.scenarioPassRate != null && against.scenarioPassRate != null
       ? row.scenarioPassRate - against.scenarioPassRate
       : null;
   const callPassDelta =
@@ -350,6 +348,7 @@ function SummaryRow({
           {row.runState ? (
             <StatusChip
               status={row.runState}
+              label={waitingCapacityLabel(row.runState, row.capacityQueue)}
               tip={stopTipOf(row.stop)}
               attention={(row.unfinished?.count ?? 0) > 0}
             />
@@ -399,11 +398,7 @@ function SummaryRow({
           row.passRate != null ? (
             <>
               <span>{format(row.passRate, "percent")}</span>
-              <Change
-                delta={callPassDelta}
-                unit=" pts"
-                vs={againstLabel}
-              />
+              <Change delta={callPassDelta} unit=" pts" vs={againstLabel} />
             </>
           ) : row.status === "no_score" ? (
             STATUS_META.no_score.label

@@ -1246,6 +1246,7 @@ export default function EnvironmentWorkspace() {
           attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
           brief={design?.requirements}
+          capacityQueue={jobStatus?.capacity_queue ?? null}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
       )}

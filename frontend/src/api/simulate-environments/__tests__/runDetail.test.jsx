@@ -2362,9 +2362,7 @@ describe("useCallTraces", () => {
       expect(traceIdsOf(result)).toEqual(["trace-first"]);
 
       await act(async () => answerSecond());
-      await waitFor(() =>
-        expect(traceIdsOf(result)).toEqual(["trace-second"]),
-      );
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-second"]));
       expect(result.current.isFetching).toBe(false);
       expect(result.current.isLoading).toBe(false);
     });
@@ -2888,5 +2886,47 @@ describe("CUA audit safety nets in runDetail", () => {
       chat_messages: [],
     });
     expect(mapped.durationS).toBe(69);
+  });
+
+  it("keeps a pending run waiting for capacity stoppable and maps capacityQueue", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-waiting-capacity",
+          status: "pending",
+          agent_type: "text",
+          capacity_queue: {
+            state: "waiting_for_capacity",
+            position: 3,
+            reason: "platform_capacity",
+          },
+          summary: {
+            total: 2,
+            outcomes: { passed: 2, failed: 0, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-waiting-capacity"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.runState).toBe("waiting_for_capacity");
+    expect(result.current.identity.stoppable).toBe(true);
+    expect(result.current.identity.capacityQueue).toEqual({
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "platform_capacity",
+    });
   });
 });

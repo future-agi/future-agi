@@ -12,7 +12,13 @@ const RUN_STATE = {
   cancelled: "cancelled",
 };
 
-export const runStateFor = (status, stop, outcomes, statusReason) => {
+export const runStateFor = (
+  status,
+  stop,
+  outcomes,
+  statusReason,
+  capacityQueue,
+) => {
   const state = RUN_STATE[status?.toLowerCase()];
   if (
     (state === "failed" || state === "cancelled") &&
@@ -22,6 +28,12 @@ export const runStateFor = (status, stop, outcomes, statusReason) => {
   }
   if (state === "cancelled" || state === "cancelling") {
     return stopChipOf(stop) || state;
+  }
+  if (
+    (state === "queued" || state === "running") &&
+    capacityQueue?.state === "waiting_for_capacity"
+  ) {
+    return "waiting_for_capacity";
   }
   if (
     state === "finished" &&
@@ -34,6 +46,23 @@ export const runStateFor = (status, stop, outcomes, statusReason) => {
     return "error";
   }
   return state;
+};
+
+export const formatQueuePosition = (position) => {
+  const n = Number(position);
+  if (!Number.isInteger(n) || n < 1) return null;
+  const mod100 = n % 100;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? "th"
+      : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+  return `${n}${suffix} in line`;
+};
+
+export const waitingCapacityLabel = (status, capacityQueue) => {
+  if (status !== "waiting_for_capacity") return undefined;
+  const pos = formatQueuePosition(capacityQueue?.position);
+  return pos ? `Waiting for capacity · ${pos}` : "Waiting for capacity";
 };
 
 // An eval's or CSAT's scoring state, as the v3 calls API sends it. `error` is
@@ -49,6 +78,7 @@ export const SCORING_STATUS = {
 // The statuses whose dot animates — a run in one of these phases is still
 // moving, so the chip breathes.
 export const LIVE_STATUSES = [
+  "waiting_for_capacity",
   "running",
   "booting",
   "grading",
@@ -84,6 +114,7 @@ export const STATUS_META = {
   not_applicable: { role: "neutral", label: "Not applicable" },
   not_started: { role: "neutral", label: "Not started" },
   queued: { role: "neutral", label: "Queued" },
+  waiting_for_capacity: { role: "warning", label: "Waiting for capacity" },
   booting: { role: "info", label: "Provisioning" },
   running: { role: "info", label: "Running" },
   grading: { role: "info", label: "Grading" },
