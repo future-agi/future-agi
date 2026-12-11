@@ -18,7 +18,7 @@ func TestSIGTERMDuringStdioStartup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	config := filepath.Join(dir, "config.yaml")
-	body := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: 18973\nmcp:\n  enabled: true\n  servers:\n    local:\n      transport: stdio\n      command: %q\n      args: ['-test.run=^TestBlockedStdioStartupFixture$', '--', %q]\n", os.Args[0], pidFile)
+	body := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: 18973\nmcp:\n  enabled: true\n  dev_insecure_state: true\n  stdio:\n    enabled: true\n    grace: 200ms\n  servers:\n    local:\n      transport: stdio\n      command: %q\n      args: ['-test.run=^TestBlockedStdioStartupFixture$', '--', %q]\n", os.Args[0], pidFile)
 	if err := os.WriteFile(config, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}

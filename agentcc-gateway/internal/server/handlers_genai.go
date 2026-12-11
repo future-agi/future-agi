@@ -1088,8 +1088,8 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			if err != nil {
 				// The translator's error can quote the provider's chunk it
-				// failed on, so the log records it through LoggedError.
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, err))
+				// failed on, so the warning records only its error type.
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				fail(models.ErrUpstreamProvider(0, "translating the stream: "+err.Error()), false)
 				return
 			}
@@ -1102,8 +1102,8 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			if err != nil {
 				// A provider's error is not built by a redacting constructor,
 				// and its code is provider text too: the log records it
-				// through LoggedError, as the request's error is recorded.
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, err))
+				// through rc.LoggedError, redacting request credentials.
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 				fail(genaiStreamEndError(ctx, ctx, rc, err), ctx.Err() != nil)
 				return
 			}

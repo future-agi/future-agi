@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/catalog/connectors"
 	"github.com/futureagi/agentcc-gateway/cmd/agentcc-mcpmock/mcpmock"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -83,7 +84,11 @@ type fixture struct {
 // and org configs, not the catalog. A catalog-mutating test must first copy the
 // affected records (including any nested slices/maps it changes).
 var fixtureCatalog = sync.OnceValues(func() (*manifest.Catalog, error) {
-	return manifest.LoadDir(os.DirFS("../../../catalog/connectors"))
+	cat, err := connectors.Embedded()
+	if err != nil {
+		return nil, err
+	}
+	return cat.Records, nil
 })
 
 func newFixture(t *testing.T, platform, app string, change func(*fixture)) *fixture {

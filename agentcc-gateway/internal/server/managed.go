@@ -3,6 +3,8 @@ package server
 import (
 	"math"
 	"net/http"
+	"reflect"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -83,14 +85,60 @@ func ptr[T any](v T) *T { return &v }
 // errProviderNotPermitted refuses a global provider to a key that may not use it.
 var errProviderNotPermitted = models.ErrForbidden("provider is not available for this API key")
 
+type buildModelDBKey struct {
+	basePtr     uintptr
+	baseLen     int
+	catID       string
+	pricedCount int
+}
+
+var (
+	buildModelDBMu    sync.Mutex
+	buildModelDBCache = make(map[buildModelDBKey]*modeldb.ModelDB, 8)
+)
+
 // BuildModelDB is the model database: the active base pricing table (runtime-
 // refreshed or bundled), the managed providers' catalogs, and config.yaml's
 // overrides on top.
 func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store) *modeldb.ModelDB {
 	bundled := modeldb.BaseModels()
-	if c := cat.Load(); c != nil {
-		bundled = modeldb.WithExtra(bundled, c.ModelInfos())
+	c := cat.Load()
+	if c == nil {
+		return modeldb.New(bundled, overrides)
 	}
+	if len(overrides) == 0 {
+		priced := 0
+		for _, snap := range c.Snapshots() {
+			for _, m := range snap.Models {
+				if m.Priced() {
+					priced++
+				}
+			}
+		}
+		key := buildModelDBKey{
+			basePtr:     reflect.ValueOf(bundled).Pointer(),
+			baseLen:     len(bundled),
+			catID:       c.ID(),
+			pricedCount: priced,
+		}
+		buildModelDBMu.Lock()
+		if cached, ok := buildModelDBCache[key]; ok {
+			buildModelDBMu.Unlock()
+			return cached
+		}
+		buildModelDBMu.Unlock()
+
+		db := modeldb.New(modeldb.WithExtra(bundled, c.ModelInfos()), nil)
+
+		buildModelDBMu.Lock()
+		if len(buildModelDBCache) >= 8 {
+			clear(buildModelDBCache)
+		}
+		buildModelDBCache[key] = db
+		buildModelDBMu.Unlock()
+		return db
+	}
+	bundled = modeldb.WithExtra(bundled, c.ModelInfos())
 	return modeldb.New(bundled, overrides)
 }
 

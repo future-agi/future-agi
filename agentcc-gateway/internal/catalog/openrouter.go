@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -19,18 +20,44 @@ import (
 //go:embed openrouter_snapshot.json
 var openRouterSnapshot []byte
 
+var (
+	bundledOpenRouterOnce      sync.Once
+	bundledOpenRouterModels    map[string]*Model
+	bundledOpenRouterFetchedAt time.Time
+	bundledOpenRouterErr       error
+)
+
 // BundledOpenRouter parses the snapshot bundled with the gateway, and
 // returns when it was fetched (zero when the file does not say).
+// The embedded snapshot is decoded once and cloned per call so callers can
+// attach endpoints or mutate returned entries safely without re-parsing JSON.
 func BundledOpenRouter() (map[string]*Model, time.Time, error) {
-	models, err := ParseOpenRouter(openRouterSnapshot)
-	if err != nil {
-		return nil, time.Time{}, err
+	bundledOpenRouterOnce.Do(func() {
+		models, err := ParseOpenRouter(openRouterSnapshot)
+		if err != nil {
+			bundledOpenRouterErr = err
+			return
+		}
+		var head struct {
+			FetchedAt time.Time `json:"fetched_at"`
+		}
+		_ = json.Unmarshal(openRouterSnapshot, &head) // parsed above: cannot fail
+		bundledOpenRouterModels = models
+		bundledOpenRouterFetchedAt = head.FetchedAt
+	})
+	if bundledOpenRouterErr != nil {
+		return nil, time.Time{}, bundledOpenRouterErr
 	}
-	var head struct {
-		FetchedAt time.Time `json:"fetched_at"`
+	out := make(map[string]*Model, len(bundledOpenRouterModels))
+	for id, m := range bundledOpenRouterModels {
+		cpy := *m
+		if m.Inclusive != nil {
+			inc := *m.Inclusive
+			cpy.Inclusive = &inc
+		}
+		out[id] = &cpy
 	}
-	_ = json.Unmarshal(openRouterSnapshot, &head) // parsed above: cannot fail
-	return models, head.FetchedAt, nil
+	return out, bundledOpenRouterFetchedAt, nil
 }
 
 type openRouterModels struct {

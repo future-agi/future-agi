@@ -198,6 +198,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					}
 					fbLease.Complete(ctx, err)
 					lastErr = err
+					if isGatewayToolRequestError(err) {
+						rc.Request.Model = originalModel
+						return err
+					}
 					if !routing.IsCircuitOpen(err) {
 						break
 					}

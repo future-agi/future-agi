@@ -222,12 +222,20 @@ func setAuthMetadataFromRequest(rc *models.RequestContext, r *http.Request) {
 	if middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
 		return
 	}
-	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
-		rc.Metadata["authorization"] = authHeader
+	if rc.EndpointType == "files" {
+		if key := middleware.RequestAPIKey(r); key != "" {
+			rc.Metadata["authorization"] = "Bearer " + key
+		}
 		return
 	}
-	if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
-		rc.Metadata["authorization"] = "Bearer " + apiKey
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
+		if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
+			authHeader = "Bearer " + apiKey
+		}
+	}
+	if authHeader != "" {
+		rc.Metadata["authorization"] = authHeader
 	}
 }
 
@@ -497,11 +505,6 @@ func (h *Handlers) callerIdentity(r *http.Request) (authpkg.Identity, bool) {
 	}
 	if middleware.IsLicenseAuthorized(r.Context()) {
 		return authpkg.Identity{}, true
-	}
-	if raw := middleware.RequestAPIKey(r); raw != "" {
-		if key := h.keyStore.Authenticate(raw); key != nil {
-			return h.keyStore.Identity(key), true
-		}
 	}
 	return authpkg.Identity{}, false
 }

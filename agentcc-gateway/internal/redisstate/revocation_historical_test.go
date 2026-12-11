@@ -130,10 +130,10 @@ func TestHistoricalRevocationsBeforeDuringAfterMigration(t *testing.T) {
 func TestHistoricalUnresolvedConfigurationSlotStaysDenied(t *testing.T) {
 	client := historicalClient(t)
 	ctx := context.Background()
-	if client.Redis().SAdd(ctx, historicalIDs, "key_1").Err() != nil {
+	if client.Redis().SAdd(ctx, historicalIDs, "cfg_1").Err() != nil {
 		t.Fatal("cannot seed synthetic historical slot")
 	}
-	t.Cleanup(func() { _ = client.Redis().SRem(ctx, historicalIDs, "key_1").Err() })
+	t.Cleanup(func() { _ = client.Redis().SRem(ctx, historicalIDs, "cfg_1").Err() })
 	// A historical unknown credential cannot be inferred from this CURRENT
 	// slot occupant. By design, that ID stays denied.
 	for _, raw := range []string{"synthetic-original-slot", "synthetic-reused-slot"} {

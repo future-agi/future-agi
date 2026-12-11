@@ -63,13 +63,13 @@ func TestRevocationConfigSlotReuse(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
-				_ = clients[0].Redis().SRem(ctx, "agentcc:key:revoked", "key_1").Err()
+				_ = clients[0].Redis().SRem(ctx, "agentcc:key:revoked", "cfg_1").Err()
 				_ = clients[0].Redis().SRem(ctx, "agentcc:key:revoked:sha256:v1", auth.HashKey(rawA)).Err()
 			})
 			// No subscriber is running. The real admin DELETE must create the
 			// replayable marker; transport delivery cannot mask the negative.
 			started := time.Now()
-			if status := slotRevoke(t, stores[0], broadcasters[0], "key_1"); status != http.StatusOK {
+			if status := slotRevoke(t, stores[0], broadcasters[0], "cfg_1"); status != http.StatusOK {
 				t.Fatalf("known configured DELETE status=%d want=200", status)
 			}
 			positive := rawB
@@ -77,11 +77,11 @@ func TestRevocationConfigSlotReuse(t *testing.T) {
 				positive = rawC
 			}
 			for i := range stores {
-				// Both a reorder and a brand-new credential reuse key_1. A now
-				// occupies key_2, so an ID-based negative cannot satisfy this.
+				// Both a reorder and a brand-new credential reuse cfg_1. A now
+				// occupies cfg_2, so an ID-based negative cannot satisfy this.
 				stores[i] = auth.NewKeyStore(cfg(positive, rawA), false)
 				bindDisconnectAuthority(t, stores[i], broadcasters[i])
-				if stores[i].Get("key_1").KeyHash != auth.HashKey(positive) {
+				if stores[i].Get("cfg_1").KeyHash != auth.HashKey(positive) {
 					t.Fatal("fixture did not reuse the configuration slot")
 				}
 				if stores[i].Authenticate(positive) == nil {
@@ -109,7 +109,7 @@ func TestRevocationConfigSlotReuse(t *testing.T) {
 			for i := range stores {
 				probe := "synthetic-slot-probe-" + suffix + "-" + strconv.Itoa(i)
 				stop, delivered := slotReplaySubscriber(t, broadcasters[i], stores[i], probe, auth.HashKey(rawA))
-				if status := slotRevoke(t, old, broadcasters[0], "key_1"); status != http.StatusOK {
+				if status := slotRevoke(t, old, broadcasters[0], "cfg_1"); status != http.StatusOK {
 					t.Fatalf("replayed DELETE status=%d want=200", status)
 				}
 				select {
@@ -121,7 +121,7 @@ func TestRevocationConfigSlotReuse(t *testing.T) {
 				if stores[i].Authenticate(positive) == nil {
 					t.Errorf("replica %d: subscriber replay revoked the reused-slot credential", i)
 				}
-				if stores[i].Get("key_2").IsActive() {
+				if stores[i].Get("cfg_2").IsActive() {
 					t.Errorf("replica %d: identity subscriber must locally revoke A at its new slot", i)
 				}
 			}
@@ -160,7 +160,7 @@ func slotReplaySubscriber(t *testing.T, b *redisstate.KeyRevocationBroadcaster, 
 			var notify chan struct{}
 			if message == probe {
 				notify = ready
-			} else if message == "sha256:"+hash || message == "key_1" {
+			} else if message == "sha256:"+hash || message == "cfg_1" {
 				notify = delivered
 			}
 			select {

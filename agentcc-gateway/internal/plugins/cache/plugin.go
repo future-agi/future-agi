@@ -583,6 +583,10 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 		h.Write([]byte("|tool_choice="))
 		h.Write(req.ToolChoice)
 	}
+	if req.ParallelToolCalls != nil {
+		h.Write([]byte("|parallel_tool_calls="))
+		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
+	}
 	if req.ResponseFormat != nil {
 		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
 		h.Write([]byte("|response_format="))

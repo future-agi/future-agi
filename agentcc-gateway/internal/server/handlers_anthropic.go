@@ -966,8 +966,16 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	// block, and canonicalResp is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		err = providerFailure(rc, err)
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) {
+			apiErr = &models.APIError{
+				Status:  http.StatusBadGateway,
+				Type:    models.ErrTypeServer,
+				Message: models.RedactCredentials(err.Error()),
+			}
+		}
 		h.setAgentccHeaders(w, rc)
-		writeAnthropicErrorFromError(w, err)
+		writeAnthropicErrorFromError(w, apiErr)
 		return
 	}
 
@@ -1267,9 +1275,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			return
 		}
 		// A provider's error is not built by a redacting constructor, and its
-		// code is provider text too: the log records it through LoggedError,
-		// as the client's copy below is redacted.
-		slog.Warn("provider stream error", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, err))
+		// code is provider text too: the log records it through rc.LoggedError,
+		// redacting request credentials as the client's copy below is redacted.
+		slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) {
 			apiErr = models.ErrUpstreamProvider(http.StatusBadGateway, err.Error())
@@ -1432,8 +1440,8 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			}
 			if err != nil {
 				// The translator's error can quote the provider's chunk it
-				// failed on, so the log records it through LoggedError.
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, err))
+				// failed on, so the warning records only its error type.
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				if !translatorFailed {
 					translatorFailed = true
 					// The client gets the translator's error event; this

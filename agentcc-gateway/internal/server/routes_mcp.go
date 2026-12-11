@@ -134,7 +134,11 @@ func (s *Server) registerMCPRoutes(router *Router) {
 
 	// Connect to upstream MCP servers; a stdio server's stderr goes through
 	// the operator's redactor from its first line.
-	for _, client := range mcp.BuildStaticPool(context.Background(), cfg.MCP, mcp.OperatorRedactor(cfg.Privacy)) {
+	startupCtx := s.startupCtx
+	if startupCtx == nil {
+		startupCtx = context.Background()
+	}
+	for _, client := range mcp.BuildStaticPool(startupCtx, cfg.MCP, mcp.OperatorRedactor(cfg.Privacy)) {
 		mcpServer.RegisterClient(client)
 	}
 

@@ -289,7 +289,7 @@ func (of *orgFailover) stampStrategy(rc *models.RequestContext) {
 func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, effective *routing.Failover) (fo *routing.Failover, of *orgFailover, key string) {
 	// A provider lock or an already-resolved model fallback means only that
 	// provider: no failover re-routes the original model's targets.
-	if rc.ProviderLocked {
+	if rc.ProviderLocked || (rc.Routing.FallbackPolicy != nil && rc.Routing.FallbackPolicy.Disabled) {
 		return nil, nil, ""
 	}
 	if isScheduledReplay(ctx) && effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {

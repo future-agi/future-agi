@@ -205,11 +205,16 @@ func TestMediaJobs_CallerOrgFollowsKeyAuthHeaderPrecedence(t *testing.T) {
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
 				if path == "/v1/scheduled" {
-					// Both keys are org keys, which cannot create a scheduled
-					// job on this branch. The precedence is pinned on reads:
-					// the headers reach the job of wantOrg and no other.
-					if w.Code != http.StatusBadRequest || errorCode(t, w) != "deferred_run_unavailable" {
-						t.Fatalf("POST %s: status %d body %s, want 400 deferred_run_unavailable", path, w.Code, w.Body.String())
+					if w.Code != http.StatusCreated {
+						t.Fatalf("POST %s: status %d body %s, want 201", path, w.Code, w.Body.String())
+					}
+					id := mediaDecode(t, w)["id"].(string)
+					job, err := srv.handlers.scheduledStore.Get(id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if job.Submitter.OrgID != tc.wantOrg {
+						t.Errorf("POST %s stored submitter org %q, want %q", path, job.Submitter.OrgID, tc.wantOrg)
 					}
 					own, other := submitScheduledAs(t, srv, mediaKeyA), submitScheduledAs(t, srv, mediaKeyB)
 					if tc.wantOrg != mediaOrgA {

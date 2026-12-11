@@ -12,6 +12,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -118,7 +119,7 @@ func TestProjectionR3IncompleteInputs(t *testing.T) {
 					case "/v1/messages":
 						srv.handlers.AnthropicMessages(w, r)
 					case "/v1/responses":
-						srv.handlers.CreateResponse(w, r)
+						middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, r)
 					default:
 						r.URL.RawQuery = "model_action=gemini-3.8-flash:generateContent"
 						srv.handlers.GenAIHandler(w, r)
@@ -175,7 +176,7 @@ func TestProjectionR3IncompleteOutputs(t *testing.T) {
 					case "/v1/messages":
 						srv.handlers.AnthropicMessages(w, r)
 					case "/v1/responses":
-						srv.handlers.CreateResponse(w, r)
+						middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, r)
 					default:
 						r.URL.RawQuery = "model_action=gemini-3.8-flash:generateContent"
 						srv.handlers.GenAIHandler(w, r)
@@ -224,7 +225,7 @@ func TestProjectionR3SafeTextAndInputOnlyStreams(t *testing.T) {
 							req.URL.RawQuery = "model_action=gemini-3.8-flash:" + action
 							srv.handlers.GenAIHandler(w, req)
 						case rt.name == "responses":
-							srv.handlers.CreateResponse(w, req)
+							middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, req)
 						default:
 							srv.handlers.ChatCompletion(w, req)
 						}

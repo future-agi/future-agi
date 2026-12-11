@@ -58,7 +58,7 @@ func failAssistantsStream(w http.ResponseWriter, flusher http.Flusher, ctx conte
 // OpenAI SDKs raise on an error event whose data carries an error object.
 func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	data, _ := json.Marshal(models.ErrorResponse{Error: models.ErrorDetail{
-		Message:  apiErr.Message,
+		Message:  models.RedactForCaller(apiErr.Message),
 		Type:     apiErr.Type,
 		Param:    apiErr.Param,
 		Code:     apiErr.Code,

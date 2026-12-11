@@ -55,6 +55,9 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			select {
 			case chunk, ok = <-chunks:
 			case <-ctx.Done():
+				if outcome := closedStreamOutcome(ctx, errs); outcome.err != nil {
+					return &pending, nil, outcome.err
+				}
 				return &pending, nil, ctx.Err()
 			}
 		}

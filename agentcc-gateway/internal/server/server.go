@@ -96,6 +96,7 @@ type Server struct {
 	waitForKeyList      bool
 	managed             ManagedSettings
 	mcp                   *mcp.Server // nil when MCP is disabled (routes_mcp.go)
+	startupCtx            context.Context
 	pcaeGate              *pcae.Gate
 	pcaeClassifier        func(serverID, method, path string) pcae.EffectClass
 	pcaeStateRootResolver func(r *http.Request, tenantID, serverID string) (string, error)
@@ -256,6 +257,15 @@ func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 
 // New creates a new gateway server.
 func New(cfg *config.Config, configPath string, registry *providers.Registry, engine *pipeline.Engine, keyStore *auth.KeyStore, guardrailEngine *guardrails.Engine, policyStore *policy.Store, metricsRegistry *metrics.Registry, modelDBPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, onOrgConfigChange func(string), redisClients ...*redisstate.Client) *Server {
+	return NewWithStartupContext(context.Background(), cfg, configPath, registry, engine, keyStore, guardrailEngine, policyStore, metricsRegistry, modelDBPtr, tenantStore, onOrgConfigChange, redisClients...)
+}
+
+// NewWithStartupContext lets shutdown interrupt an in-progress MCP handshake.
+// Accepted sessions are owned by the server, not by the handshake context.
+func NewWithStartupContext(startup context.Context, cfg *config.Config, configPath string, registry *providers.Registry, engine *pipeline.Engine, keyStore *auth.KeyStore, guardrailEngine *guardrails.Engine, policyStore *policy.Store, metricsRegistry *metrics.Registry, modelDBPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, onOrgConfigChange func(string), redisClients ...*redisstate.Client) *Server {
+	if startup == nil {
+		startup = context.Background()
+	}
 	var redisClient *redisstate.Client
 	if len(redisClients) > 0 {
 		redisClient = redisClients[0]
@@ -288,6 +298,7 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 	}
 
 	s := &Server{
+		startupCtx:       startup,
 		cfg:              cfg,
 		configPath:       configPath,
 		registry:         registry,
@@ -559,8 +570,8 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 	router.Handle("POST", "/v1/decisions", handlers.Decisions)
 	router.handleInspected("GET", "/v1/decisions/models", "", handlers.DecisionModels, RouteInspection{Auth: inspectionAuthMiddleware})
 	router.HandleInspected("POST", "/v1/responses", handlers.CreateResponse, textInspection("responses.create"))
-	router.Handle("GET", "/v1/responses/{id}", handlers.GetResponse)
-	router.Handle("DELETE", "/v1/responses/{id}", handlers.DeleteResponse)
+	router.handleInspected("GET", "/v1/responses/{id}", "", handlers.GetResponse, RouteInspection{Auth: inspectionAuthStored})
+	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
 	router.Handle("GET", "/v1/files", handlers.ListFiles)
@@ -1020,7 +1031,14 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 }
 
 // Start begins listening for HTTP requests. Blocks until the server stops.
-func (s *Server) Start() error {
+func (s *Server) Start() (err error) {
+	// New may already have connected MCP children. On a failed Start the
+	// caller can exit immediately, without ever entering Shutdown.
+	defer func() {
+		if err != nil && s.mcp != nil {
+			s.mcp.Close()
+		}
+	}()
 	if s.internalInitErr != nil {
 		return s.internalInitErr
 	}
@@ -1356,8 +1374,10 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	serverInfo := map[string]interface{}{
 		"port":                   cfg.Server.Port,
+		"scheme":                 "http",
 		"host":                   cfg.Server.Host,
 		"http_enabled":           cfg.Server.HTTPOn(),
+		"http_port":              cfg.Server.Port,
 		"tls_enabled":            cfg.Server.TLS.Enabled,
 		"read_timeout_ms":        cfg.Server.ReadTimeout.Milliseconds(),
 		"write_timeout_ms":       cfg.Server.WriteTimeout.Milliseconds(),
@@ -1368,6 +1388,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		serverInfo["tls_port"] = cfg.Server.TLS.Port
 		if !cfg.Server.HTTPOn() {
 			serverInfo["port"] = cfg.Server.TLS.Port
+			serverInfo["scheme"] = "https"
 		}
 	}
 	body := map[string]interface{}{

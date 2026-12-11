@@ -482,8 +482,9 @@ type decisionChargeGateway struct {
 	prefix  string
 	ledger  *creditsplugin.OrgLedger
 	runs    *redisstate.AgentBudgetStore
-	seen    *decisionChargeObserver
-	keyIDs  []string
+	seen     *decisionChargeObserver
+	grPlugin *guardrails.GuardrailPlugin
+	keyIDs   []string
 	managed func() float64
 }
 
@@ -512,9 +513,11 @@ func newDecisionChargeGateway(t *testing.T, client *redisstate.Client, prefix st
 	credits := creditsplugin.New(true, g.keyStore)
 	credits.SetOrgLedger(ledger, false)
 	seen := &decisionChargeObserver{}
+	grPlugin := guardrails.NewPlugin(grEngine, checks, piiFromOrgConfig, policy.NewStore(), g.tenants)
+	g.tenants.SetOnChange(grPlugin.InvalidateDynamicCache)
 	*g.srv.engine = *pipeline.NewEngine(
 		authplugin.New(g.keyStore, true),
-		guardrails.NewPlugin(grEngine, checks, piiFromOrgConfig, policy.NewStore(), g.tenants),
+		grPlugin,
 		budget,
 		costplugin.New(true, func() *modeldb.ModelDB { return db }, g.tenants, nil),
 		spendguard.New(guard, func(*models.RequestContext) int64 { return 1000 }),
@@ -530,7 +533,7 @@ func newDecisionChargeGateway(t *testing.T, client *redisstate.Client, prefix st
 	if _, err := ledger.Grant(context.Background(), "org-a", billing.GrantPush{GrantedTotalMicros: 1_000_000, Version: 1}); err != nil {
 		t.Fatal(err)
 	}
-	cg := &decisionChargeGateway{decisionGateway: g, client: client, prefix: prefix, ledger: ledger, runs: runs, seen: seen}
+	cg := &decisionChargeGateway{decisionGateway: g, client: client, prefix: prefix, ledger: ledger, runs: runs, seen: seen, grPlugin: grPlugin}
 	for _, raw := range []string{keyByok, keyManaged} {
 		k := g.keyStore.Authenticate(raw)
 		if k == nil {
@@ -703,6 +706,7 @@ func TestDecisionRequestCheck_RefusedUnreadChargesNothing(t *testing.T) {
 
 			// The control: the same decisions with the check off.
 			cg.tenants.Set("org-a", cg.org(false, sc.caps))
+			cg.grPlugin.InvalidateDynamicCache("org-a")
 			redisBefore, vendorBefore := cg.redisState(t), cg.upstream.calls()
 			var costs []string
 			for _, sf := range decisionCheckSurfaces {

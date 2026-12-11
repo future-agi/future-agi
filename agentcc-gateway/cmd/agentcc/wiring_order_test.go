@@ -142,7 +142,7 @@ func TestWiringOrder(t *testing.T) {
 			"runWiring(wiring, wiringOrder)",
 			"wiring.events = logFlusher.EnqueueEvent",
 			"pipeline.NewEngine(plugins...)",
-			"server.New(",
+			"server.NewWithStartupContext(",
 			"wiring.startServerWiring()",
 			"SetInjectedDeps(wiring.injected())",
 		}

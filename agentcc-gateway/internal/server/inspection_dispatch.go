@@ -35,6 +35,11 @@ func defaultInspectionAuth(pattern string) string {
 	if strings.HasPrefix(pattern, "/-/") {
 		return inspectionAuthAdmin
 	}
+	if pattern == "/v1/files" || strings.HasPrefix(pattern, "/v1/files/") ||
+		pattern == "/v1/videos" || strings.HasPrefix(pattern, "/v1/videos/") ||
+		pattern == "/v1/scheduled" || strings.HasPrefix(pattern, "/v1/scheduled/") {
+		return inspectionAuthStored
+	}
 	return inspectionAuthStandard
 }
 

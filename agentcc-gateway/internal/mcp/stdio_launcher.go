@@ -135,8 +135,12 @@ func (LocalStdioLauncher) Launch(spec StdioSpec) (StdioProcess, error) {
 		stderr: pipes[4],
 		exited: make(chan struct{}),
 	}
+	pgid := cmd.Process.Pid
+	untrack := trackStdioGroup(pgid)
 	go func() {
 		cmd.Wait() // the files are *os.File, so Wait closes nothing the readers use
+		untrack()
+		_ = reapStdioGroup(pgid)
 		close(p.exited)
 	}()
 	return p, nil

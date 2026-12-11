@@ -63,7 +63,11 @@ func dispatchGateway(t *testing.T) (*managedTestGateway, *atomic.Int32) {
 	t.Helper()
 	g := newManagedTestGateway(t, dxBYOKOrg())
 	calls := new(atomic.Int32)
-	fail := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	fail := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)

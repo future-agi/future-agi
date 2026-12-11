@@ -755,6 +755,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			}
 
 		case <-ctx.Done():
+			if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil && outcome.err != ctx.Err() {
+				failUpstream(outcome.err)
+				return
+			}
 			endCut()
 			return
 		}

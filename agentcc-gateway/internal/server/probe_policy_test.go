@@ -39,6 +39,7 @@ func TestProbeNoRouterFallbackPolicy(t *testing.T) {
 				rc.Model = "primary"
 				rc.Request.Model = "primary"
 				rc.Provider = "probe"
+				fixFallbackRoute(rc)
 				if enabled && refused {
 					cb := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("probe")
 					openReconciliationBreaker(t, cb)

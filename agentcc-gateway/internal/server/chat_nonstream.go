@@ -40,6 +40,10 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
 	}
+	// Fix the request's fallback route before any attempt or failover rewrites
+	// rc.Request.Model (no-op if routing already fixed it).
+	fixFallbackRoute(rc)
+
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
@@ -144,6 +148,9 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					rc.Metadata["fallback_model"] = resolvedModel
 					completeOutputInspection(rc)
 					return nil
+				}
+				if isGatewayToolRequestError(fbCallErr) {
+					return fbCallErr
 				}
 				if !routing.IsCircuitOpen(fbCallErr) {
 					break
@@ -432,6 +439,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			return err
 		}
 		if err != nil {
+			if isGatewayToolRequestError(err) {
+				return err
+			}
 			if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided && !trigger {
 				return err
 			}
@@ -487,6 +497,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Metadata["fallback_model"] = resolvedModel
 						completeOutputInspection(rc)
 						return nil
+					}
+					if isGatewayToolRequestError(fbCallErr) {
+						return fbCallErr
 					}
 					if !routing.IsCircuitOpen(fbCallErr) {
 						break

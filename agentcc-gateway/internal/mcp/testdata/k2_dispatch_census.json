@@ -375,10 +375,6 @@
     "count": 2,
     "reason": "The sole governed credential-attaching transport and final delegated send boundary."
   },
-  "internal/mcp/stdio_wait_linux.go|trackStdioGroup|Do": {
-    "count": 1,
-    "reason": "Linux stdio process reaper invokes sync.Once.Do under build tag"
-  },
   "internal/mcp/transport.go|*HTTPTransport.applyAuth|AuthorizationSet": {
     "count": 1,
     "reason": "Existing shared HTTP/SSE transport and legacy auth compatibility; governed configs are sealed by the AST-asserted installer."
@@ -1047,7 +1043,7 @@
     "count": 1,
     "reason": "The gateway's own Redis client; reads back the stored charge, no credential; read for credential custody at the line tip."
   },
-  "internal/server/server.go|New|AuthorizationSet": {
+  "internal/server/server.go|NewWithStartupContext|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },

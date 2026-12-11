@@ -197,9 +197,7 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	// Post-plugins — skip for streaming requests; the stream handler
 	// will call RunPostPlugins after the stream completes with final usage.
 	if !rc.IsStream {
-		if err := e.RunPostPlugins(ctx, rc); err != nil {
-			return err
-		}
+		e.RunPostPlugins(ctx, rc)
 	}
 	return nil
 }

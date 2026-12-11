@@ -2,6 +2,7 @@ package cost
 
 import (
 	"log/slog"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -303,7 +304,15 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		return 0, false, false
 	}
 	if source == models.CostSourceOrgCustom && !fromCache && (opts.ReadTokens > 0 || opts.WriteTokens > 0) && card.Prompt > 0 {
-		for _, model := range candidates {
+		orgCandidates := candidates
+		if !movesDownModelChain(a.Kind) {
+			for _, extra := range []string{rc.RequestedModel, rc.Metadata["model_alias"]} {
+				if extra != "" && !slices.Contains(orgCandidates, extra) {
+					orgCandidates = append(append([]string(nil), orgCandidates...), extra)
+				}
+			}
+		}
+		for _, model := range orgCandidates {
 			if cat, ok := db.GetPricing(db.PriceKey(model, a.Provider, table)); ok && cat.InputPerToken > 0 {
 				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
 				output := float64(usage.CompletionTokens) * card.Completion

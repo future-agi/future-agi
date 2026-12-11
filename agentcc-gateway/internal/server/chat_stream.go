@@ -111,6 +111,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// Track the last usage from stream chunks so we can populate rc.Response
 	// after the stream completes (providers send usage in the final chunk).
 	var lastUsage *models.Usage
+	var provisionalUsage *models.Usage
 	var streamID string
 	var streamCreated int64
 	var streamed streamedOutput
@@ -176,14 +177,18 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// and output not yet delivered. A stream its caller stopped keeps the
 	// estimate of what was received.
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
-		bindStreamEvidence(rc, streamAttemptID, streamed.generation, lastUsage)
+		effectiveUsage := lastUsage
+		if effectiveUsage == nil && provisionalUsage != nil {
+			effectiveUsage = provisionalUsage
+		}
+		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
-		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && lastUsage.NeedsTokenEstimate() {
+		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
 			markDispatchedWithoutUsage(rc, streamAttemptID)
 		}
-		metered := lastUsage // nil is OK — means provider didn't send usage
+		metered := effectiveUsage // nil is OK — means provider didn't send usage
 		if metered.NeedsTokenEstimate() {
-			metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, lastUsage, &streamed, h.keyBudgeted(rc)))
+			metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, effectiveUsage, &streamed, h.keyBudgeted(rc)))
 		}
 		if metered != nil && metered.TotalTokens == 0 {
 			// Split reports may measure both dimensions without sending a
@@ -382,6 +387,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
 				rc.ResolvedModel = chunk.Model
 			}
+			if chunk.ProvisionalUsage != nil {
+				provisionalUsage = models.MergeUsage(provisionalUsage, chunk.ProvisionalUsage)
+			}
 			if chunk.Usage != nil {
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil // metered, never forwarded (see the loop below)
@@ -420,16 +428,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 		select {
 		case chunk, ok := <-chunks:
-			if !ok && streamCutError(upstreamStreamCtx, rc) != nil {
-				// The deadline cut the stream; the provider closed it
-				// without an error. Never a [DONE] for a cut answer.
-				upstreamErr = streamCutError(upstreamStreamCtx, rc)
-				failUpstream(streamCutError(upstreamStreamCtx, rc))
-				return
-			}
 			if !ok {
 				// Adapters queue the terminal error before closing chunks. A
-				// ready close must not turn that error into a successful [DONE].
+				// ready close must not turn that error into a successful [DONE]
+				// or a generic gateway_timeout when the upstream already failed.
 				select {
 				case err := <-errCh:
 					if err != nil {
@@ -442,6 +444,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						return
 					}
 				default:
+				}
+				if streamCutError(upstreamStreamCtx, rc) != nil {
+					// The deadline cut the stream; the provider closed it
+					// without an error. Never a [DONE] for a cut answer.
+					upstreamErr = streamCutError(upstreamStreamCtx, rc)
+					failUpstream(streamCutError(upstreamStreamCtx, rc))
+					return
 				}
 				// A close the request's end caused (the adapter stops on it)
 				// is a cut, not the upstream's end.
@@ -533,6 +542,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// cumulative usageMetadata). The client gets the billed usage
 			// once, from the gateway: on the final chunk when it asked
 			// (wantsFinalStreamChunk), else on the held finish chunk.
+			if chunk.ProvisionalUsage != nil {
+				provisionalUsage = models.MergeUsage(provisionalUsage, chunk.ProvisionalUsage)
+			}
 			if chunk.Usage != nil {
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil
@@ -586,6 +598,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 
 		case <-ctx.Done():
+			// If the upstream already queued a terminal error (e.g. a 429) on
+			// errCh before the deadline fired, keep that provider outcome rather
+			// than overwriting it with a generic gateway_timeout.
+			if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil && outcome.err != ctx.Err() {
+				apiErr := outcome.apiError(ctx)
+				upstreamErr = apiErr
+				failUpstream(apiErr)
+				return
+			}
 			// A server-side timeout counts against the provider; a client that
 			// left does not (recordProviderOutcome).
 			upstreamErr = ctx.Err()

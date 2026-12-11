@@ -76,7 +76,6 @@ func reconciliationRC(t *testing.T) *models.RequestContext {
 	rc.Model = "m"
 	rc.Request = &models.ChatCompletionRequest{Model: "m"}
 	rc.RequestHeaders = http.Header{}
-	fixFallbackRoute(rc)
 	return rc
 }
 func openReconciliationBreaker(t *testing.T, cb *routing.CircuitBreaker) {
@@ -318,6 +317,7 @@ func TestProbeModelFallbackCancellationAndProvenance(t *testing.T) {
 				cancel()
 			}
 			calls := 0
+			fixFallbackRoute(rc)
 			err := h.callModelFallbacks(ctx, rc, nil, rc.Request.Model, first, true, func(providers.Provider) error {
 				calls++
 				if mode == "between" {
@@ -467,6 +467,7 @@ func TestDirectBreakerAdmissionCompatibility(t *testing.T) {
 func TestProbeModelFallbackStopsAtInspectionRejection(t *testing.T) {
 	h, _ := reconciliationHandler(t)
 	rc := reconciliationRC(t)
+	fixFallbackRoute(rc)
 	h.modelFallbacks.Store(routing.NewModelFallbacks(map[string][]string{"m": {"fallback", "m"}}))
 	rejected := models.ErrServiceUnavailable("synthetic inspection refusal")
 	calls := 0

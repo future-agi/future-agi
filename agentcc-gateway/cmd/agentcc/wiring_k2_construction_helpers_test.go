@@ -40,6 +40,11 @@ func k2ConstructionCatalog(t *testing.T, edit func(string, map[string]any)) *man
 		app := *original
 		app.Providers = nil
 		for _, originalProvider := range original.Providers {
+			if originalProvider.ID != "futureagi-rest" || originalProvider.Auth.OAuth2 == nil {
+				provider := *originalProvider
+				app.Providers = append(app.Providers, &provider)
+				continue
+			}
 			raw, err := json.Marshal(originalProvider)
 			if err != nil {
 				t.Fatal(err)
@@ -52,7 +57,7 @@ func k2ConstructionCatalog(t *testing.T, edit func(string, map[string]any)) *man
 			// records get the sign-in fixtures below.
 			auth, _ := record["auth"].(map[string]any)
 			oauth, isOAuth := auth["oauth2"].(map[string]any)
-			if originalProvider.ID == "futureagi-rest" && isOAuth {
+			if isOAuth {
 				delete(record, "clientSources")
 				sources := []string{"org"}
 				if app.ID == "google-calendar" {
@@ -75,9 +80,6 @@ func k2ConstructionCatalog(t *testing.T, edit func(string, map[string]any)) *man
 			var provider manifest.Provider
 			if err := json.Unmarshal(raw, &provider); err != nil {
 				t.Fatal(err)
-			}
-			if originalProvider.ID != "futureagi-rest" {
-				provider.GeneratedTools = originalProvider.GeneratedTools
 			}
 			app.Providers = append(app.Providers, &provider)
 		}
@@ -165,6 +167,11 @@ func newK2ConstructionFixture(t *testing.T, runtimeSet bool, app, ref, mode, suf
 	var mdb atomic.Pointer[modeldb.ModelDB]
 	mdb.Store(modeldb.New(modeldb.BundledModels, nil))
 	f.gateway = server.New(cfg, "", reg, pipeline.NewEngine(), nil, nil, nil, nil, &mdb, store, nil)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = f.gateway.Shutdown(ctx)
+	})
 	f.srv = f.gateway.MCP()
 	t.Cleanup(f.srv.Close)
 	d := &wiringDeps{cfg: cfg, server: f.gateway}

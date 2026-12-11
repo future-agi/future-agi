@@ -322,14 +322,6 @@ func (h *Handlers) asyncCaller(w http.ResponseWriter, r *http.Request) (asyncCal
 		return unauthorized()
 	}
 	id, ok := h.callerIdentity(r)
-	if !ok && h.keyStore != nil {
-		if raw := middleware.RequestAPIKey(r); raw != "" {
-			if key := h.keyStore.Authenticate(raw); key != nil {
-				id = auth.Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"]}
-				ok = true
-			}
-		}
-	}
 	if !ok {
 		return unauthorized()
 	}

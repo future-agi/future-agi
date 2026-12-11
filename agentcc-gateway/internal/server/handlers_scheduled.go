@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
@@ -25,6 +26,27 @@ type scheduledSubmitRequest struct {
 // admitScheduledCaller checks the same credentials and IP rules as the async
 // result routes before returning the owner used by the scheduled store.
 func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
+	if _, inCtx := middleware.KeyIdentity(r.Context()); !inCtx && !middleware.IsLicenseAuthorized(r.Context()) && h.keyStore != nil {
+		if raw := middleware.RequestAPIKey(r); raw != "" {
+			if key := h.keyStore.Authenticate(raw); key != nil {
+				id := h.keyStore.Identity(key)
+				var caller asyncCallerInfo
+				caller.orgID = id.OrgID
+				if id.OrgID != "" {
+					caller.principal = "org:" + id.OrgID
+				} else {
+					caller.principal = "key:" + id.KeyID
+				}
+				caller.rawKey = raw
+				caller.identity = key.ScheduledIdentity()
+				if err := h.resultNetworkAdmission(r, &caller); err != nil {
+					models.WriteError(w, err)
+					return asyncCallerInfo{}, false
+				}
+				return caller, true
+			}
+		}
+	}
 	caller, ok := h.asyncCaller(w, r)
 	if !ok {
 		return asyncCallerInfo{}, false

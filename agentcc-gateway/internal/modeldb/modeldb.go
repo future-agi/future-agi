@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ModelMode defines the type of model (chat, embedding, etc.).
@@ -52,12 +53,23 @@ type ModelDB struct {
 	priceOverridden map[string]bool
 }
 
+var (
+	cachedBundledDBOnce sync.Once
+	cachedBundledDB     *ModelDB
+)
+
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
 	// attach bundled declarations to a different catalogue.
 	var zero priceDeclarations
-	if reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+		if len(overrides) == 0 {
+			cachedBundledDBOnce.Do(func() {
+				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
+			})
+			return cachedBundledDB
+		}
 		zero = bundledZero
 	}
 	return newWithZero(bundled, overrides, zero)

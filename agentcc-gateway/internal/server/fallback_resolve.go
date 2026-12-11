@@ -167,6 +167,9 @@ func (h *Handlers) useProviderFailover(ctx context.Context, fo *routing.Failover
 // upstream failure even when the org configured no failover: its runners-up
 // are part of the decision.
 func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, orgCfg *tenant.OrgConfig, err error) bool {
+	if isGatewayToolRequestError(err) {
+		return false
+	}
 	if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided {
 		return trigger
 	}

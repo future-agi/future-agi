@@ -39,20 +39,6 @@ func (h *Handlers) serveFiles(w http.ResponseWriter, r *http.Request, operation 
 		models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 		return
 	}
-	var fallbackOrgID string
-	var hasFallbackCaller bool
-	if _, inCtx := middleware.KeyIdentity(r.Context()); !inCtx && !middleware.IsLicenseAuthorized(r.Context()) && (h.keyStore != nil || h.resultIPACL.Enabled) {
-		caller, ok := h.asyncCaller(w, r)
-		if !ok {
-			return
-		}
-		if err := h.resultNetworkAdmission(r, &caller); err != nil {
-			models.WriteError(w, err)
-			return
-		}
-		fallbackOrgID = caller.orgID
-		hasFallbackCaller = true
-	}
 	rc := h.setupPassedThroughRC(r, "files", operation)
 	// A delete runs the pipeline, but no budget or credit limit refuses it:
 	// a key out of budget can still clean up its files.
@@ -61,15 +47,11 @@ func (h *Handlers) serveFiles(w http.ResponseWriter, r *http.Request, operation 
 
 	var answer any
 	err := h.runPassedThrough(r.Context(), r, rc, nil, nil, func(context.Context, []byte) (int, error) {
-		var orgID string
-		if id, ok := h.callerIdentity(r); ok {
-			orgID = id.OrgID
-		} else if hasFallbackCaller {
-			orgID = fallbackOrgID
-		} else {
+		id, ok := h.callerIdentity(r)
+		if !ok {
 			return 0, middleware.ErrUnauthorizedKey(middleware.RequestAPIKey(r))
 		}
-		out, callErr := call(orgID)
+		out, callErr := call(id.OrgID)
 		if callErr != nil {
 			return 0, callErr
 		}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -100,5 +101,41 @@ func TestQuotaPlugin_GatewayRequestsPauseStillBlocks(t *testing.T) {
 	res := p.ProcessRequest(context.Background(), rc)
 	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "usage_paused" {
 		t.Fatalf("expected 429 usage_paused, got %+v", res.Error)
+	}
+}
+
+func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
+	period := time.Now().UTC().Format("2006-01")
+	cases := []struct {
+		name      string
+		quotaVal  string
+		usageVal  string
+		wantError bool
+	}{
+		{name: "strict zero float blocks zero usage", quotaVal: "0.0", usageVal: "0", wantError: true},
+		{name: "unlimited negative float allows", quotaVal: "-1.0", usageVal: "500000", wantError: false},
+		{name: "positive float allows below limit", quotaVal: "250000.0", usageVal: "150000", wantError: false},
+		{name: "positive float blocks at limit", quotaVal: "250000.0", usageVal: "250000", wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			const orgID = "org-float-quota"
+			store := fakeRedisHook{
+				"quota:" + orgID + ":gateway_requests":                tc.quotaVal,
+				"usage:" + orgID + ":gateway_requests:" + period:      tc.usageVal,
+			}
+			p := New(newFakeRedis(t, store), true)
+			rc := &models.RequestContext{
+				Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
+			}
+			res := p.ProcessRequest(context.Background(), rc)
+			if tc.wantError {
+				if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
+					t.Fatalf("got %+v, want 429 quota_exceeded", res.Error)
+				}
+			} else if res.Error != nil {
+				t.Fatalf("got unexpected error %+v", res.Error)
+			}
+		})
 	}
 }
