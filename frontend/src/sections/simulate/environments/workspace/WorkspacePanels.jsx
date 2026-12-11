@@ -216,7 +216,8 @@ export default function WorkspacePanels({
   const buildLock =
     env?.buildStatus === BUILD_STATUS.BUILDING
       ? WORKSPACE_COPY.buildLock.building
-      : env?.buildStatus === BUILD_STATUS.FAILED
+      : env?.buildStatus === BUILD_STATUS.FAILED ||
+          env?.buildStatus === BUILD_STATUS.NEEDS_INPUT
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 

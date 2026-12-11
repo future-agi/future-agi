@@ -4314,11 +4314,15 @@ def _never_started(job: HostedHarnessJob) -> bool:
 
 
 def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
     from simulate.services.harness_design_review import close_open_review
 
     validate_cancellation_reason(reason)
     if close_open_review(job):
         _close_build_source_review(job)
+    clear_build_checkpoint_on_commit(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
     job.cancel_requested_at = now
@@ -4342,9 +4346,14 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
 
 
 def _soft_delete(job: HostedHarnessJob) -> None:
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
-    job.save(update_fields=["deleted", "deleted_at", "updated_at"])
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
+    job.save(update_fields=["deleted", "deleted_at", "updated_at", *checkpoint_fields])
     _hide_run_test(job)
 
 
@@ -4371,10 +4380,15 @@ def finish_deferred_delete(job: HostedHarnessJob) -> list[str]:
     """
     if job.cancel_reason != DELETE_CANCEL_REASON or job.deleted:
         return []
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+    )
+
     job.deleted = True
     job.deleted_at = timezone.now()
+    checkpoint_fields = clear_build_checkpoint_on_commit(job)
     _hide_run_test(job)
-    return ["deleted", "deleted_at"]
+    return ["deleted", "deleted_at", *checkpoint_fields]
 
 
 def validate_cancellation_reason(reason: str) -> None:
@@ -5413,6 +5427,7 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
+    from simulate.services.harness_build_checkpoint import build_parked
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
@@ -5479,11 +5494,12 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
+        # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
         if (
             adaptation_settled(job)
             or customization_settled(job)
             or benchmark_job_settled(job)
+            or (build_parked(job) and job.cancel_requested_at is None)
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
@@ -5631,17 +5647,33 @@ def _settle_job(
             "code": "authoring_snapshot_missing",
             "message": "Validated scenarios or their durable bundle are missing",
         }
+    from simulate.services.harness_build_checkpoint import (
+        clear_build_checkpoint_on_commit,
+        should_delete_build_checkpoint_on_terminal,
+    )
+
+    deferred_fields = finish_deferred_delete(job)
+    checkpoint_fields = (
+        clear_build_checkpoint_on_commit(job)
+        if should_delete_build_checkpoint_on_terminal(job)
+        else []
+    )
     job.content_updated_at = now
     job.save(
-        update_fields=[
-            "state",
-            "terminal_at",
-            "current_stage",
-            "failure",
-            "content_updated_at",
-            "updated_at",
-            *finish_deferred_delete(job),
-        ]
+        update_fields=list(
+            dict.fromkeys(
+                [
+                    "state",
+                    "terminal_at",
+                    "current_stage",
+                    "failure",
+                    "content_updated_at",
+                    "updated_at",
+                    *deferred_fields,
+                    *checkpoint_fields,
+                ]
+            )
+        )
     )
     if metadata.get("benchmark_job"):
         if job.state == HostedHarnessJob.State.COMPLETED:

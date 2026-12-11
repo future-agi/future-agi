@@ -100,6 +100,7 @@ import {
   designBuildStep,
   designStartTime,
   landedOf,
+  atLeastResumePoint,
   stepOfStage,
   stopSentence,
   stoppedStep,
@@ -197,11 +198,13 @@ export default function EnvironmentWorkspace() {
   // early state in even after the real scenarios land on a later poll. Seed only
   // once the env is ready; the build view below never reads envState.
   const building = !!env && env.buildStatus === BUILD_STATUS.BUILDING;
+  const buildNeedsInput = !!env && env.buildStatus === BUILD_STATUS.NEEDS_INPUT;
   const buildFailed = !!env && env.buildStatus === BUILD_STATUS.FAILED;
+  const buildPausedOrFailed = buildFailed || buildNeedsInput;
   const [buildLogsOpen, setBuildLogsOpen] = useState(false);
   const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
   const buildLogsQuery = useEnvironmentBuildLogs(envId, {
-    enabled: Boolean(backed && envId && (buildLogsOpen || buildFailed)),
+    enabled: Boolean(backed && envId && (buildLogsOpen || buildPausedOrFailed)),
     live: Boolean(building && buildLogsOpen),
   });
   const buildLog = buildLogsQuery.data ?? null;
@@ -211,7 +214,7 @@ export default function EnvironmentWorkspace() {
   };
   const { envState, patch, canRun } = useEnvState(
     envId,
-    building || buildFailed ? undefined : bootstrapState,
+    building || buildPausedOrFailed ? undefined : bootstrapState,
   );
   const { tab, setTab } = useWorkspaceTab();
   const {
@@ -585,9 +588,12 @@ export default function EnvironmentWorkspace() {
             designApproved: Boolean(env?.designApproved),
           })
         : building
-          ? stepOfStage(buildStage, { readsAgent })
+          ? atLeastResumePoint(
+              stepOfStage(buildStage, { readsAgent }),
+              jobStatus,
+            )
           : null;
-  const stopStep = buildFailed
+  const stopStep = buildPausedOrFailed
     ? stoppedStep(jobStatus, {
         events: jobEvents,
         outputs: jobQuery.data?.stage_outputs,
@@ -766,7 +772,7 @@ export default function EnvironmentWorkspace() {
   // route shows while its code loads), never a blank page or a flash of
   // "not found". A build's layout also waits for its job, which says whether it
   // is a design.
-  if (!env || (backed && (building || buildFailed) && jobQuery.isPending)) {
+  if (!env || (backed && (building || buildPausedOrFailed) && jobQuery.isPending)) {
     return <LoadingScreen />;
   }
 
@@ -1278,7 +1284,7 @@ export default function EnvironmentWorkspace() {
         canRun={
           !designJob &&
           !building &&
-          !buildFailed &&
+          !buildPausedOrFailed &&
           runnable &&
           !runMutation.isPending &&
           !detailBlock
@@ -1286,6 +1292,7 @@ export default function EnvironmentWorkspace() {
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
             (building && WORKSPACE_COPY.buildingTooltip) ||
+            (buildNeedsInput && WORKSPACE_COPY.needsInputTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
             (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
@@ -1434,7 +1441,7 @@ export default function EnvironmentWorkspace() {
                 frozen={(!envLive && !designBuilds) || chat.frozen}
                 frozenReason={
                   !envLive && !designBuilds
-                    ? buildFailed
+                    ? buildPausedOrFailed
                       ? CONSOLE_COPY.stopped
                       : CONSOLE_COPY.frozen
                     : chat.frozenReason
@@ -1444,7 +1451,7 @@ export default function EnvironmentWorkspace() {
                 onDraftChange={onConsoleDraftChange}
                 emptyMessage={
                   !envLive && !designBuilds
-                    ? buildFailed
+                    ? buildPausedOrFailed
                       ? CONSOLE_COPY.stopped
                       : CONSOLE_COPY.emptyBuilding
                     : undefined

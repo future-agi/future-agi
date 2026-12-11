@@ -195,7 +195,10 @@ DEBUG = os.getenv("DEBUG", "False").lower() in (
 # Open by default for self-host-friendly OSS conventions —
 # production deployments should tighten this via the ALLOWED_HOSTS env var
 # or enforce via a reverse proxy (nginx / Caddy / load balancer).
+from tfc.middleware.rl_host_routing import parse_rl_api_hosts  # noqa: E402
+
 ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
+RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Default: permissive — any browser origin can hit the API. Production
@@ -329,6 +332,7 @@ MIDDLEWARE = [
     "tfc.middleware.cors_origin.OriginCheckMiddleware",
     "tfc.middleware.schema_readiness.SchemaReadinessMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "tfc.middleware.rl_host_routing.RlHostRoutingMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -998,6 +1002,28 @@ HOSTED_RUNNER_LEASED_ROOM_MAX_CASES = _admission_env_int(
 HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS = _admission_env_int(
     "HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS", 4 * 60 * 60
 )
+
+
+def _validated_queue_setting(name: str, value: str, allowed: set[str]) -> str:
+    normalized = value.strip()
+    if normalized not in allowed:
+        raise ValueError(f"{name} must be one of {sorted(allowed)}, got {value!r}")
+    return normalized
+
+
+SIMULATION_RUNNER_LAUNCH_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_launch"},
+)
+SIMULATION_RUNNER_POLL_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_POLL_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_POLL_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_poll"},
+)
+TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS = os.getenv(
+    "TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""
+).strip()
 
 # Structured logging configuration with django-structlog
 # This provides:
@@ -1951,6 +1977,10 @@ if BASE_URL:
 _extra_csrf = os.getenv("EXTRA_CSRF_ORIGINS", "")
 if _extra_csrf:
     CSRF_TRUSTED_ORIGINS += [o.strip() for o in _extra_csrf.split(",") if o.strip()]
+
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts  # noqa: E402
+
+apply_rl_api_hosts(RL_API_HOSTS, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS)
 
 AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
