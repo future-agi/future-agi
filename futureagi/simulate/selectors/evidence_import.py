@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -1238,6 +1238,9 @@ class SessionTraces:
         self.environment_id = environment_id
         # (trace, session) of each such pair, as their cases name them, by project.
         self._pairs: dict[UUID, set[tuple[str, str]]] = {}
+        # (traces, sessions) covered by each preloaded project entry so a source
+        # added concurrently after ``preload`` is still checked.
+        self._preloaded: dict[UUID, tuple[frozenset[str], frozenset[str]]] = {}
 
     def tied(self, found: list[tuple]) -> Q:
         """The cases reading a trace of a case in ``found`` (rows of _TIE_FIELDS)
@@ -1287,11 +1290,91 @@ class SessionTraces:
                 )
         return same
 
+    def preload(
+        self,
+        *,
+        project_id: UUID | None = None,
+        sessions: Iterable[str] = (),
+        traces: Iterable[str] = (),
+    ) -> None:
+        """Ask Observe, outside any environment row lock, for every project that
+        will hold both session and trace/call cases once an incoming import
+        (``project_id``, ``sessions``, ``traces``) is stored. Caches each
+        project's pairs so a later ``import_readable`` reads nothing from
+        Observe under a lock and an unreachable Observe refuses before anything
+        is stored."""
+        held = (
+            EvidenceImportCase.no_workspace_objects.filter(
+                evidence_import__environment_id=self.environment_id,
+                evidence_import__project_id__isnull=False,
+                evidence_import__source_kind__in=(
+                    EvidenceImport.SourceKind.SESSION,
+                    *_TRACE_KINDS,
+                    EvidenceImport.SourceKind.ERROR_FEED,
+                ),
+            )
+            .order_by()
+            .values_list(
+                "evidence_import__project_id",
+                "evidence_import__source_kind",
+                "source_unit",
+                "source_id",
+            )
+            .distinct()
+        )
+        sessions_by_project: dict[UUID, set[str]] = defaultdict(set)
+        traces_by_project: dict[UUID, set[str]] = defaultdict(set)
+        for pid, kind, source_unit, source_id in held:
+            if (
+                _observe_unit(kind, source_unit or "")
+                == EvidenceImport.SourceKind.SESSION
+            ):
+                sessions_by_project[pid].add(source_id)
+            else:
+                traces_by_project[pid].add(source_id)
+        if project_id is not None:
+            sessions_by_project[project_id].update(sessions)
+            traces_by_project[project_id].update(traces)
+        for pid in sessions_by_project.keys() | traces_by_project.keys():
+            pid_traces = frozenset(traces_by_project[pid])
+            pid_sessions = frozenset(sessions_by_project[pid])
+            covered = self._preloaded.get(pid)
+            if (
+                covered is not None
+                and pid in self._pairs
+                and pid_traces <= covered[0]
+                and pid_sessions <= covered[1]
+            ):
+                continue
+            self._pairs[pid] = self._query_pairs(pid, pid_traces, pid_sessions)
+            self._preloaded[pid] = (pid_traces, pid_sessions)
+
+    def _query_pairs(
+        self, project_id: UUID, traces: frozenset[str], sessions: frozenset[str]
+    ) -> set[tuple[str, str]]:
+        if not (sessions and traces):
+            return set()
+        try:
+            return traces_in_sessions(str(project_id), sorted(traces), sorted(sessions))
+        except Exception as exc:  # noqa: BLE001 - Observe lookup errors map to 503
+            from simulate.services.hosted_harness import HostedHarnessError
+
+            logger.warning(
+                "evidence_trace_sessions_unreadable",
+                environment_id=str(self.environment_id),
+                error_type=type(exc).__name__,
+            )
+            raise HostedHarnessError(
+                "evidence_sources_unreadable",
+                "Could not read the sessions of the imported traces; try again",
+                status_code=503,
+            ) from exc
+
     def _of(self, project_id: UUID) -> set[tuple[str, str]]:
         """Each call or trace of a case of ``project_id`` in the environment that is
         in the session of another of its cases, with that session; none without
         cases of both kinds."""
-        if project_id in self._pairs:
+        if project_id in self._pairs and project_id not in self._preloaded:
             return self._pairs[project_id]
         held = (
             EvidenceImportCase.no_workspace_objects.filter(
@@ -1317,25 +1400,17 @@ class SessionTraces:
                 sessions.add(source_id)
             else:
                 traces.add(source_id)
-        pairs: set[tuple[str, str]] = set()
-        if sessions and traces:
-            try:
-                pairs = traces_in_sessions(
-                    str(project_id), sorted(traces), sorted(sessions)
-                )
-            except Exception as exc:
-                from simulate.services.hosted_harness import HostedHarnessError
-
-                logger.warning(
-                    "evidence_trace_sessions_unreadable",
-                    environment_id=str(self.environment_id),
-                    error_type=type(exc).__name__,
-                )
-                raise HostedHarnessError(
-                    "evidence_sources_unreadable",
-                    "Could not read the sessions of the imported traces; try again",
-                    status_code=503,
-                ) from exc
+        trace_set = frozenset(traces)
+        session_set = frozenset(sessions)
+        covered = self._preloaded.pop(project_id, None)
+        if (
+            covered is not None
+            and project_id in self._pairs
+            and trace_set <= covered[0]
+            and session_set <= covered[1]
+        ):
+            return self._pairs[project_id]
+        pairs = self._query_pairs(project_id, trace_set, session_set)
         self._pairs[project_id] = pairs
         return pairs
 
