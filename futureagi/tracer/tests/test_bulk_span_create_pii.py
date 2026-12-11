@@ -1868,6 +1868,28 @@ def test_bulk_container_text_repeating_a_key_is_written_again(
     assert json.loads(event_fi) == {"skill": {"n": 1}}
 
 
+@pytest.mark.parametrize("redaction", [True, False])
+def test_bulk_container_text_that_does_not_read_as_an_object_is_dropped(
+    auth_client, project, trace, redaction
+):
+    """A ``fi`` value held as text cut short cannot be shown free of the
+    evidence it holds, so the key is dropped and the rest is kept."""
+    _redaction(project, redaction)
+    cut = HIDDEN_FI_TEXT[: HIDDEN_FI_TEXT.index(FILE_PATH) + len(FILE_PATH)]
+    sent = {
+        **_span(project, trace, "bulk-pii-cut-fi"),
+        "span_attributes": {"fi": cut, "llm.model_name": "gpt-4o"},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-cut-fi")
+    assert FILE_PATH not in _stored_text(span)
+    assert "fi" not in span.span_attributes
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+
+
 def test_rest_container_text_repeating_a_key_is_written_again(
     trace_write_client, project, trace
 ):

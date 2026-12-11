@@ -69,7 +69,7 @@ def _without_file_evidence(attributes, prefix=""):
         if path in CONTAINER_KEYS and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
             cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
-            if cleaned is decoded and not repeated:
+            if decoded is not None and cleaned is decoded and not repeated:
                 # No evidence in it: the text stays as it was stored.
                 continue
             if cleaned and repeated:
