@@ -19,7 +19,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
-from ai_tools.tests.fixtures import make_dataset_with_rows, make_trace
+from ai_tools.tests.fixtures import make_dataset_with_rows, make_project, make_trace
 from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.requires_ee
@@ -167,6 +167,34 @@ def _evaluate(source_id, scope, context):
     )
 
 
+def _make_kb(organization, workspace, name):
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
+    kb = KnowledgeBaseFile.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        created_by="Test User",
+    )
+    kb.refresh_from_db()
+    assert kb.organization_id == organization.id
+    assert kb.workspace == workspace
+    return kb
+
+
+def _evaluate_with_kb(source_id, scope, context, kb_id):
+    return run_tool(
+        "evaluate_with_agent",
+        {
+            "source_id": str(source_id),
+            "input_scope": scope,
+            "criteria": _CRITERIA,
+            "kb_id": str(kb_id),
+        },
+        context,
+    )
+
+
 class TestEvaluateWithAgentSourceScope:
     def test_owner_evaluation_reads_the_row(
         self, tool_context, owned_row, model_clients
@@ -285,3 +313,226 @@ class TestOrchestratorInspectScope:
         assert own.get("row_id") == str(own_row.id)
         assert "error" in other
         assert _ROW_VALUE not in str(other)
+
+
+class TestOrchestratorKnowledgeBaseWorkspaceScope:
+    """evaluate_with_agent and EvalOrchestrator limit knowledge-base access to
+    the caller's workspace and organization."""
+
+    def test_sibling_workspace_caller_only_reaches_own_workspace_kb(
+        self,
+        tool_context,
+        sibling_workspace,
+        sibling_workspace_context,
+        foreign_org_context,
+        model_clients,
+    ):
+        own_project = make_project(
+            sibling_workspace_context, name="Sibling KB Eval Project"
+        )
+        own_trace = make_trace(sibling_workspace_context, project=own_project)
+        other_private_workspace = Workspace.objects.create(
+            name="Second Private KB Workspace",
+            organization=tool_context.organization,
+            is_default=False,
+            is_active=True,
+            created_by=tool_context.user,
+        )
+
+        own_kb = _make_kb(
+            sibling_workspace_context.organization,
+            sibling_workspace,
+            "Sibling Workspace Policies",
+        )
+        default_kb = _make_kb(
+            tool_context.organization,
+            tool_context.workspace,
+            "Default Workspace Policies",
+        )
+        other_private_kb = _make_kb(
+            tool_context.organization,
+            other_private_workspace,
+            "Other Private Policies",
+        )
+        unassigned_kb = _make_kb(
+            tool_context.organization,
+            None,
+            "Org Unassigned Policies",
+        )
+        foreign_kb = _make_kb(
+            foreign_org_context.organization,
+            foreign_org_context.workspace,
+            "Foreign Org Policies",
+        )
+
+        for disallowed_kb in (default_kb, other_private_kb, unassigned_kb, foreign_kb):
+            result = _evaluate_with_kb(
+                own_trace.id, "trace", sibling_workspace_context, disallowed_kb.id
+            )
+            assert result.is_error
+            assert result.error_code == "NOT_FOUND"
+            assert result.data is None
+            assert disallowed_kb.name not in result.content
+            assert disallowed_kb.name not in _sent_prompts(model_clients)
+            _assert_no_model_calls(model_clients)
+
+        malformed = _evaluate_with_kb(
+            own_trace.id, "trace", sibling_workspace_context, "not-a-uuid"
+        )
+        assert malformed.is_error
+        assert malformed.error_code == "NOT_FOUND"
+        _assert_no_model_calls(model_clients)
+
+        allowed = _evaluate_with_kb(
+            own_trace.id, "trace", sibling_workspace_context, own_kb.id
+        )
+        assert not allowed.is_error, allowed.content
+        assert allowed.data["result"] == "1.0"
+        assert own_kb.name in _sent_prompts(model_clients)
+        model_clients.run.assert_called_once()
+
+    def test_default_workspace_caller_sees_default_and_unassigned_kbs_only(
+        self,
+        tool_context,
+        sibling_workspace,
+        foreign_org_context,
+        model_clients,
+    ):
+        assert tool_context.workspace.is_default
+        own_project = make_project(tool_context, name="Default KB Eval Project")
+        own_trace = make_trace(tool_context, project=own_project)
+
+        default_kb = _make_kb(
+            tool_context.organization,
+            tool_context.workspace,
+            "Default Workspace Policies",
+        )
+        unassigned_kb = _make_kb(
+            tool_context.organization,
+            None,
+            "Org Unassigned Policies",
+        )
+        sibling_kb = _make_kb(
+            tool_context.organization,
+            sibling_workspace,
+            "Sibling Workspace Policies",
+        )
+        foreign_unassigned_kb = _make_kb(
+            foreign_org_context.organization,
+            None,
+            "Foreign Unassigned Policies",
+        )
+        foreign_default_kb = _make_kb(
+            foreign_org_context.organization,
+            foreign_org_context.workspace,
+            "Foreign Default Policies",
+        )
+
+        for disallowed_kb in (sibling_kb, foreign_unassigned_kb, foreign_default_kb):
+            result = _evaluate_with_kb(
+                own_trace.id, "trace", tool_context, disallowed_kb.id
+            )
+            assert result.is_error
+            assert result.error_code == "NOT_FOUND"
+            assert result.data is None
+            assert disallowed_kb.name not in result.content
+            _assert_no_model_calls(model_clients)
+
+        first_allowed = _evaluate_with_kb(
+            own_trace.id, "trace", tool_context, default_kb.id
+        )
+        assert not first_allowed.is_error, first_allowed.content
+        assert default_kb.name in _sent_prompts(model_clients)
+        assert model_clients.run.call_count == 1
+
+        second_allowed = _evaluate_with_kb(
+            own_trace.id, "trace", tool_context, unassigned_kb.id
+        )
+        assert not second_allowed.is_error, second_allowed.content
+        assert unassigned_kb.name in _sent_prompts(model_clients)
+        assert model_clients.run.call_count == 2
+
+    def test_orchestrator_search_kb_only_reaches_connected_workspace_kb(
+        self,
+        tool_context,
+        sibling_workspace,
+        sibling_workspace_context,
+        foreign_org_context,
+        model_clients,
+    ):
+        from ee.agenthub.eval_orchestrator import EvalConfig, EvalOrchestrator
+
+        own_project = make_project(
+            sibling_workspace_context, name="Orchestrator KB Scope Project"
+        )
+        own_trace = make_trace(sibling_workspace_context, project=own_project)
+        own_kb = _make_kb(
+            sibling_workspace_context.organization,
+            sibling_workspace,
+            "Sibling Policies",
+        )
+        default_kb = _make_kb(
+            tool_context.organization,
+            tool_context.workspace,
+            "Default Policies",
+        )
+        foreign_kb = _make_kb(
+            foreign_org_context.organization,
+            foreign_org_context.workspace,
+            "Foreign Policies",
+        )
+
+        orchestrator = EvalOrchestrator(
+            eval_config=EvalConfig(
+                criteria=_CRITERIA,
+                input_scope="trace",
+                source_id=str(own_trace.id),
+                kb_id=str(own_kb.id),
+                organization_id=str(sibling_workspace_context.organization_id),
+                workspace=sibling_workspace,
+            ),
+            scout_brief={"available_resources": {}},
+        )
+        unconnected = EvalOrchestrator(
+            eval_config=EvalConfig(
+                criteria=_CRITERIA,
+                input_scope="trace",
+                source_id=str(own_trace.id),
+                kb_id=None,
+                organization_id=str(sibling_workspace_context.organization_id),
+                workspace=sibling_workspace,
+            ),
+            scout_brief={"available_resources": {}},
+        )
+
+        with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+            indexer.return_value.search.return_value = [
+                {"chunk_text": "synthetic-kb-chunk"}
+            ]
+
+            for other_kb in (default_kb, foreign_kb):
+                denied = orchestrator._execute_tool(
+                    "search_kb",
+                    {"query": "policy", "kb_id": str(other_kb.id)},
+                )
+                assert denied == {"error": "Knowledge base not found.", "chunks": []}
+                assert "synthetic-kb-chunk" not in str(denied)
+
+            for kb in (own_kb, default_kb):
+                no_kb = unconnected._execute_tool(
+                    "search_kb",
+                    {"query": "policy", "kb_id": str(kb.id)},
+                )
+                assert no_kb == {"error": "Knowledge base not found.", "chunks": []}
+
+            indexer.return_value.search.assert_not_called()
+
+            connected = orchestrator._execute_tool(
+                "search_kb",
+                {"query": "policy", "kb_id": str(own_kb.id)},
+            )
+            assert connected["kb_id"] == str(own_kb.id)
+            assert connected["chunks"] == [{"chunk_text": "synthetic-kb-chunk"}]
+            indexer.return_value.search.assert_called_once_with(
+                kb_id=str(own_kb.id), query="policy", top_k=5
+            )
