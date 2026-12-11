@@ -128,6 +128,33 @@ describe("At the running cap", () => {
     expect(document.body.textContent).not.toMatch(/Most running at once/);
   });
 
+  it("shows and validates against the effective deployment ceiling when caps clamp operator.maxActivePerWorkspace", async () => {
+    const { default: SandboxSettingsPage } = await import(
+      "../settings/SandboxSettingsPage"
+    );
+    const { settingsView } = await import("./helpers");
+    const base = settingsView();
+    const clampedView = settingsView({
+      settings: {},
+      operator: { ...base.operator, maxActivePerWorkspace: 10 },
+      caps: { ...base.caps, maxActiveSandboxes: 2 },
+    });
+    const api = fakeApi({
+      settings: vi.fn(async () => clampedView),
+    });
+    renderSandboxes(<SandboxSettingsPage />, { api });
+    const field = await screen.findByTestId("settings-max-active");
+    expect(field).toHaveValue(2);
+    expect(field).toHaveAttribute("max", "2");
+    expect(field.closest(".MuiFormControl-root")).toHaveTextContent(
+      "Up to 2 on this deployment (set by deployment ceiling).",
+    );
+    fireEvent.change(field, { target: { value: "10" } });
+    expect(field.closest(".MuiFormControl-root")).toHaveTextContent(
+      "A whole number from 1 to 2",
+    );
+  });
+
   it("tells a member who can review the limit", async () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
