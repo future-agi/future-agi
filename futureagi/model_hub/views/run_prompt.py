@@ -404,6 +404,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         exposing plaintext secrets."""
         try:
             from cryptography.fernet import InvalidToken
+
             from integrations.services.credentials import CredentialManager
 
             decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))

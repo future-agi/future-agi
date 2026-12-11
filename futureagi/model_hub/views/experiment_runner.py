@@ -1326,9 +1326,9 @@ class ExperimentRunner:
                 dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
             )
             effective_run_prompt_config.setdefault("trace_id", row_trace_id)
-            effective_run_prompt_config.setdefault(
-                "experiment_id", str(self.experiment.id)
-            )
+            exp_id = getattr(self.experiment, "id", None)
+            if exp_id is not None:
+                effective_run_prompt_config.setdefault("experiment_id", str(exp_id))
             effective_run_prompt_config.setdefault("row_id", str(row.id))
             effective_run_prompt_config.setdefault("column_id", str(column.id))
 
