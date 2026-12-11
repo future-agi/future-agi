@@ -282,29 +282,39 @@ func TestBudgetCapRefusesThenReadmitsAfterExpiryDay(t *testing.T) {
 	}
 }
 
-// commitRaceHook calls race just before every pipeline that holds a seen
-// commit's HSETNX is sent, so a test can write the watched keys in between.
-type commitRaceHook struct {
-	race func(ctx context.Context, hsetnx []redis.Cmder)
+// pipelineRaceHook calls race just before every pipeline that holds a command
+// match accepts is sent, so a test can write the watched keys in between.
+type pipelineRaceHook struct {
+	match func(c redis.Cmder) bool
+	race  func(ctx context.Context, matched []redis.Cmder)
 }
 
-func (h commitRaceHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h pipelineRaceHook) DialHook(next redis.DialHook) redis.DialHook { return next }
 
-func (h commitRaceHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+func (h pipelineRaceHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
 
-func (h commitRaceHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+func (h pipelineRaceHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []redis.Cmder) error {
-		var hsetnx []redis.Cmder
+		var matched []redis.Cmder
 		for _, c := range cmds {
-			if c.Name() == "hsetnx" {
-				hsetnx = append(hsetnx, c)
+			if h.match(c) {
+				matched = append(matched, c)
 			}
 		}
-		if len(hsetnx) > 0 {
-			h.race(ctx, hsetnx)
+		if len(matched) > 0 {
+			h.race(ctx, matched)
 		}
 		return next(ctx, cmds)
 	}
+}
+
+// isSeenCommit matches a seen commit's field write.
+func isSeenCommit(c redis.Cmder) bool { return c.Name() == "hsetnx" }
+
+// isLedgerCharge matches the reservation ledger write of a charge EXEC.
+func isLedgerCharge(c redis.Cmder) bool {
+	a := c.Args()
+	return c.Name() == "set" && len(a) > 1 && a[1] == seenBudgetKey
 }
 
 func TestSeenCommitConflictWithTheSameItemIsReused(t *testing.T) {
@@ -314,7 +324,7 @@ func TestSeenCommitConflictWithTheSameItemIsReused(t *testing.T) {
 	attempts := 0
 	// Another collector commits the same item between this one's read and
 	// its EXEC, which aborts the EXEC.
-	db.r.AddHook(commitRaceHook{race: func(ctx context.Context, hsetnx []redis.Cmder) {
+	db.r.AddHook(pipelineRaceHook{match: isSeenCommit, race: func(ctx context.Context, hsetnx []redis.Cmder) {
 		attempts++
 		if attempts > 1 {
 			return
@@ -350,7 +360,7 @@ func TestSeenCommitConflictIsRetriedABoundedNumberOfTimes(t *testing.T) {
 	attempts := 0
 	// Every attempt's watched key changes under it (another field of the same
 	// key), so the conflict never clears.
-	db.r.AddHook(commitRaceHook{race: func(ctx context.Context, hsetnx []redis.Cmder) {
+	db.r.AddHook(pipelineRaceHook{match: isSeenCommit, race: func(ctx context.Context, hsetnx []redis.Cmder) {
 		attempts++
 		key := hsetnx[0].Args()[1].(string)
 		if err := other.HSet(ctx, key, fmt.Sprintf("rival-%d", attempts), SeenAnyCommitter).Err(); err != nil {
@@ -370,6 +380,41 @@ func TestSeenCommitConflictIsRetriedABoundedNumberOfTimes(t *testing.T) {
 	for _, k := range db.r.Keys(ctx, seenKeyPrefix+"*").Val() {
 		if v := db.r.HGet(ctx, k, item.ItemHash).Val(); v != "" {
 			t.Fatalf("aborted commits wrote the item: %s=%q", k, v)
+		}
+	}
+}
+
+func TestSeenLedgerContentionIsNotReplayedByTheCommitRetry(t *testing.T) {
+	db, ctx := budgetDB(t)
+	other := redis.NewClient(db.r.Options())
+	t.Cleanup(func() { _ = other.Close() })
+	charges := 0
+	// Another collector writes the ledger witness (same value) before every
+	// charge EXEC, so each charge is aborted and the reservation runs out of
+	// its own attempts.
+	db.r.AddHook(pipelineRaceHook{match: isLedgerCharge, race: func(ctx context.Context, _ []redis.Cmder) {
+		charges++
+		v, err := other.Get(ctx, seenBudgetWitness).Result()
+		if err == nil {
+			err = other.Set(ctx, seenBudgetWitness, v, 0).Err()
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}})
+	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
+	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	s.Commit(ctx, []Item{item}, SeenStamp{})
+
+	if charges != seenLedgerAttempts {
+		t.Fatalf("ledger charges = %d, want %d (the reservation's own attempts, not run again per commit attempt)", charges, seenLedgerAttempts)
+	}
+	if st := s.Stats(); st.RedisErrors != 1 {
+		t.Fatalf("a ledger that stays contended must count once: %+v", st)
+	}
+	for _, k := range db.r.Keys(ctx, seenKeyPrefix+"*").Val() {
+		if v := db.r.HGet(ctx, k, item.ItemHash).Val(); v != "" {
+			t.Fatalf("an uncharged commit wrote the item: %s=%q", k, v)
 		}
 	}
 }

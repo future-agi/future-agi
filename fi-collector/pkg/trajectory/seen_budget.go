@@ -24,7 +24,16 @@ const (
 // when a concurrent write to its keys aborts the commit EXEC.
 const seenCommitConflictAttempts = 3
 
+// seenLedgerAttempts bounds how many times in all one chunk's reservation is
+// charged when concurrent charges keep changing the ledger.
+const seenLedgerAttempts = 3
+
 var errLedger = errors.New("incomplete seen-store reservation ledger")
+
+// errLedgerContended reports a ledger that stayed contended through every
+// reservation attempt. It is not redis.TxFailedErr, so the chunk is not run
+// again on top of those attempts.
+var errLedgerContended = errors.New("seen-store reservation ledger stayed contended")
 
 type budgetField struct {
 	key, field, value, prior string
@@ -163,8 +172,10 @@ func (s *SeenStore) reserve(ctx context.Context, limit int64, fs []budgetField) 
 // Snapshot a bounded group of fields under WATCH. A competing write/erase
 // between reservation and mutation makes EXEC fail with redis.TxFailedErr:
 // nothing in it ran, so the caller may run the chunk again, which re-reads
-// every field. Never replay an ambiguous data EXEC (a transport failure).
-// All field writes precede all expirations in the same transaction.
+// every field. A ledger that stays contended returns errLedgerContended
+// instead, so its attempts are not repeated. Never replay an ambiguous data
+// EXEC (a transport failure). All field writes precede all expirations in
+// the same transaction.
 func (s *SeenStore) writeChunk(ctx context.Context, limit int64, fs []budgetField) error {
 	keys := make([]string, 0, len(fs))
 	seen := map[string]bool{}
@@ -201,11 +212,14 @@ func (s *SeenStore) writeChunk(ctx context.Context, limit int64, fs []budgetFiel
 		// Bounded optimistic retries on ledger contention only; no data writes
 		// have happened yet. No retries on ambiguous transport failures.
 		var err error
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := 0; attempt < seenLedgerAttempts; attempt++ {
 			err = s.reserve(ctx, limit, fs)
 			if err != redis.TxFailedErr || ctx.Err() != nil {
 				break
 			}
+		}
+		if err == redis.TxFailedErr {
+			return errLedgerContended
 		}
 		if err != nil {
 			return err
