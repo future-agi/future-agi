@@ -4,6 +4,7 @@ import math
 
 from rest_framework import serializers
 
+from simulate.constants.hosted_harness import HARNESS_SUB_GOAL_REASON_MAX_LENGTH
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkTrialArtifactsSerializer,
     HarnessBenchmarkVerdictSerializer,
@@ -79,9 +80,7 @@ class HarnessEventBatchSerializer(serializers.Serializer):
 class HarnessSubGoalSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     held = serializers.BooleanField(allow_null=True)
-    reason = serializers.CharField(
-        required=False, allow_null=True, allow_blank=True, max_length=2000
-    )
+    reason = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     judged = serializers.BooleanField()
     verdict = serializers.ChoiceField(
         choices=("pass", "fail", "not_applicable", "inconclusive", "unmeasured"),
@@ -96,6 +95,11 @@ class HarnessSubGoalSerializer(serializers.Serializer):
     subject = serializers.RegexField(
         rf"^(task|{WORKER_SUBJECT_PREFIX}.*\S.*)$", required=False, max_length=255
     )
+
+    def validate_reason(self, value: str | None) -> str | None:
+        if value is None or len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+            return value
+        return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
 
 
 class HarnessMetricEvaluationSerializer(serializers.Serializer):

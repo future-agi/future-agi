@@ -48,18 +48,26 @@ def test_a_sub_goal_s_verdict_is_accepted_and_an_unknown_one_refused():
     assert HarnessSubGoalSerializer(data=_GOALS[3]).is_valid()
 
 
-def test_sub_goal_serializer_accepts_non_positive_cited_turn_and_caps_reason():
+def test_sub_goal_serializer_accepts_non_positive_cited_turn_and_truncates_reason():
     for cited_turn in (0, -1, 1, 5, None):
         serializer = HarnessSubGoalSerializer(
             data={**_GOALS[0], "cited_turn": cited_turn}
         )
         assert serializer.is_valid(), serializer.errors
 
-    assert HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2000}).is_valid()
-    assert (
-        HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2001}).is_valid()
-        is False
+    at_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2000})
+    assert at_limit.is_valid(), at_limit.errors
+    assert at_limit.validated_data["reason"] == "r" * 2000
+
+    over_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 5000})
+    assert over_limit.is_valid(), over_limit.errors
+    assert over_limit.validated_data["reason"] == "r" * 2000
+
+    padded_over_limit = HarnessSubGoalSerializer(
+        data={**_GOALS[0], "reason": "a" * 1995 + " " * 10 + "b" * 100}
     )
+    assert padded_over_limit.is_valid(), padded_over_limit.errors
+    assert padded_over_limit.validated_data["reason"] == "a" * 1995
 
 
 @pytest.mark.parametrize(
