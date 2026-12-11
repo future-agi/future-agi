@@ -74,12 +74,18 @@ const groupSx = {
  */
 const seedOf = (initial) => {
   const used = initial?.questions?.[0]?.configured_eval;
+  // An earlier result about calls no built-in scope names doesn't keep their
+  // ids, so scoring it again chooses no scope (never All in its place).
+  const selectionLost =
+    initial?.selection_kind === "calls" &&
+    !SCOPES.some((one) => one.label === initial?.note);
   return {
     evalName: used?.name || null,
     picked: used?.mapping || {},
-    scope:
-      SCOPES.find((one) => one.label === initial?.note)?.value ||
-      SCOPES[0].value,
+    scope: selectionLost
+      ? ""
+      : SCOPES.find((one) => one.label === initial?.note)?.value ||
+        SCOPES[0].value,
   };
 };
 
@@ -192,9 +198,11 @@ export default function UseEvaluationComposer({
   const shownN = checked ? checked.ready : requested;
   const waiting = !evaluation
     ? "the cost shows once an evaluation is chosen"
-    : mapped
-      ? "the cost shows once the trials are checked"
-      : "the cost shows once every field is mapped";
+    : !mapped
+      ? "the cost shows once every field is mapped"
+      : !scope
+        ? "the cost shows once the trials are chosen"
+        : "the cost shows once the trials are checked";
 
   const row = (one) => (
     <MenuItem key={one.key} value={one.key}>
@@ -379,6 +387,12 @@ export default function UseEvaluationComposer({
             }}
             runLabel={runLabel}
           />
+          {scope === "" && (
+            <Alert severity="info" data-testid="eval-scope-lost">
+              Pick which trials to read. The earlier evaluation&apos;s selection
+              isn&apos;t kept.
+            </Alert>
+          )}
 
           <ScopeReview
             requested={requested}

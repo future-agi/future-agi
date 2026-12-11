@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -79,6 +79,13 @@ export default function EvaluateTab({
   const letHandOffGo = () => {
     if (askFor) onAskCallsUsed?.();
   };
+  // The latest, for the settle effect below, which runs only when the list
+  // changes.
+  const letHandOffGoRef = useRef(letHandOffGo);
+  letHandOffGoRef.current = letHandOffGo;
+  // A launch from this visit got no answer. Only its settling lets the hand-off
+  // go: one lost on an earlier visit leaves a newer hand-off alone.
+  const lostHere = useRef(false);
   const openAsk = (id) => {
     letHandOffGo();
     setPicked(id);
@@ -98,10 +105,18 @@ export default function EvaluateTab({
       // Ticked calls are asked about with a question, not an evaluation.
       setMode(MODES.ASK);
       setComposing(true);
+      lostHere.current = false;
     }
   }, [askFor]);
   // "Ask again" (a seed) never gets the handed-over calls.
   const selectedIds = seed ? null : askFor?.callIds ?? null;
+  // Cancel lets the hand-off go too, from either composer.
+  const cancelCompose = asks.length
+    ? () => {
+        letHandOffGo();
+        setComposing(false);
+      }
+    : undefined;
   const launched = (id) => {
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
     setSeed(null);
@@ -114,6 +129,7 @@ export default function EvaluateTab({
   // again.
   const listed = JSON.stringify(asks.map((ask) => [ask.id, requestOfAsk(ask)]));
   const maybeLaunched = () => {
+    lostHere.current = true;
     // A list that failed to load says nothing about what was there.
     if (!error)
       noteListed(
@@ -126,6 +142,10 @@ export default function EvaluateTab({
     if (!executionId) return;
     const settled = settleListed(executionId, JSON.parse(listed));
     if (settled) {
+      if (lostHere.current) {
+        lostHere.current = false;
+        letHandOffGoRef.current();
+      }
       setSeed(null);
       setPicked(settled);
       setComposing(false);
@@ -266,9 +286,12 @@ export default function EvaluateTab({
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
+          {/* A saved result open: no tab is showing, so either opens. */}
           <SegmentedTabs
-            value={mode}
-            onChange={(_, value) => value !== mode && compose(null, value)}
+            value={isComposing ? mode : false}
+            onChange={(_, value) =>
+              (!isComposing || value !== mode) && compose(null, value)
+            }
           >
             <Tab value={MODES.ASK} label="Ask a question" />
             <Tab value={MODES.EVALUATION} label="Use an evaluation" />
@@ -284,7 +307,7 @@ export default function EvaluateTab({
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
-              onCancel={asks.length ? () => setComposing(false) : undefined}
+              onCancel={cancelCompose}
               onLaunched={launched}
               onMaybeLaunched={maybeLaunched}
             />
@@ -296,14 +319,7 @@ export default function EvaluateTab({
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
-              onCancel={
-                asks.length
-                  ? () => {
-                      letHandOffGo();
-                      setComposing(false);
-                    }
-                  : undefined
-              }
+              onCancel={cancelCompose}
               selectedIds={selectedIds}
               onSelectionUsed={onAskCallsUsed}
               onLaunched={launched}
