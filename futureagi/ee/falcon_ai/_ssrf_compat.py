@@ -184,7 +184,7 @@ def _is_hosted() -> bool:
 
         if is_cloud_env(cloud_deployment):
             return True
-    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+    except Exception:  # noqa: BLE001, S110 - fail closed; the cause is not exposed
         pass
     try:
         mod = importlib.import_module("tfc.views.deployment_mode")
