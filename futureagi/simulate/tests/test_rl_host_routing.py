@@ -12,7 +12,11 @@ from simulate.tests.test_rl_front_door import _Client, published_lock, trainer_c
 from simulate.tests.test_rl_ready_releases import _manifest
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.middleware.rl_host_routing import apply_rl_api_hosts, rl_api_base_url
+from tfc.middleware.rl_host_routing import (
+    apply_rl_api_hosts,
+    parse_rl_api_hosts,
+    rl_api_base_url,
+)
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 pytestmark = pytest.mark.django_db
@@ -55,12 +59,22 @@ def test_apply_rl_api_hosts_empty_noop():
 def test_apply_rl_api_hosts_extends_restricted_allowed_hosts_and_csrf():
     allowed = ["api.example.com"]
     csrf = ["https://api.example.com"]
-    apply_rl_api_hosts(["rl.example.com", "*.wildcard.example.com", "*"], allowed, csrf)
-    assert allowed == ["api.example.com", "rl.example.com", "*.wildcard.example.com"]
-    assert "*" not in allowed
+    apply_rl_api_hosts(["rl.example.com", "rl2.example.com."], allowed, csrf)
+    assert allowed == ["api.example.com", "rl.example.com", "rl2.example.com"]
     assert "https://rl.example.com" in csrf
     assert "http://rl.example.com" in csrf
-    assert all("*" not in origin for origin in csrf)
+    assert "https://rl2.example.com" in csrf
+
+
+@pytest.mark.parametrize(
+    "bad_host",
+    ["*", "*.wildcard.example.com", "rl.example.com:9000"],
+)
+def test_rl_api_hosts_rejects_wildcards_and_ports(bad_host):
+    with pytest.raises(ValueError):
+        parse_rl_api_hosts([bad_host])
+    with pytest.raises(ValueError):
+        apply_rl_api_hosts([bad_host], ["api.example.com"], [])
 
 
 def test_apply_rl_api_hosts_keeps_wildcard_allowed_hosts():
@@ -343,3 +357,15 @@ def test_ready_rl_access_base_url_uses_rl_host_when_configured(
         body_rl = resp_rl.json()
         body_rl = body_rl.get("result", body_rl)
         assert body_rl["base_url"] == "http://rl.example.com"
+
+
+def test_rl_api_base_url_uses_base_url_scheme_behind_proxy():
+    from django.test import RequestFactory
+
+    with override_settings(
+        BASE_URL="https://api.futureagi.com",
+        RL_API_HOSTS=["rl.futureagi.com"],
+    ):
+        req = RequestFactory().get("/", HTTP_HOST="api.futureagi.com", secure=False)
+        assert req.scheme == "http"
+        assert rl_api_base_url(req) == "https://rl.futureagi.com"

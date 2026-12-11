@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -245,13 +245,11 @@ def viewer_denied(action, *, advice=None):
     return mark
 
 
-def _is_simulation_route(request) -> bool:
-    if request.path.startswith(_VIEWER_REASON_PREFIX):
-        return True
-    if getattr(request, "urlconf", None) == "simulate.rl_root_urls":
-        return True
-    func = getattr(getattr(request, "resolver_match", None), "func", None)
-    return (getattr(func, "__module__", "") or "").startswith("simulate.")
+def _is_simulation_route(request: HttpRequest) -> bool:
+    return (
+        request.path.startswith(_VIEWER_REASON_PREFIX)
+        or getattr(request, "urlconf", None) == "simulate.rl_root_urls"
+    )
 
 
 def workspace_write_denied(request) -> PermissionDenied:

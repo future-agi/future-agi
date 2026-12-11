@@ -189,8 +189,10 @@ DEBUG = os.getenv("DEBUG", "False").lower() in (
 # Open by default for self-host-friendly OSS conventions —
 # production deployments should tighten this via the ALLOWED_HOSTS env var
 # or enforce via a reverse proxy (nginx / Caddy / load balancer).
+from tfc.middleware.rl_host_routing import parse_rl_api_hosts  # noqa: E402
+
 ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
-RL_API_HOSTS = [h.lower() for h in _split_env("RL_API_HOSTS")]
+RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Default: permissive — any browser origin can hit the API. Production
