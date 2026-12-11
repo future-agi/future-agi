@@ -136,8 +136,7 @@ class TestMCPConnectorServerUrlMasking:
         client = password_sign_in(user, workspace)
         create_url = "https://mcp.example.com/mcp?api_key=sk_create_42&mode=read"
         expected_create_masked = (
-            "https://mcp.example.com/mcp"
-            f"?api_key={ENCRYPTED_SENTINEL}&mode=read"
+            f"https://mcp.example.com/mcp?api_key={ENCRYPTED_SENTINEL}&mode=read"
         )
 
         create_resp = client.post(
