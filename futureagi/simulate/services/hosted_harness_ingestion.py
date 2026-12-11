@@ -20,6 +20,7 @@ from django.db.models import Avg, Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
     SCENARIO_FAILURE_CODES,
@@ -789,6 +790,40 @@ def _record_attempt_tool_trace(
     attempt.save(update_fields=["uploaded_tool_traces", "updated_at"])
 
 
+def _record_existing_attempt_tool_trace(
+    attempt_id: Any,
+    *,
+    kind: str,
+    scenario_key: str | None,
+    digest: str,
+) -> None:
+    if kind != "tool_trace" or not scenario_key:
+        return
+    with transaction.atomic():
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .get(id=attempt_id)
+        )
+        _assert_current_attempt(attempt)
+        _record_attempt_tool_trace(
+            attempt,
+            kind=kind,
+            scenario_key=scenario_key,
+            digest=digest,
+        )
+
+
+def _artifact_object_exists(object_key: str) -> bool:
+    try:
+        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return False
+        raise
+    return True
+
+
 def ingest_artifact(
     attempt: HostedHarnessAttempt,
     *,
@@ -810,6 +845,7 @@ def ingest_artifact(
         raise HostedHarnessError(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
+    stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -836,20 +872,25 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
-            _record_attempt_tool_trace(
-                attempt,
-                kind=kind,
-                scenario_key=scenario_key,
-                digest=existing.sha256,
-            )
-            return existing, False
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            raise HostedHarnessError(
-                "artifact_budget_exceeded",
-                "artifact exceeds the remaining job upload budget",
-                status_code=413,
-            )
+            stored = existing
+        else:
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
+
+    # Checked outside the transaction so row locks are not held over storage I/O.
+    if stored is not None and _artifact_object_exists(stored.object_key):
+        _record_existing_attempt_tool_trace(
+            attempt.id,
+            kind=kind,
+            scenario_key=scenario_key,
+            digest=stored.sha256,
+        )
+        return stored, False
 
     temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     actual_size = 0
@@ -886,6 +927,11 @@ def ingest_artifact(
         TRIAL_MEDIA_PREFIX if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS else "alk-harness/"
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
+    if stored is not None:
+        # Restoring a missing object: keep the row's own key and type, and leave the job's
+        # byte accounting alone because the row was already counted when it was created.
+        object_key = stored.object_key
+        content_type = stored.content_type
     try:
         get_storage_client().put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
@@ -898,6 +944,14 @@ def ingest_artifact(
         # Every scenario can upload artifacts concurrently; do not retain a spooled file when
         # storage is unavailable or rejects the object.
         temporary.close()
+    if stored is not None:
+        _record_existing_attempt_tool_trace(
+            attempt.id,
+            kind=kind,
+            scenario_key=scenario_key,
+            digest=stored.sha256,
+        )
+        return stored, False
 
     try:
         with transaction.atomic():

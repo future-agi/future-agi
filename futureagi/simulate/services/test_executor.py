@@ -4272,6 +4272,15 @@ class TestExecutor:
                 # when multiple async tasks complete simultaneously
                 try:
                     with transaction.atomic():
+                        # The run row before the call row, as the harness eval
+                        # queue and unstamp paths take them; the completion
+                        # check below updates the run while the call is held.
+                        (
+                            TestExecution.objects.select_for_update()
+                            .filter(id=call_execution.test_execution_id)
+                            .values_list("id", flat=True)
+                            .first()
+                        )
                         # Refresh again with select_for_update to get latest state
                         call_execution_locked = (
                             CallExecution.objects.select_for_update().get(
