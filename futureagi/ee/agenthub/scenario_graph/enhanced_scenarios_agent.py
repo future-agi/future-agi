@@ -7,7 +7,7 @@ import random
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Union
+from typing import Any
 
 import pandas as pd
 
