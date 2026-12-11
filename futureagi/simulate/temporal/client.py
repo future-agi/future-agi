@@ -903,6 +903,40 @@ async def _signal_agent_fix_admitted_async(
         raise
 
 
+def signal_agent_fix_ended(
+    fix_run_id: str, *, segment: int = 0, state: str = ""
+) -> None:
+    """Wake a running AgentFixWorkflow immediately after a terminal state commits."""
+    async_to_sync(_signal_agent_fix_ended_async)(
+        fix_run_id, segment=segment, state=state
+    )
+
+
+async def _signal_agent_fix_ended_async(
+    fix_run_id: str, *, segment: int = 0, state: str = ""
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from simulate.temporal.types.agent_fix import AgentFixEndedSignal
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        await handle.signal(
+            "ended",
+            AgentFixEndedSignal(segment=segment, state=state),
+        )
+    except RPCError as exc:
+        if exc.status in (
+            RPCStatusCode.NOT_FOUND,
+            RPCStatusCode.FAILED_PRECONDITION,
+        ):
+            # Workflow has not started yet or already exited; fallback watch checks DB state.
+            return
+        raise
+
+
 def agent_fix_workflow_running(fix_run_id: str, *, segment: int = 0) -> bool:
     return async_to_sync(_agent_fix_workflow_running_async)(fix_run_id, segment=segment)
 

@@ -27706,6 +27706,34 @@ export interface AgentFixCheckRunCreatedApi {
   run_id: string;
 }
 
+export interface AgentFixCheckRunCancelRequestApi {
+  /** @maxLength 64 */
+  reason?: string;
+}
+
+export type AgentFixCheckRunCancelResponseApiState =
+  (typeof AgentFixCheckRunCancelResponseApiState)[keyof typeof AgentFixCheckRunCancelResponseApiState];
+
+export const AgentFixCheckRunCancelResponseApiState = {
+  received: "received",
+  queued: "queued",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
+export interface AgentFixCheckRunCancelResponseApi {
+  run_id: string;
+  state: AgentFixCheckRunCancelResponseApiState;
+}
+
 export type AgentFixEngineReportApiCheckpoint = {
   [key: string]: unknown;
 } | null;

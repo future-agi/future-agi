@@ -1081,6 +1081,17 @@ def _worst_case(evals: Any) -> Any:
     )
 
 
+def is_baseline_label(label: str) -> bool:
+    """Whether ``label`` names a baseline or variations check run."""
+    normalized = label.strip().lower()
+    return (
+        normalized == VARIATIONS_LABEL
+        or normalized == "baseline"
+        or normalized.startswith("baseline-")
+        or bool(_BASELINE_LABEL.match(label))
+    )
+
+
 def is_graded_label(label: str) -> bool:
     """Whether a winner's grading reads a check run with this label: the base version's
     baseline repeats and a candidate's final check. No other check run is ever graded."""

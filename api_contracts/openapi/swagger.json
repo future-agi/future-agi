@@ -73047,6 +73047,56 @@
                 }
             ]
         },
+        "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/cancel/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-engine_check-runs_cancel_check_run",
+                "summary": "The calls the improvement engine makes from its sandbox, for its one fix run.",
+                "description": "Fields these routes do not know are ignored, not refused: the engine template and the\nplatform ship apart, and a newer template must still be heard by an older platform.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixCheckRunCancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixCheckRunCancelResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/agent-fix-engine/{id}/report/": {
             "post": {
                 "operationId": "simulate_api_agent-fix-engine_report",
@@ -194954,6 +195004,49 @@
                     "title": "Run id",
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "AgentFixCheckRunCancelRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentFixCheckRunCancelResponse": {
+            "required": [
+                "run_id",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "received",
+                        "queued",
+                        "admitted",
+                        "provisioning",
+                        "running",
+                        "finalizing",
+                        "cleaning_up",
+                        "retry_wait",
+                        "parked",
+                        "completed",
+                        "failed",
+                        "canceled"
+                    ]
                 }
             }
         },

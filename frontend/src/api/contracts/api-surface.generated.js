@@ -1086,6 +1086,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/agent-fix-engine/{id}/candidates/": ["post"],
       "/simulate/api/agent-fix-engine/{id}/check-runs/": ["post"],
       "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/": ["get"],
+      "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/cancel/": [
+        "post",
+      ],
       "/simulate/api/agent-fix-engine/{id}/report/": ["post"],
       "/simulate/api/agent-fix-engine/{id}/source/": ["get"],
       "/simulate/api/agent-fix-engine/{id}/submitted/": ["get"],
@@ -2956,6 +2959,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-engine/{id}/candidates/": ["post"],
   "/simulate/api/agent-fix-engine/{id}/check-runs/": ["post"],
   "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/": ["get"],
+  "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/cancel/": ["post"],
   "/simulate/api/agent-fix-engine/{id}/report/": ["post"],
   "/simulate/api/agent-fix-engine/{id}/source/": ["get"],
   "/simulate/api/agent-fix-engine/{id}/submitted/": ["get"],

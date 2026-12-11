@@ -22,7 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from structlog.testing import capture_logs
 
-from accounts.models import Organization, Workspace
+from accounts.models import Organization, User, Workspace
 from conftest import WorkspaceAwareAPIClient
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
@@ -5097,3 +5097,479 @@ def test_relaunched_candidates_serialize_sequential_display_numbers(
     second = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, attempt=102)
     standalone = AgentFixCandidateSerializer(second).data
     assert (standalone["attempt"], standalone["display_number"]) == (102, 2)
+
+
+class TestEngineCancelCheckRunAndEndedSignal:
+    def test_engine_cancels_active_candidate_check_run_and_signals_workflow(
+        self, api_client, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        fix_run = _armed(_fix_run(source_run))
+        candidate = _candidate(fix_run, attempt=1)
+        run = _check(
+            fix_run,
+            label="c1-target-r2",
+            version_id=candidate.agent_version_id,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{run.id}/cancel/",
+                data={"reason": "authoring_runtime_validation_failed"},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        assert response.json() == {"run_id": str(run.id), "state": "cleaning_up"}
+        run.refresh_from_db()
+        assert run.state == HostedHarnessJob.State.CLEANING_UP
+        assert run.cancel_reason == "fix_sibling_canceled"
+        first_requested_at = run.cancel_requested_at
+        assert first_requested_at is not None
+        temporal.cancel_run.assert_called_once_with(str(run.id))
+
+        # Repeat cancel while already cleaning_up is idempotent and preserves cancel metadata.
+        temporal.cancel_run.reset_mock()
+        with django_capture_on_commit_callbacks(execute=True):
+            repeat = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{run.id}/cancel/",
+                data={"reason": "sibling_failed"},
+                format="json",
+            )
+        assert repeat.status_code == 200, repeat.content
+        assert repeat.json() == {"run_id": str(run.id), "state": "cleaning_up"}
+        run.refresh_from_db()
+        assert run.cancel_requested_at == first_requested_at
+        assert run.cancel_reason == "fix_sibling_canceled"
+        temporal.cancel_run.assert_called_once_with(str(run.id))
+
+    @pytest.mark.parametrize(
+        ("initial_state", "expected_state"),
+        [
+            (HostedHarnessJob.State.QUEUED, HostedHarnessJob.State.CLEANING_UP),
+            (HostedHarnessJob.State.PARKED, HostedHarnessJob.State.CANCELED),
+        ],
+        ids=["queued-pre-launch", "parked"],
+    )
+    def test_engine_cancels_pre_running_and_parked_check_runs_and_signals_workflow(
+        self,
+        api_client,
+        source_run,
+        temporal,
+        django_capture_on_commit_callbacks,
+        initial_state,
+        expected_state,
+    ):
+        fix_run = _armed(_fix_run(source_run))
+        candidate = _candidate(fix_run, attempt=1)
+        run = _check(
+            fix_run,
+            label="c1-target-r2",
+            version_id=candidate.agent_version_id,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            state=initial_state
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{run.id}/cancel/",
+                data={"reason": "sibling_failed"},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        assert response.json() == {"run_id": str(run.id), "state": expected_state}
+        run.refresh_from_db()
+        assert run.state == expected_state
+        assert run.cancel_reason == "fix_sibling_canceled"
+        temporal.cancel_run.assert_called_once_with(str(run.id))
+
+    @pytest.mark.parametrize(
+        "terminal_state",
+        [
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+            HostedHarnessJob.State.CANCELED,
+        ],
+    )
+    def test_engine_cancel_check_run_is_idempotent_on_terminal_runs(
+        self,
+        api_client,
+        source_run,
+        temporal,
+        django_capture_on_commit_callbacks,
+        terminal_state,
+    ):
+        fix_run = _armed(_fix_run(source_run))
+        candidate = _candidate(fix_run, attempt=1)
+        run = _check(
+            fix_run,
+            label="c1-target-r2",
+            version_id=candidate.agent_version_id,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            state=terminal_state,
+            cancel_reason=None,
+            cancel_requested_at=None,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{run.id}/cancel/",
+                data={"reason": "sibling_failed"},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        assert response.json() == {"run_id": str(run.id), "state": terminal_state}
+        run.refresh_from_db()
+        assert run.state == terminal_state
+        assert run.cancel_reason is None
+        assert run.cancel_requested_at is None
+        temporal.cancel_run.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("label", "use_base_version"),
+        [
+            ("baseline-r1", True),
+            ("variations", True),
+            ("c1-target-r1", True),
+            ("baseline-r2", False),
+        ],
+        ids=[
+            "baseline-label-and-version",
+            "variations-label-and-version",
+            "base-version-with-spoofed-candidate-label",
+            "baseline-label-with-candidate-version",
+        ],
+    )
+    def test_engine_cancel_check_run_refuses_baseline_runs(
+        self,
+        api_client,
+        source_run,
+        temporal,
+        django_capture_on_commit_callbacks,
+        label,
+        use_base_version,
+    ):
+        fix_run = _armed(_fix_run(source_run))
+        candidate = _candidate(fix_run, attempt=1)
+        version_id = (
+            fix_run.base_agent_version_id
+            if use_base_version
+            else candidate.agent_version_id
+        )
+        run = _check(fix_run, label=label, version_id=version_id)
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{run.id}/cancel/",
+                data={"reason": "sibling_failed"},
+                format="json",
+            )
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "fix_baseline_cancel_refused"
+        run.refresh_from_db()
+        assert run.state == HostedHarnessJob.State.RUNNING
+        assert run.cancel_requested_at is None
+        temporal.cancel_run.assert_not_called()
+
+    def test_engine_cancel_check_run_enforces_auth_and_isolation(
+        self,
+        api_client,
+        source_run,
+        user,
+        storage,
+        temporal,
+        django_capture_on_commit_callbacks,
+    ):
+        # Sibling/parent fix_run in the SAME org/workspace/environment -> 404
+        # (even when in fix_lineage so GET check-runs/<id>/ can read it).
+        parent_fix = _fix_run(source_run)
+        parent_cand = _candidate(parent_fix, attempt=1)
+        parent_run = _check(
+            parent_fix, label="c1-target-r1", version_id=parent_cand.agent_version_id
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=parent_run.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+        AgentFixRun.no_workspace_objects.filter(id=parent_fix.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+
+        fix_run = _armed(_fix_run(source_run, retried_from=parent_fix))
+        candidate = _candidate(fix_run, attempt=1)
+        own_run = _check(
+            fix_run, label="c1-target-r1", version_id=candidate.agent_version_id
+        )
+
+        # Missing / wrong / expired / revoked token -> 401.
+        assert (
+            _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{own_run.id}/cancel/",
+                token=None,
+                data={},
+                format="json",
+            ).status_code
+            == 401
+        )
+        assert (
+            _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{own_run.id}/cancel/",
+                token="wrong-token",
+                data={},
+                format="json",
+            ).status_code
+            == 401
+        )
+        _armed(fix_run, expires_in=timedelta(seconds=-10))
+        assert (
+            _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{own_run.id}/cancel/",
+                data={},
+                format="json",
+            ).status_code
+            == 401
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(token_hash="")
+        assert (
+            _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{own_run.id}/cancel/",
+                data={},
+                format="json",
+            ).status_code
+            == 401
+        )
+        _armed(fix_run)
+
+        # Malformed 36-char run_id that passes URL regex -> 404 (never 500).
+        bad_uuid_resp = _engine(
+            api_client,
+            "post",
+            fix_run,
+            f"check-runs/{'-' * 36}/cancel/",
+            data={},
+            format="json",
+        )
+        assert (bad_uuid_resp.status_code, bad_uuid_resp.json()["error"]) == (
+            404,
+            "not_found",
+        )
+
+        # Source run (not a check run of this fix_run) -> 404.
+        src_resp = _engine(
+            api_client,
+            "post",
+            fix_run,
+            f"check-runs/{source_run.id}/cancel/",
+            data={},
+            format="json",
+        )
+        assert (src_resp.status_code, src_resp.json()["error"]) == (404, "not_found")
+
+        # Parent fix's check run in same environment + lineage -> 404.
+        parent_resp = _engine(
+            api_client,
+            "post",
+            fix_run,
+            f"check-runs/{parent_run.id}/cancel/",
+            data={},
+            format="json",
+        )
+        assert (parent_resp.status_code, parent_resp.json()["error"]) == (
+            404,
+            "not_found",
+        )
+        parent_run.refresh_from_db()
+        assert parent_run.cancel_requested_at is None
+
+        # Cross-fix-run in another org/workspace/environment -> 404.
+        other_org = Organization.objects.create(name="Other Org")
+        other_user = User.objects.create_user(
+            email=f"other-{uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other User",
+            organization=other_org,
+        )
+        other_ws = Workspace.objects.create(
+            name="Other WS", organization=other_org, created_by=other_user
+        )
+        other_env = _environment(other_user, other_ws, "other-env", storage)
+        prove_pair(other_env, other_env.environment_version)
+        other_source = _run(other_env)
+        other_fix = _armed(_fix_run(other_source))
+        other_candidate = _candidate(other_fix, attempt=1)
+        other_run = _check(
+            other_fix,
+            label="c1-target-r1",
+            version_id=other_candidate.agent_version_id,
+        )
+
+        cross_resp = _engine(
+            api_client,
+            "post",
+            fix_run,
+            f"check-runs/{other_run.id}/cancel/",
+            data={},
+            format="json",
+        )
+        assert (cross_resp.status_code, cross_resp.json()["error"]) == (
+            404,
+            "not_found",
+        )
+        other_run.refresh_from_db()
+        assert other_run.cancel_requested_at is None
+
+        # Deleted source_run does NOT block canceling an orphaned check run.
+        orphan_run = _check(
+            fix_run, label="c1-target-r3", version_id=candidate.agent_version_id
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=orphan_run.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(source_run=None)
+        with django_capture_on_commit_callbacks(execute=True):
+            orphan_resp = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{orphan_run.id}/cancel/",
+                data={},
+                format="json",
+            )
+        assert orphan_resp.status_code == 200, orphan_resp.content
+        temporal.cancel_run.assert_called_once_with(str(orphan_run.id))
+        temporal.cancel_run.reset_mock()
+
+        # Fix run already stopping -> 409 fix_run_not_running.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            state=AgentFixRun.State.STOPPING
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            stopping_resp = _engine(
+                api_client,
+                "post",
+                fix_run,
+                f"check-runs/{own_run.id}/cancel/",
+                data={},
+                format="json",
+            )
+        assert (stopping_resp.status_code, stopping_resp.json()["error"]) == (
+            409,
+            "fix_run_not_running",
+        )
+        temporal.cancel_run.assert_not_called()
+
+    def test_apply_report_and_close_fix_run_emit_segment_aware_ended_signal(
+        self, api_client, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        fix_run = _armed(_fix_run(source_run, engine_notes={"resume_segment": 2}))
+
+        # Progress-only report does not emit ended signal.
+        with django_capture_on_commit_callbacks(execute=True):
+            progress = _engine(
+                api_client,
+                "post",
+                fix_run,
+                "report/",
+                data={"stage": "search", "summary": "trying candidate 1"},
+                format="json",
+            )
+        assert progress.status_code == 200, progress.content
+        temporal.ended.assert_not_called()
+
+        # Ending report emits segment-aware ended signal after commit.
+        with django_capture_on_commit_callbacks(execute=True):
+            ended = _engine(
+                api_client,
+                "post",
+                fix_run,
+                "report/",
+                data={"stage": "done", "ending": "no_improvement", "summary": "done"},
+                format="json",
+            )
+        assert ended.status_code == 200, ended.content
+        assert ended.json() == {"state": "no_improvement"}
+        temporal.ended.assert_called_once_with(
+            str(fix_run.id), segment=2, state="no_improvement"
+        )
+
+        # Idempotent close on already-ended fix emits no second signal.
+        temporal.ended.reset_mock()
+        with django_capture_on_commit_callbacks(execute=True):
+            close_fix_run(fix_run.id, AgentFixRun.State.NO_IMPROVEMENT)
+        temporal.ended.assert_not_called()
+
+    def test_close_fix_run_ended_signal_is_fail_open_and_skips_verify_runs(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        # Fail-open when Temporal signaling raises, and fires strictly after close cleanup.
+        order: list[str] = []
+
+        def _record_notify(_fix_id):
+            order.append("notify")
+
+        def _record_ended(*_args, **_kwargs):
+            order.append("ended")
+            raise RuntimeError("temporal unavailable")
+
+        temporal.ended.side_effect = _record_ended
+        fix_run = _fix_run(source_run, engine_notes={"resume_segment": 1})
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.notify_fix_run_completed",
+                side_effect=_record_notify,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            closed = close_fix_run(fix_run.id, AgentFixRun.State.OUT_OF_TIME)
+        assert closed.state == AgentFixRun.State.OUT_OF_TIME
+        assert order == ["notify", "ended"]
+        temporal.ended.assert_called_once_with(
+            str(fix_run.id), segment=1, state="out_of_time"
+        )
+
+        # Verify-change runs share AgentFixVerifyWorkflow (no ended signal).
+        temporal.ended.reset_mock()
+        temporal.ended.side_effect = None
+        verify_run = _fix_run(source_run)
+        AgentFixRun.no_workspace_objects.filter(id=verify_run.id).update(
+            request={**verify_run.request, "verify_change": {"number": 1}}
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            close_fix_run(verify_run.id, AgentFixRun.State.READY)
+        temporal.ended.assert_not_called()
