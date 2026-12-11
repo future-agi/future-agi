@@ -1022,6 +1022,33 @@ def test_unreadable_text_that_holds_an_attachment_key_is_served_empty():
     assert without_attachment_references(prose) == prose
 
 
+def test_unreadable_text_with_no_escape_serves_no_attachment_reference():
+    # Truncated JSON with no backslash: each reference is cut out of it, and
+    # text that still holds a key of the attachment namespace is served empty.
+    truncated = '{"uri": "' + CONTENT_REF + '", "ended'
+    keyed = '{"fi.attachment.refs": 1, "ended'
+
+    assert without_urls(truncated) == '{"uri": "", "ended'
+    assert without_urls(keyed) == ""
+
+
+def test_a_duplicate_key_that_drops_an_attachment_reference_is_written_back():
+    # Reading keeps the last "note", so nothing is left out of the parsed
+    # object; the text itself still holds the reference.
+    text = '{"note": "' + CONTENT_REF + '", "note": "ok"}'
+
+    assert without_urls(text) == '{"note": "ok"}'
+
+
+def test_cutting_a_reference_does_not_join_a_url():
+    # The cut stops at the backslash, so "https:" and the escaped slashes
+    # either side of the reference would read as a URL once it is gone.
+    text = "Open https:" + CONTENT_REF + "\\/\\/files.example.test/a.wav"
+
+    assert without_urls(text) == ""
+    assert text_without_recordings(text, None) == ""
+
+
 @pytest.mark.parametrize("urls", [None, frozenset()])
 def test_an_export_cell_serves_no_attachment_reference_with_no_recording_url(urls):
     cell = f"Played {CONTENT_REF} back."

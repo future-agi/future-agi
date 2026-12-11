@@ -883,16 +883,28 @@ def is_attachment_reference(value: Any) -> bool:
     return isinstance(parsed, dict) and _is_reference_text(parsed.get("uri"))
 
 
+def _url_count(text: str) -> int:
+    """How many URLs ``text`` holds, as ``_is_url_text`` reads them."""
+    if "%" not in text and "\\" not in text:
+        return text.count("://")
+    return normalised_text(text).count("://")
+
+
 def _without_attachment_references(text: str) -> str:
     """``text`` with every attachment reference in it cut out.
 
     Text that still holds one as ``normalised_text`` reads it (its scheme
-    escaped or percent-encoded) is served empty instead.
+    escaped or percent-encoded) is served empty instead. So is text the cut
+    joins into a URL it did not hold (``https:`` and an escaped ``\\/\\/``
+    either side of a reference), since a URL check made before the cut
+    would not see it.
     """
     if not _holds_marker(text, ATTACHMENT_SCHEME):
         return text
     cut = _ATTACHMENT_IN_TEXT.sub("", text)
-    return "" if _holds_marker(cut, ATTACHMENT_SCHEME) else cut
+    if _holds_marker(cut, ATTACHMENT_SCHEME) or _url_count(cut) > _url_count(text):
+        return ""
+    return cut
 
 
 def _without_attachment_text(text: str) -> str:
