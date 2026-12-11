@@ -1044,7 +1044,7 @@ def fetch_session_graph_ch(
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
                 return cached
-            if hit and not refresh:
+            if hit and not refresh and isinstance(cached, dict):
                 return cached
             if not hit:
                 inline = _inline_session_latency_graph(
