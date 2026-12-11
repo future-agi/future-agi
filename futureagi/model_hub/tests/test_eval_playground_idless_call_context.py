@@ -15,7 +15,10 @@ judge is run with.
 The eval template test route never names a call. A call context sent in its
 mapping reaches the judge and the usage log the same way. One sent in its
 config, or in the top-level mapping it does not run with, is not among the
-judge's keyword arguments, so it is checked in the usage log.
+judge's keyword arguments, so it is checked in the usage log. A Function
+template with no params schema also keeps the config it runs with under
+``configuration``, which an empty mapping hands to the judge, so one sent
+there is checked in both.
 """
 
 import json
@@ -670,4 +673,71 @@ def test_a_template_test_run_hands_on_no_mapped_call_context_with_a_url_key(
     template_test_run(_template_test_sent_in(place, context))
 
     assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+    assert "call_context" not in judge.logged[0]
+
+
+@pytest.fixture
+def function_template_test_run(auth_client, organization, workspace):
+    """Post an eval template test run of a Function template, by its id, with
+    ``func_config`` as the config it runs with and an empty mapping. The
+    template has no params schema, so the route also keeps that config under
+    ``configuration``, which an empty mapping hands to the judge."""
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"idless-context-function-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="code",
+        # Contains has no params schema; no required keys, so the inputs reach
+        # the judge as sent.
+        config={"output": "Pass/Fail", "eval_type_id": "Contains"},
+        eval_tags=["FUNCTION"],
+        visible_ui=True,
+    )
+
+    def post(func_config):
+        response = auth_client.post(
+            "/model-hub/test-evaluation/",
+            {
+                "name": "idless-context-function-test",
+                "template_type": "Function",
+                "template_id": str(template.id),
+                "eval_type_id": "Contains",
+                "model": "",
+                "output_type": "Pass/Fail",
+                "config": {"mapping": {}, "config": func_config},
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        return response
+
+    return post
+
+
+def test_a_function_template_test_run_hands_on_its_call_context_with_no_url(
+    judge, function_template_test_run, call_execution
+):
+    function_template_test_run({"call_context": _id_less_context(call_execution, {})})
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    logged = json.loads(judge.logged[0])
+    for context in (
+        run_kwargs["configuration"]["config"]["call_context"],
+        logged["configuration"]["config"]["call_context"],
+        logged["config"]["call_context"],
+    ):
+        _assert_recording_fields_hold_no_recording(context)
+        _assert_fields_without_a_url_are_kept(context)
+
+
+def test_a_function_template_test_run_hands_on_no_call_context_with_a_url_key(
+    judge, function_template_test_run, call_execution
+):
+    context = _url_key_context(call_execution, "top-level-key")
+
+    function_template_test_run({"call_context": context})
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    assert "call_context" not in run_kwargs["configuration"]["config"]
     assert "call_context" not in judge.logged[0]

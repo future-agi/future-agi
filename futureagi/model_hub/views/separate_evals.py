@@ -9100,6 +9100,17 @@ class TestEvaluationTemplateAPIView(APIView):
             mappings = without_call_context_urls(mappings)
             config = without_call_context_urls(config)
             config["config"] = without_call_context_urls(config.get("config"))
+            # A Function template with no params schema keeps the sent config
+            # under "configuration" too, which is logged and, with an empty
+            # mapping, handed to the judge.
+            configuration = config.get("configuration")
+            if isinstance(configuration, dict):
+                sent_config = configuration.get("config")
+                if isinstance(sent_config, dict):
+                    config["configuration"] = {
+                        **configuration,
+                        "config": without_call_context_urls(sent_config),
+                    }
 
             if eval_template is None:
                 template_config = dict(config.get("config", {}) or {})
