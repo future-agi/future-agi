@@ -386,10 +386,9 @@ class MCPConnectorProxy:
         last_error = None
         for url in urls:
             connector, headers = self._prepare_attempt(before_send, connector, headers)
-            if (
-                self._holds_credentials(connector)
-                and url.rstrip("/") != connector.server_url.rstrip("/")
-            ):
+            if self._holds_credentials(connector) and url.rstrip(
+                "/"
+            ) != connector.server_url.rstrip("/"):
                 continue
             try:
                 data = self._post_jsonrpc(url, payload, headers, timeout)
@@ -496,10 +495,9 @@ class MCPConnectorProxy:
             connector, headers = await self._async_prepare_attempt(
                 before_send, connector, headers
             )
-            if (
-                self._holds_credentials(connector)
-                and url.rstrip("/") != connector.server_url.rstrip("/")
-            ):
+            if self._holds_credentials(connector) and url.rstrip(
+                "/"
+            ) != connector.server_url.rstrip("/"):
                 continue
             try:
                 data = await self._async_post_jsonrpc(url, payload, headers, timeout)
