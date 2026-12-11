@@ -584,7 +584,8 @@ class DevelopOptimizer:
                     column=column,
                     source="optimization",
                     source_configs={
-                        "dataset_id": str(self.optimize_dataset.id),
+                        "dataset_id": str(self.dataset.id),
+                        "optimization_id": str(self.optimize_dataset.id),
                         "evaluation_id": str(eval_template.id),
                         "source": "optimization",
                     },

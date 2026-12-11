@@ -51,6 +51,7 @@ class PromptLabel(BaseModel):
             get_current_organization,
             get_current_user,
             get_current_workspace,
+            no_workspace_access_bound,
             set_workspace_context,
         )
 
@@ -59,6 +60,7 @@ class PromptLabel(BaseModel):
         current_workspace = get_current_workspace()
         current_organization = get_current_organization()
         current_user = get_current_user()
+        no_workspace_access = no_workspace_access_bound()
         clear_workspace_context()
         try:
             for label_name in default_labels:
@@ -80,6 +82,7 @@ class PromptLabel(BaseModel):
                 workspace=current_workspace,
                 organization=current_organization,
                 user=current_user,
+                no_workspace_access=no_workspace_access,
             )
         return created_labels
 

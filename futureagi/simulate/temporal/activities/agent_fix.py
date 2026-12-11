@@ -24,7 +24,7 @@ async def launch_agent_fix_sandbox(input: AgentFixInput) -> AgentFixLaunch:
     from simulate.services.agent_fix_sandbox import launch
 
     async with Heartbeater():
-        return await _run_db(launch, input.fix_run_id)
+        return await _run_db(launch, input.fix_run_id, segment=input.segment)
 
 
 @activity.defn(name="advance_agent_fix_variations")
@@ -32,7 +32,7 @@ async def advance_agent_fix_variations(input: AgentFixInput) -> AgentFixVariatio
     """One look at the fix's first step, which also takes it as far as it can go now."""
     from simulate.services.agent_fix_variations import advance, step_minutes
 
-    step = await _run_db(advance, input.fix_run_id)
+    step = await _run_db(advance, input.fix_run_id, segment=input.segment)
     minutes = await _run_db(step_minutes, input.fix_run_id, step)
     return AgentFixVariations(step=step, minutes=minutes)
 
@@ -51,7 +51,9 @@ async def watch_agent_fix_engine(input: AgentFixWatchInput) -> AgentFixWatch:
     slot while its engine works."""
     from simulate.services.agent_fix_sandbox import observe
 
-    observation = await _run_db(observe, input.fix_run_id, input.command_id)
+    observation = await _run_db(
+        observe, input.fix_run_id, input.command_id, segment=input.segment
+    )
     return AgentFixWatch(observation=observation)
 
 
@@ -60,7 +62,7 @@ async def release_agent_fix_sandbox(input: AgentFixInput) -> None:
     from simulate.services.agent_fix_sandbox import release
 
     async with Heartbeater():
-        await _run_db(release, input.fix_run_id)
+        await _run_db(release, input.fix_run_id, segment=input.segment)
 
 
 @activity.defn(name="close_agent_fix_run")
@@ -70,5 +72,9 @@ async def close_agent_fix_run(input: AgentFixCloseInput) -> None:
 
     failure = {"code": input.code, "message": input.message} if input.code else None
     await _run_db(
-        close_fix_run, input.fix_run_id, AgentFixRun.State(input.state), failure=failure
+        close_fix_run,
+        input.fix_run_id,
+        AgentFixRun.State(input.state),
+        failure=failure,
+        expected_segment=input.segment,
     )
