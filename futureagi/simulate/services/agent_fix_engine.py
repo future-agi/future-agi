@@ -9,6 +9,7 @@ import fnmatch
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -552,6 +553,9 @@ def archive_files(body: bytes) -> dict[str, bytes]:
     return files
 
 
+_PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
+
+
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
     """Run some of the environment's scenarios on the base version or a candidate, the
     same way the failed run ran. The same label returns the same run, so an engine that
@@ -567,6 +571,16 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    packed_match = _PACKED_LABEL_TRIALS.search(request.label)
+    if packed_match is not None:
+        label_trials = int(packed_match.group(1))
+        if label_trials < 2 or label_trials != request.trials:
+            raise HostedHarnessError(
+                "fix_label_trials_mismatch",
+                f"packed label {request.label!r} requires trials={label_trials} (>= 2), "
+                f"got trials={request.trials}",
+                status_code=422,
+            )
     environment = fix_run.environment
     kind = agent_kind(environment)
     is_variations = request.label == VARIATIONS_LABEL
