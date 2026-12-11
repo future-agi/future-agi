@@ -20,7 +20,20 @@ const (
 	maxReservation    int64 = 1 << 52
 )
 
+// seenCommitConflictAttempts bounds how many times in all a chunk is run
+// when a concurrent write to its keys aborts the commit EXEC.
+const seenCommitConflictAttempts = 3
+
+// seenLedgerAttempts bounds how many times in all one chunk's reservation is
+// charged when concurrent charges keep changing the ledger.
+const seenLedgerAttempts = 3
+
 var errLedger = errors.New("incomplete seen-store reservation ledger")
+
+// errLedgerContended reports a ledger that stayed contended through every
+// reservation attempt. It is not redis.TxFailedErr, so the chunk is not run
+// again on top of those attempts.
+var errLedgerContended = errors.New("seen-store reservation ledger stayed contended")
 
 type budgetField struct {
 	key, field, value, prior string
@@ -157,8 +170,12 @@ func (s *SeenStore) reserve(ctx context.Context, limit int64, fs []budgetField) 
 }
 
 // Snapshot a bounded group of fields under WATCH. A competing write/erase
-// between reservation and mutation makes EXEC fail. Never replay an ambiguous
-// data EXEC. All field writes precede all expirations in the same transaction.
+// between reservation and mutation makes EXEC fail with redis.TxFailedErr:
+// nothing in it ran, so the caller may run the chunk again, which re-reads
+// every field. A ledger that stays contended returns errLedgerContended
+// instead, so its attempts are not repeated. Never replay an ambiguous data
+// EXEC (a transport failure). All field writes precede all expirations in
+// the same transaction.
 func (s *SeenStore) writeChunk(ctx context.Context, limit int64, fs []budgetField) error {
 	keys := make([]string, 0, len(fs))
 	seen := map[string]bool{}
@@ -195,11 +212,14 @@ func (s *SeenStore) writeChunk(ctx context.Context, limit int64, fs []budgetFiel
 		// Bounded optimistic retries on ledger contention only; no data writes
 		// have happened yet. No retries on ambiguous transport failures.
 		var err error
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := 0; attempt < seenLedgerAttempts; attempt++ {
 			err = s.reserve(ctx, limit, fs)
 			if err != redis.TxFailedErr || ctx.Err() != nil {
 				break
 			}
+		}
+		if err == redis.TxFailedErr {
+			return errLedgerContended
 		}
 		if err != nil {
 			return err
@@ -233,7 +253,15 @@ func (s *SeenStore) writeShared(ctx context.Context, capBytes int64, epoch strin
 			fs[j] = budgetField{key: seenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i], s.genLen(c.item.ScopeID)), field: c.item.ItemHash, value: winners[i], expiry: seenExpireAt(gens[i], s.genLen(c.item.ScopeID))}
 		}
 		s.redisOps.Add(1)
-		if err := s.writeChunk(ctx, capBytes, fs); err != nil {
+		err := s.writeChunk(ctx, capBytes, fs)
+		// Another collector committing the same keys aborts this EXEC before
+		// any write runs. Run the chunk again: what it committed now reads as
+		// prior (reused, not written twice); the rest is reserved again. Only
+		// a conflict that outlasts every attempt counts as a Redis error.
+		for attempt := 1; attempt < seenCommitConflictAttempts && errors.Is(err, redis.TxFailedErr) && ctx.Err() == nil; attempt++ {
+			err = s.writeChunk(ctx, capBytes, fs)
+		}
+		if err != nil {
 			s.redisErr.Add(1)
 			s.logRateLimited("write", slog.LevelWarn, "trajectory_seen_redis_error", "op", "reserve_and_commit", "err", err)
 			if ctx.Err() != nil {
