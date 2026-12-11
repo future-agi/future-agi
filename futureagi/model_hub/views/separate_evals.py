@@ -31,7 +31,10 @@ from agentic_eval.core.embeddings.serving_client import (
     SERVING_UNAVAILABLE_MESSAGE,
     serving_available,
 )
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    CodeEvalUserScriptError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -7551,6 +7554,15 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
+            except CodeEvalUserScriptError as eval_error:
+                # Trace runs keep their explicit failed-result contract (HTTP 200)
+                # with a narrow fixed reason; the runner already logged at WARNING.
+                response = TraceEvalResponse(
+                    template_id=str(template_id),
+                    trace_id=req.trace_id,
+                    status="failed",
+                    reason=eval_error.public_message,
+                )
             except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
@@ -8262,6 +8274,10 @@ class EvalPlayGroundAPIView(APIView):
                     error_type=type(exc).__name__,
                 )
                 return self._gm.bad_request(str(exc))
+            except CodeEvalUserScriptError as exc:
+                # The runner recorded the failed call and logged this confirmed
+                # user script fault once at WARNING; return only the narrow text.
+                return self._gm.bad_request(exc.public_message)
             except MissingProviderKeyError as exc:
                 from model_hub.utils.jev_templates import jev_error_response
 
@@ -9095,6 +9111,10 @@ class TestEvaluationTemplateAPIView(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request(str(exc))
+        except CodeEvalUserScriptError as exc:
+            # The runner recorded the failed call and logged this confirmed
+            # user script fault once at WARNING; return only the narrow text.
+            return self._gm.bad_request(exc.public_message)
         except MissingProviderKeyError as exc:
             from model_hub.utils.jev_templates import jev_error_response
 

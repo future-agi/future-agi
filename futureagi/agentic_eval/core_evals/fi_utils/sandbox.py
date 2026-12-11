@@ -20,6 +20,7 @@ If it crashes, times out, or produces invalid output, the parent returns an erro
 """
 
 import errno
+import functools
 import json
 import os
 import signal
@@ -76,7 +77,63 @@ MAX_MEMORY_BYTES = (
     1024 * 1024 * 1024
 )  # 1 GB virtual address space (nltk/numpy/scipy reserve a lot of VM)
 MAX_OUTPUT_BYTES = 1 * 1024 * 1024  # 1 MB stdout limit
+MAX_STATUS_BYTES = 1024
 MAX_EXECUTOR_RESPONSE_BYTES = 2 * MAX_OUTPUT_BYTES  # result plus JSON envelope
+
+# Supervisor-owned fault category contract (mirrored in code-executor/server.py).
+FAULT_CATEGORY_HEADER = "X-Code-Executor-Fault-Category"
+FAULT_LANGUAGE_HEADER = "X-Code-Executor-Language"
+FAULT_CATEGORY_NONE = "none"
+FAULT_CATEGORY_SCRIPT = "script"
+FAULT_CATEGORY_WRAPPER = "wrapper"
+FAULT_CATEGORY_TRANSPORT = "transport"
+FAULT_CATEGORY_TIMEOUT = "timeout"
+FAULT_CATEGORY_RESOURCE = "resource"
+FAULT_CATEGORY_MALFORMED = "malformed"
+FAULT_CATEGORY_SETUP = "setup"
+
+VALID_FAULT_CATEGORIES = frozenset(
+    {
+        FAULT_CATEGORY_NONE,
+        FAULT_CATEGORY_SCRIPT,
+        FAULT_CATEGORY_WRAPPER,
+        FAULT_CATEGORY_TRANSPORT,
+        FAULT_CATEGORY_TIMEOUT,
+        FAULT_CATEGORY_RESOURCE,
+        FAULT_CATEGORY_MALFORMED,
+        FAULT_CATEGORY_SETUP,
+    }
+)
+
+_VALID_CHILD_OUTCOMES = frozenset(
+    {"success", "skip", "script_error", "wrapper_error", "resource_error"}
+)
+
+CODE_PROVENANCE_USER = "user"
+CODE_PROVENANCE_SYSTEM = "system"
+CODE_PROVENANCE_UNKNOWN = "unknown"
+
+
+class SandboxResponse(dict):
+    """Dict-compatible sandbox response carrying supervisor-owned fault metadata
+    as attributes so equality with plain dicts is preserved and child stdout
+    JSON keys can never supply ``fault_category``."""
+
+    fault_category: str | None
+    actual_language: str | None
+
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        *,
+        fault_category: str | None = None,
+        actual_language: str | None = None,
+    ) -> None:
+        super().__init__(payload)
+        self.fault_category = fault_category
+        self.actual_language = actual_language
+
+
 MAX_FILE_SIZE_BYTES = (
     1 * 1024 * 1024
 )  # 1 MB — allow stdout writes, but no large file creation
@@ -205,7 +262,9 @@ JS_BLOCKED_MODULES = [
 # ---------------------------------------------------------------------------
 # Python sandbox wrapper script
 # ---------------------------------------------------------------------------
-def _build_python_sandbox_script(user_code: str, input_data: dict) -> str:
+def _build_python_sandbox_script(
+    user_code: str, input_data: dict, status_fd: int | None = None
+) -> str:
     """Build a self-contained Python script that runs user code in RestrictedPython."""
     safe_modules_json = json.dumps(SAFE_MODULES)
     input_json = json.dumps(input_data, default=str)
@@ -244,7 +303,25 @@ for _attr in ["sep", "linesep", "devnull", "curdir", "pardir", "extsep", "altsep
         setattr(_safe_os, _attr, getattr(os, _attr))
 _safe_os.path = os.path
 
+def _make_status_reporter(fd):
+    sent = False
+    def report(outcome):
+        nonlocal sent
+        if sent or fd is None:
+            return
+        sent = True
+        try:
+            os.write(fd, json.dumps({{"outcome": outcome}}).encode())
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return report
+
 def main():
+    report_status = _make_status_reporter({status_fd!r})
     try:
         from RestrictedPython import compile_restricted_exec
         from RestrictedPython.Eval import (
@@ -254,6 +331,7 @@ def main():
         )
         from RestrictedPython.Guards import guarded_unpack_sequence
     except ImportError:
+        report_status("wrapper_error")
         print(json.dumps({{"status": "error", "data": "RestrictedPython not installed"}}))
         return
 
@@ -331,10 +409,21 @@ def main():
         return op(x, y)
 
     user_code = {repr(user_code)}
-    input_data = json.loads({repr(input_json)})
+    try:
+        input_data = json.loads({repr(input_json)})
+    except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Preparation error: {{e}}"}}))
+        return
 
-    result = compile_restricted_exec(user_code)
+    try:
+        result = compile_restricted_exec(user_code)
+    except Exception as e:
+        report_status("script_error")
+        print(json.dumps({{"status": "error", "data": f"Compilation errors: {{e}}"}}))
+        return
     if result.errors:
+        report_status("script_error")
         print(json.dumps({{"status": "error", "data": "Compilation errors: " + "; ".join(result.errors)}}))
         return
 
@@ -356,12 +445,18 @@ def main():
 
     try:
         exec(result.code, restricted_globals)
+    except MemoryError as e:
+        report_status("resource_error")
+        print(json.dumps({{"status": "error", "data": f"Execution error: {{e}}"}}))
+        return
     except Exception as e:
+        report_status("script_error")
         print(json.dumps({{"status": "error", "data": f"Execution error: {{e}}"}}))
         return
 
     fn = restricted_globals.get("evaluate") or restricted_globals.get("main")
     if not callable(fn):
+        report_status("script_error")
         print(json.dumps({{"status": "error", "data": "Code must define evaluate() or main()"}}))
         return
 
@@ -387,30 +482,58 @@ def main():
         for k, v in input_data.items():
             if k not in call_args:
                 call_args[k] = v
+    except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Preparation error: {{e}}"}}))
+        return
+
+    try:
         output = fn(**call_args)
+    except MemoryError as e:
+        report_status("resource_error")
+        print(json.dumps({{"status": "error", "data": f"Function error: {{e}}"}}))
+        return
+    except Exception as e:
+        report_status("script_error")
+        print(json.dumps({{"status": "error", "data": f"Function error: {{e}}"}}))
+        return
+
+    try:
         # Normalize output
+        if output is None:
+            envelope = json.dumps({{"status": "skip", "data": None}})
+            report_status("skip")
+            print(envelope)
+            return
         if isinstance(output, dict):
-            if "score" in output:
-                output["result"] = output.pop("score")
-            json_output = json.dumps(output, default=str)
+            normalized = dict(output)
+            if "score" in normalized:
+                normalized["result"] = normalized.pop("score")
+            json_output = json.dumps(normalized, default=str)
         elif isinstance(output, bool):
             json_output = json.dumps({{"result": float(output), "reason": "Boolean result"}})
         elif isinstance(output, (int, float)):
             json_output = json.dumps({{"result": float(min(max(output, 0), 1)), "reason": "Numeric score"}})
-        elif output is None:
-            json_output = json.dumps({{"status": "skip", "data": None}})
         else:
             json_output = json.dumps({{"result": float(bool(output)), "reason": str(output)}})
-        print(json.dumps({{"status": "success", "data": json.loads(json_output)}}))
-    except Exception as e:
+        envelope = json.dumps({{"status": "success", "data": json.loads(json_output)}})
+        report_status("success")
+        print(envelope)
+    except MemoryError as e:
+        report_status("resource_error")
         print(json.dumps({{"status": "error", "data": f"Function error: {{e}}"}}))
+    except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Serialization error: {{e}}"}}))
 
 if __name__ == "__main__":
     main()
 """)
 
 
-def _build_js_sandbox_single_file(user_code: str, input_data: dict) -> str:
+def _build_js_sandbox_single_file(
+    user_code: str, input_data: dict, status_fd: int | None = None
+) -> str:
     """Build a SINGLE JS file that runs user code inside a scope with no require/process/module.
 
     Strategy: The file itself has access to require/process (it's a CommonJS module).
@@ -422,22 +545,30 @@ def _build_js_sandbox_single_file(user_code: str, input_data: dict) -> str:
     user code cannot access them.
     """
     input_json = json.dumps(input_data, default=str)
-    # Escape for embedding in a JS string literal
-    escaped_code = (
-        user_code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
+    code_json = json.dumps(user_code)
+    status_fd_js = "null" if status_fd is None else str(int(status_fd))
 
     return f"""'use strict';
 
 // ── Phase 1: Capture what we need BEFORE lockdown ──
+const _fs = require('fs');
 const _write = process.stdout.write.bind(process.stdout);
 const _stringify = JSON.stringify;
 const _freeze = Object.freeze;
 const _defineProperty = Object.defineProperty;
 const _getPrototypeOf = Object.getPrototypeOf;
+const _statusFd = {status_fd_js};
+let _statusSent = false;
+const _reportStatus = (outcome) => {{
+    if (_statusSent || _statusFd === null) return;
+    _statusSent = true;
+    try {{
+        _fs.writeSync(_statusFd, _stringify({{outcome}}));
+    }} catch (e) {{}}
+    try {{
+        _fs.closeSync(_statusFd);
+    }} catch (e) {{}}
+}};
 
 // ── Phase 2: Lock down Function.prototype.constructor ──
 // This prevents: this.constructor.constructor("return process")()
@@ -464,33 +595,77 @@ const frozenProcess = _freeze(Object.create(null));
 globalThis.process = frozenProcess;
 
 // ── Phase 4: Execute user code inside a Function (no closure over require) ──
-const userCodeStr = '{escaped_code}';
-const inputData = {input_json};
-
+const userCodeStr = {code_json};
+let inputData;
 try {{
-    // Function() creates code with ONLY global scope — require is not in scope
-    // since we deleted it from globalThis above
-    const sandboxedFn = new Function('inputData', '__write', '__stringify',
-        userCodeStr + `;
-        var _result;
-        if (typeof evaluate === 'function') _result = evaluate(inputData);
-        else if (typeof main === 'function') _result = main(inputData);
-        else {{ __write(__stringify({{status: "error", data: "Must define evaluate() or main()"}})); return; }}
-
-        if (_result !== undefined && _result !== null) {{
-            if (typeof _result === 'object' && 'score' in _result) {{
-                _result.result = _result.score;
-                delete _result.score;
-            }}
-            __write(__stringify({{status: "success", data: _result}}));
-        }} else {{
-            __write(__stringify({{status: "skip", data: null}}));
-        }}
-    `);
-
-    sandboxedFn(inputData, _write, _stringify);
+    inputData = JSON.parse({json.dumps(input_json)});
 }} catch (e) {{
-    _write(_stringify({{status: "error", data: "Runtime error: " + e.message}}));
+    _reportStatus("wrapper_error");
+    _write(_stringify({{status: "error", data: "Preparation error: " + (e && e.message ? e.message : String(e))}}));
+    inputData = null;
+}}
+
+if (inputData !== null) {{
+    let sandboxedFn;
+    let compiled = true;
+    try {{
+        // Function() creates code with ONLY global scope — require is not in scope
+        // since we deleted it from globalThis above
+        sandboxedFn = new Function(
+            'inputData',
+            '__marker',
+            userCodeStr
+                + '\\n;if (typeof evaluate === "function") return {{ [__marker]: true, found: true, value: evaluate(inputData) }};'
+                + '\\nif (typeof main === "function") return {{ [__marker]: true, found: true, value: main(inputData) }};'
+                + '\\nreturn {{ [__marker]: true, found: false }};'
+        );
+    }} catch (e) {{
+        compiled = false;
+        _reportStatus("script_error");
+        _write(_stringify({{status: "error", data: "Compilation error: " + (e && e.message ? e.message : String(e))}}));
+    }}
+
+    if (compiled) {{
+        const _MARKER = Symbol('eval_outcome');
+        let _outcome;
+        let ran = true;
+        try {{
+            _outcome = sandboxedFn(inputData, _MARKER);
+        }} catch (e) {{
+            ran = false;
+            _reportStatus("script_error");
+            _write(_stringify({{status: "error", data: "Runtime error: " + (e && e.message ? e.message : String(e))}}));
+        }}
+
+        if (ran) {{
+            if (!_outcome || _outcome[_MARKER] !== true || !_outcome.found) {{
+                _reportStatus("script_error");
+                _write(_stringify({{status: "error", data: "Must define evaluate() or main()"}}));
+            }} else {{
+                try {{
+                    const _result = _outcome.value;
+                    if (_result === undefined || _result === null) {{
+                        const env = _stringify({{status: "skip", data: null}});
+                        _reportStatus("skip");
+                        _write(env);
+                    }} else {{
+                        let normalized = _result;
+                        if (typeof _result === 'object' && !Array.isArray(_result) && 'score' in _result) {{
+                            normalized = Object.assign({{}}, _result);
+                            normalized.result = normalized.score;
+                            delete normalized.score;
+                        }}
+                        const env = _stringify({{status: "success", data: normalized}});
+                        _reportStatus("success");
+                        _write(env);
+                    }}
+                }} catch (e) {{
+                    _reportStatus("wrapper_error");
+                    _write(_stringify({{status: "error", data: "Serialization error: " + (e && e.message ? e.message : String(e))}}));
+                }}
+            }}
+        }}
+    }}
 }}
 """
 
@@ -498,12 +673,12 @@ try {{
 # ---------------------------------------------------------------------------
 # OS-level resource limits (applied in subprocess preexec_fn)
 # ---------------------------------------------------------------------------
-def _set_resource_limits():
+def _set_resource_limits(keep_fd: int | None = None):
     """Apply strict resource limits before exec. Called in forked child.
 
     This runs in the child process BEFORE the user code. It:
     - Caps memory, CPU, file size, processes
-    - Closes all file descriptors except stdin/stdout/stderr
+    - Closes all file descriptors except stdin/stdout/stderr (and ``keep_fd``)
     - Clears all environment variables
     """
     # Imported here, not at module scope: `resource` is POSIX-only, and this
@@ -550,6 +725,8 @@ def _set_resource_limits():
     try:
         max_fd = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
         for fd in range(3, min(max_fd, 1024)):
+            if fd == keep_fd:
+                continue
             try:
                 os.close(fd)
             except OSError:
@@ -559,6 +736,201 @@ def _set_resource_limits():
 
     # Clear ALL environment variables — no secrets leak
     os.environ.clear()
+
+
+def _read_status_fd(fd: int) -> str:
+    chunks: list[bytes] = []
+    remaining = MAX_STATUS_BYTES + 1
+    while remaining > 0:
+        data = os.read(fd, remaining)
+        if not data:
+            break
+        chunks.append(data)
+        remaining -= len(data)
+    return b"".join(chunks).decode(errors="replace").strip()
+
+
+def _parse_child_outcome(status_raw: str) -> tuple[str | None, bool]:
+    if not status_raw:
+        return None, False
+    if len(status_raw) > MAX_STATUS_BYTES:
+        return None, True
+    try:
+        parsed = json.loads(status_raw)
+    except ValueError:
+        return None, True
+    if not isinstance(parsed, dict) or set(parsed) != {"outcome"}:
+        return None, True
+    outcome = parsed.get("outcome")
+    if not isinstance(outcome, str) or outcome not in _VALID_CHILD_OUTCOMES:
+        return None, True
+    return outcome, False
+
+
+def _finalize_local_subprocess_result(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    status_raw: str,
+    timeout: int,
+    language: str,
+) -> SandboxResponse:
+    # Process/resource status wins over any JSON envelope written to stdout.
+    if returncode != 0:
+        if returncode in (-signal.SIGKILL, 128 + signal.SIGKILL):
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": "Process killed — likely exceeded memory limit (128MB)",
+                },
+                fault_category=FAULT_CATEGORY_RESOURCE,
+                actual_language=language,
+            )
+        if returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+            return SandboxResponse(
+                {"status": "error", "data": f"CPU time limit exceeded ({timeout}s)"},
+                fault_category=FAULT_CATEGORY_TIMEOUT,
+                actual_language=language,
+            )
+        prefix = "No output from sandbox" if language == "python" else "No output"
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": f"{prefix}. Exit code: {returncode}. Stderr: {stderr}",
+            },
+            fault_category=FAULT_CATEGORY_RESOURCE,
+            actual_language=language,
+        )
+
+    if len(stdout) > MAX_OUTPUT_BYTES:
+        data_msg = (
+            f"Output too large ({len(stdout)} bytes, max {MAX_OUTPUT_BYTES})"
+            if language == "python"
+            else f"Output too large ({len(stdout)} bytes)"
+        )
+        return SandboxResponse(
+            {"status": "error", "data": data_msg},
+            fault_category=FAULT_CATEGORY_RESOURCE,
+            actual_language=language,
+        )
+
+    outcome, corrupt = _parse_child_outcome(status_raw)
+    if corrupt:
+        return SandboxResponse(
+            {"status": "error", "data": "Malformed supervisor status"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    if not stdout:
+        if outcome == "wrapper_error":
+            return SandboxResponse(
+                {"status": "error", "data": f"Wrapper error. Stderr: {stderr}"},
+                fault_category=FAULT_CATEGORY_WRAPPER,
+                actual_language=language,
+            )
+        if outcome == "resource_error":
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": f"Resource limit exceeded. Stderr: {stderr}",
+                },
+                fault_category=FAULT_CATEGORY_RESOURCE,
+                actual_language=language,
+            )
+        prefix = "No output from sandbox" if language == "python" else "No output"
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": f"{prefix}. Exit code: {returncode}. Stderr: {stderr}",
+            },
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    try:
+        parsed = json.loads(stdout)
+    except json.JSONDecodeError:
+        prefix = "Invalid JSON from sandbox" if language == "python" else "Invalid JSON"
+        return SandboxResponse(
+            {"status": "error", "data": f"{prefix}: {stdout[:200]}"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    if not isinstance(parsed, dict) or parsed.get("status") not in (
+        "success",
+        "error",
+        "skip",
+    ):
+        return SandboxResponse(
+            {"status": "error", "data": "Invalid result from sandbox"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    parsed.pop("fault_category", None)
+    parsed.pop("setup_error", None)
+
+    if outcome == "wrapper_error":
+        payload = (
+            parsed
+            if parsed["status"] == "error"
+            else {"status": "error", "data": "Wrapper error"}
+        )
+        return SandboxResponse(
+            payload, fault_category=FAULT_CATEGORY_WRAPPER, actual_language=language
+        )
+
+    if outcome == "resource_error":
+        payload = (
+            parsed
+            if parsed["status"] == "error"
+            else {"status": "error", "data": "Resource limit exceeded"}
+        )
+        return SandboxResponse(
+            payload, fault_category=FAULT_CATEGORY_RESOURCE, actual_language=language
+        )
+
+    if parsed["status"] == "success":
+        if "data" not in parsed:
+            return SandboxResponse(
+                {"status": "error", "data": "Invalid result from sandbox"},
+                fault_category=FAULT_CATEGORY_MALFORMED,
+                actual_language=language,
+            )
+        if outcome == "success":
+            return SandboxResponse(
+                parsed, fault_category=FAULT_CATEGORY_NONE, actual_language=language
+            )
+        if outcome is None:
+            return SandboxResponse(
+                parsed, fault_category=None, actual_language=language
+            )
+        return SandboxResponse(
+            {"status": "error", "data": "Invalid result from sandbox"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    if parsed["status"] == "skip":
+        if outcome == "skip":
+            return SandboxResponse(
+                parsed, fault_category=FAULT_CATEGORY_SCRIPT, actual_language=language
+            )
+        return SandboxResponse(
+            {"status": "error", "data": "Invalid result from sandbox"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+            actual_language=language,
+        )
+
+    if outcome == "script_error":
+        return SandboxResponse(
+            parsed, fault_category=FAULT_CATEGORY_SCRIPT, actual_language=language
+        )
+    return SandboxResponse(
+        parsed, fault_category=FAULT_CATEGORY_MALFORMED, actual_language=language
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -577,9 +949,31 @@ _EXECUTOR_TIMEOUT_REASON = "timed out"
 EXECUTOR_TIMEOUT_MESSAGE = f"Code executor error: {_EXECUTOR_TIMEOUT_REASON}"
 
 
-def _executor_error(language: str, message: str, error: str) -> dict:
+def _executor_error(
+    language: str,
+    message: str,
+    error: str,
+    *,
+    fault_category: str = FAULT_CATEGORY_TRANSPORT,
+) -> SandboxResponse:
     logger.warning("code_executor_service_error", language=language, error=error)
-    return {"status": "error", "data": f"Code executor error: {message}"}
+    return SandboxResponse(
+        {"status": "error", "data": f"Code executor error: {message}"},
+        fault_category=fault_category,
+        actual_language=language,
+    )
+
+
+def _header_value(resp: Any, name: str) -> str | None:
+    headers = getattr(resp, "headers", None)
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return None
+    raw = getter(name)
+    if not isinstance(raw, str):
+        return None
+    normalized = raw.strip().lower()
+    return normalized or None
 
 
 def _call_executor_service(
@@ -601,6 +995,8 @@ def _call_executor_service(
             error="CODE_EXECUTOR_URL is empty",
         )
         return None
+    header_category: str | None = None
+    actual_language = language
     try:
         # default=str so non-JSON-native types coming through trace/span column
         # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
@@ -614,7 +1010,7 @@ def _call_executor_service(
                 "timeout": timeout,
             },
             default=str,
-        ).encode("utf-8")
+        ).encode()
 
         req = urllib.request.Request(
             f"{CODE_EXECUTOR_URL}/execute",
@@ -624,8 +1020,16 @@ def _call_executor_service(
         )
         with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
             body = resp.read(MAX_EXECUTOR_RESPONSE_BYTES + 1)
+            raw_cat = _header_value(resp, FAULT_CATEGORY_HEADER)
+            if raw_cat in VALID_FAULT_CATEGORIES:
+                header_category = raw_cat
+            raw_lang = _header_value(resp, FAULT_LANGUAGE_HEADER)
+            if raw_lang in ("python", "javascript"):
+                actual_language = raw_lang
     except urllib.error.HTTPError as e:
-        return _executor_error(language, f"HTTP {e.code}", str(e))
+        return _executor_error(
+            language, f"HTTP {e.code}", str(e), fault_category=FAULT_CATEGORY_TRANSPORT
+        )
     except urllib.error.URLError as e:
         if _executor_unreachable(e.reason):
             logger.warning(
@@ -635,26 +1039,92 @@ def _call_executor_service(
             )
             return None
         if isinstance(e.reason, TimeoutError):
-            return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e.reason))
-        return _executor_error(language, "request failed", str(e.reason))
+            return _executor_error(
+                language,
+                _EXECUTOR_TIMEOUT_REASON,
+                str(e.reason),
+                fault_category=FAULT_CATEGORY_TIMEOUT,
+            )
+        return _executor_error(
+            language,
+            "request failed",
+            str(e.reason),
+            fault_category=FAULT_CATEGORY_TRANSPORT,
+        )
     except TimeoutError as e:
-        return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e))
+        return _executor_error(
+            language,
+            _EXECUTOR_TIMEOUT_REASON,
+            str(e),
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+        )
     except Exception as e:
-        return _executor_error(language, "request failed", str(e))
+        return _executor_error(
+            language, "request failed", str(e), fault_category=FAULT_CATEGORY_TRANSPORT
+        )
 
     if len(body) > MAX_EXECUTOR_RESPONSE_BYTES:
-        return _executor_error(language, "response too large", f"{len(body)} bytes")
+        return _executor_error(
+            language,
+            "response too large",
+            f"{len(body)} bytes",
+            fault_category=FAULT_CATEGORY_TRANSPORT,
+        )
     try:
-        result = json.loads(body.decode("utf-8"))
+        result = json.loads(body.decode())
     except ValueError as e:
-        return _executor_error(language, "invalid response", str(e))
+        return _executor_error(
+            language,
+            "invalid response",
+            str(e),
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
     if not isinstance(result, dict) or "status" not in result:
-        return _executor_error(language, "invalid response", "no status in response")
+        return _executor_error(
+            language,
+            "invalid response",
+            "no status in response",
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    # Never trust a body-supplied fault_category (older executor images pass
+    # child stdout through verbatim); only the supervisor HTTP header counts.
+    result.pop("fault_category", None)
+    status = result.get("status")
+    if status == "success":
+        if "data" not in result:
+            return _executor_error(
+                actual_language,
+                "invalid response",
+                "no data in success response",
+                fault_category=FAULT_CATEGORY_MALFORMED,
+            )
+        if header_category not in (None, FAULT_CATEGORY_NONE):
+            return _executor_error(
+                actual_language,
+                "invalid response",
+                "contradictory fault category on success",
+                fault_category=FAULT_CATEGORY_MALFORMED,
+            )
+    elif status in ("error", "skip"):
+        if header_category == FAULT_CATEGORY_NONE:
+            header_category = FAULT_CATEGORY_MALFORMED
+    else:
+        return _executor_error(
+            actual_language,
+            "invalid response",
+            "unknown status in response",
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
 
     logger.info(
-        "code_executor_service_used", language=language, status=result.get("status")
+        "code_executor_service_used",
+        language=actual_language,
+        status=status,
     )
-    return result
+    return SandboxResponse(
+        result, fault_category=header_category, actual_language=actual_language
+    )
 
 
 def _local_fallback_allowed(language: str) -> bool:
@@ -692,85 +1162,87 @@ def execute_sandboxed_python(
     if result is not None:
         return result
     if not _local_fallback_allowed("python"):
-        return {
-            "status": "error",
-            "data": EXECUTOR_UNAVAILABLE_MESSAGE,
-            "setup_error": True,
-        }
-    script = _build_python_sandbox_script(code, input_data)
-
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".py", delete=False, prefix="sandbox_"
-    ) as f:
-        f.write(script)
-        script_path = f.name
-
-    try:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                script_path,
-            ],  # -I: isolated mode (no user site, no PYTHONPATH)
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            preexec_fn=_set_resource_limits,
-            # Numeric libraries may otherwise start one thread per host CPU and
-            # exhaust the sandbox's RLIMIT_NPROC before user code can execute.
-            env={
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "OPENBLAS_NUM_THREADS": "1",
-                "OMP_NUM_THREADS": "1",
-                "MKL_NUM_THREADS": "1",
-                "NUMEXPR_NUM_THREADS": "1",
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": EXECUTOR_UNAVAILABLE_MESSAGE,
+                "setup_error": True,
             },
-            cwd="/tmp",
+            fault_category=FAULT_CATEGORY_SETUP,
+            actual_language="python",
         )
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
-            if result.returncode == -signal.SIGKILL:
-                return {
-                    "status": "error",
-                    "data": "Process killed — likely exceeded memory limit (128MB)",
-                }
-            if result.returncode == -signal.SIGXCPU:
-                return {
-                    "status": "error",
-                    "data": f"CPU time limit exceeded ({timeout}s)",
-                }
-            return {
-                "status": "error",
-                "data": f"No output from sandbox. Exit code: {result.returncode}. Stderr: {stderr}",
-            }
+    status_r, status_w = os.pipe()
+    status_w_open = True
+    script_path = None
 
-        # Limit output size
-        if len(stdout) > MAX_OUTPUT_BYTES:
-            return {
-                "status": "error",
-                "data": f"Output too large ({len(stdout)} bytes, max {MAX_OUTPUT_BYTES})",
-            }
+    try:
+        script = _build_python_sandbox_script(code, input_data, status_fd=status_w)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".py", delete=False, prefix="sandbox_"
+        ) as f:
+            f.write(script)
+            script_path = f.name
 
         try:
-            return json.loads(stdout)
-        except json.JSONDecodeError:
-            return {
-                "status": "error",
-                "data": f"Invalid JSON from sandbox: {stdout[:200]}",
-            }
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    script_path,
+                ],  # -I: isolated mode (no user site, no PYTHONPATH)
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                preexec_fn=functools.partial(_set_resource_limits, keep_fd=status_w),
+                pass_fds=(status_w,),
+                # Numeric libraries may otherwise start one thread per host CPU and
+                # exhaust the sandbox's RLIMIT_NPROC before user code can execute.
+                env={
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "OPENBLAS_NUM_THREADS": "1",
+                    "OMP_NUM_THREADS": "1",
+                    "MKL_NUM_THREADS": "1",
+                    "NUMEXPR_NUM_THREADS": "1",
+                },
+                cwd="/tmp",
+            )
+        finally:
+            os.close(status_w)
+            status_w_open = False
+
+        status_raw = _read_status_fd(status_r)
+        return _finalize_local_subprocess_result(
+            proc.returncode,
+            proc.stdout.strip(),
+            proc.stderr.strip()[:500],
+            status_raw,
+            timeout,
+            "python",
+        )
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
+        return SandboxResponse(
+            {"status": "error", "data": f"Execution timed out ({timeout}s)"},
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+            actual_language="python",
+        )
     except Exception as e:
-        logger.error("sandbox_execution_failed", error=str(e))
-        return {"status": "error", "data": f"Sandbox error: {e}"}
+        logger.error("sandbox_execution_failed", error_type=type(e).__name__)
+        return SandboxResponse(
+            {"status": "error", "data": f"Sandbox error: {e}"},
+            fault_category=FAULT_CATEGORY_WRAPPER,
+            actual_language="python",
+        )
     finally:
-        try:
-            os.remove(script_path)
-        except OSError:
-            pass
+        if status_w_open:
+            os.close(status_w)
+        os.close(status_r)
+        if script_path:
+            try:
+                os.remove(script_path)
+            except OSError:
+                pass
 
 
 def execute_sandboxed_javascript(
@@ -787,15 +1259,16 @@ def execute_sandboxed_javascript(
     if result is not None:
         return result
     if not _local_fallback_allowed("javascript"):
-        return {
-            "status": "error",
-            "data": EXECUTOR_UNAVAILABLE_MESSAGE,
-            "setup_error": True,
-        }
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": EXECUTOR_UNAVAILABLE_MESSAGE,
+                "setup_error": True,
+            },
+            fault_category=FAULT_CATEGORY_SETUP,
+            actual_language="javascript",
+        )
 
-    # Fallback: local sandbox
-    """
-    """
     # Check if Node.js is available
     node_path = None
     for candidate in ["/usr/local/bin/node", "/usr/bin/node"]:
@@ -804,13 +1277,18 @@ def execute_sandboxed_javascript(
             break
 
     if not node_path:
-        return {"status": "error", "data": LOCAL_NO_NODE_MESSAGE, "setup_error": True}
+        return SandboxResponse(
+            {"status": "error", "data": LOCAL_NO_NODE_MESSAGE, "setup_error": True},
+            fault_category=FAULT_CATEGORY_SETUP,
+            actual_language="javascript",
+        )
 
-    script = _build_js_sandbox_single_file(code, input_data)
-
+    status_r, status_w = os.pipe()
+    status_w_open = True
     script_path = None
 
     try:
+        script = _build_js_sandbox_single_file(code, input_data, status_fd=status_w)
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".js", delete=False, prefix="sandbox_"
         ) as f:
@@ -825,43 +1303,50 @@ def execute_sandboxed_javascript(
             script_path,
         ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env={"PATH": os.path.dirname(node_path)},  # Minimal env — no secrets
-            cwd="/tmp",
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                pass_fds=(status_w,),
+                env={"PATH": os.path.dirname(node_path)},  # Minimal env — no secrets
+                cwd="/tmp",
+            )
+        finally:
+            os.close(status_w)
+            status_w_open = False
+
+        status_raw = _read_status_fd(status_r)
+        return _finalize_local_subprocess_result(
+            proc.returncode,
+            proc.stdout.strip(),
+            proc.stderr.strip()[:500],
+            status_raw,
+            timeout,
+            "javascript",
         )
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
-            return {
-                "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. Stderr: {stderr}",
-            }
-
-        if len(stdout) > MAX_OUTPUT_BYTES:
-            return {
-                "status": "error",
-                "data": f"Output too large ({len(stdout)} bytes)",
-            }
-
-        try:
-            return json.loads(stdout)
-        except json.JSONDecodeError:
-            return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
-
     except subprocess.TimeoutExpired:
-        return {
-            "status": "error",
-            "data": f"JavaScript execution timed out ({timeout}s)",
-        }
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": f"JavaScript execution timed out ({timeout}s)",
+            },
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+            actual_language="javascript",
+        )
     except Exception as e:
-        logger.error("js_sandbox_failed", error=str(e))
-        return {"status": "error", "data": f"JavaScript sandbox error: {e}"}
+        logger.error("js_sandbox_failed", error_type=type(e).__name__)
+        return SandboxResponse(
+            {"status": "error", "data": f"JavaScript sandbox error: {e}"},
+            fault_category=FAULT_CATEGORY_WRAPPER,
+            actual_language="javascript",
+        )
     finally:
+        if status_w_open:
+            os.close(status_w)
+        os.close(status_r)
         if script_path:
             try:
                 os.remove(script_path)
