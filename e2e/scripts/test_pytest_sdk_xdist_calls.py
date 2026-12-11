@@ -67,39 +67,78 @@ def fake_pytest_module():
 
 
 class TestPytestSdkXdistCalls(unittest.TestCase):
-    def test_is_skills_library_item_isolates_shared_skills_tests(self):
-        self.assertTrue(
-            plugin.is_skills_library_item(
+    def test_xdist_group_for_item_isolates_skills_and_sql_tests(self):
+        self.assertEqual(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_context_sets_live.py",
                 "test_context_set_create_publish_and_release_preview",
-            )
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
         )
-        self.assertTrue(
-            plugin.is_skills_library_item(
+        self.assertEqual(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_skills_catalog_lifecycle",
-            )
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
         )
-        self.assertTrue(
-            plugin.is_skills_library_item(
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_all_operations_live.py",
+                "test_skill_single_token_variant",
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
+        )
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_skill_read_nullability.py",
+                "test_read_file_null_fields",
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
+        )
+        self.assertEqual(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_context_catalog_lifecycle",
-            )
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
         )
-        self.assertTrue(
-            plugin.is_skills_library_item(
+        self.assertEqual(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_scoped_consumption_lifecycle[skill]",
-            )
+            ),
+            plugin.SKILLS_LIBRARY_GROUP,
         )
-        self.assertFalse(
-            plugin.is_skills_library_item(
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_all_operations_live.py",
+                "test_sql_job_on_synthetic_spans",
+            ),
+            plugin.SQL_QUERIES_GROUP,
+        )
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_all_operations_live.py",
+                "test_sql_job_async_on_synthetic_spans",
+            ),
+            plugin.SQL_QUERIES_GROUP,
+        )
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_sql_poll.py",
+                "test_polls_until_done",
+            ),
+            plugin.SQL_QUERIES_GROUP,
+        )
+        self.assertIsNone(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_datasets_full_lifecycle",
             )
         )
-        self.assertFalse(
-            plugin.is_skills_library_item(
+        self.assertIsNone(
+            plugin.xdist_group_for_item(
                 "python/tests/platform/test_datasets_live.py",
                 "test_delete_removes_it",
             )
@@ -177,13 +216,30 @@ class TestPytestSdkXdistCalls(unittest.TestCase):
                     "skills.publish": ["ok"],
                 },
             )
+            self.assertIsInstance(verify_conftest.CALLED, dict)
+            # Verify mode freezes conftest.CALLED so verify-phase fixtures or tests
+            # cannot mask missing record-phase coverage by recording new calls.
+            with self.assertRaises(RuntimeError):
+                verify_conftest.CALLED.setdefault("fabricated.op", []).append("ok")
+            with self.assertRaises(RuntimeError):
+                verify_conftest.CALLED["fabricated.op"] = ["ok"]
+            with self.assertRaises(RuntimeError):
+                verify_conftest.CALLED["datasets.create"].append("ok")
 
-    def test_record_mode_marks_only_skills_library_items(self):
+    def test_record_mode_marks_skills_and_sql_items_separately(self):
         items = [
             FakeItem("python/tests/platform/test_context_sets_live.py", "test_ctx"),
             FakeItem(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_skills_catalog_lifecycle",
+            ),
+            FakeItem(
+                "python/tests/platform/test_all_operations_live.py",
+                "test_sql_job_on_synthetic_spans",
+            ),
+            FakeItem(
+                "python/tests/platform/test_all_operations_live.py",
+                "test_sql_job_async_on_synthetic_spans",
             ),
             FakeItem(
                 "python/tests/platform/test_all_operations_live.py",
@@ -198,7 +254,9 @@ class TestPytestSdkXdistCalls(unittest.TestCase):
             plugin.pytest_collection_modifyitems(None, FakeConfig([]), items)
         self.assertEqual(items[0].markers, [("xdist_group", "skills_library")])
         self.assertEqual(items[1].markers, [("xdist_group", "skills_library")])
-        self.assertEqual(items[2].markers, [])
+        self.assertEqual(items[2].markers, [("xdist_group", "sql_queries")])
+        self.assertEqual(items[3].markers, [("xdist_group", "sql_queries")])
+        self.assertEqual(items[4].markers, [])
 
     def test_verify_fails_closed_when_records_missing_or_empty(self):
         verify_conftest = types.SimpleNamespace(

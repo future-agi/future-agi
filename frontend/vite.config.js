@@ -160,7 +160,7 @@ export default defineConfig({
       },
       // Bound concurrent file ops below Rollup's default (20) to cap peak
       // memory on 16 GiB CI runners without starving SWC across 11k+ modules.
-      maxParallelFileOps: 16,
+      maxParallelFileOps: 10,
     },
     // Disable source maps in production to save memory unless needed for debugging
     sourcemap: false,
