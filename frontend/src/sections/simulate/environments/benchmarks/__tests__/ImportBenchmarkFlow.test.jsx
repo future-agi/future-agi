@@ -493,7 +493,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("known failure")).toBeInTheDocument();
-    expect(screen.getByText("No")).toBeInTheDocument();
+    expect(screen.getByText("Pass → Fail")).toBeInTheDocument();
     expect(screen.getByText("Showing 20 of 20 tasks.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lock release" })).toBeDisabled();
 
@@ -1014,6 +1014,78 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     );
 
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
+  });
+
+  it("collapses parity table to Task and Parity columns with a single tick mark for matches and inline diff for mismatches", () => {
+    render(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-compact",
+          benchmarkName: "τ-bench · Retail",
+          upstream: "sierra-research/tau-bench",
+          upstreamRevision: "59a200c",
+          graderLabel: "τ-bench DB-hash grader",
+          upstreamTotalTasks: 115,
+          sourceMode: "pinned_archive",
+          parity: {
+            matched: 2,
+            total: 3,
+            isMatched: false,
+            knownFailures: 1,
+            referenceAgent: "gpt-4o-ref",
+            verificationMode: "live_upstream_world_replay",
+            worldRuntime: null,
+            rows: [
+              {
+                task: "retail_test_0",
+                upstream: "pass",
+                hosted: "pass",
+                match: true,
+                knownFailure: false,
+              },
+              {
+                task: "retail_test_9",
+                upstream: "fail",
+                hosted: "fail",
+                match: true,
+                knownFailure: true,
+              },
+              {
+                task: "retail_test_2",
+                upstream: "pass",
+                hosted: "fail",
+                match: false,
+                knownFailure: false,
+              },
+            ],
+            mismatch: null,
+          },
+        }}
+        checking={false}
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((el) => el.textContent);
+    expect(headers).toEqual(["Task", "Parity"]);
+    expect(screen.queryByText("Upstream grader")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hosted here")).not.toBeInTheDocument();
+
+    expect(
+      screen.getByRole("img", {
+        name: "Matched (Upstream: Pass · Hosted here: Pass)",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", {
+        name: "Matched (Upstream: Fail · Hosted here: Fail)",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Pass → Fail")).toBeInTheDocument();
   });
 
   it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Lock release)", async () => {
