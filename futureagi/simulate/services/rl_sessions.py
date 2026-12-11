@@ -86,6 +86,7 @@ from simulate.services.sandbox_relay import (
     target_url,
 )
 from tfc.ee_gating import is_oss
+from tfc.middleware.rl_host_routing import rl_api_base_url
 from tfc.utils.distributed_locks import (
     LockAcquisitionError,
     get_distributed_lock_manager,
@@ -3140,7 +3141,7 @@ def rl_access(
         "env_name": playable.public_name if served else None,
         # "Train my model" names the environment itself, released or not.
         "model_env_name": environment_name(environment),
-        "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+        "base_url": rl_api_base_url(request),
         "reward_version": REWARD_VERSION,
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no

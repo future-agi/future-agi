@@ -245,10 +245,19 @@ def viewer_denied(action, *, advice=None):
     return mark
 
 
+def _is_simulation_route(request) -> bool:
+    if request.path.startswith(_VIEWER_REASON_PREFIX):
+        return True
+    if getattr(request, "urlconf", None) == "simulate.rl_root_urls":
+        return True
+    func = getattr(getattr(request, "resolver_match", None), "func", None)
+    return (getattr(func, "__module__", "") or "").startswith("simulate.")
+
+
 def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
-    if request.path.startswith(_VIEWER_REASON_PREFIX):
+    if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),

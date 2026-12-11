@@ -1,6 +1,7 @@
 from django.urls import include, path, re_path
 from rest_framework.routers import DefaultRouter
 
+from simulate.rl_root_urls import build_rl_urlpatterns
 from simulate.views.agent_fix import (
     AgentFixEngineViewSet,
     AgentFixModelView,
@@ -37,7 +38,6 @@ from simulate.views.prompt_simulation import (
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
 )
-from simulate.rl_root_urls import build_rl_urlpatterns
 from simulate.views.rl_front_door import (
     ReadyRlAccessView,
     RlAccessView,

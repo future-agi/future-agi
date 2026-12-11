@@ -5,8 +5,11 @@ from django.conf import settings
 from django.test import override_settings
 from django.urls import resolve
 
+from accounts.tests.test_rbac_regressions import _make_workspace_user
 from simulate.tests.test_rl_front_door import _Client, published_lock, trainer_client
-from tfc.middleware.rl_host_routing import apply_rl_api_hosts
+from tfc.constants.roles import Level, OrganizationRoles
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts, rl_api_base_url
+from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 pytestmark = pytest.mark.django_db
 
@@ -16,8 +19,18 @@ def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
 
 
-def test_middleware_placed_before_common_middleware():
+@pytest.fixture(autouse=True)
+def rl_routing_middleware(settings):
     mw = list(settings.MIDDLEWARE)
+    rl_mw = "tfc.middleware.rl_host_routing.RlHostRoutingMiddleware"
+    if rl_mw not in mw:
+        common_idx = mw.index("django.middleware.common.CommonMiddleware")
+        mw.insert(common_idx, rl_mw)
+        settings.MIDDLEWARE = mw
+
+
+def test_middleware_placed_before_common_middleware():
+    mw = list(DEPLOYED_MIDDLEWARE)
     rl_idx = mw.index("tfc.middleware.rl_host_routing.RlHostRoutingMiddleware")
     common_idx = mw.index("django.middleware.common.CommonMiddleware")
     assert rl_idx < common_idx
@@ -163,3 +176,92 @@ def test_non_rl_paths_return_404_on_rl_host_and_normal_host_unaffected(
 
     # Disallowed host is still rejected
     assert authed.get("/list_environments", HTTP_HOST="evil.example.com").status_code == 400
+
+
+@override_settings(
+    ALLOWED_HOSTS=["api.example.com", "rl.example.com"],
+    RL_API_HOSTS=["rl.example.com"],
+)
+def test_viewer_write_on_rl_host_returns_viewer_read_only(
+    workspace, storage, monkeypatch
+):
+    published_lock(
+        _make_workspace_user(
+            workspace.organization,
+            workspace,
+            org_role=OrganizationRoles.ADMIN,
+            org_level=Level.ADMIN,
+            ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+            ws_level=Level.WORKSPACE_ADMIN,
+            prefix="rl-admin",
+        ),
+        workspace,
+        storage,
+        monkeypatch,
+    )
+    viewer_user = _make_workspace_user(
+        workspace.organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="rl-viewer",
+    )
+    viewer = trainer_client(viewer_user, workspace)
+
+    api_resp = viewer.post(
+        "/simulate/api/rl/v1/create_session",
+        data={},
+        format="json",
+        HTTP_HOST="api.example.com",
+        HTTP_X_DEPLOYMENT="retail",
+    )
+    rl_resp = viewer.post(
+        "/create_session",
+        data={},
+        format="json",
+        HTTP_HOST="rl.example.com",
+        HTTP_X_DEPLOYMENT="retail",
+    )
+
+    assert api_resp.status_code == 403
+    assert rl_resp.status_code == 403
+    assert api_resp.json()["code"] == "viewer_read_only"
+    assert rl_resp.json()["code"] == "viewer_read_only"
+    assert rl_resp.json() == api_resp.json()
+
+
+@override_settings(
+    ALLOWED_HOSTS=["api.example.com", "rl.example.com", "rl.localhost", "localhost"],
+)
+def test_rl_access_base_url_uses_rl_host_when_configured(
+    user, workspace, storage, monkeypatch
+):
+    from django.test import RequestFactory
+
+    lock = published_lock(user, workspace, storage, monkeypatch)
+    authed = trainer_client(user, workspace)
+
+    with override_settings(RL_API_HOSTS=[]):
+        resp_default = authed.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_HOST="api.example.com",
+        )
+        assert resp_default.status_code == 200
+        assert (
+            resp_default.json()["lock"]["base_url"]
+            == "http://api.example.com/simulate/api/rl/v1"
+        )
+
+    with override_settings(RL_API_HOSTS=["rl.example.com"]):
+        resp_rl = authed.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_HOST="api.example.com",
+        )
+        assert resp_rl.status_code == 200
+        assert resp_rl.json()["lock"]["base_url"] == "http://rl.example.com"
+
+    with override_settings(RL_API_HOSTS=["rl.localhost"]):
+        req = RequestFactory().get("/", HTTP_HOST="localhost:8000")
+        assert rl_api_base_url(req) == "http://rl.localhost:8000"

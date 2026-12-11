@@ -1,6 +1,6 @@
 """RL-only root URLconf served when a request arrives on an RL_API_HOSTS host."""
 
-from django.urls import re_path
+from django.urls import URLPattern, re_path
 
 from simulate.views.rl_front_door import (
     CheckKeyView,
@@ -30,7 +30,7 @@ from simulate.views.rl_front_door import (
 _RL_ENV = r"(?:(?P<env_name>[^/]+)/)?"
 
 
-def build_rl_urlpatterns(prefix: str):
+def build_rl_urlpatterns(prefix: str) -> list[URLPattern]:
     """Build the RL front-door URL patterns under ``prefix``."""
     return [
         re_path(prefix + r"health/?$", HealthView.as_view(), name="rl-health"),
