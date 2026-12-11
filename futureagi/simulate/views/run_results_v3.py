@@ -74,13 +74,21 @@ from simulate.serializers.response.run_test import (
 from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
+from simulate.services.browser_surface import build_visual_evidence
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
+from simulate.services.hosted_harness_ingestion import (
+    live_web_run_metrics_from_rows,
+)
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
+from simulate.services.run_export import (
+    rlds_jsonl_from_queryset,
+    sft_jsonl_from_queryset,
+)
 from simulate.services.run_regrade import regrade_drift_for_execution
 from simulate.services.run_reliability_v3 import (
     ScenarioRollup,
@@ -308,7 +316,20 @@ class RunCallsV3QuerySerializer(RunCallFiltersSerializer):
 
 
 class RunExportV3RequestSerializer(RunCallFiltersSerializer):
-    pass
+    format = serializers.ChoiceField(
+        choices=["csv", "rlds_jsonl", "sft_jsonl"],
+        default="csv",
+        required=False,
+        help_text="Export format: csv (default), rlds_jsonl, or sft_jsonl.",
+    )
+    include_unmeasured = serializers.BooleanField(
+        default=False,
+        required=False,
+        help_text=(
+            "Include unmeasured live-web calls (bot_challenge, provider_error) "
+            "in rlds_jsonl and sft_jsonl exports; excluded by default."
+        ),
+    )
 
 
 class MetricStatsSerializer(serializers.Serializer):
@@ -359,8 +380,23 @@ class ScoringCountsSerializer(serializers.Serializer):
         ref_name = "SimulateRunV3ScoringCounts"
 
 
+class LiveWebRunMetricsSerializer(serializers.Serializer):
+    total_calls = serializers.IntegerField(min_value=0)
+    measured_calls = serializers.IntegerField(min_value=0)
+    bot_challenge_count = serializers.IntegerField(min_value=0)
+    provider_error_count = serializers.IntegerField(min_value=0)
+    agent_induced_block_count = serializers.IntegerField(min_value=0)
+    bot_challenge_rate = serializers.FloatField()
+    provider_error_rate = serializers.FloatField()
+    measured_pass_rate = serializers.FloatField(allow_null=True)
+
+    class Meta:
+        ref_name = "SimulateRunV3LiveWebMetrics"
+
+
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -831,6 +867,7 @@ class AnalyticsSummarySerializer(RunSummarySerializer, TrialPassFieldsSerializer
         choices=OUTCOME_STATUSES,
         help_text="The run's verdict from its calls: no_score when it completed with only unscored calls.",
     )
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
 
 
 class RiskSerializer(RunSummarySerializer):
@@ -931,6 +968,7 @@ class EvaluationSummarySerializer(serializers.Serializer):
     failed = serializers.IntegerField()
     measured = serializers.IntegerField()
     errored = serializers.IntegerField()
+    input_missing = serializers.IntegerField()
     missing = serializers.IntegerField()
     pass_rate = serializers.FloatField(allow_null=True)
     average_score = serializers.FloatField(allow_null=True)
@@ -1388,6 +1426,9 @@ class RunCallsV3View(APIView):
                     now=now,
                     derived={row["id"]: row["scoring_status"] for row in page_rows},
                 ),
+                "live_web_metrics": live_web_run_metrics_from_rows(
+                    calls_page["execution_rows"], only_if_present=True
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
@@ -1434,12 +1475,6 @@ class RunCallsV3View(APIView):
             ]
             response["result_counts"] = scenarios["result_counts"]
         return Response(response)
-
-
-def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
-    from simulate.services.browser_surface import build_visual_evidence
-
-    return build_visual_evidence(call)
 
 
 def build_call_execution_detail(
@@ -1516,7 +1551,7 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
-            "visual_evidence": _visual_evidence_for_call(call),
+            "visual_evidence": build_visual_evidence(call),
         }
     )
     if every_url or not _call_detail_recordings_kept(call, recordings_memo):
@@ -1902,20 +1937,45 @@ class RunExportV3View(APIView):
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,
-        responses={200: openapi.Response("Filtered simulation calls CSV")},
+        responses={
+            200: openapi.Response(
+                "Filtered simulation calls export (CSV, RLDS JSONL, or SFT JSONL)"
+            )
+        },
         operation_id="simulate_v3_test_execution_export",
     )
     def post(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        queryset = apply_run_call_query(
-            run_calls_queryset(execution), request.validated_data
-        )
+        data = request.validated_data
+        export_format = data.get("format") or "csv"
+        queryset = apply_run_call_query(run_calls_queryset(execution), data)
+        if export_format == "csv":
+            response = StreamingHttpResponse(
+                _csv_rows_from_queryset(execution, queryset),
+                content_type="text/csv; charset=utf-8",
+                status=status.HTTP_200_OK,
+            )
+            response["Content-Disposition"] = (
+                f'attachment; filename="simulation-run-{execution.id}.csv"'
+            )
+            return response
+
+        include_unmeasured = bool(data.get("include_unmeasured", False))
+        if export_format == "rlds_jsonl":
+            stream = rlds_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.rlds.jsonl"
+        else:
+            stream = sft_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.sft.jsonl"
+
         response = StreamingHttpResponse(
-            _csv_rows_from_queryset(execution, queryset),
-            content_type="text/csv; charset=utf-8",
+            stream,
+            content_type="application/x-ndjson; charset=utf-8",
             status=status.HTTP_200_OK,
         )
-        response["Content-Disposition"] = (
-            f'attachment; filename="simulation-run-{execution.id}.csv"'
-        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response

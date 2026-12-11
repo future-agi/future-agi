@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+  act,
   render as rtlRender,
   screen,
   waitFor,
@@ -171,6 +172,13 @@ describe("FixVerdict", () => {
     expect(
       screen.getByText("Held-back pass rate 17% → 83%. Said by the server."),
     ).toBeInTheDocument();
+    // Caveats show as a count on the checks line; their text under Show all.
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "2 notes",
+    );
+    act(() => {
+      screen.getByRole("button", { name: "Show all" }).click();
+    });
     const caveats = within(screen.getByTestId("verdict-caveats"));
     winner.wording.caveats.forEach((caveat) =>
       expect(caveats.getByText(caveat)).toBeInTheDocument(),
@@ -828,6 +836,37 @@ describe("FixFinishedView", () => {
   };
   const runLink = { name: "Open variations run" };
 
+  it("shows post-variations count and guidance instead of suggesting writing variations again", () => {
+    const serverMsg =
+      "The run had 9 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    const { unmount } = view({
+      ...tooFew({}),
+      check_runs: [],
+      failure: { code: "fix_variations_none", message: serverMsg },
+    });
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText(serverMsg)).toBeInTheDocument();
+    expect(
+      ending.getByTestId("too-few-variations-guidance"),
+    ).toHaveTextContent(
+      "Add more failing scenarios to the environment or run again.",
+    );
+    expect(ending.queryByText(/let the epoch write variations/)).toBeNull();
+    unmount();
+
+    view(tooFew({ v1: "a" }));
+    const fallbackEnding = within(screen.getByTestId("epoch-ending"));
+    expect(
+      fallbackEnding.getByText(/wrote variations and still found too few/i),
+    ).toBeInTheDocument();
+    expect(
+      fallbackEnding.queryByText(/let the epoch write variations/),
+    ).toBeNull();
+    expect(
+      fallbackEnding.queryByTestId("too-few-variations-guidance"),
+    ).toBeNull();
+  });
+
   it("pairs each kept variation with its original case only in the too-few ending", () => {
     const fix = tooFew({ v1: "a", v2: "a", v3: "b" });
     const { unmount } = view(fix);
@@ -1249,6 +1288,12 @@ describe("Ship, while the evals grade the winner", () => {
     expect(await shipButton()).toBeEnabled();
     // Said once, in the words the pull request uses.
     expect(screen.queryByTestId("ship-grading-note")).toBeNull();
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "1 note",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all" }));
     expect(
       within(screen.getByTestId("verdict-caveats")).getByText(said),
     ).toBeInTheDocument();

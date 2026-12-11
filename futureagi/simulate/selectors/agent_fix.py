@@ -54,6 +54,8 @@ from simulate.models import (
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationMessage,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
@@ -88,6 +90,7 @@ from simulate.pydantic_schemas.agent_fix import (
     LaunchEnvironment,
     LaunchLimits,
     LaunchOptions,
+    LaunchOrgQuotas,
     LaunchScenario,
     LaunchSourceRun,
     LaunchSuggested,
@@ -95,6 +98,7 @@ from simulate.pydantic_schemas.agent_fix import (
     ShipPath,
     ShipReadiness,
     Surface,
+    VariationsProgress,
     VerdictTier,
     VerdictTierPart,
 )
@@ -124,7 +128,13 @@ from simulate.services.harness_evals import (
     runnable_eval_configs,
 )
 from simulate.services.harness_github import safe_repository, short_ref
-from simulate.services.harness_usage import check_harness_action
+from simulate.services.harness_usage import (
+    EpochOrgLimits,
+    check_epoch_start_rate,
+    check_harness_action,
+    credits_decimal,
+    epoch_org_limits,
+)
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     admitted_slots,
@@ -242,15 +252,52 @@ def _scenario(
     )
 
 
+def resume_segment(source: AgentFixRun | Mapping[str, Any] | None) -> int:
+    """Segment counter for an in-place continued Epoch (0 on the initial segment)."""
+    notes = source.engine_notes if isinstance(source, AgentFixRun) else source
+    if not isinstance(notes, Mapping):
+        return 0
+    return int(notes.get("resume_segment") or 0)
+
+
+def parse_note_datetime(notes: Mapping[str, Any] | None, key: str) -> datetime | None:
+    """Read an ISO-8601 datetime from ``engine_notes``, normalized to aware UTC."""
+    if not isinstance(notes, Mapping):
+        return None
+    raw = notes.get(key)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
 def fix_deadline(fix_run: AgentFixRun) -> datetime:
-    """When the fix must have ended: its start plus the minutes the user allowed. While its
+    """When the fix (or current resumed segment) must have ended. While its
     first step writes variations, that step's own cap comes on top: the fix's minutes start
     once the step ends."""
     request = FixRequest.model_validate(fix_run.request)
-    minutes = request.max_minutes
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    segment_minutes = notes.get("segment_max_minutes")
+    minutes = (
+        int(segment_minutes) if segment_minutes is not None else request.max_minutes
+    )
     if request.variations_pending:
         minutes += variations_minutes(fix_run)
-    return (fix_run.started_at or fix_run.created_at) + timedelta(minutes=minutes)
+    if segment_minutes is not None or resume_segment(notes) > 0:
+        anchor = (
+            parse_note_datetime(notes, "segment_started_at")
+            or parse_note_datetime(notes, "queued_at")
+            or fix_run.started_at
+            or fix_run.created_at
+        )
+    else:
+        anchor = fix_run.started_at or fix_run.created_at
+    return anchor + timedelta(minutes=minutes)
 
 
 def variations_minutes(fix_run: AgentFixRun) -> int:
@@ -290,12 +337,19 @@ def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
     """
     if settings.AGENT_FIX_MAX_QUEUED_SECONDS <= 0:
         return None
-    minutes = FixRequest.model_validate(fix_run.request).max_minutes
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    segment_minutes = notes.get("segment_max_minutes")
+    minutes = (
+        int(segment_minutes)
+        if segment_minutes is not None
+        else FixRequest.model_validate(fix_run.request).max_minutes
+    )
     wait = max(
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
         minutes * 60 + settings.AGENT_FIX_TOKEN_GRACE_SECONDS,
     )
-    return fix_run.created_at + timedelta(seconds=wait)
+    anchor = parse_note_datetime(notes, "queued_at") or fix_run.created_at
+    return anchor + timedelta(seconds=wait)
 
 
 def recent_lost_models(engine_notes: dict[str, Any] | None) -> dict[str, str]:
@@ -324,6 +378,16 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
             status_code=409,
         )
     request = FixRequest.model_validate(fix_run.request)
+    notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
+    raw_checkpoint = notes.get("_checkpoint")
+    checkpoint = dict(raw_checkpoint) if isinstance(raw_checkpoint, Mapping) else None
+    attempts_map = notes.get("_diagnostics_attempts")
+    diag_count = len(attempts_map) if isinstance(attempts_map, Mapping) else 0
+    launch = max(
+        diag_count,
+        resume_segment(notes),
+        max(0, int(fix_run.sandbox_attempt or 0) - 1),
+    )
     per_exec = effective_usd_per_execution(fix_run)
     return EngineBrief(
         fix_run_id=str(fix_run.id),
@@ -343,6 +407,8 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
         source_failures=source_failures(
             fix_run.source_run, request, variations_run(fix_run)
         ),
+        checkpoint=checkpoint,
+        launch=launch,
     )
 
 
@@ -1533,6 +1599,7 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             "fix_run_id",
             "fix_label",
             "state",
+            "scenario_count",
             "run_test_id",
             "test_execution_id",
             "agent_version_id",
@@ -1768,9 +1835,9 @@ def is_recheck(fix_run: AgentFixRun) -> bool:
 
 
 def is_continuable(fix_run: AgentFixRun) -> bool:
-    """Whether Raise budget and continue can start a continuation from this Epoch."""
+    """Whether this paused Epoch can resume in place with added credits or time."""
     if (
-        fix_run.state != AgentFixRun.State.OUT_OF_BUDGET
+        fix_run.state not in AgentFixRun.PAUSE_STATES
         or bool(fix_run.closed_as)
         or fix_run.source_run_id is None
         or is_outside_attempt(fix_run)
@@ -1778,14 +1845,17 @@ def is_continuable(fix_run: AgentFixRun) -> bool:
         or bool((fix_run.request or {}).get("verify_change"))
     ):
         return False
-    own_spent = getattr(fix_run, "fix_spent_usd", None)
-    spent_floor = (
-        Decimal(own_spent) if own_spent is not None else Decimal(fix_run.spent_usd or 0)
-    )
-    if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
-        BUDGET_CREDITS_MAX
-    ):
-        return False
+    if fix_run.state == AgentFixRun.State.OUT_OF_BUDGET:
+        own_spent = getattr(fix_run, "fix_spent_usd", None)
+        spent_floor = (
+            Decimal(own_spent)
+            if own_spent is not None
+            else Decimal(fix_run.spent_usd or 0)
+        )
+        if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
+            BUDGET_CREDITS_MAX
+        ):
+            return False
     taken = getattr(fix_run, "continuation_taken", None)
     if taken is None:
         taken = retries_taking_the_retry(fix_run.id).exists()
@@ -2010,7 +2080,8 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     """Cost and baseline-reuse preview for re-checking a stale unshipped winner on the
     environment's current agent version. Computed on detail reads only."""
     if (
-        fix_run.state not in (AgentFixRun.State.READY, AgentFixRun.State.OUT_OF_BUDGET)
+        fix_run.state in AgentFixRun.ACTIVE_STATES
+        or (is_outside_attempt(fix_run) and fix_run.state != AgentFixRun.State.READY)
         or fix_run.closed_as
         or bool((fix_run.request or {}).get("variation_parents"))
         or not agent_moved_on(fix_run)
@@ -2371,7 +2442,11 @@ _BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:-again)?$")
 _FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:-again)?$")
 
 
-_UNGRADED_STATES = (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+_UNGRADED_STATES = (
+    HostedHarnessJob.State.FAILED,
+    HostedHarnessJob.State.CANCELED,
+    HostedHarnessJob.State.CLEANING_UP,
+)
 
 
 def _each_repeat(
@@ -2691,12 +2766,250 @@ def default_max_minutes(cases: int) -> int:
     return min(MAX_MINUTES_MAX, max(DEFAULT_MAX_MINUTES, 60 + 4 * cases))
 
 
+# Match on a nested required key so JSON `null` stored on regular Epochs never matches.
+VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
+RECHECK_Q = Q(request__recheck__source_fix_run_id__isnull=False)
+ENGINE_SLOT_Q = ~(VERIFY_CHANGE_Q | RECHECK_Q)
+
+# Platform-fault failure codes excluded from the org's monthly run quota (matches OUR_FAILURES).
+PLATFORM_FAILURE_CODES = frozenset(
+    {
+        "fix_engine_failed",
+        "fix_engine_died",
+        "fix_watch_failed",
+        "fix_workflow_lost",
+        "fix_dispatch_failed",
+        "fix_variations_failed",
+        "fix_variations_timeout",
+        "scheduler_unavailable",
+        "fix_queue_timeout",
+    }
+)
+
+
+@dataclass(frozen=True)
+class OrgEpochQuotaUsage:
+    """Live Epoch slot counts and current UTC-month run and spend totals for an org."""
+
+    running_count: int
+    queued_count: int
+    monthly_runs_used: int
+    monthly_spend_usd: Decimal
+
+
+def org_epoch_quota_usage(
+    organization_id: UUID | str, *, now: datetime | None = None
+) -> OrgEpochQuotaUsage:
+    """Compute active slots, monthly run count, and monthly spend (actual + active reserve)."""
+    ref_now = (now or timezone.now()).astimezone(UTC)
+    month_start = ref_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    next_month_start = (
+        month_start.replace(year=month_start.year + 1, month=1)
+        if month_start.month == 12
+        else month_start.replace(month=month_start.month + 1)
+    )
+    base = AgentFixRun.no_workspace_objects.filter(
+        organization_id=organization_id, deleted=False
+    )
+    slot_counts = base.filter(
+        ENGINE_SLOT_Q, state__in=AgentFixRun.ACTIVE_STATES
+    ).aggregate(
+        running=Count(
+            "id",
+            filter=Q(state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING)),
+        ),
+        queued=Count("id", filter=Q(state=AgentFixRun.State.QUEUED)),
+    )
+    monthly_runs_used = base.filter(
+        ENGINE_SLOT_Q,
+        Q(failure__code__isnull=True) | ~Q(failure__code__in=PLATFORM_FAILURE_CODES),
+        created_at__gte=month_start,
+        created_at__lt=next_month_start,
+        retried_from__isnull=True,
+    ).count()
+    closed_rows = with_spend(
+        base.filter(created_at__gte=month_start, created_at__lt=next_month_start)
+        .exclude(state__in=AgentFixRun.ACTIVE_STATES)
+        .only("id", "spent_usd", "engine_notes")
+    )
+    closed_spend = sum(
+        (Decimal(getattr(row, "fix_spent_usd", None) or 0) for row in closed_rows),
+        Decimal(0),
+    )
+    active_rows = with_spend(
+        base.filter(state__in=AgentFixRun.ACTIVE_STATES).only(
+            "id", "spent_usd", "request", "engine_notes"
+        )
+    )
+    active_spend = Decimal(0)
+    for row in active_rows:
+        committed = Decimal(getattr(row, "committed_usd", None) or 0)
+        req_budget = Decimal(str((row.request or {}).get("budget_usd") or 0))
+        active_spend += max(committed, req_budget)
+    return OrgEpochQuotaUsage(
+        running_count=int(slot_counts["running"] or 0),
+        queued_count=int(slot_counts["queued"] or 0),
+        monthly_runs_used=monthly_runs_used,
+        monthly_spend_usd=closed_spend + active_spend,
+    )
+
+
+def _format_credits(value: Decimal | int | float) -> str:
+    dec = Decimal(str(value)).quantize(Decimal("0.01"))
+    if dec == dec.to_integral_value():
+        return f"{int(dec):,}"
+    return f"{dec:,.2f}".rstrip("0").rstrip(".")
+
+
+def org_epoch_quotas(
+    organization_id: UUID | str,
+    *,
+    limits: EpochOrgLimits | None = None,
+    usage: OrgEpochQuotaUsage | None = None,
+) -> LaunchOrgQuotas:
+    """Build the serialized org quota snapshot for launch options."""
+    resolved_limits = limits or epoch_org_limits(str(organization_id))
+    resolved_usage = usage or org_epoch_quota_usage(organization_id)
+    spent_credits = credits_decimal(resolved_usage.monthly_spend_usd)
+    remaining_credits: float | None = None
+    if resolved_limits.monthly_spend_credits >= 0:
+        remaining_credits = float(
+            max(
+                Decimal(0),
+                Decimal(resolved_limits.monthly_spend_credits) - spent_credits,
+            )
+        )
+    return LaunchOrgQuotas(
+        running=resolved_usage.running_count,
+        max_running=resolved_limits.max_running,
+        queued=resolved_usage.queued_count,
+        max_queued=resolved_limits.max_queued,
+        monthly_runs_used=resolved_usage.monthly_runs_used,
+        monthly_runs_limit=resolved_limits.monthly_runs,
+        monthly_spend_credits=float(spent_credits),
+        monthly_spend_limit_credits=resolved_limits.monthly_spend_credits,
+        remaining_spend_credits=remaining_credits,
+    )
+
+
+def org_epoch_admission_blocker(
+    organization_id: UUID | str,
+    *,
+    requested_budget_usd: Decimal | float | None = None,
+    count_queue: bool = True,
+    count_monthly_runs: bool = True,
+    check_rate: bool = True,
+    consume_rate: bool = False,
+    limits: EpochOrgLimits | None = None,
+    usage: OrgEpochQuotaUsage | None = None,
+) -> HostedHarnessError | None:
+    """Return the first org-level Epoch quota, spend cap, queue depth, or rate-limit refusal."""
+    resolved_limits = limits or epoch_org_limits(str(organization_id))
+    resolved_usage = usage or org_epoch_quota_usage(organization_id)
+
+    if count_monthly_runs and resolved_limits.monthly_runs >= 0:
+        if resolved_limits.monthly_runs == 0 or (
+            resolved_usage.monthly_runs_used >= resolved_limits.monthly_runs
+        ):
+            return HostedHarnessError(
+                "fix_org_monthly_quota_exceeded",
+                f"Your plan includes {resolved_limits.monthly_runs} epochs per month"
+                f" ({resolved_usage.monthly_runs_used} used). Upgrade your plan or wait"
+                " until next month.",
+                status_code=402,
+                details={
+                    "used": resolved_usage.monthly_runs_used,
+                    "limit": resolved_limits.monthly_runs,
+                    "upgrade_required": True,
+                },
+            )
+
+    if resolved_limits.monthly_spend_credits >= 0:
+        used_credits_dec = credits_decimal(resolved_usage.monthly_spend_usd)
+        limit_credits = resolved_limits.monthly_spend_credits
+        remaining_dec = max(Decimal(0), Decimal(limit_credits) - used_credits_dec)
+        if requested_budget_usd is None:
+            if used_credits_dec >= Decimal(limit_credits):
+                return HostedHarnessError(
+                    "fix_org_spend_cap_exceeded",
+                    f"This epoch exceeds your organization's {limit_credits:,}-credit"
+                    " monthly epoch limit (0 credits left). Lower the budget or raise"
+                    " your limit.",
+                    status_code=402,
+                    details={
+                        "used_credits": float(used_credits_dec),
+                        "requested_credits": 0,
+                        "limit_credits": limit_credits,
+                        "remaining_credits": float(remaining_dec),
+                    },
+                )
+        else:
+            requested_dec = Decimal(str(requested_budget_usd))
+            projected_credits = math.ceil(
+                (resolved_usage.monthly_spend_usd + requested_dec) * Decimal(100)
+            )
+            if projected_credits > limit_credits:
+                requested_credits = math.ceil(requested_dec * Decimal(100))
+                return HostedHarnessError(
+                    "fix_org_spend_cap_exceeded",
+                    f"This epoch ({requested_credits:,} credits) exceeds your"
+                    f" organization's {limit_credits:,}-credit monthly epoch limit"
+                    f" ({_format_credits(remaining_dec)} credits left). Lower the"
+                    " budget or raise your limit.",
+                    status_code=402,
+                    details={
+                        "used_credits": float(used_credits_dec),
+                        "requested_credits": requested_credits,
+                        "limit_credits": limit_credits,
+                        "remaining_credits": float(remaining_dec),
+                    },
+                )
+
+    if (
+        count_queue
+        and resolved_limits.max_queued >= 0
+        and resolved_usage.queued_count >= resolved_limits.max_queued
+    ):
+        return HostedHarnessError(
+            "fix_org_queue_limit_exceeded",
+            f"Your organization already has {resolved_usage.queued_count} queued"
+            f" epochs (limit {resolved_limits.max_queued}). Wait for one to start or"
+            " stop a queued epoch.",
+            status_code=429,
+            retryable=True,
+            details={
+                "queued": resolved_usage.queued_count,
+                "limit": resolved_limits.max_queued,
+            },
+        )
+
+    if check_rate:
+        rate = check_epoch_start_rate(str(organization_id), consume=consume_rate)
+        if not rate.allowed:
+            minutes = max(1, math.ceil(rate.retry_after / 60))
+            return HostedHarnessError(
+                "fix_start_rate_limited",
+                f"Too many epochs started this hour ({rate.limit}/hr). Try again in"
+                f" {minutes} min.",
+                status_code=429,
+                retryable=True,
+                details={
+                    "limit": rate.limit,
+                    "retry_after_seconds": rate.retry_after,
+                },
+            )
+
+    return None
+
+
 def launch_blocker(
     source_run: HostedHarnessJob,
     *,
     usage: bool = True,
     tree_check: TreeCheck | None = None,
     defer_tree: bool = False,
+    quota_limits: EpochOrgLimits | None = None,
+    quota_usage: OrgEpochQuotaUsage | None = None,
 ) -> HostedHarnessError | None:
     """What would refuse a fix from this run now, in the order launch checks it; None
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
@@ -2758,6 +3071,13 @@ def launch_blocker(
         )
     if usage:
         if blocked := usage_blocker(source_run):
+            return blocked
+        if blocked := org_epoch_admission_blocker(
+            source_run.organization_id,
+            consume_rate=False,
+            limits=quota_limits,
+            usage=quota_usage,
+        ):
             return blocked
     # The form reads metadata only. Direct launches check the tree once, after
     # local validation; a job that already checked must still match its source.
@@ -3451,6 +3771,9 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     targets = {
         one.key: one.failing_sub_goals for one in scenarios if one.failing_sub_goals
     }
+    excluded_without_sub_goal_count = sum(
+        1 for one in scenarios if one.passed is False and not one.failing_sub_goals
+    )
     failing = len(targets)
     # Below the floor a fix's suite also holds the variations it writes.
     variations = (
@@ -3473,7 +3796,11 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     environment_version = (
         source_run.environment_version or environment.environment_version
     )
-    blocked = launch_blocker(source_run)
+    quota_limits = epoch_org_limits(str(source_run.organization_id))
+    quota_usage = org_epoch_quota_usage(source_run.organization_id)
+    blocked = launch_blocker(
+        source_run, quota_limits=quota_limits, quota_usage=quota_usage
+    )
     variations_blocked = variations_blocker(source_run)
     try:
         usage = source_run_usage(source_run)
@@ -3570,14 +3897,293 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         locked_version_label=locked_version.label if locked_version else None,
         ship=ship_readiness(version_id, source_run),
         agent_constraints=constraints if version is not None else None,
+        excluded_without_sub_goal_count=excluded_without_sub_goal_count,
+        quotas=org_epoch_quotas(
+            source_run.organization_id, limits=quota_limits, usage=quota_usage
+        ),
     )
 
 
-# Sandbox-free verify-change and recheck runs do not occupy an Epoch engine sandbox slot.
-ENGINE_SLOT_Q = ~(
-    Q(request__verify_change__number__isnull=False)
-    | Q(request__recheck__source_fix_run_id__isnull=False)
+_FINISHED_CHECK_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
 )
+
+
+def preload_variations_progress(
+    fix_runs: Sequence[AgentFixRun],
+) -> dict[UUID, VariationsProgress | None]:
+    """Batch-load Step 1 variation progress for active runs on the variations step so
+    list and detail reads stay free of N+1 queries."""
+    active = [
+        run
+        for run in fix_runs
+        if run.step == FixStep.VARIATIONS.value
+        and run.state in AgentFixRun.ACTIVE_STATES
+    ]
+    if not active:
+        return {}
+
+    now = timezone.now()
+    requests = {run.id: FixRequest.model_validate(run.request) for run in active}
+
+    uncached_source_ids = {
+        run.source_run_id
+        for run in active
+        if run.source_run_id is not None and not AgentFixRun.source_run.is_cached(run)
+    }
+    live_source_ids: set[UUID] = set()
+    if uncached_source_ids:
+        live_source_ids.update(
+            HostedHarnessJob.no_workspace_objects.filter(
+                id__in=uncached_source_ids, deleted=False
+            ).values_list("id", flat=True)
+        )
+    for run in active:
+        if (
+            run.source_run_id is not None
+            and AgentFixRun.source_run.is_cached(run)
+            and run.source_run is not None
+            and not run.source_run.deleted
+        ):
+            live_source_ids.add(run.source_run_id)
+
+    sources_with_executions: set[UUID] = set()
+    failing_keys_by_source: dict[UUID, set[str]] = defaultdict(set)
+    if live_source_ids:
+        for (
+            job_id,
+            scenario_key,
+            call_metadata,
+        ) in HostedHarnessExecution.no_workspace_objects.filter(
+            job_id__in=live_source_ids
+        ).values_list(
+            "job_id",
+            "source_scenario__scenario_key",
+            "call_execution__call_metadata",
+        ):
+            sources_with_executions.add(job_id)
+            receipt = graded_call_receipt(call_metadata)
+            judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
+            if any(held is False for held in judged.values()):
+                failing_keys_by_source[job_id].add(scenario_key)
+
+    writing = [run for run in active if run.suite_version_id is None]
+    checking = [run for run in active if run.suite_version_id is not None]
+
+    turn_by_run: dict[UUID, tuple[UUID, int, datetime]] = {}
+    if writing:
+        client_to_run = {f"fix-{run.id}-variations": run.id for run in writing}
+        commands = list(
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation__job_id__in=[
+                    run.environment_id
+                    for run in writing
+                    if run.environment_id is not None
+                ],
+                client_request_id__in=list(client_to_run),
+            ).values("id", "conversation_id", "client_request_id")
+        )
+        if commands:
+            conv_ids = {row["conversation_id"] for row in commands}
+            cmd_id_strs = [str(row["id"]) for row in commands]
+            starts: dict[tuple[UUID, str], tuple[int, datetime]] = {}
+            for conv_id, seq, emitted_at, payload in (
+                HostedHarnessConversationEvent.no_workspace_objects.filter(
+                    conversation_id__in=conv_ids,
+                    kind="turn_started",
+                    payload__command_message_id__in=cmd_id_strs,
+                )
+                .order_by("sequence")
+                .values_list("conversation_id", "sequence", "emitted_at", "payload")
+            ):
+                cmd_msg_id = str((payload or {}).get("command_message_id") or "")
+                if cmd_msg_id:
+                    starts[(conv_id, cmd_msg_id)] = (seq, emitted_at)
+            for row in commands:
+                client_id = row["client_request_id"]
+                run_id = client_to_run.get(client_id) if client_id else None
+                if run_id is None:
+                    continue
+                started = starts.get((row["conversation_id"], str(row["id"])))
+                if started is not None:
+                    turn_by_run[run_id] = (row["conversation_id"], *started)
+
+    submitted_by_run: dict[UUID, int] = {}
+    if turn_by_run:
+        boundary_q = Q()
+        for conv_id, start_seq, _ in turn_by_run.values():
+            boundary_q |= Q(conversation_id=conv_id, sequence__gt=start_seq)
+        boundaries = list(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                boundary_q,
+                kind__in=("turn_started", "turn_completed", "turn_interrupted"),
+            )
+            .order_by("conversation_id", "sequence")
+            .values_list("conversation_id", "sequence")
+        )
+        end_seq_by_run: dict[UUID, int | None] = {}
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            end_seq_by_run[run_id] = next(
+                (
+                    seq
+                    for b_conv, seq in boundaries
+                    if b_conv == conv_id and seq > start_seq
+                ),
+                None,
+            )
+        tool_q = Q()
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            span = Q(conversation_id=conv_id, sequence__gt=start_seq)
+            if (end_seq := end_seq_by_run[run_id]) is not None:
+                span &= Q(sequence__lt=end_seq)
+            tool_q |= span
+        submitted_events = list(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                tool_q,
+                kind="tool_started",
+                payload__tool="submit_scenario",
+            ).values_list("conversation_id", "sequence")
+        )
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            end_seq = end_seq_by_run[run_id]
+            submitted_by_run[run_id] = sum(
+                1
+                for e_conv, e_seq in submitted_events
+                if e_conv == conv_id
+                and e_seq > start_seq
+                and (end_seq is None or e_seq < end_seq)
+            )
+
+    suite_versions_by_id: dict[UUID, HarnessSuiteVersion] = {}
+    uncached_sv_ids = {
+        run.suite_version_id
+        for run in checking
+        if run.suite_version_id is not None
+        and not AgentFixRun.suite_version.is_cached(run)
+    }
+    if uncached_sv_ids:
+        for suite_row in HarnessSuiteVersion.no_workspace_objects.filter(
+            id__in=uncached_sv_ids
+        ).only("id", "fix_run_id", "documents"):
+            suite_versions_by_id[suite_row.id] = suite_row
+    for run in checking:
+        if (
+            run.suite_version_id is not None
+            and AgentFixRun.suite_version.is_cached(run)
+            and run.suite_version is not None
+        ):
+            suite_versions_by_id[run.suite_version_id] = run.suite_version
+
+    check_jobs: dict[UUID, HostedHarnessJob | None] = {}
+    uncached_check_run_ids: list[UUID] = []
+    for run in checking:
+        prefetched: list[HostedHarnessJob] | None = getattr(run, "check_run_list", None)
+        if prefetched is not None:
+            check_jobs[run.id] = next(
+                (r for r in reversed(prefetched) if r.fix_label == VARIATIONS_LABEL),
+                None,
+            )
+        else:
+            uncached_check_run_ids.append(run.id)
+    if uncached_check_run_ids:
+        for job in (
+            HostedHarnessJob.no_workspace_objects.filter(
+                fix_run_id__in=uncached_check_run_ids,
+                fix_label=VARIATIONS_LABEL,
+            )
+            .only("id", "fix_run_id", "scenario_count")
+            .order_by("-created_at")
+        ):
+            if job.fix_run_id is not None and job.fix_run_id not in check_jobs:
+                check_jobs[job.fix_run_id] = job
+    job_ids = [
+        check_job.id for check_job in check_jobs.values() if check_job is not None
+    ]
+    checked_by_job: dict[UUID, int] = {}
+    if job_ids:
+        checked_by_job = dict(
+            HostedHarnessExecution.no_workspace_objects.filter(
+                job_id__in=job_ids,
+                call_execution__status__in=_FINISHED_CHECK_CALL_STATUSES,
+            )
+            .values("job_id")
+            .annotate(n=Count("id"))
+            .values_list("job_id", "n")
+        )
+
+    out: dict[UUID, VariationsProgress | None] = {}
+    for run in active:
+        req = requests[run.id]
+        orig_keys = [
+            key for key in req.target_scenario_keys if key not in req.variation_parents
+        ]
+        if (
+            run.source_run_id is not None
+            and run.source_run_id in sources_with_executions
+        ):
+            failing_keys = failing_keys_by_source[run.source_run_id]
+            failing_count = sum(1 for key in orig_keys if key in failing_keys)
+        else:
+            failing_count = len(orig_keys)
+        target_count = failing_count * VARIATIONS_PER_CASE
+
+        if run.suite_version_id is None:
+            turn = turn_by_run.get(run.id)
+            raw_submitted = submitted_by_run.get(run.id, 0)
+            submitted_count = (
+                min(raw_submitted, target_count) if target_count > 0 else raw_submitted
+            )
+            origin = turn[2] if turn is not None else (run.started_at or run.created_at)
+            out[run.id] = VariationsProgress(
+                phase="writing",
+                target_count=target_count,
+                submitted_count=submitted_count,
+                written_count=0,
+                checked_count=0,
+                check_total=0,
+                elapsed_seconds=max(0, int((now - origin).total_seconds())),
+            )
+            continue
+
+        suite_ver = suite_versions_by_id.get(run.suite_version_id)
+        written_count = len(written_variations(suite_ver))
+        check_job = check_jobs.get(run.id)
+        check_total = int(check_job.scenario_count) if check_job is not None else 0
+        checked_count = (
+            min(int(checked_by_job.get(check_job.id, 0)), check_total)
+            if check_job is not None
+            else 0
+        )
+        origin = run.started_at or run.created_at
+        out[run.id] = VariationsProgress(
+            phase="checking",
+            target_count=target_count,
+            submitted_count=0,
+            written_count=written_count,
+            checked_count=checked_count,
+            check_total=check_total,
+            elapsed_seconds=max(0, int((now - origin).total_seconds())),
+        )
+    return out
+
+
+def variations_progress(
+    fix_run: AgentFixRun,
+    *,
+    preloaded: Mapping[UUID, VariationsProgress | None] | None = None,
+) -> VariationsProgress | None:
+    """Live Step 1 variation progress for an active run on the variations step; None otherwise."""
+    if (
+        fix_run.step != FixStep.VARIATIONS.value
+        or fix_run.state not in AgentFixRun.ACTIVE_STATES
+    ):
+        return None
+    if preloaded is not None:
+        return preloaded.get(fix_run.id)
+    return preload_variations_progress([fix_run]).get(fix_run.id)
+
 
 _MEDIAN_DURATION_CACHE_KEY = "agent_fix:median_duration_seconds"
 _MEDIAN_DURATION_TTL_SECONDS = 300
@@ -3602,11 +4208,11 @@ class QueuePosition(NamedTuple):
 
 def effective_org_max_running(organization_id: UUID | str) -> int:
     """Maximum concurrent engine-backed Epochs permitted for ``organization_id``."""
-    _ = organization_id
-    limit = settings.AGENT_FIX_MAX_RUNNING_PER_ORG
-    if limit < 0:
-        return settings.AGENT_FIX_MAX_RUNNING
-    return min(limit, settings.AGENT_FIX_MAX_RUNNING)
+    from simulate.services.harness_usage import (
+        effective_org_max_running as _effective_org_max_running,
+    )
+
+    return _effective_org_max_running(organization_id)
 
 
 def fair_share_pick(

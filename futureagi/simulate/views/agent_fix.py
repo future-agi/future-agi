@@ -134,7 +134,11 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 
 def _error_response(exc):
     if isinstance(exc, HostedHarnessError):
-        return Response(exc.as_dict(), status=exc.status_code)
+        headers = None
+        retry_after = (exc.details or {}).get("retry_after_seconds")
+        if exc.status_code == 429 and retry_after is not None:
+            headers = {"Retry-After": str(retry_after)}
+        return Response(exc.as_dict(), status=exc.status_code, headers=headers)
     if isinstance(exc, PydanticValidationError):
         # The fields stay in the details for a machine; the message is for a person.
         return _error_response(
@@ -667,14 +671,15 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):
-        """Continue an out-of-budget Epoch with a higher total lineage budget."""
+        """Resume a paused Epoch in place with added credits or time."""
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return _not_found()
         data = request.validated_data
         continued = continue_fix_run(
             fix_run,
-            budget_credits=data["budget_credits"],
+            budget_credits=data.get("budget_credits"),
+            extra_minutes=data.get("extra_minutes"),
             user=request.user,
             notify_me=bool(data.get("notify_me")),
         )
