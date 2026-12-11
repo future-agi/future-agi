@@ -22,8 +22,7 @@ def _module_exists(dotted_name: str) -> bool:
 
 def test_unused_custom_prompt_file_processor_copies_are_removed():
     oss_rel = (
-        "agentic_eval/core_evals/fi_evals/llm/"
-        "custom_prompt_evaluator/file_processor.py"
+        "agentic_eval/core_evals/fi_evals/llm/custom_prompt_evaluator/file_processor.py"
     )
     ee_rel = "ee/evals/llm/custom_prompt_evaluator/file_processor.py"
 
