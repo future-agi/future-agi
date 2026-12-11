@@ -886,12 +886,13 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -1426,7 +1427,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1571,7 +1572,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@3fbc065807408d99c6eea4116d778f1b9cf9a7d3
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:

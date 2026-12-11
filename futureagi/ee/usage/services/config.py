@@ -187,13 +187,15 @@ class BillingConfig:
             return None
         return feature_map.get(plan)
 
-    def get_free_allowance(self, dimension: str, plan: str) -> Decimal:
-        """Get free allowance for a dimension in display units.
+    def get_configured_free_allowance(
+        self, dimension: str, plan: str
+    ) -> Decimal | None:
+        """Get configured free allowance for a dimension in display units.
 
-        Looks up `free_{dimension}_{display_unit}` or `free_{dimension}` in entitlements.
-        Returns 0 if not configured.
+        Looks up ``free_{dimension}_{display_unit}`` or ``free_{dimension}`` in
+        entitlements. Returns ``None`` when no allowance key is configured so
+        callers can distinguish an explicit ``0`` allowance from an unset key.
         """
-        # Try dimension-specific key: free_storage_gb, free_ai_credits, etc.
         dim_config = self._schema.dimensions.get(dimension)
         if dim_config:
             key = f"free_{dimension}_{dim_config.display_unit.lower()}"
@@ -201,13 +203,30 @@ class BillingConfig:
             if val is not None:
                 return Decimal(str(val))
 
-        # Try generic key: free_{dimension}
         key = f"free_{dimension}"
         val = self.get_entitlement_default(key, plan)
         if val is not None:
             return Decimal(str(val))
 
-        return Decimal("0")
+        return None
+
+    def get_free_allowance(
+        self,
+        dimension: str,
+        plan: str,
+        *,
+        default: Decimal | None = Decimal("0"),
+    ) -> Decimal | None:
+        """Get free allowance for a dimension in display units.
+
+        Looks up `free_{dimension}_{display_unit}` or `free_{dimension}` in entitlements.
+        Returns ``default`` (``Decimal("0")`` by default; pass ``default=None`` to
+        distinguish configured ``0`` from unset).
+        """
+        configured = self.get_configured_free_allowance(dimension, plan)
+        if configured is not None:
+            return configured
+        return default
 
     # ── API call type accessors ─────────────────────────────────────────
 

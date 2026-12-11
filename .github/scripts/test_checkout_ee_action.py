@@ -228,6 +228,43 @@ class CheckoutEETests(unittest.TestCase):
                 self.assertIn("applies only", result.stdout)
         self.assertEqual(self.curl_calls(), "")
 
+    def test_release_branch_never_falls_back_to_dev_base_ref(self):
+        ee = FakeEE(self.root)
+        # Even when base-ref is dev (which exists in EE), a release/* branch
+        # with no matching EE branch and no SHA pin must fail closed.
+        result, _ = self.run_step(ee, "release/omega-2.0-public", "dev")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("refusing fallback", result.stdout)
+
+    def test_require_sha_fails_closed_without_pin_even_when_branch_exists(self):
+        ee = FakeEE(self.root)
+        work = self.root / "work"
+        if work.exists():
+            shutil.rmtree(work)
+        git(self.root, "clone", "-q", "--depth=1", ee.origin.as_uri(), str(work))
+        env = {
+            **os.environ,
+            **GIT_ENV,
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "EE_REPO_BRANCH": "feature/x",
+            "EE_BASE_REF": "dev",
+            "EE_RELEASE_POINTER": "",
+            "EE_INPUT_SHA": "",
+            "EE_ALLOW_FALLBACK": "true",
+            "EE_REQUIRE_SHA": "true",
+            "EE_API_TOKEN": TOKEN,
+        }
+        result = subprocess.run(
+            [shutil.which("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(self.script)],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Explicit EE SHA pin is required", result.stdout)
+
 
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):

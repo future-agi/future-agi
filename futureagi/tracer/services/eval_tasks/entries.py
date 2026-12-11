@@ -9,12 +9,14 @@ via the per-target_type unique indexes (``bulk_create(ignore_conflicts=True)``).
 from __future__ import annotations
 
 import contextvars
+import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from uuid import NAMESPACE_URL, uuid5
 
 import structlog
 from django.db import transaction
@@ -170,6 +172,90 @@ def in_engine_write_mode() -> bool:
     return _engine_entry_id.get() is not None
 
 
+def _measure_eval_result_bytes(payload: dict[str, Any]) -> int:
+    """Estimate persisted UTF-8 byte footprint of an EvalLogger result row."""
+    measured_keys = (
+        "eval_type_id",
+        "output_metadata",
+        "result",
+        "reason",
+        "output",
+        "eval_name",
+    )
+    total = 128  # Fixed row/index overhead matching ee billing_v2_views measurement
+    for key in measured_keys:
+        val = payload.get(key)
+        if val is None:
+            continue
+        if isinstance(val, (bytes, bytearray)):
+            total += len(val)
+        elif isinstance(val, str):
+            total += len(val.encode("utf-8"))
+        else:
+            total += len(json.dumps(val, default=str).encode("utf-8"))
+    return max(128, total)
+
+
+def _resolve_eval_org_id(
+    row: EvalLogger | None, logger_kwargs: dict[str, Any]
+) -> str | None:
+    org_id = logger_kwargs.get("organization_id") or getattr(
+        row, "organization_id", None
+    )
+    if org_id:
+        return str(org_id)
+    for attr in ("project", "custom_eval_config", "span", "trace", "session"):
+        obj = logger_kwargs.get(attr) or (
+            getattr(row, attr, None) if row is not None else None
+        )
+        if obj is not None:
+            nested_org = getattr(obj, "organization_id", None)
+            if nested_org:
+                return str(nested_org)
+            nested_proj = getattr(obj, "project", None)
+            if nested_proj is not None and getattr(nested_proj, "organization_id", None):
+                return str(nested_proj.organization_id)
+    return None
+
+
+def _emit_eval_result_bytes(
+    row: EvalLogger | None, logger_kwargs: dict[str, Any]
+) -> None:
+    """Emit eval_result_bytes telemetry for extended retention billing (OME-1599)."""
+    org_id = _resolve_eval_org_id(row, logger_kwargs)
+    if not org_id:
+        return
+    try:
+        from ee.usage.schemas.event_types import V2BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+    byte_size = _measure_eval_result_bytes(logger_kwargs)
+    row_id = str(getattr(row, "id", "") or logger_kwargs.get("id") or "")
+    event_id = (
+        str(uuid5(NAMESPACE_URL, f"eval-result-bytes:{org_id}:{row_id}"))
+        if row_id
+        else None
+    )
+    try:
+        emit(
+            UsageEvent(
+                event_id=event_id,
+                org_id=org_id,
+                event_type=V2BillingEventType.EVAL_RESULT_BYTES.value,
+                amount=byte_size,
+                properties={
+                    "source": "eval_tasks",
+                    "eval_logger_id": row_id,
+                    "bytes": byte_size,
+                },
+            )
+        )
+    except Exception:
+        logger.debug("eval_result_bytes_emit_failed", org_id=org_id, exc_info=True)
+
+
 def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
     """Persist an eval result. In engine mode (inside ``writing_onto_entry``)
     update the materialized entry — a queryset update that skips the live-unique
@@ -177,7 +263,9 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
     create a new EvalLogger row (legacy cron behavior)."""
     entry_id = _engine_entry_id.get()
     if entry_id is None:
-        return EvalLogger.objects.create(**logger_kwargs)
+        created = EvalLogger.objects.create(**logger_kwargs)
+        _emit_eval_result_bytes(created, logger_kwargs)
+        return created
     valid = {f.name for f in EvalLogger._meta.concrete_fields}
     fields = {
         k: v for k, v in logger_kwargs.items() if k in valid and k not in _RESULT_SKIP
@@ -204,7 +292,9 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
         return None
     # Primary: the entry was materialized and claimed moments ago, and the
     # caller hands this row to the error localizer.
-    return EvalLogger.objects.using("default").filter(**fence).first()
+    updated = EvalLogger.objects.using("default").filter(**fence).first()
+    _emit_eval_result_bytes(updated, {**logger_kwargs, **fields})
+    return updated
 
 
 def serialize_trace_witnesses(

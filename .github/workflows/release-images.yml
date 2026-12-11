@@ -77,6 +77,11 @@ on:
         required: false
         default: false
         type: boolean
+      ee_sha:
+        description: Optional explicit future-agi/ee commit SHA pin forwarded to dispatch-ee
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -92,10 +97,12 @@ jobs:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
       REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
+      REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
       GH_TOKEN: ${{ github.token }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       channel: ${{ steps.v.outputs.channel }}
+      ee_sha: ${{ steps.v.outputs.ee_sha }}
       # JSON list of the components this run builds: all of them on a tag push.
       components: ${{ steps.v.outputs.components }}
     steps:
@@ -113,6 +120,12 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          ee_sha="${REQUESTED_EE_SHA:-}"
+          if [ -n "$ee_sha" ] && [[ ! "$ee_sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "::error::'$ee_sha' is not a valid EE commit SHA"
+            exit 1
+          fi
+          echo "ee_sha=$ee_sha" >> "$GITHUB_OUTPUT"
 
           all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
           channel=stable
@@ -260,6 +273,12 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          ee_sha="${REQUESTED_EE_SHA:-}"
+          if [ -n "$ee_sha" ] && [[ ! "$ee_sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "::error::'$ee_sha' is not a valid EE commit SHA"
+            exit 1
+          fi
+          echo "ee_sha=$ee_sha" >> "$GITHUB_OUTPUT"
 
           all="frontend agentcc-gateway serving fi-collector serving-gpu code-executor backend backend-slim standalone simulation-runner ee docs helm-chart update-manifest bump"
           channel=stable
@@ -782,12 +801,28 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ needs.guard.outputs.version }}
+          REQUESTED_EE_SHA: ${{ needs.guard.outputs.ee_sha }}
+          VAR_EE_SHA: ${{ vars.EE_SHA }}
         run: |
           set -euo pipefail
+          ee_ref="${REQUESTED_EE_SHA:-${VAR_EE_SHA:-}}"
+          if [ -n "${ee_ref}" ]; then
+            resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${ee_ref}" --jq '.sha')
+          elif resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${VERSION}" --jq '.sha' 2>/dev/null); then
+            :
+          else
+            echo "::error::No explicit EE SHA pin (ee_sha input / vars.EE_SHA) or matching future-agi/ee tag ${VERSION} found; refusing unpinned dispatch-ee"
+            exit 1
+          fi
+          if [[ ! "${resolved_ee_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Resolved EE commit '${resolved_ee_sha}' is not a 40-char SHA"
+            exit 1
+          fi
           body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
           gh api -X POST repos/future-agi/ee/dispatches \
             -f event_type=platform-release \
             -F 'client_payload[version]'="${VERSION}" \
+            -F 'client_payload[ee_sha]'="${resolved_ee_sha}" \
             -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
             -F 'client_payload[release_body_b64]'="${body_b64}"
 

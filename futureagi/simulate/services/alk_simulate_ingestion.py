@@ -440,14 +440,71 @@ def store_alk_recording(
             "sha256": digest,
             "object_key": object_key,
             "recording_url": recording_url,
+            "size_bytes": size,
         }
         metadata["alk_recording_artifacts"] = artifacts
         call_execution.call_metadata = metadata
         call_execution.save(update_fields=update_fields)
+        _emit_sim_recording_bytes(
+            call_execution=call_execution,
+            size_bytes=size,
+            kind=kind,
+            object_key=object_key,
+        )
         return RecordingUploadResult(
             recording_url=recording_url,
             object_key=object_key,
         )
+
+
+def _emit_sim_recording_bytes(
+    *,
+    call_execution: CallExecution,
+    size_bytes: int,
+    kind: str,
+    object_key: str,
+) -> None:
+    """Emit sim_recording_bytes telemetry for extended retention billing (OME-1599)."""
+    if size_bytes <= 0:
+        return
+    try:
+        from uuid import NAMESPACE_URL, uuid5
+
+        from ee.usage.schemas.event_types import V2BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+    org_id = getattr(
+        getattr(getattr(call_execution, "test_execution", None), "run_test", None),
+        "organization_id",
+        None,
+    )
+    if not org_id:
+        return
+    try:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(
+                        NAMESPACE_URL,
+                        f"sim-recording-bytes:{org_id}:{call_execution.id}:{kind}:{object_key}",
+                    )
+                ),
+                org_id=str(org_id),
+                event_type=V2BillingEventType.SIM_RECORDING_BYTES.value,
+                amount=int(size_bytes),
+                properties={
+                    "source": "simulate_recording",
+                    "call_execution_id": str(call_execution.id),
+                    "kind": kind,
+                    "object_key": object_key,
+                    "bytes": int(size_bytes),
+                },
+            )
+        )
+    except Exception:
+        logger.debug("sim_recording_bytes_emit_failed", exc_info=True)
 
 
 def _extension_from_filename(filename: str | None) -> str:

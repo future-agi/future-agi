@@ -980,6 +980,52 @@ async def fetch_and_persist_call_result(
         )
 
 
+def _resolve_text_call_tokens(call: object) -> int:
+    """Resolve token count for a Simulate text_call so voice_large.py uses the
+    exact same token unit as simulate/services/test_executor.py and billing.yaml
+    (text_sim_tokens / simulate_text_tokens)."""
+    for container in (
+        getattr(call, "call_metadata", None),
+        getattr(call, "provider_call_data", None),
+    ):
+        if not isinstance(container, dict):
+            continue
+        direct = container.get("total_tokens")
+        if (
+            isinstance(direct, (int, float))
+            and not isinstance(direct, bool)
+            and direct > 0
+        ):
+            return int(direct)
+        usage = container.get("usage")
+        if isinstance(usage, dict):
+            u_total = usage.get("total_tokens")
+            if (
+                isinstance(u_total, (int, float))
+                and not isinstance(u_total, bool)
+                and u_total > 0
+            ):
+                return int(u_total)
+            prompt_t = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+            comp_t = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+            if (
+                isinstance(prompt_t, (int, float))
+                and isinstance(comp_t, (int, float))
+                and not isinstance(prompt_t, bool)
+                and not isinstance(comp_t, bool)
+                and (prompt_t + comp_t) > 0
+            ):
+                return int(prompt_t + comp_t)
+    transcript = getattr(call, "transcript", None)
+    if isinstance(transcript, str) and transcript.strip():
+        return max(1, len(transcript) // 4)
+    if isinstance(transcript, list) and transcript:
+        chars = sum(len(str(item)) for item in transcript)
+        if chars > 0:
+            return max(1, chars // 4)
+    return 0
+
+
 @activity.defn(name="deduct_call_cost")
 async def deduct_call_cost(input: DeductCostInput) -> None:
     """
@@ -1026,6 +1072,9 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             emit = None
 
+        if emit is None or UsageEvent is None or BillingEventType is None:
+            return
+
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
         duration_minutes = math.ceil(call.duration_seconds / 60)
@@ -1035,12 +1084,13 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         if is_voice:
+            emitted_amount = max(1, duration_minutes)
             emit(
                 UsageEvent(
                     event_id=event_id,
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
-                    amount=max(1, duration_minutes),
+                    amount=emitted_amount,
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
@@ -1049,15 +1099,23 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                 )
             )
         else:
+            emitted_amount = _resolve_text_call_tokens(call)
+            if emitted_amount <= 0:
+                activity.logger.info(
+                    f"No token count for text_call {input.call_id}, skipping usage emit"
+                )
+                return
             emit(
                 UsageEvent(
                     event_id=event_id,
                     org_id=org_id,
                     event_type=BillingEventType.TEXT_CALL,
-                    amount=1,
+                    amount=emitted_amount,
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
+                        "unit": "tokens",
+                        "total_tokens": emitted_amount,
                     },
                 )
             )
@@ -1065,7 +1123,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         activity.logger.info(
             f"Emitted {'voice_call' if is_voice else 'text_call'} usage: "
             f"call_id={input.call_id}, duration={call.duration_seconds}s, "
-            f"amount={max(1, duration_minutes) if is_voice else 1}"
+            f"amount={emitted_amount}"
         )
 
     except CallExecution.DoesNotExist:

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
+from decimal import Decimal
+from types import SimpleNamespace
 
 import structlog
 from redis.exceptions import NoScriptError, RedisError
@@ -125,6 +127,81 @@ def _get_cached_billing_status(org_id: str) -> str:
     return status
 
 
+def _lookup_configured_free_allowance(
+    config: BillingConfig, dimension: str, plan: str
+) -> Decimal | None:
+    """Return the configured free allowance, distinguishing explicit 0 from unset (None)."""
+    if isinstance(config, BillingConfig):
+        return config.get_configured_free_allowance(dimension, plan)
+    try:
+        return config.get_free_allowance(dimension, plan, default=None)
+    except TypeError:
+        return config.get_free_allowance(dimension, plan)
+
+
+def _check_developer_v2_admission(
+    org_id: str,
+    event_type: str,
+    dimension: str,
+    amount: float,
+    period: str,
+) -> CheckResult | None:
+    """Route Developer / free-tier admission through Pricing V2 authoritative
+    server-side usage + wallet coverage when ``ee.cloud`` is available."""
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+    except ImportError:
+        return None
+    check_fn = getattr(ev2, "check_v2_usage_admission", None)
+    if not callable(check_fn):
+        return None
+
+    v2_dimension = dimension
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+
+        resolver = getattr(pv2, "resolve_v2_dimension_for_event_type", None)
+        if callable(resolver):
+            resolved = resolver(event_type)
+            if resolved:
+                v2_dimension = resolved
+    except ImportError:
+        pass
+
+    v2_res = check_fn(
+        SimpleNamespace(id=org_id),
+        v2_dimension,
+        amount,
+        period=period,
+    )
+    if not isinstance(v2_res, dict):
+        return None
+
+    res_dim = str(v2_res.get("dimension") or v2_dimension)
+    if v2_res.get("allowed"):
+        return CheckResult(
+            allowed=True,
+            dimension=res_dim,
+            current_usage=v2_res.get("current_usage"),
+            limit=v2_res.get("free_allowance"),
+        )
+    return CheckResult(
+        allowed=False,
+        error_code=str(v2_res.get("error_code") or "DEVELOPER_CREDITS_EXHAUSTED"),
+        reason=str(
+            v2_res.get("reason")
+            or f"Developer plan {res_dim} allowance and credits exhausted"
+        ),
+        dimension=res_dim,
+        current_usage=v2_res.get("current_usage"),
+        limit=v2_res.get("free_allowance"),
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage",
+            plan="team",
+        ),
+    )
+
+
 def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     """Pre-check: can this org perform this billable action?
 
@@ -181,16 +258,30 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     plan_config = config.get_plan(plan)
     period = _get_current_period()
 
-    # Check free tier hard cap: -1 means unlimited; 0 is a strict zero allowance
-    # (never unlimited) and only allows calls when covered by one-time wallet credits.
+    # Check free/Developer tier hard cap:
+    # 1. On Cloud builds with ee.cloud installed, route Developer orgs through
+    #    entitlements_v2.check_v2_usage_admission (authoritative server usage +
+    #    real wallet coverage).
+    # 2. Otherwise enforce configured allowances locally, distinguishing unset
+    #    (None) from explicit 0 (strict zero cap) and -1 (unlimited).
+    if plan in ("free", "developer") or plan_config.usage_caps == "hard":
+        v2_result = _check_developer_v2_admission(
+            org_id=org_id,
+            event_type=event_type,
+            dimension=dimension,
+            amount=resolved_amount,
+            period=period,
+        )
+        if v2_result is not None:
+            return v2_result
+
     if plan_config.usage_caps == "hard":
         dim_config = config.get_dimension(dimension)
-        free_allowance = config.get_free_allowance(dimension, plan)
-        free_allowance_native = float(
-            free_allowance * dim_config.native_to_display_divisor
-        )
-
-        if free_allowance >= 0:
+        free_allowance = _lookup_configured_free_allowance(config, dimension, plan)
+        if free_allowance is not None and free_allowance >= 0:
+            free_allowance_native = float(
+                free_allowance * dim_config.native_to_display_divisor
+            )
             usage_key = f"usage:{org_id}:{dimension}:{period}"
             if free_allowance_native == 0:
                 actual_current = float(get_redis().get(usage_key) or 0)
@@ -275,9 +366,14 @@ def publish_quotas_for_org(org_id: str) -> None:
 
     for dim_key, dim_config in config.get_all_dimensions().items():
         if plan_config.usage_caps == "hard":
-            free_allowance = config.get_free_allowance(dim_key, plan)
-            limit_native = float(free_allowance * dim_config.native_to_display_divisor)
+            free_allowance = _lookup_configured_free_allowance(config, dim_key, plan)
+            if free_allowance is None:
+                limit_native = -1.0
+            else:
+                limit_native = float(
+                    free_allowance * dim_config.native_to_display_divisor
+                )
         else:
-            limit_native = -1
+            limit_native = -1.0
 
         publish_quota(org_id, dim_key, limit_native)

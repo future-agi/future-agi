@@ -362,3 +362,198 @@ def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch)
     assert (
         log_ingestion._gateway_log_storage_mode(SimpleNamespace(id="org-zdr")) == "off"
     )
+
+
+def test_check_usage_routes_developer_orgs_through_entitlements_v2(monkeypatch):
+    from ee.usage.services import metering
+
+    calls = []
+
+    def fake_v2_admission(org, dimension, amount, *, period=None):
+        calls.append((org.id, dimension, amount, period))
+        if org.id == "org-dev-empty":
+            return {
+                "allowed": False,
+                "error_code": "DEVELOPER_CREDITS_EXHAUSTED",
+                "reason": "Wallet $0.00 cannot cover call",
+                "dimension": dimension,
+                "current_usage": 10.0,
+                "free_allowance": 0.0,
+            }
+        return {
+            "allowed": True,
+            "dimension": dimension,
+            "current_usage": 1.0,
+            "free_allowance": 0.0,
+        }
+
+    ev2_mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
+    ev2_mod.check_v2_usage_admission = fake_v2_admission
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.resolve_v2_dimension_for_event_type = lambda ev: "eval_judge_runs"
+    cloud_pkg = types.ModuleType("ee.cloud")
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.entitlements_v2 = ev2_mod
+    billing_pkg.pricing_v2 = pv2_mod
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", ev2_mod)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+
+    fake_cfg = SimpleNamespace(
+        get_call_type=lambda ev: SimpleNamespace(dimension="ai_credits", per_call=5),
+        get_plan=lambda p: SimpleNamespace(usage_caps="hard"),
+        get_dimension=lambda d: SimpleNamespace(
+            display_name="AI Credits",
+            native_unit="credits",
+            native_to_display_divisor=Decimal(1),
+        ),
+    )
+    monkeypatch.setattr(
+        metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
+    )
+    monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
+    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+
+    denied = metering.check_usage("org-dev-empty", "turing_large_evaluator")
+    assert denied.allowed is False
+    assert denied.error_code == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert denied.dimension == "eval_judge_runs"
+    assert denied.upgrade_cta is not None and denied.upgrade_cta.plan == "team"
+
+    allowed = metering.check_usage("org-dev-funded", "turing_large_evaluator")
+    assert allowed.allowed is True
+    assert allowed.dimension == "eval_judge_runs"
+    assert len(calls) == 2
+    assert calls[0][0] == "org-dev-empty" and calls[0][1] == "eval_judge_runs"
+
+
+def test_get_free_allowance_distinguishes_zero_from_unset_and_lua_enforces_zero():
+    from ee.usage.services.config import BillingConfig
+
+    cfg = BillingConfig.__new__(BillingConfig)
+    cfg._schema = SimpleNamespace(
+        dimensions={
+            "ai_credits": SimpleNamespace(display_unit="credits"),
+            "custom_dim": SimpleNamespace(display_unit="units"),
+        },
+        entitlements={
+            "free_ai_credits": {"free": 0},
+        },
+    )
+
+    assert cfg.get_configured_free_allowance("ai_credits", "free") == Decimal("0")
+    assert cfg.get_configured_free_allowance("custom_dim", "free") is None
+    assert cfg.get_free_allowance("ai_credits", "free", default=None) == Decimal("0")
+    assert cfg.get_free_allowance("custom_dim", "free", default=None) is None
+    assert cfg.get_free_allowance("custom_dim", "free") == Decimal("0")
+
+    lua_path = REPO_ROOT / "futureagi" / "ee" / "usage" / "lua" / "check_quota.lua"
+    lua_src = lua_path.read_text()
+    assert "if limit < 0 then" in lua_src
+    assert "if limit <= 0 then" not in lua_src
+
+
+def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
+    from simulate.services import alk_simulate_ingestion
+    from tracer.services.eval_tasks import entries
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+
+    fake_row = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    entries._emit_eval_result_bytes(
+        fake_row,
+        {
+            "eval_type_id": "faithfulness",
+            "output_metadata": {"score": 0.95, "tokens": 120},
+            "result": "passed",
+            "reason": "Grounded in context",
+        },
+    )
+    assert len(emitted) == 1
+    assert emitted[0].event_type == "eval_result_bytes"
+    assert emitted[0].amount > 128
+
+    fake_call = SimpleNamespace(
+        id=uuid4(),
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=uuid4())
+        ),
+    )
+    alk_simulate_ingestion._emit_sim_recording_bytes(
+        call_execution=fake_call,
+        size_bytes=262144,
+        kind="combined",
+        object_key="alk-recordings/test/combined/abc.wav",
+    )
+    assert len(emitted) == 2
+    assert emitted[1].event_type == "sim_recording_bytes"
+    assert emitted[1].amount == 262144
+
+
+def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
+    monkeypatch,
+):
+    from ee.voice.temporal.activities.voice_large import _resolve_text_call_tokens
+    from simulate.services import test_executor
+
+    assert (
+        _resolve_text_call_tokens(SimpleNamespace(call_metadata={"total_tokens": 1850}))
+        == 1850
+    )
+    assert (
+        _resolve_text_call_tokens(
+            SimpleNamespace(
+                call_metadata={},
+                provider_call_data={
+                    "usage": {"prompt_tokens": 400, "completion_tokens": 250}
+                },
+            )
+        )
+        == 650
+    )
+    assert (
+        _resolve_text_call_tokens(
+            SimpleNamespace(
+                call_metadata={},
+                provider_call_data={},
+                transcript="Hello world " * 40,
+            )
+        )
+        == len("Hello world " * 40) // 4
+    )
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    ok = test_executor.emit_text_call_usage(
+        SimpleNamespace(id=uuid4()),
+        org_id=uuid4(),
+        total_tokens=1850,
+        turns=4,
+        outcome="completed",
+    )
+    assert ok is True
+    assert len(emitted) == 1
+    assert emitted[0].event_type == "text_call"
+    assert emitted[0].amount == 1850
+    assert emitted[0].properties["unit"] == "tokens"
+
+
+def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee_sha():
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    stale_sha = "6e68eb2e584790252b18ab085e14c9c95cb7c55a"
+    caller_count = 0
+    for wf in sorted(workflows_dir.glob("*.yml")):
+        text = wf.read_text()
+        assert stale_sha not in text, (
+            f"Stale checkout-ee pin still present in {wf.name}"
+        )
+        caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
+    assert caller_count == 7
+
+    release_wf = (workflows_dir / "release-images.yml").read_text()
+    assert "client_payload[ee_sha]" in release_wf
+    assert "ee_sha:" in release_wf

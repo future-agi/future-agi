@@ -117,7 +117,7 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
-		if hasAllowance && allowance > 0 {
+		if hasAllowance && allowance >= 0 {
 			period := time.Now().UTC().Format("2006-01")
 			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
 
@@ -165,6 +165,22 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	}
 
 	return CheckResult{Allowed: true, Dimension: dimension}
+}
+
+// CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
+// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
+// budget pause flags) for both storage and events tracing modes.
+func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
+	if payloadBytes <= 0 {
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
+	}
+	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
+}
+
+// ObserveIngestKey returns the monthly Redis byte-counter key read by
+// CheckIngestBytes and incremented by UsageEmitter.
+func ObserveIngestKey(orgID string, at time.Time) string {
+	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading
