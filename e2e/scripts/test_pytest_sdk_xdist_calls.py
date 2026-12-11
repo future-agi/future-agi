@@ -131,6 +131,21 @@ class TestPytestSdkXdistCalls(unittest.TestCase):
             ),
             plugin.SQL_QUERIES_GROUP,
         )
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_generator.py",
+                "test_a_contract_fix_the_contract_no_longer_needs_fails_the_build[annotation_queues.get]",
+            ),
+            plugin.SDK_GENERATOR_GROUP,
+        )
+        # Parametrized generator tests referencing skills or SQL must stay in sdk_generator.
+        self.assertEqual(
+            plugin.xdist_group_for_item(
+                "python/tests/platform/test_generator.py",
+                "test_a_contract_fix_the_contract_no_longer_needs_fails_the_build[skills.create-sql]",
+            ),
+            plugin.SDK_GENERATOR_GROUP,
+        )
         self.assertIsNone(
             plugin.xdist_group_for_item(
                 "python/tests/platform/test_all_operations_live.py",
@@ -242,6 +257,10 @@ class TestPytestSdkXdistCalls(unittest.TestCase):
                 "test_sql_job_async_on_synthetic_spans",
             ),
             FakeItem(
+                "python/tests/platform/test_generator.py",
+                "test_a_contract_fix_the_contract_no_longer_needs_fails_the_build[annotation_queues.get]",
+            ),
+            FakeItem(
                 "python/tests/platform/test_all_operations_live.py",
                 "test_dashboards_lifecycle",
             ),
@@ -256,7 +275,8 @@ class TestPytestSdkXdistCalls(unittest.TestCase):
         self.assertEqual(items[1].markers, [("xdist_group", "skills_library")])
         self.assertEqual(items[2].markers, [("xdist_group", "sql_queries")])
         self.assertEqual(items[3].markers, [("xdist_group", "sql_queries")])
-        self.assertEqual(items[4].markers, [])
+        self.assertEqual(items[4].markers, [("xdist_group", "sdk_generator")])
+        self.assertEqual(items[5].markers, [])
 
     def test_verify_fails_closed_when_records_missing_or_empty(self):
         verify_conftest = types.SimpleNamespace(

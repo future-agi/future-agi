@@ -4,14 +4,16 @@ futureagi-sdk's ``python/tests/platform/conftest.py`` records every catalog
 operation called during the session in an in-process ``CALLED`` dict and checks
 completeness at the end of ``test_all_operations_live.py`` via
 ``test_every_operation_was_called`` and ``test_context_catalog_operations_succeeded``.
-Additionally, two subsets share workspace-level state that cannot run
-concurrently across workers:
+Additionally, three subsets share mutable state that cannot run concurrently or
+split across workers:
 
 - ``skills_library``: ``test_context_sets_live.py`` snapshots the workspace's
   published skills library and must not overlap with tests that publish skills
   or contexts in the same workspace.
 - ``sql_queries``: the backend enforces one active SQL query job per workspace
   (returning 429 on overlap), so sync and async SQL tests must run serially.
+- ``sdk_generator``: ``test_generator.py`` mutates module-level ``CONTRACT``
+  across tests, so all tests in that file must run in order on one worker.
 
 This plugin bridges these invariants across ``pytest -n <N> --dist=loadgroup``:
 
@@ -39,6 +41,7 @@ except ImportError:  # Unit tests run under stdlib python3 -I without pytest.
 
 SKILLS_LIBRARY_GROUP = "skills_library"
 SQL_QUERIES_GROUP = "sql_queries"
+SDK_GENERATOR_GROUP = "sdk_generator"
 _SKILLS_LIBRARY_NAME_TOKENS = ("skill", "context_catalog", "scoped_consumption")
 
 
@@ -92,8 +95,10 @@ class _FrozenCalledDict(dict[str, list[str]]):
 
 
 def xdist_group_for_item(path_str: str, node_name: str) -> str | None:
-    """Return the xdist_group name for tests sharing mutable workspace state."""
+    """Return the xdist_group name for tests sharing mutable workspace or module state."""
     file_name = Path(path_str).name.lower()
+    if file_name == "test_generator.py":
+        return SDK_GENERATOR_GROUP
     lowered_name = node_name.lower()
     if file_name == "test_context_sets_live.py" or any(
         token in file_name or token in lowered_name
@@ -163,6 +168,7 @@ def pytest_collection_modifyitems(session: Any, config: Any, items: list[Any]) -
         group_markers = {
             SKILLS_LIBRARY_GROUP: pytest.mark.xdist_group(name=SKILLS_LIBRARY_GROUP),
             SQL_QUERIES_GROUP: pytest.mark.xdist_group(name=SQL_QUERIES_GROUP),
+            SDK_GENERATOR_GROUP: pytest.mark.xdist_group(name=SDK_GENERATOR_GROUP),
         }
         for item in items:
             item_path = str(getattr(item, "path", getattr(item, "fspath", "")))
