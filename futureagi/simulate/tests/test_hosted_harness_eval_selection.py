@@ -2071,14 +2071,24 @@ def _environment_job(run_test, artifact_level):
     )
 
 
-@pytest.mark.parametrize(
-    "level", ["traces-and-recordings", "full", "standard", "summary", "none", "", None]
-)
+@pytest.mark.parametrize("level", ["traces-and-recordings", "full", "", None])
 def test_recordings_are_kept_at_levels_that_allow_them_and_at_legacy_levels(level):
     assert recordings_kept(level) is True
 
 
-@pytest.mark.parametrize("level", ["metadata-only", "traces"])
+@pytest.mark.parametrize(
+    "level",
+    [
+        "metadata-only",
+        "traces",
+        "standard",
+        "summary",
+        "none",
+        "no-such-level",
+        "FULL",
+        "   ",
+    ],
+)
 def test_recordings_are_not_kept_at_levels_that_exclude_them(level):
     assert recordings_kept(level) is False
 
