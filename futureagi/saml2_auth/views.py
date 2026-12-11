@@ -353,7 +353,7 @@ def _oauth_error_redirect(message, reason_code=None, login=None):
     encoded = urlsafe_base64_encode(message.encode())
     url = f"{default_error_next_url}&reason={encoded}"
     if reason_code:
-        url += f"&reason_code={reason_code}"
+        url += "&" + urlencode({"reason_code": reason_code})
     return HttpResponseRedirect(url)
 
 

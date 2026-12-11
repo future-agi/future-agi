@@ -736,6 +736,46 @@ def test_callback_this_browser_did_not_start_is_refused_before_token_exchange(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("cookie", ["none", "other-browser"])
+def test_expired_state_from_another_browser_gets_the_browser_refusal(
+    providers, monkeypatch, provider, cookie
+):
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    other = APIClient()
+    if cookie == "other-browser":
+        # A browser holding a cookie of its own, from a sign-in it started.
+        _start(other, provider, providers)
+
+    def refusal(browser):
+        request = RequestFactory().get(reverse(CALLBACKS[provider]))
+        request.COOKIES = {
+            name: morsel.value for name, morsel in browser.cookies.items()
+        }
+        with pytest.raises(OAuthStateRefused) as refused:
+            consume_oauth_login(request, provider, state)
+        return str(refused.value)
+
+    started = time.time()
+    monkeypatch.setattr(
+        oauth_state, "_now", lambda: started + OAUTH_LOGIN_TTL_SECONDS + 1
+    )
+    # The browser that started the sign-in is told the state expired.
+    assert refusal(client) == "state_expired"
+    # Any other browser is refused for not holding the cookie, whatever the
+    # state's age, so it cannot tell an expired state from a current one.
+    assert refusal(other) == "browser_mismatch"
+    with patch.object(oauth_state, "logger") as store:
+        response = _callback(other, provider, state)
+    store.info.assert_called_once_with(
+        "oauth_state_refused", provider=provider, reason="browser_mismatch"
+    )
+    _assert_refused(response, reason_code=_failed_code(provider))
+    assert providers.token_exchanges() == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
 def test_replayed_state_is_refused_before_token_exchange(providers, owner, provider):
     client = APIClient()
     state = _start(client, provider, providers)["state"]
