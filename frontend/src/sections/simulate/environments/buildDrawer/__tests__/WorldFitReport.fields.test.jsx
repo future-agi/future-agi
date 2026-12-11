@@ -23,7 +23,7 @@ describe("required tool fields", () => {
     expect(
       screen.getByText(/post_reply is missing fields.*approval_id/),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "1 matched" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mapped tools 1" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );

@@ -39,6 +39,75 @@ const renderView = (fix, props = {}) =>
   );
 
 describe("FixRunningView", () => {
+  it("renders live writing and checking progress and links to the variations run", () => {
+    const base = byId("fix-search");
+    const writingFix = {
+      ...base,
+      state: "running",
+      step: "variations",
+      plan: null,
+      request: {
+        ...base.request,
+        variations_pending: true,
+        variation_parents: {},
+      },
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 7,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 120,
+      },
+    };
+    const { unmount } = renderView(writingFix);
+    const writingStep = within(screen.getByTestId("step-variations"));
+    expect(
+      writingStep.getByText("Writing variations · 7 of 18 drafted"),
+    ).toBeInTheDocument();
+    expect(writingStep.getByText("2 min elapsed")).toBeInTheDocument();
+    expect(
+      writingStep.queryByRole("link", { name: "Open variations run" }),
+    ).toBeNull();
+    unmount();
+
+    renderView({
+      ...writingFix,
+      agent: { ...base.agent, version_number: 4 },
+      check_runs: [
+        {
+          label: "variations",
+          state: "running",
+          run_id: "rt-var",
+          test_execution_id: "te-var",
+        },
+      ],
+      variations_progress: {
+        phase: "checking",
+        target_count: 18,
+        submitted_count: 0,
+        written_count: 18,
+        checked_count: 9,
+        check_total: 24,
+        elapsed_seconds: 300,
+      },
+    });
+    const checkingStep = within(screen.getByTestId("step-variations"));
+    expect(
+      checkingStep.getByText("Checking 9 of 24 scenarios on v4"),
+    ).toBeInTheDocument();
+    expect(
+      checkingStep.getByText("Wrote 18 variations · 5 min elapsed"),
+    ).toBeInTheDocument();
+    expect(
+      checkingStep.getByRole("link", { name: "Open variations run" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-1/runs/rt-var/te-var",
+    );
+  });
+
   it("links the reproduce step to the run it starts from", () => {
     renderView(byId("fix-search"), { runTestId: "rt-env" });
     expect(

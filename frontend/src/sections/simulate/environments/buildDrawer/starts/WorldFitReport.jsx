@@ -1,8 +1,9 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   Box,
   ButtonBase,
+  Collapse,
   Link,
   MenuItem,
   Select,
@@ -107,22 +108,147 @@ function PairRow({ row, agentName, agentTools, disabled, onPair }) {
           ))}
         </Select>
       </Box>
-      <Iconify
-        icon={
-          row.agent ? "solar:check-circle-linear" : "solar:minus-circle-linear"
-        }
-        width={16}
-        aria-label={row.agent ? "Paired" : "Not available"}
-        sx={{
-          color: row.agent ? "status.success.fg" : "status.warning.fg",
-          flexShrink: 0,
-        }}
-      />
     </Stack>
   );
 }
 PairRow.propTypes = {
   row: PropTypes.object.isRequired,
+  agentName: PropTypes.string.isRequired,
+  agentTools: PropTypes.array.isRequired,
+  disabled: PropTypes.bool,
+  onPair: PropTypes.func.isRequired,
+};
+
+function ToolGroup({
+  label,
+  rows,
+  mapped,
+  agentName,
+  agentTools,
+  disabled,
+  onPair,
+}) {
+  const [open, setOpen] = useState(!mapped);
+  const id = useId();
+  return (
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        overflow: "hidden",
+      }}
+    >
+      <ButtonBase
+        id={`${id}-heading`}
+        aria-expanded={open}
+        aria-controls={`${id}-tools`}
+        onClick={() => setOpen((value) => !value)}
+        sx={{
+          width: 1,
+          justifyContent: "flex-start",
+          gap: 1,
+          px: 1.5,
+          py: 1.25,
+          bgcolor: "background.neutral",
+          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-focusVisible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
+        <Iconify
+          icon={
+            mapped ? "solar:check-circle-linear" : "solar:minus-circle-linear"
+          }
+          width={18}
+          sx={{ color: mapped ? "status.success.fg" : "status.warning.fg" }}
+        />
+        <Typography sx={{ ...T13, fontWeight: 600 }}>{label}</Typography>
+        <Box
+          component="span"
+          sx={{
+            ...T12,
+            px: 0.75,
+            borderRadius: 0.75,
+            bgcolor: "action.hover",
+            color: "text.secondary",
+          }}
+        >
+          {rows.length}
+        </Box>
+        <Iconify
+          icon={
+            open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+          }
+          width={16}
+          sx={{ ml: "auto", color: "text.secondary" }}
+        />
+      </ButtonBase>
+      <Collapse in={open} unmountOnExit>
+        <Box id={`${id}-tools`} role="region" aria-labelledby={`${id}-heading`}>
+          {rows.length ? (
+            <>
+              <Stack
+                direction="row"
+                spacing={1.5}
+                sx={{
+                  px: 1.5,
+                  py: 0.75,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography
+                  sx={{
+                    ...T12,
+                    color: "text.tertiary",
+                    width: 190,
+                    flexShrink: 0,
+                  }}
+                >
+                  World tool
+                </Typography>
+                <Typography
+                  sx={{ ...T12, color: "text.tertiary", flex: 1 }}
+                >{`${agentName}'s tool`}</Typography>
+              </Stack>
+              {rows.map((row) => (
+                <PairRow
+                  key={row.world}
+                  row={row}
+                  agentName={agentName}
+                  agentTools={agentTools}
+                  disabled={disabled}
+                  onPair={onPair}
+                />
+              ))}
+            </>
+          ) : (
+            <Typography
+              sx={{
+                ...T12,
+                color: "text.secondary",
+                px: 1.5,
+                py: 1.25,
+                borderTop: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              {mapped ? "No tools mapped yet." : "All world tools are mapped."}
+            </Typography>
+          )}
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+ToolGroup.propTypes = {
+  label: PropTypes.string.isRequired,
+  rows: PropTypes.array.isRequired,
+  mapped: PropTypes.bool.isRequired,
   agentName: PropTypes.string.isRequired,
   agentTools: PropTypes.array.isRequired,
   disabled: PropTypes.bool,
@@ -142,7 +268,6 @@ export default function WorldFitReport({
   onPair,
   onOtherWorld,
 }) {
-  const [showMatched, setShowMatched] = useState(false);
   const [showUnmeasured, setShowUnmeasured] = useState(false);
   const { verdict } = fitVerdict(fit);
   const matched = fit.rows.filter((row) => row.agent);
@@ -199,64 +324,26 @@ export default function WorldFitReport({
             </Typography>
           ))}
 
-      <Box
-        sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
-      >
-        <Stack direction="row" spacing={1.5} sx={{ px: 1.5, py: 0.75 }}>
-          <Typography
-            sx={{ ...T12, color: "text.tertiary", width: 190, flexShrink: 0 }}
-          >
-            World tool
-          </Typography>
-          <Typography sx={{ ...T12, color: "text.tertiary", flex: 1 }}>
-            {`${agentName}'s tool`}
-          </Typography>
-        </Stack>
-        {matched.length > 0 && (
-          <ButtonBase
-            onClick={() => setShowMatched((open) => !open)}
-            aria-expanded={showMatched}
-            sx={{
-              width: 1,
-              justifyContent: "flex-start",
-              gap: 1,
-              px: 1.5,
-              py: 0.75,
-              borderTop: "1px solid",
-              borderColor: "divider",
-              "&:hover": { bgcolor: "action.hover" },
-            }}
-          >
-            <Iconify
-              icon="solar:check-circle-linear"
-              width={16}
-              sx={{ color: "status.success.fg" }}
-            />
-            <Typography sx={{ ...T13, flex: 1, textAlign: "left" }}>
-              {`${matched.length} matched`}
-            </Typography>
-            <Iconify
-              icon={
-                showMatched
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={14}
-              sx={{ color: "text.tertiary" }}
-            />
-          </ButtonBase>
-        )}
-        {[...(showMatched ? matched : []), ...missing].map((row) => (
-          <PairRow
-            key={row.world}
-            row={row}
-            agentName={agentName}
-            agentTools={fit.agent_tools}
-            disabled={disabled}
-            onPair={onPair}
-          />
-        ))}
-      </Box>
+      <Stack spacing={1.5}>
+        <ToolGroup
+          label="Mapped tools"
+          rows={matched}
+          mapped
+          agentName={agentName}
+          agentTools={fit.agent_tools}
+          disabled={disabled}
+          onPair={onPair}
+        />
+        <ToolGroup
+          label="Unmapped tools"
+          rows={missing}
+          mapped={false}
+          agentName={agentName}
+          agentTools={fit.agent_tools}
+          disabled={disabled}
+          onPair={onPair}
+        />
+      </Stack>
 
       {fit.platform_actions.length > 0 && (
         <Typography sx={{ ...T12, color: "text.secondary" }}>

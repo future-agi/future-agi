@@ -7,6 +7,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
 import {
+  checkRunHref,
   formatTimeRemaining,
   heldToRows,
   measuredNotice,
@@ -68,6 +69,7 @@ const labelCell = {
 export default function FixSteps({ fix, runTestId }) {
   const location = useLocation();
   const rows = stepRows(fix);
+  const variationsHref = checkRunHref(fix, "variations");
   const sourceHref =
     runTestId && fix.source_run_id
       ? paths.dashboard.simulate.environments.execution(
@@ -233,6 +235,18 @@ export default function FixSteps({ fix, runTestId }) {
                   </Typography>
                 ))}
             </Box>
+            {row.id === "variations" && !quiet && variationsHref && (
+              <Button
+                size="small"
+                component={RouterLink}
+                href={variationsHref}
+                state={{ backTo: location.pathname }}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+                sx={{ color: "text.secondary", flexShrink: 0, minWidth: 0 }}
+              >
+                Open variations run
+              </Button>
+            )}
             {row.id === "reproduce" &&
               sourceHref &&
               fix.source_run_number != null && (

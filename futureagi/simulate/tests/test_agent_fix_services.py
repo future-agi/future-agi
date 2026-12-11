@@ -65,9 +65,11 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     HELD_BACK_MIN_CASES,
     TRANSCRIPT_CHARS,
+    VARIATIONS_LABEL,
     VERDICT_TIERS,
     _record,
     check_failure,
+    check_run_parallelism,
     check_run_status,
     committed_usd,
     engine_brief,
@@ -112,6 +114,7 @@ from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
+    clamp_parallelism,
     create_selected_harness_run,
     hash_secret,
     register_attempt,
@@ -497,7 +500,7 @@ def _complete_check(*runs, held=None):
     ).update(state="completed")
 
 
-def _degraded(run, *, to):
+def _degraded(run, *, to, snapshot_digest=None):
     """Finish a check run that really ran at parallelism ``to``."""
     _complete_check(run)
     HostedHarnessAttempt.no_workspace_objects.create(
@@ -507,6 +510,7 @@ def _degraded(run, *, to):
         fence_hash=hash_secret("b"),
         expires_at=timezone.now(),
         effective_parallelism=to,
+        snapshot_digest=snapshot_digest,
     )
 
 
@@ -1934,6 +1938,7 @@ class TestRetry:
             State.READY,
             State.NO_IMPROVEMENT,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
         ],
     )
@@ -2725,6 +2730,542 @@ class TestCheckRunSeeds:
 
         assert _check(retried, label="baseline").id == baseline.id
 
+    def test_default_check_run_parallelism_is_six_and_respects_clamp(self, settings):
+        assert django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM == 6
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-certified"]
+        settings.HARNESS_MAX_WORLD_SLOTS = 8
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (6, False)
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-uncertified"
+        ) == (1, True)
+        settings.HARNESS_MAX_WORLD_SLOTS = 4
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (4, True)
+
+    def test_clamped_variations_run_does_not_poison_baseline_candidate_or_verify(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        # Variations requests configured parallelism (6) and is clamped to 1 on uncertified digest.
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(var_run)
+        var_run.refresh_from_db()
+        assert ran_at(var_run) == 1
+
+        # Even before digest upgrades (and after), variations never anchors baseline/candidate/verify.
+        assert check_run_parallelism(fix_run) == 6
+
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 6
+        base_cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-new",
+            snapshot_digest="build-new",
+        )
+        assert base_cap.admitted_parallelism == 6
+        _complete_check(baseline)
+
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        verify = _check(
+            fix_run,
+            label="c1-finalist-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 6
+        assert verify.payload["runtime"]["parallelism"] == 6
+
+    def test_variations_run_is_admitted_at_configured_parallelism_on_certified_digest(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        assert cap.admitted_parallelism == 6
+
+    def test_retry_reuses_clamped_variations_without_poisoning_baseline(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        var_run = _check(failed, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        _degraded(var_run, to=1)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        reused = _check(retried, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+
+        assert reused.id == var_run.id
+        assert baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_upgrade_clamped_baseline_does_not_poison_retry_after_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Certified snapshot rolls out before retry.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_cert_clamped_baseline_unlocks_retry_when_same_digest_is_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Digest stays build-1, now added to the certified allowlist.
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_genuine_degraded_baseline_on_same_digest_still_anchors_retry_and_candidates(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=2, snapshot_digest="build-cert")
+
+        # Same fix's candidate matches the degraded baseline at 2.
+        candidate = _candidate(failed)
+        screen = _check(
+            failed,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 2
+
+        # Retry on the SAME digest anchors to 2 and reuses the paid-for baseline.
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 2
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_in_flight_fix_keeps_matching_its_own_baseline_across_mid_run_digest_upgrade(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        _complete_check(baseline)
+
+        # Mid-epoch deploy upgrades active digest while this fix's engine already latched 1.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+    def test_capacity_clamped_baseline_still_reuses_on_retry_when_capacity_unchanged(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-4cpu"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-4cpu"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-4cpu"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-4cpu",
+            snapshot_digest="build-4cpu",
+        )
+        assert cap.admitted_parallelism == 4
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 4
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_retry_latches_reused_baseline_parallelism_across_mid_run_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_r1 = _check(failed, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        old_r2 = _check(failed, label="baseline-r2", keys=KEYS, trials=3, repeat=2)
+        for run in (old_r1, old_r2):
+            cap = register_attempt(
+                run.id,
+                endpoint_base_url="https://platform.example.test",
+                snapshot_name="alk-hosted:build-old",
+                snapshot_digest="build-old",
+            )
+            assert cap.admitted_parallelism == 1
+        _complete_check(old_r1, old_r2)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Retry R2 starts on build-old and reuses R1's baseline-r1 at parallelism 1.
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3, repeat=1).id
+            == old_r1.id
+        )
+
+        # Mid-run deploy switches to certified build-new while R2 is still running.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        # R2 keeps matching its latched reused baseline (1) for baseline-r2 and candidates.
+        stale_handle = AgentFixRun.no_workspace_objects.get(id=retried.id)
+        stale_handle.engine_notes = None
+        assert check_run_parallelism(stale_handle) == 1
+        assert (
+            _check(retried, label="baseline-r2", keys=KEYS, trials=3, repeat=2).id
+            == old_r2.id
+        )
+        candidate = _candidate(retried)
+        screen = _check(
+            retried,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+        # A subsequent retry R3 does not inherit R2's latch and unlocks to 6.
+        close_fix_run(retried.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            third = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=retried.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=third.id).update(state=State.RUNNING)
+        third.refresh_from_db()
+        assert check_run_parallelism(third) == 6
+        fresh = _check(third, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        assert fresh.id != old_r1.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    def test_small_suite_degraded_baseline_still_anchors_and_reuses_on_retry(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        # 3 executions (< configured 6): register_attempt records parallelism_clamped={6, 3}.
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+        assert cap.admitted_parallelism == 3
+        HostedHarnessAttempt.no_workspace_objects.filter(id=cap.attempt.id).update(
+            effective_parallelism=1
+        )
+        _complete_check(baseline)
+        baseline.refresh_from_db()
+        assert baseline.payload["metadata"]["parallelism_clamped"] == {
+            "requested": 6,
+            "admitted": 3,
+        }
+        assert ran_at(baseline) == 1
+
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 1
+        assert (
+            _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3).id
+            == baseline.id
+        )
+
+    def test_small_suite_uncertified_baseline_unlocks_retry_when_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh = _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        assert fresh.id != baseline.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    @pytest.mark.parametrize("raw_admitted", ["invalid", True])
+    def test_malformed_parallelism_clamped_metadata_does_not_raise(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        settings,
+        raw_admitted,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=1)
+        baseline.refresh_from_db()
+        payload = {
+            **baseline.payload,
+            "metadata": {
+                **baseline.payload["metadata"],
+                "parallelism_clamped": {"requested": 6, "admitted": raw_admitted},
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            payload=payload
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) in (1, 6)
+
 
 class TestCheckRunStatus:
     def test_a_trial_says_how_long_its_conversation_took(self, source_run):
@@ -3432,6 +3973,7 @@ class TestReport:
             (Ending.NO_IMPROVEMENT, State.NO_IMPROVEMENT),
             (Ending.NOT_REPRODUCED, State.NOT_REPRODUCED),
             (Ending.OUT_OF_BUDGET, State.OUT_OF_BUDGET),
+            (Ending.OUT_OF_TIME, State.OUT_OF_TIME),
             (Ending.FAILED, State.FAILED),
         ],
     )

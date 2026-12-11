@@ -64,6 +64,16 @@ describe("generated launch options contract", () => {
     expect(blocked.parse(null)).toBeNull();
   });
 
+  it("validates excluded_without_sub_goal_count as an optional non-negative number", () => {
+    const { excluded_without_sub_goal_count: field } =
+      SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse(0)).toBe(0);
+    expect(field.parse(2)).toBe(2);
+    expect(field.safeParse(null).success).toBe(false);
+    expect(field.safeParse(-1).success).toBe(false);
+  });
+
   // An unnumbered, unfinished run of an unversioned environment off a lock, an
   // uploaded agent with no ref, and a scenario with no verdict that no evidence
   // import added.

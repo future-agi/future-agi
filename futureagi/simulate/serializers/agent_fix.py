@@ -30,6 +30,7 @@ from simulate.pydantic_schemas.agent_fix import (
     FixStep,
     ShipPath,
     Surface,
+    VariationsProgress,
 )
 from simulate.selectors.agent_fix import (
     QueuePosition,
@@ -51,6 +52,7 @@ from simulate.selectors.agent_fix import (
     overridable_regressions,
     queue_positions_for_runs,
     recheck_preview,
+    variations_progress,
     verdict_tiers,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs, live_issue
@@ -664,6 +666,18 @@ class AgentFixBaselineRunSerializer(serializers.Serializer):
     agent_version_number = serializers.IntegerField(allow_null=True)
 
 
+class AgentFixVariationsProgressSerializer(serializers.Serializer):
+    """Live Step 1 progress while an active Epoch writes or checks variations."""
+
+    phase = serializers.ChoiceField(choices=["writing", "checking"])
+    target_count = serializers.IntegerField(min_value=0)
+    submitted_count = serializers.IntegerField(min_value=0)
+    written_count = serializers.IntegerField(min_value=0)
+    checked_count = serializers.IntegerField(min_value=0)
+    check_total = serializers.IntegerField(min_value=0)
+    elapsed_seconds = serializers.IntegerField(min_value=0)
+
+
 class AgentFixCheckedVersionSerializer(serializers.Serializer):
     """Latest verified candidate's agent version."""
 
@@ -751,6 +765,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     closed_as = serializers.SerializerMethodField()
     closed_at = serializers.DateTimeField(allow_null=True)
     closed_by = HarnessVersionPersonSerializer(allow_null=True)
+    variations_progress = serializers.SerializerMethodField()
 
     def _verify_chain_runs(self, fix_run: AgentFixRun) -> list[AgentFixRun]:
         if not is_verify_mode(fix_run):
@@ -967,6 +982,28 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     def get_step(self, fix_run: AgentFixRun) -> str | None:
         return fix_step(fix_run)
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixVariationsProgressSerializer(allow_null=True)
+    )
+    def get_variations_progress(self, fix_run: AgentFixRun) -> dict[str, Any] | None:
+        preloaded: dict[UUID, VariationsProgress | None] | None = self.context.get(
+            "variations_progress_by_run"
+        )
+        if preloaded is not None:
+            progress = preloaded.get(fix_run.id)
+        else:
+            cached: dict[UUID, VariationsProgress | None] = self.context.setdefault(
+                "_variations_progress_by_run", {}
+            )
+            if fix_run.id not in cached:
+                cached[fix_run.id] = variations_progress(fix_run)
+            progress = cached[fix_run.id]
+        return (
+            AgentFixVariationsProgressSerializer(progress.model_dump()).data
+            if progress is not None
+            else None
+        )
+
     @swagger_serializer_method(serializer_or_field=AgentFixAgentSerializer)
     def get_agent(self, fix_run: AgentFixRun) -> dict:
         return agent_identity(fix_run.base_agent_version).model_dump(mode="json")
@@ -1069,6 +1106,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "issue",
             "from_issue",
             "check_runs",
+            "variations_progress",
             "candidates",
             "started_at",
             "finished_at",
@@ -1243,8 +1281,20 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = serializers.IntegerField(
+        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
+    )
+    extra_minutes = serializers.IntegerField(
+        min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
+    )
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs.get("budget_credits") is None and attrs.get("extra_minutes") is None:
+            raise serializers.ValidationError(
+                "Specify budget_credits, extra_minutes, or both."
+            )
+        return attrs
 
 
 class AgentFixRecheckRequestSerializer(serializers.Serializer):
@@ -1332,6 +1382,7 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
     stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
         required=False, allow_null=True, default=None
     )
+    checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
@@ -1425,6 +1476,18 @@ class AgentFixMustPassSummarySerializer(serializers.Serializer):
     rerun_with_candidate = serializers.IntegerField(min_value=0)
 
 
+class AgentFixOrgQuotasSerializer(serializers.Serializer):
+    running = serializers.IntegerField(min_value=0)
+    max_running = serializers.IntegerField()
+    queued = serializers.IntegerField(min_value=0)
+    max_queued = serializers.IntegerField()
+    monthly_runs_used = serializers.IntegerField(min_value=0)
+    monthly_runs_limit = serializers.IntegerField()
+    monthly_spend_credits = serializers.FloatField(min_value=0)
+    monthly_spend_limit_credits = serializers.IntegerField()
+    remaining_spend_credits = serializers.FloatField(allow_null=True)
+
+
 class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     source_run = AgentFixLaunchSourceRunSerializer()
     environment = AgentFixLaunchEnvironmentSerializer()
@@ -1469,7 +1532,19 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         help_text="Effective Epoch constraints configured on the agent; null when no"
         " agent version is linked.",
     )
+    quotas = AgentFixOrgQuotasSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+    )
     must_pass_summary = serializers.SerializerMethodField()
+    excluded_without_sub_goal_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Scenarios in the source run that failed without any failing"
+        " sub-goal and so cannot be targeted by an Epoch.",
+    )
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixMustPassSummarySerializer(allow_null=True)
@@ -1735,3 +1810,4 @@ class AgentFixVerifyCreateSerializer(serializers.Serializer):
     summary = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=OUTSIDE_SUMMARY_MAX
     )
+    notify_me = serializers.BooleanField(required=False, default=False)

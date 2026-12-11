@@ -6657,7 +6657,9 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 
@@ -45188,6 +45190,10 @@ export const ModelHubSkillsNativeAttemptsObservationsCreateResponse =
     }),
   });
 
+/**
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ */
+
 export const modelHubSkillsPublishCreateBodyExpectedDigestRegExp = new RegExp(
   "^sha256:[0-9a-f]{64}$",
 );
@@ -45208,6 +45214,10 @@ export const modelHubSkillsPublishCreateBodyTagsItemRegExp = new RegExp(
 export const modelHubSkillsPublishCreateBodyTagsMax = 20;
 
 export const modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault = false;
+
+export const modelHubSkillsPublishCreateBodyExpectedHeadDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const modelHubSkillsPublishCreateBodyDryRunDefault = false;
 
 export const ModelHubSkillsPublishCreateBody = zod.object({
   expected_digest: zod
@@ -45248,74 +45258,130 @@ export const ModelHubSkillsPublishCreateBody = zod.object({
   acknowledge_warnings: zod
     .boolean()
     .default(modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault),
+  expected_head_version: zod.number().min(1).nullish(),
+  expected_head_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsPublishCreateBodyExpectedHeadDigestRegExp)
+    .nullish(),
+  dry_run: zod.boolean().default(modelHubSkillsPublishCreateBodyDryRunDefault),
 });
 
 export const ModelHubSkillsPublishCreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.object({
-    release_revision: zod.number(),
-    evidence: zod.union([
-      zod.object({
-        run_id: zod.string().uuid(),
-        currentness: zod.object({
-          content: zod.boolean(),
-          baseline: zod.boolean().nullable(),
-          suite: zod.boolean().nullable(),
-          competitors: zod.boolean().nullable(),
-          payload_available: zod.boolean(),
-        }),
-        validity: zod.enum(["reviewed", "diagnostic"]),
-      }),
-      zod.null(),
-    ]),
-    skill: zod.object({
+  result: zod.union([
+    zod.object({
       release_revision: zod.number(),
-      protected_label_names: zod.array(zod.string().min(1)),
-      id: zod.string().uuid(),
-      name: zod.string().min(1),
-      description: zod.string().min(1),
-      tags: zod.array(zod.string().min(1)),
-      latest_version: zod.number().nullish(),
-      labels: zod.array(
+      evidence: zod.union([
         zod.object({
-          name: zod.string().min(1),
-          version: zod.number(),
-        }),
-      ),
-      has_draft: zod.boolean().optional(),
-      updated_at: zod.string().datetime({ offset: true }),
-      updated_by: zod.union([
-        zod.object({
-          id: zod.string().uuid(),
-          name: zod.string(),
+          run_id: zod.string().uuid(),
+          currentness: zod.object({
+            content: zod.boolean(),
+            baseline: zod.boolean().nullable(),
+            suite: zod.boolean().nullable(),
+            competitors: zod.boolean().nullable(),
+            payload_available: zod.boolean(),
+          }),
+          validity: zod.enum(["reviewed", "diagnostic"]),
         }),
         zod.null(),
       ]),
-      created_at: zod.string().datetime({ offset: true }),
-      fetches_7d: zod.number().optional(),
-      file_count: zod.number().nullish(),
-      used_by: zod.number().optional(),
+      skill: zod.object({
+        release_revision: zod.number(),
+        protected_label_names: zod.array(zod.string().min(1)),
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        description: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        latest_version: zod.number().nullish(),
+        labels: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            version: zod.number(),
+          }),
+        ),
+        has_draft: zod.boolean().optional(),
+        updated_at: zod.string().datetime({ offset: true }),
+        updated_by: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        created_at: zod.string().datetime({ offset: true }),
+        fetches_7d: zod.number().optional(),
+        file_count: zod.number().nullish(),
+        used_by: zod.number().optional(),
+      }),
+      version: zod.object({
+        id: zod.string().uuid(),
+        number: zod.number(),
+        digest: zod.string().min(1),
+        note: zod.string(),
+        created_at: zod.string().datetime({ offset: true }),
+        created_by: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        file_count: zod.number(),
+        total_bytes: zod.number(),
+        labels: zod.array(zod.string().min(1)).optional(),
+        source: zod.object({}).passthrough(),
+      }),
+      unchanged: zod.boolean(),
     }),
-    version: zod.object({
-      id: zod.string().uuid(),
-      number: zod.number(),
-      digest: zod.string().min(1),
-      note: zod.string(),
-      created_at: zod.string().datetime({ offset: true }),
-      created_by: zod.union([
-        zod.object({
-          id: zod.string().uuid(),
-          name: zod.string(),
-        }),
-        zod.null(),
-      ]),
+    zod.object({
+      dry_run: zod.boolean(),
+      action: zod.enum(["create", "publish", "unchanged"]),
+      name: zod.string().min(1),
+      skill_id: zod.string().uuid().nullable(),
+      head_version: zod.number().nullable(),
+      head_digest: zod.string().min(1).nullable(),
+      release_revision: zod.number(),
+      candidate_digest: zod.string().min(1),
+      next_version: zod.number().nullable(),
+      labels: zod.array(zod.string().min(1)),
+      tags: zod.array(zod.string().min(1)),
       file_count: zod.number(),
       total_bytes: zod.number(),
-      labels: zod.array(zod.string().min(1)).optional(),
-      source: zod.object({}).passthrough(),
+      changes: zod.union([
+        zod.object({
+          added: zod.number(),
+          removed: zod.number(),
+          modified: zod.number(),
+          unchanged: zod.number(),
+        }),
+        zod.null(),
+      ]),
+      checks: zod.object({
+        items: zod.array(
+          zod.object({
+            code: zod.string().min(1),
+            severity: zod.enum(["error", "warning", "info"]),
+            message: zod.string().min(1),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            detail: zod.object({}).passthrough().optional(),
+          }),
+        ),
+        summary: zod.object({
+          errors: zod.number(),
+          warnings: zod.number(),
+          infos: zod.number(),
+        }),
+        tokens: zod.object({
+          metadata: zod.number(),
+          skill_md: zod.number(),
+          total: zod.number(),
+        }),
+        frontmatter: zod.object({}).passthrough().nullable(),
+      }),
     }),
-    unchanged: zod.boolean(),
-  }),
+  ]),
 });
 
 export const modelHubSkillsReleaseRequestsListQueryPageDefault = 1;
@@ -58129,8 +58195,21 @@ export const SimulateAgentDefinitionsVersionsEvalSummaryListResponse =
       zod.object({
         name: zod.string().min(1),
         id: zod.string().min(1),
-        total_cells: zod.number(),
-        output: zod.object({}).passthrough(),
+        output_type: zod.string().min(1),
+        result: zod.array(
+          zod.object({
+            name: zod.union([zod.string(), zod.null()]),
+            id: zod.string().min(1),
+            total_cells: zod.number(),
+            output: zod.object({}).passthrough(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
+          }),
+        ),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   });
@@ -60705,22 +60784,22 @@ export const SimulateApiAgentFixEngineReportParams = zod.object({
 
 export const simulateApiAgentFixEngineReportBodyStageMax = 32;
 
-export const simulateApiAgentFixEngineReportBodyPlanTargetMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneTargetMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanHeldBackMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneHeldBackMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanMustPassMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneMustPassMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanProtectedDefault = 0;
-export const simulateApiAgentFixEngineReportBodyPlanProtectedMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneProtectedDefault = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneProtectedMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanMaxCandidatesMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneMaxCandidatesMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanRepeatsMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneRepeatsMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyPlanBaselineSpreadPtsMin = 0;
+export const simulateApiAgentFixEngineReportBodyPlanOneBaselineSpreadPtsMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyDiagnosisCausesDefault = [];
+export const simulateApiAgentFixEngineReportBodyDiagnosisOneCausesDefault = [];
 
 export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictMustPassWithinNoiseDefault =
   [];
@@ -60734,9 +60813,9 @@ export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersDefaul
   [];
 export const simulateApiAgentFixEngineReportBodyCandidatesDefault = [];
 export const simulateApiAgentFixEngineReportBodySummaryDefault = ``;
-export const simulateApiAgentFixEngineReportBodyFailureCodeMax = 64;
+export const simulateApiAgentFixEngineReportBodyFailureOneCodeMax = 64;
 
-export const simulateApiAgentFixEngineReportBodyFailureMessageMax = 500;
+export const simulateApiAgentFixEngineReportBodyFailureOneMessageMax = 500;
 
 export const simulateApiAgentFixEngineReportBodyFlakyProtectedItemPassedMin = 0;
 
@@ -60746,47 +60825,58 @@ export const simulateApiAgentFixEngineReportBodyLostModelsItemMax = 200;
 export const simulateApiAgentFixEngineReportBodyLostModelsDefault = [];
 export const simulateApiAgentFixEngineReportBodyLostModelsMax = 50;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin = 0;
 
-export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin = 0;
+export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin = 0;
 
 export const SimulateApiAgentFixEngineReportBody = zod.object({
   stage: zod.string().min(1).max(simulateApiAgentFixEngineReportBodyStageMax),
   step: zod
-    .enum(["variations", "reproduce", "search", "verify", "done"])
+    .union([
+      zod.enum(["variations", "reproduce", "search", "verify", "done"]),
+      zod.null(),
+    ])
     .optional(),
   plan: zod
-    .object({
-      target: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanTargetMin),
-      held_back: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanHeldBackMin),
-      must_pass: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanMustPassMin),
-      protected: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanProtectedMin)
-        .default(simulateApiAgentFixEngineReportBodyPlanProtectedDefault),
-      max_candidates: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanMaxCandidatesMin),
-      repeats: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanRepeatsMin),
-      baseline_spread_pts: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyPlanBaselineSpreadPtsMin),
-    })
+    .union([
+      zod.object({
+        target: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneTargetMin),
+        held_back: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneHeldBackMin),
+        must_pass: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneMustPassMin),
+        protected: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneProtectedMin)
+          .default(simulateApiAgentFixEngineReportBodyPlanOneProtectedDefault),
+        max_candidates: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneMaxCandidatesMin),
+        repeats: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneRepeatsMin),
+        baseline_spread_pts: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyPlanOneBaselineSpreadPtsMin),
+      }),
+      zod.null(),
+    ])
     .optional(),
   diagnosis: zod
-    .object({
-      causes: zod
-        .array(zod.string().min(1))
-        .default(simulateApiAgentFixEngineReportBodyDiagnosisCausesDefault),
-    })
+    .union([
+      zod.object({
+        causes: zod
+          .array(zod.string().min(1))
+          .default(
+            simulateApiAgentFixEngineReportBodyDiagnosisOneCausesDefault,
+          ),
+      }),
+      zod.null(),
+    ])
     .optional(),
   candidates: zod
     .array(
@@ -60862,30 +60952,37 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .default(simulateApiAgentFixEngineReportBodyCandidatesDefault),
   ending: zod
-    .enum([
-      "ready",
-      "no_improvement",
-      "not_reproduced",
-      "out_of_budget",
-      "failed",
+    .union([
+      zod.enum([
+        "ready",
+        "no_improvement",
+        "not_reproduced",
+        "out_of_budget",
+        "out_of_time",
+        "failed",
+      ]),
+      zod.null(),
     ])
     .optional(),
   summary: zod
     .string()
     .default(simulateApiAgentFixEngineReportBodySummaryDefault),
   failure: zod
-    .object({
-      owner: zod.enum(["ours", "user"]),
-      code: zod
-        .string()
-        .min(1)
-        .max(simulateApiAgentFixEngineReportBodyFailureCodeMax),
-      message: zod
-        .string()
-        .max(simulateApiAgentFixEngineReportBodyFailureMessageMax),
-    })
+    .union([
+      zod.object({
+        owner: zod.enum(["ours", "user"]),
+        code: zod
+          .string()
+          .min(1)
+          .max(simulateApiAgentFixEngineReportBodyFailureOneCodeMax),
+        message: zod
+          .string()
+          .max(simulateApiAgentFixEngineReportBodyFailureOneMessageMax),
+      }),
+      zod.null(),
+    ])
     .optional(),
-  winner_candidate_id: zod.string().uuid().optional(),
+  winner_candidate_id: zod.union([zod.string().uuid(), zod.null()]).optional(),
   flaky_protected: zod
     .array(
       zod.object({
@@ -60908,17 +61005,21 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     )
     .max(simulateApiAgentFixEngineReportBodyLostModelsMax)
     .default(simulateApiAgentFixEngineReportBodyLostModelsDefault),
-  last_error: zod.string().optional(),
+  last_error: zod.union([zod.string(), zod.null()]).optional(),
   stopped_at_budget: zod
-    .object({
-      tried: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetTriedMin),
-      of: zod
-        .number()
-        .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOfMin),
-    })
+    .union([
+      zod.object({
+        tried: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin),
+        of: zod
+          .number()
+          .min(simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin),
+      }),
+      zod.null(),
+    ])
     .optional(),
+  checkpoint: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
 });
 
 export const SimulateApiAgentFixEngineReportResponse = zod.object({
@@ -61036,6 +61137,7 @@ export const SimulateApiAgentFixIssuesListResponse = zod.object({
             ]),
             failure_code: zod.union([zod.string().min(1), zod.null()]),
             retryable: zod.boolean(),
+            continuable: zod.boolean(),
             limited_validation: zod.boolean(),
             pull_request_url: zod.union([zod.string().min(1), zod.null()]),
           }),
@@ -61396,6 +61498,7 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -61961,6 +62064,7 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
       ]),
       failure_code: zod.union([zod.string().min(1), zod.null()]),
       retryable: zod.boolean(),
+      continuable: zod.boolean(),
       limited_validation: zod.boolean(),
       pull_request_url: zod.union([zod.string().min(1), zod.null()]),
     }),
@@ -62379,7 +62483,7 @@ export const SimulateApiAgentFixRunsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe(
-      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+      "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
     ),
 });
 
@@ -62445,6 +62549,18 @@ export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBud
 export const simulateApiAgentFixRunsListResponseResultsItemQueueOneAheadMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemQueueOneEstimatedWaitSecondsOneMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneTargetCountMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneSubmittedCountMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneWrittenCountMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckedCountMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckTotalMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneElapsedSecondsMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -62522,6 +62638,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           "no_improvement",
           "not_reproduced",
           "out_of_budget",
+          "out_of_time",
           "stopped",
           "failed",
           "too_few_cases",
@@ -62879,6 +62996,44 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
         )
         .optional()
         .describe("The base version's runs; each candidate lists its own."),
+      variations_progress: zod
+        .union([
+          zod.object({
+            phase: zod.enum(["writing", "checking"]),
+            target_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneTargetCountMin,
+              ),
+            submitted_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneSubmittedCountMin,
+              ),
+            written_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneWrittenCountMin,
+              ),
+            checked_count: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckedCountMin,
+              ),
+            check_total: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckTotalMin,
+              ),
+            elapsed_seconds: zod
+              .number()
+              .min(
+                simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneElapsedSecondsMin,
+              ),
+          }),
+          zod.null(),
+        ])
+        .optional(),
       candidates: zod
         .array(
           zod.object({
@@ -63374,9 +63529,19 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsCostMar
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin = 0;
+
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotalMin = 0;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
+
+export const simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin = 0;
 
 export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
   source_run: zod.object({
@@ -63587,6 +63752,42 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
         ),
     })
     .optional(),
+  quotas: zod
+    .union([
+      zod
+        .object({
+          running: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneRunningMin,
+            ),
+          max_running: zod.number(),
+          queued: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneQueuedMin,
+            ),
+          max_queued: zod.number(),
+          monthly_runs_used: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUsedMin,
+            ),
+          monthly_runs_limit: zod.number(),
+          monthly_spend_credits: zod
+            .number()
+            .min(
+              simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin,
+            ),
+          monthly_spend_limit_credits: zod.number(),
+          remaining_spend_credits: zod.union([zod.number(), zod.null()]),
+        })
+        .describe(
+          "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   must_pass_summary: zod
     .union([
       zod.object({
@@ -63604,6 +63805,15 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  excluded_without_sub_goal_count: zod
+    .number()
+    .min(
+      simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin,
+    )
+    .optional()
+    .describe(
+      "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+    ),
 });
 
 /**
@@ -63613,6 +63823,8 @@ baseline run without spinning up a coding sandbox.
 export const simulateApiAgentFixRunsVerifyChangeBodySummaryDefault = ``;
 export const simulateApiAgentFixRunsVerifyChangeBodySummaryMax = 2000;
 
+export const simulateApiAgentFixRunsVerifyChangeBodyNotifyMeDefault = false;
+
 export const SimulateApiAgentFixRunsVerifyChangeBody = zod.object({
   source_run_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
@@ -63620,6 +63832,9 @@ export const SimulateApiAgentFixRunsVerifyChangeBody = zod.object({
     .string()
     .max(simulateApiAgentFixRunsVerifyChangeBodySummaryMax)
     .default(simulateApiAgentFixRunsVerifyChangeBodySummaryDefault),
+  notify_me: zod
+    .boolean()
+    .default(simulateApiAgentFixRunsVerifyChangeBodyNotifyMeDefault),
 });
 
 /**
@@ -63766,6 +63981,18 @@ export const simulateApiAgentFixRunsReadResponseQueueOneAheadMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneTargetCountMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneSubmittedCountMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneWrittenCountMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckedCountMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckTotalMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseVariationsProgressOneElapsedSecondsMin = 0;
+
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -63841,6 +64068,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -64165,6 +64393,44 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     )
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
+  variations_progress: zod
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsReadResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
+    .optional(),
   candidates: zod
     .array(
       zod.object({
@@ -64405,21 +64671,37 @@ export const SimulateApiAgentFixRunsCandidatesPullRequestResponse = zod.object({
 });
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const SimulateApiAgentFixRunsContinueRunParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax = 50000;
+export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax = 50000;
+
+export const simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax = 1440;
 
 export const simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault = false;
 
 export const SimulateApiAgentFixRunsContinueRunBody = zod.object({
   budget_credits: zod
-    .number()
-    .min(1)
-    .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsMax),
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax),
+      zod.null(),
+    ])
+    .optional(),
+  extra_minutes: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .max(simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixRunsContinueRunBodyNotifyMeDefault),
@@ -64499,6 +64781,18 @@ export const simulateApiAgentFixRunsDispositionResponseQueueOneAheadMin = 0;
 
 export const simulateApiAgentFixRunsDispositionResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneTargetCountMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneSubmittedCountMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneWrittenCountMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckedCountMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckTotalMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneElapsedSecondsMin = 0;
+
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -64568,6 +64862,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -64904,6 +65199,44 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
     )
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
+  variations_progress: zod
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsDispositionResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
+    .optional(),
   candidates: zod
     .array(
       zod.object({
@@ -65347,6 +65680,18 @@ export const simulateApiAgentFixRunsStopResponseQueueOneAheadMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneTargetCountMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneSubmittedCountMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneWrittenCountMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckedCountMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckTotalMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseVariationsProgressOneElapsedSecondsMin = 0;
+
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneTiersItemDetailDefault = ``;
@@ -65416,6 +65761,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
       "too_few_cases",
@@ -65740,6 +66086,44 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     )
     .optional()
     .describe("The base version's runs; each candidate lists its own."),
+  variations_progress: zod
+    .union([
+      zod.object({
+        phase: zod.enum(["writing", "checking"]),
+        target_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneTargetCountMin,
+          ),
+        submitted_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneSubmittedCountMin,
+          ),
+        written_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneWrittenCountMin,
+          ),
+        checked_count: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckedCountMin,
+          ),
+        check_total: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckTotalMin,
+          ),
+        elapsed_seconds: zod
+          .number()
+          .min(
+            simulateApiAgentFixRunsStopResponseVariationsProgressOneElapsedSecondsMin,
+          ),
+      }),
+      zod.null(),
+    ])
+    .optional(),
   candidates: zod
     .array(
       zod.object({
@@ -65885,6 +66269,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
     "no_improvement",
     "not_reproduced",
     "out_of_budget",
+    "out_of_time",
     "stopped",
     "failed",
     "too_few_cases",
@@ -65899,6 +66284,7 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "failed",
     ]),
     zod.null(),
@@ -103462,6 +103848,15 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_id: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
@@ -103507,6 +103902,15 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded_by: zod.record(zod.string(), zod.number()),
+  per_task: zod.array(
+    zod.object({
+      task_id: zod.string().min(1),
+      trials: zod.number(),
+      passed: zod.number(),
+      failed: zod.number(),
+      ungraded: zod.number(),
+    }),
+  ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
@@ -103565,6 +103969,8 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
 
+export const simulateApiRlV1RunsCreateBodyReleaseDigestMax = 160;
+
 export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
@@ -103578,6 +103984,11 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  lock_id: zod.string().optional(),
+  release_digest: zod
+    .string()
+    .max(simulateApiRlV1RunsCreateBodyReleaseDigestMax)
+    .optional(),
   parallelism: zod
     .number()
     .min(1)
@@ -108501,8 +108912,21 @@ export const SimulateRunTestsEvalSummaryComparisonListResponse = zod.object({
       zod.object({
         name: zod.string().min(1),
         id: zod.string().min(1),
-        total_cells: zod.number(),
-        output: zod.object({}).passthrough(),
+        output_type: zod.string().min(1),
+        result: zod.array(
+          zod.object({
+            name: zod.union([zod.string(), zod.null()]),
+            id: zod.string().min(1),
+            total_cells: zod.number(),
+            output: zod.object({}).passthrough(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
+          }),
+        ),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   ),
@@ -108536,8 +108960,21 @@ export const SimulateRunTestsEvalSummaryListResponse = zod.object({
     zod.object({
       name: zod.string().min(1),
       id: zod.string().min(1),
-      total_cells: zod.number(),
-      output: zod.object({}).passthrough(),
+      output_type: zod.string().min(1),
+      result: zod.array(
+        zod.object({
+          name: zod.union([zod.string(), zod.null()]),
+          id: zod.string().min(1),
+          total_cells: zod.number(),
+          output: zod.object({}).passthrough(),
+          avg_score: zod.union([zod.number(), zod.null()]).optional(),
+        }),
+      ),
+      total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+      total_avg: zod.union([zod.number(), zod.null()]).optional(),
+      total_choices_avg: zod
+        .union([zod.record(zod.string(), zod.number()), zod.null()])
+        .optional(),
     }),
   ),
 });
