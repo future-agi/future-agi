@@ -13,8 +13,11 @@ are excluded because the gateway cannot reliably establish the request's project
 
 Enforcement covers inference submissions: chat, completions, responses, messages,
 embeddings, image generation, audio, rerank, video creation, scheduled inference,
-Gemini generation/embedding operations, and realtime connections. File/vector-store
-management, cancellation, token counting, catalogs, MCP and A2A are excluded.
+Gemini generation/embedding operations, decisions (`/v1/decisions` and
+`/v1/systemone`), OCR, search, assistant run creation (both `/v1/threads/runs`
+and `/v1/threads/{thread_id}/runs`), and realtime connections. File/vector-store
+management, thread/run updates, cancellation, token counting, catalogs, MCP and
+A2A are excluded.
 Scheduled submissions validate `request.metadata`; the job's top-level `metadata`
 is labeling, not inference evidence. A metadata rejection during scheduled replay
 is permanent and is not retried.

@@ -154,12 +154,18 @@ func metadataInferenceRequest(r *http.Request, registration RouteInspection) boo
 		case "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
 			"/v1/embeddings", "/v1/images/generations", "/v1/audio/speech",
 			"/v1/audio/speech/stream", "/v1/audio/transcriptions", "/v1/audio/translations",
-			"/v1/rerank", "/v1/videos", "/v1/scheduled":
+			"/v1/rerank", "/v1/videos", "/v1/scheduled", "/v1/decisions", "/v1/systemone",
+			"/v1/ocr", "/v1/search", "/v1/threads/runs", "/v1/threads/{thread_id}/runs":
 			return true
 		}
-		switch registration.contractFor(r).Operation {
-		case "generateContent", "streamGenerateContent", "embedContent":
-			return true
+		if registration.Discriminator == "genai-action" {
+			// Match the router-owned action, not the inspection operation label,
+			// which includes a prefix and is not the native API action name.
+			_, action, _ := strings.Cut(r.URL.Query().Get("model_action"), ":")
+			switch action {
+			case "generateContent", "streamGenerateContent", "embedContent":
+				return true
+			}
 		}
 	}
 	return r.Method == http.MethodGet && (registration.Auth == inspectionAuthRealtime || registration.Auth == inspectionAuthSpeech)

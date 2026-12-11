@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -14,10 +15,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -52,13 +56,25 @@ func TestMetadataEnforcementRoutes(t *testing.T) {
 		{"/v1/embeddings", `{"model":"text-embedding-3-small","input":"hello"}`},
 		{"/v1/audio/speech", `{"model":"tts-1","input":"hello","voice":"alloy"}`},
 	}
+	for _, prefix := range []string{"", "google_fixture/"} {
+		for _, action := range []string{"generateContent", "streamGenerateContent", "embedContent"} {
+			body := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
+			if action == "embedContent" {
+				body = `{"content":{"parts":[{"text":"hello"}]}}`
+			}
+			routes = append(routes, struct{ path, body string }{
+				"/v1beta/models/" + prefix + "gemini-3.8-flash:" + action,
+				body,
+			})
+		}
+	}
 	for _, route := range routes {
 		for _, mode := range []string{"off", "log_only", "reject"} {
 			for _, failure := range []struct{ name, header string }{
 				{"missing", "{}"}, {"empty", `{"application":" "}`}, {"wrong-type", `{"application":3}`}, {"malformed", "oops"}, {"array", "[]"}, {"valid", `{"application":"payments","unknown":true}`},
 			} {
 				t.Run(route.path+"/"+mode+"/"+failure.name, func(t *testing.T) {
-					srv, wire, _ := routeR2Server(t, routeR2Options{})
+					srv, wire, _ := routeR2Server(t, routeR2Options{nativeGenAI: strings.HasPrefix(route.path, "/v1beta/")})
 					defer srv.asyncWorker.Stop()
 					key, _ := srv.keyStore.Update("cfg_1", nil, nil, nil, nil, map[string]string{"application": "key-default"}, mode)
 					key.SetBalanceMicros(1_000_000)
@@ -89,6 +105,75 @@ func TestMetadataEnforcementRoutes(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestMetadataEnforcementAdditionalInferenceRoutes(t *testing.T) {
+	for _, path := range []string{"/v1/decisions", "/v1/systemone", "/v1/ocr", "/v1/search", "/v1/threads/runs", "/v1/threads/thread-fixture/runs"} {
+		t.Run(path, func(t *testing.T) {
+			srv, wire, _ := routeR2Server(t, routeR2Options{})
+			defer srv.asyncWorker.Stop()
+			srv.keyStore.Update("cfg_1", nil, nil, nil, nil, nil, "reject")
+			srv.TenantStore.Set("org-r2", &tenant.OrgConfig{MetadataSchema: &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", Required: true}}}})
+			w := routeR2Send(srv, path, `{}`, "a")
+			paths, _ := wire.snapshot()
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"metadata_required"`) || len(paths) != 0 {
+				t.Fatalf("status=%d body=%s upstream=%v", w.Code, w.Body.String(), paths)
+			}
+		})
+	}
+}
+
+func TestScheduledReplayMetadataRefusalIsTerminal(t *testing.T) {
+	f := newScheduledExecutionFixture(t, nil)
+	id := f.submit(t, scheduledCreator, time.Hour)
+	org := *f.srv.TenantStore.Get("alpha")
+	org.MetadataSchema = &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", Required: true}}}
+	f.srv.TenantStore.Set("alpha", &org)
+	if _, ok := f.srv.keyStore.Update("fixture-id", nil, nil, nil, nil, nil, "reject"); !ok {
+		t.Fatal("scheduled key not found")
+	}
+	store := f.srv.handlers.scheduledStore
+	job, err := store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.ScheduledAt = time.Now()
+	if err := store.Update(job); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(t)
+	job, err = store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != scheduled.StatusFailed || job.Attempts != 1 || !strings.Contains(job.Error, "application") || f.calls.Load() != 0 {
+		t.Fatalf("status=%s attempts=%d error=%q upstream=%d", job.Status, job.Attempts, job.Error, f.calls.Load())
+	}
+}
+
+func TestScheduledReplayDoesNotTrustUpstreamMetadataError(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"code":"metadata_required","type":"invalid_request_error","message":"provider-supplied detail"}}`)
+	}))
+	defer upstream.Close()
+	f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+		provider := cfg.Providers["openai"]
+		provider.BaseURL = upstream.URL
+		cfg.Providers["openai"] = provider
+	})
+	_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "gpt-4o", []string{"openai"}))
+	var apiErr *models.APIError
+	if err == nil || errors.As(err, &apiErr) || strings.Contains(err.Error(), "provider-supplied") || calls.Load() == 0 {
+		t.Fatalf("upstream error must remain a generic retryable failure: err=%v upstream=%d", err, calls.Load())
 	}
 }
 
