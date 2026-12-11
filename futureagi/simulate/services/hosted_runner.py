@@ -35,8 +35,15 @@ import structlog
 from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
-from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.models import (
+    AgentDefinition,
+    CallExecution,
+    RunTest,
+    Scenarios,
+    TestExecution,
+)
 from simulate.services.call_provider import record_hosted_voice_target
+from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 
@@ -279,6 +286,7 @@ def build_start_runner_job(
 
     test_execution = TestExecution.objects.select_related(
         "run_test",
+        "run_test__workspace",
         "run_test__agent_definition",
         "run_test__agent_version",
         "run_test__simulator_agent",
@@ -291,7 +299,7 @@ def build_start_runner_job(
         raise HostedRunnerBuildError("run test has no agent definition")
 
     ordered_ids = [str(sid) for sid in (scenario_ids or test_execution.scenario_ids)]
-    scenarios = _load_scenarios(ordered_ids)
+    scenarios = _load_scenarios(ordered_ids, run_test)
     if not scenarios:
         raise HostedRunnerBuildError("no scenarios available for the runner job")
 
@@ -406,11 +414,15 @@ def build_start_runner_job(
     return job
 
 
-def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:
-    by_id = {
-        str(scenario.id): scenario
-        for scenario in Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
-    }
+def _load_scenarios(scenario_ids: list[str], run_test: RunTest) -> list[Scenarios]:
+    queryset = Scenarios.objects.filter(
+        id__in=scenario_ids,
+        organization_id=run_test.organization_id,
+        deleted=False,
+    )
+    if run_test.workspace is not None:
+        queryset = queryset.filter(workspace_scope_q(Scenarios, run_test.workspace))
+    by_id = {str(scenario.id): scenario for scenario in queryset}
     return [by_id[sid] for sid in scenario_ids if sid in by_id]
 
 
