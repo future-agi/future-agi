@@ -25,6 +25,8 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.utils import pii_scrubber
+from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -797,6 +799,113 @@ class TestObservationSpanBulkCreateAPI:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not ObservationSpan.objects.filter(id=span_id).exists()
+
+    def test_bulk_create_drops_sent_skill_read_markers_and_redacts_availability(
+        self, auth_client, project, trace
+    ):
+        """A bulk row is stored as sent, so a skill-read marker it carries is
+        dropped under either spelling, and a redacting project's scrub applies,
+        including to the input, output and metadata columns."""
+        email = "jane.doe@example.com"
+        token = "<EMAIL_ADDRESS>"
+        project.metadata = {**(project.metadata or {}), "pii_redaction_enabled": True}
+        project.save()
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            NATIVE_AVAILABILITY: [{"name": "refund-policy", "contact": email}],
+        }
+        # An id written as OTel writes one (16 hex digits with a letter) is kept
+        # as sent; the row's id is otherwise scanned with the analyzer.
+        span_id = uuid.uuid4().hex[:15] + "a"
+        analyzer = MagicMock()
+        analyzer.analyze.return_value = []
+
+        # Stands in for Presidio: each email becomes its token.
+        with (
+            patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            patch.object(pii_scrubber, "_analyzer", analyzer),
+            patch.object(
+                pii_scrubber,
+                "scrub_pii_in_string",
+                side_effect=lambda text, strict=False: text.replace(email, token),
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/observation-span/bulk_create/",
+                {
+                    "observation_spans": [
+                        {
+                            "id": span_id,
+                            "project": str(project.id),
+                            "trace": str(trace.id),
+                            "name": "Bulk Skill Span",
+                            "observation_type": "chain",
+                            "span_attributes": attributes,
+                            "eval_attributes": attributes,
+                            "input": f"Customer {email} asked about a refund",
+                            "output": {"reply": f"Sent the form to {email}"},
+                            "metadata": {"contact": email},
+                        }
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert stored["fi.span.kind"] == "CHAIN"
+            assert not [
+                key
+                for key in stored
+                if key.replace("\x00", "").startswith(MARKER_PREFIX)
+            ]
+            availability = json.dumps(stored[NATIVE_AVAILABILITY])
+            assert email not in availability
+            assert token in availability
+        for column in (span.input, span.output, span.metadata):
+            text = json.dumps(column)
+            assert email not in text
+            assert token in text
+
+    def test_bulk_create_drops_skill_read_markers_sent_as_json_text(
+        self, auth_client, project, trace
+    ):
+        """Attributes sent as JSON text are cleaned and stay text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            "fi.external.langfuse.skills": {"loaded_skills": []},
+            "fi.external.langfuse.skills_status": "retained",
+        }
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Skill Text Span",
+                        "observation_type": "chain",
+                        "span_attributes": json.dumps(attributes),
+                        "eval_attributes": json.dumps(attributes),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str)
+            decoded = json.loads(stored)
+            assert decoded == {"fi.span.kind": "CHAIN"}
 
 
 @pytest.mark.integration

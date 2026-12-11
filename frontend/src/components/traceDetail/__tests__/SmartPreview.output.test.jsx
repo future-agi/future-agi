@@ -266,3 +266,45 @@ it("unit: leaves JSON preview input and output unchanged", () => {
     output,
   });
 });
+
+it("unit: reads Error Feed banner from span.error_feed without filtering captured attributes", () => {
+  const capturedAttributes = {
+    "tool.name": "lookup_balance",
+    "error_feed.custom_telemetry": "keep-me",
+  };
+  const AttributesSpy = ({ attributes }) => (
+    <pre data-testid="captured-attributes">{JSON.stringify(attributes)}</pre>
+  );
+  AttributesSpy.propTypes = { attributes: PropTypes.object };
+
+  render(
+    <SmartPreview
+      span={{
+        id: "span-origin",
+        observation_type: "tool",
+        status: "OK",
+        error_feed: {
+          step: 1,
+          role: "origin_span",
+          clean_error_title: "Tool payload truncated",
+          clean_error_message: "Tool response truncated at 200 chars",
+        },
+      }}
+      input='{"account":"42"}'
+      output='{"truncated":true}'
+      attributes={capturedAttributes}
+      viewMode="markdown"
+      ContentCard={EmptyCard}
+      AttributesCard={AttributesSpy}
+      JsonPreviewBlock={JsonPreview}
+    />,
+  );
+
+  expect(screen.getByText("Tool payload truncated")).toBeVisible();
+  expect(
+    screen.getByText("Tool response truncated at 200 chars"),
+  ).toBeVisible();
+  expect(
+    JSON.parse(screen.getByTestId("captured-attributes").textContent),
+  ).toEqual(capturedAttributes);
+});

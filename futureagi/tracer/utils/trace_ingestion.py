@@ -153,6 +153,39 @@ def _file_read_int(value):
     return None
 
 
+# The attributes that carry a tool call's arguments, which ``_tool_arguments``
+# reads.
+_TOOL_ARGUMENT_KEYS = frozenset(
+    {"gen_ai.tool.call.arguments", "langfuse.observation.input"}
+)
+
+
+def _tool_arguments(value: dict[str, Any]) -> Any:
+    """Unwrap a wire KeyValueList, not a JSON object that happens to hold values."""
+    field = next(iter(value))
+    if field not in {"kvlist_value", "kvlistValue"}:
+        return _attribute_value(value, False, True)
+    raw = value[field]
+    entries = raw.get("values", []) if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return None
+    arguments: dict[str, Any] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            return None
+        child = entry.get("value", {})
+        if not isinstance(child, dict):
+            return None
+        if not child:
+            arguments[entry["key"]] = None
+        elif next(iter(child)) in {"bytes_value", "bytesValue"}:
+            # Preserve the type: base64 in protobuf JSON is not a tool string.
+            arguments[entry["key"]] = child
+        else:
+            arguments[entry["key"]] = _attribute_value(child, True, True)
+    return arguments
+
+
 # The span attributes a session id or an end user's ids are read from: the
 # aliases of ``AttributeAliases``, the Langfuse names its adapter copies to
 # ``session.id`` and ``user.id``, and the user id hash.
@@ -193,8 +226,9 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     a string attribute keeps its text. An identifier field (a session id, a
     user id or its hash, ``_IDENTIFIER_KEYS``) keeps the text: the session or
     end user is named and keyed by it, and a float NaN is not equal to itself,
-    so redaction would read it as changed. Every other value keeps the form
-    ``_convert_attributes`` gives it.
+    so redaction would read it as changed. Tool argument maps
+    (``_TOOL_ARGUMENT_KEYS``) expose their named entries. Every other value
+    keeps the form ``_convert_attributes`` gives it.
 
     File evidence also preserves its OTLP integer type (including array items),
     and the result keeps only the bounded ordinals and counts of the
@@ -231,6 +265,10 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
                 converted[SpanAttributes.SESSION_ID] = 0
         elif _keeps_double_text(key, value):
             converted[key] = value[type_key]
+    # The last usable entry of a tool argument attribute wins, as above.
+    for item in attributes or []:
+        if item.get("key") in _TOOL_ARGUMENT_KEYS and item.get("value"):
+            converted[item["key"]] = _tool_arguments(item["value"])
     return sanitize_skill_files_read(converted)
 
 

@@ -43,6 +43,7 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
 )
 from tracer.services.clickhouse.query_builders.base import (
+    exact_datetime_bounds_in_sql,
     filtered_window_statement,
 )
 from tracer.services.clickhouse.query_builders.expressions import (
@@ -109,6 +110,7 @@ _USAGE_EVAL_LATEST_COLUMNS = (
     "_peerdb_is_deleted",
     "_peerdb_version",
 )
+_USAGE_EVAL_STORAGE_KEY = "organization_id, source_id, created_at, id"
 
 
 def _usage_eval_project_expr() -> str:
@@ -122,6 +124,20 @@ def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -
     expressions = [f"{alias}.{column}" for column in columns]
     expressions.append(f"{_usage_eval_project_expr()} AS eval_project_id")
     return ",\n                        ".join(expressions)
+
+
+def _usage_eval_scope(scope_column: str, alias: str) -> str:
+    return f"{alias}.{scope_column} = toUUID(%({scope_column})s)"
+
+
+def _usage_eval_request_slice(scope_column: str, alias: str) -> str:
+    return f"""
+        FROM usage_apicalllog AS {alias}
+        PREWHERE {_usage_eval_scope(scope_column, alias)}
+          AND {alias}.source_id = %(eval_template_id)s
+          AND {alias}.created_at >= %(start_date)s
+          AND {alias}.created_at < %(end_date)s
+    """
 
 
 def _visible_trace_keys(candidate_trace_ids: str | None = None) -> str:
@@ -558,6 +574,11 @@ def _resolved_spans_source(
     physical_trace_session_filter: str = "",
     resolve_end_user_id: bool = True,
     resolve_trace_session_id: bool = True,
+    eval_roots: str | None = None,
+    candidate_source: str = (
+        "spans PREWHERE project_id IN %(project_ids)s "
+        "AND start_time >= %(start_date)s AND start_time < %(end_date)s"
+    ),
 ) -> str:
     """Return a spans source with user/session ids resolved through id-remap.
 
@@ -582,10 +603,7 @@ def _resolved_spans_source(
         remap_ctes.extend(
             (
                 "dashboard_candidate_end_user_ids AS ("
-                "SELECT DISTINCT end_user_id FROM spans "
-                "PREWHERE project_id IN %(project_ids)s "
-                "AND start_time >= %(start_date)s "
-                "AND start_time < %(end_date)s "
+                f"SELECT DISTINCT end_user_id FROM {candidate_source} "
                 "WHERE isNotNull(end_user_id) "
                 f"AND end_user_id != toUUID('{NIL_UUID}')"
                 ")",
@@ -611,10 +629,7 @@ def _resolved_spans_source(
         remap_ctes.extend(
             (
                 "dashboard_candidate_trace_session_ids AS ("
-                "SELECT DISTINCT trace_session_id FROM spans "
-                "PREWHERE project_id IN %(project_ids)s "
-                "AND start_time >= %(start_date)s "
-                "AND start_time < %(end_date)s "
+                f"SELECT DISTINCT trace_session_id FROM {candidate_source} "
                 "WHERE isNotNull(trace_session_id) "
                 f"AND trace_session_id != toUUID('{NIL_UUID}')"
                 ")",
@@ -688,6 +703,8 @@ def _resolved_spans_source(
         f", {', '.join(projected_columns)}" if projected_columns else ""
     )
     spans_source = "spans AS sp FINAL" if latest_state else "spans AS sp"
+    if eval_roots is not None:
+        spans_source = f"({eval_roots}) AS sp"
     with_clause = f"WITH {', '.join(remap_ctes)} " if remap_ctes else ""
     return (
         f"({with_clause}SELECT sp.project_id AS project_id, "
@@ -721,6 +738,10 @@ class DashboardQueryBuilder:
     # partitioned by start_time, and retaining the legacy predicate prevents
     # eligible queries from reading the root-span projection.
     _spans_partitioned_by_created_at: bool = True
+
+    # Use native sorting-key expressions so FINAL can prune by the sparse index.
+    _eval_span_storage_key = "project_id, toDate(created_at), trace_id, id"
+    _eval_root_tiebreaker = "toDate(s.created_at)"
 
     # Direct-write CH25 spans are a ReplacingMergeTree. Callers may opt into a
     # latest-state source where correctness requires version collapse; the
@@ -943,6 +964,9 @@ class DashboardQueryBuilder:
             sql, params = self._build_eval_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
+            # Primary and companion elections both depend on the exact endpoints.
+            sql = exact_datetime_bounds_in_sql(sql, params, ("start_date", "end_date"))
+            return sql, params
         elif metric_type == "annotation_metric":
             sql, params = self._build_annotation_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
@@ -964,6 +988,10 @@ class DashboardQueryBuilder:
                 item["canonical_filter"]
                 for item in self.global_filters + per_metric_filters
                 if isinstance(item.get("canonical_filter"), dict)
+                and (
+                    not self._is_presence_filter(item)
+                    or self._trace_presence_filter_name(item)
+                )
             ),
         )
 
@@ -1071,6 +1099,33 @@ class DashboardQueryBuilder:
         return str(
             payload.get("metric_name") or payload.get("name") or payload.get("id") or ""
         ).lower()
+
+    @classmethod
+    def _trace_presence_filter_name(cls, payload: dict) -> str:
+        if payload.get("source", "traces") not in ("traces", "", "all", "both"):
+            return ""
+        return cls._presence_filter_name(payload)
+
+    @classmethod
+    def filter_requires_annotation_labels(
+        cls, payload: dict, *, trace_only: bool
+    ) -> bool:
+        # Trace-only snapshots share a worker contract that freezes labels for
+        # every annotation presence operator, including comparisons to NULL.
+        return cls._trace_presence_filter_name(payload) == "has_annotation" and (
+            trace_only or cls._presence_filter_constant(payload) is None
+        )
+
+    @classmethod
+    def filter_is_other_source_annotation_presence(cls, payload: dict) -> bool:
+        """A has_annotation filter scoped to a source other than traces.
+
+        A trace query leaves it out of its SQL; a worker that does not check
+        the filter's source applies it to trace rows.
+        """
+        return cls._presence_filter_name(
+            payload
+        ) == "has_annotation" and not cls._trace_presence_filter_name(payload)
 
     @classmethod
     def _is_presence_filter(cls, payload: dict) -> bool:
@@ -1305,14 +1360,7 @@ class DashboardQueryBuilder:
 
         predicates: list[str] = []
         for payload in filters:
-            if payload.get("source", "traces") not in (
-                "traces",
-                "",
-                "all",
-                "both",
-            ):
-                continue
-            metric_name = self._presence_filter_name(payload)
+            metric_name = self._trace_presence_filter_name(payload)
             if metric_name not in PRESENCE_SYSTEM_METRIC_FILTERS:
                 continue
             constant = self._presence_filter_constant(payload)
@@ -1958,6 +2006,175 @@ class DashboardQueryBuilder:
     # Eval metric
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _eval_primary_source(
+        scope_column: str, bucket_fn: str, *, cross_eval: bool
+    ) -> str:
+        key = _USAGE_EVAL_STORAGE_KEY
+        if scope_column == "workspace_id":
+            # Workspace membership can change within a storage key.
+            witnesses = _usage_eval_request_slice(scope_column, "usage_main_witness")
+            version_source = f"""
+                FROM usage_apicalllog AS usage_main_scan
+                PREWHERE ({key}) IN (SELECT {key} {witnesses})
+            """
+        else:
+            # Organization, template and creation time are storage-key fields.
+            version_source = _usage_eval_request_slice(scope_column, "usage_main_scan")
+        candidates = None
+        if cross_eval:
+            # Include unstamped primaries: they still participate in the main
+            # election even though only a recorded project can join a companion.
+            candidates = f"""
+                SELECT toUUIDOrZero(usage_target.eval_trace_id)
+                {_usage_eval_request_slice(scope_column, "usage_target")}
+                WHERE usage_target.eval_trace_id != ''
+            """
+        # Resolve physical versions before applying live/status predicates.
+        # Use the visible owner only to collapse reruns. Keep the winner's stamp.
+        return f"""(
+            SELECT usage_main_latest.*
+            FROM (
+                SELECT {_usage_eval_latest_projection("usage_main_scan")}
+                {version_source}
+                ORDER BY usage_main_scan._peerdb_version DESC
+                LIMIT 1 BY {key}
+            ) AS usage_main_latest
+            LEFT JOIN ({_visible_trace_keys(candidates)}) AS visible_trace
+              ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id
+             AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)
+            WHERE {_usage_eval_scope(scope_column, "usage_main_latest")}
+              AND usage_main_latest._peerdb_is_deleted = 0
+              AND usage_main_latest.deleted = 0
+              AND usage_main_latest.status = 'success'
+              AND (usage_main_latest.eval_trace_id = ''
+                   OR ifNull(visible_trace.matched, 0) = 1)
+            ORDER BY usage_main_latest.created_at DESC, usage_main_latest.id DESC
+            LIMIT 1 BY {bucket_fn}(usage_main_latest.created_at),
+                visible_trace.owner_project_id, if(
+                    usage_main_latest.eval_trace_id = '',
+                    concat('row:', toString(usage_main_latest.id)),
+                    concat('trace:', usage_main_latest.eval_trace_id)
+                )
+        )"""
+
+    def _cross_eval_bucket_join(
+        self, alias: str, param_key: str, bucket_fn: str, scope_column: str
+    ) -> str:
+        unit = self.granularity if self.granularity in GRANULARITY_TO_CH else "day"
+        interval = f"INTERVAL 1 {unit.upper()}"
+        scan = f"usage_cross_{alias}_scan"
+        latest = f"usage_cross_{alias}_latest"
+        # The targets are the elected primary rows, read once as the scalar
+        # companion_target_rows. Every companion and each of its reads takes
+        # them from that constant, so none repeats the primary election.
+        targets = """
+            SELECT tupleElement(target_row, 1) AS target_project,
+                   tupleElement(target_row, 2) AS target_trace,
+                   tupleElement(target_row, 3) AS target_bucket
+            FROM (SELECT arrayJoin(companion_target_rows) AS target_row)
+        """
+        # The trace is mutable. Use its physical witnesses to find storage keys,
+        # then elect from every version of those keys before checking the stamp.
+        key = _USAGE_EVAL_STORAGE_KEY
+        candidate_keys = f"""
+            SELECT {key} FROM usage_apicalllog AS usage_witness
+            PREWHERE {_usage_eval_scope(scope_column, "usage_witness")}
+              AND source_id = %({param_key})s
+              AND created_at >=
+                  {bucket_fn}(toDateTime64(%(start_date)s, 6)) - INTERVAL 1 DAY
+              AND created_at < {bucket_fn}(
+                  toDateTime64(%(end_date)s, 6) - INTERVAL 1 MICROSECOND
+              ) + {interval} + INTERVAL 1 DAY
+              AND eval_trace_id IN (SELECT target_trace FROM companion_targets)
+        """
+        visible = _visible_trace_keys(
+            "SELECT toUUIDOrZero(target_trace) FROM companion_targets"
+        )
+        attempts = f"""
+            SELECT {latest}_visible.owner_project_id AS owner_project,
+                   {latest}.eval_trace_id AS companion_trace,
+                   {latest}.created_at AS completed_at, {latest}.id AS attempt_id,
+                   tuple({latest}.eval_project_id, {latest}.eval_score,
+                         {latest}.eval_output_str) AS result
+            FROM (
+                SELECT {_usage_eval_latest_projection(scan)}
+                FROM usage_apicalllog AS {scan}
+                PREWHERE ({key}) IN ({candidate_keys})
+                ORDER BY {scan}._peerdb_version DESC
+                LIMIT 1 BY {key}
+            ) AS {latest}
+            INNER JOIN ({visible}) AS {latest}_visible
+              ON {latest}_visible.recorded_project_id = {latest}.eval_project_id
+             AND {latest}_visible.trace_id = toUUIDOrZero({latest}.eval_trace_id)
+            WHERE {_usage_eval_scope(scope_column, latest)}
+              AND {latest}._peerdb_is_deleted = 0 AND {latest}.deleted = 0
+              AND {latest}.status = 'success' AND {latest}.eval_trace_id != ''
+        """
+
+        # Both window boundaries align to this grain. Probe the same reduced
+        # timeline twice per target, preferring the unpadded window's winner.
+        grain = bucket_fn if unit in ("minute", "hour") else "toStartOfDay"
+        return f"""LEFT JOIN (
+            WITH companion_targets AS ({targets})
+            SELECT probe.target_trace AS eval_trace_id,
+                   probe.target_bucket AS match_bucket,
+                   argMin(timeline.winner, probe.pad_days) AS selected_result,
+                   selected_result.1 AS eval_project_id,
+                   selected_result.2 AS eval_score,
+                   selected_result.3 AS eval_output_str, toUInt8(1) AS eval_matched
+            FROM (
+                SELECT target_project, target_trace, target_bucket, pad_days,
+                       toDateTime(target_bucket) - toIntervalDay(pad_days) AS lo,
+                       toDateTime(target_bucket) + {interval}
+                           + toIntervalDay(pad_days) AS hi
+                FROM companion_targets ARRAY JOIN [0, 1] AS pad_days
+            ) AS probe
+            ASOF INNER JOIN (
+                SELECT owner_project, companion_trace,
+                       toDateTime({grain}(completed_at)) AS bucket,
+                       argMax(result, tuple(completed_at, attempt_id)) AS winner
+                FROM ({attempts})
+                GROUP BY owner_project, companion_trace, bucket
+            ) AS timeline
+              ON probe.target_project = timeline.owner_project
+             AND probe.target_trace = timeline.companion_trace
+             AND probe.hi > timeline.bucket
+            WHERE timeline.bucket >= probe.lo
+            GROUP BY probe.target_project, probe.target_trace, probe.target_bucket
+            HAVING selected_result.1 != toUUID('{NIL_UUID}')
+        ) AS {alias} ON {alias}.eval_project_id = e.eval_project_id
+             AND {alias}.eval_trace_id = e.eval_trace_id
+             AND {alias}.match_bucket = {bucket_fn}(e.created_at)"""
+
+    @staticmethod
+    def _eval_root_witnesses(usage_trace_candidates: str, columns: str) -> str:
+        # Both storage keys and remap IDs can be discovered on physical roots.
+        # This trace-scoped read can use the bloom index without FINAL.
+        return f"""
+            WITH eval_targets AS ({usage_trace_candidates})
+            SELECT {columns} FROM spans AS physical
+            PREWHERE physical.project_id IN %(project_ids)s
+              AND physical.trace_id IN (SELECT eval_trace_id FROM eval_targets)
+            WHERE ifNull(physical.parent_span_id, '') = ''
+              AND (physical.project_id, physical.trace_id) IN (
+                  SELECT eval_project_id, eval_trace_id FROM eval_targets
+              )
+        """
+
+    def _eval_root_rows(
+        self, usage_trace_candidates: str, per_metric_filters: list[dict]
+    ) -> str:
+        key = self._eval_span_storage_key
+        keys = self._eval_root_witnesses(usage_trace_candidates, f"DISTINCT {key}")
+        return f"""
+            SELECT * FROM spans AS s FINAL
+            PREWHERE s.project_id IN %(project_ids)s AND ({key}) IN ({keys})
+            WHERE ifNull(s.parent_span_id, '') = '' AND s._peerdb_is_deleted = 0
+            ORDER BY s.start_time, s.id, {self._eval_root_tiebreaker}
+            LIMIT 1 BY s.project_id, s.trace_id
+        """
+
     def _build_eval_metric_query(
         self,
         metric: dict,
@@ -2032,54 +2249,9 @@ class DashboardQueryBuilder:
         select_parts.append(f"{agg_expr} AS value")
 
         # Scope to workspace when available, otherwise org
-        if self.workspace_id:
-            _scope_filter = "e.workspace_id = toUUID(%(workspace_id)s)"
-            _dataset_scope = "workspace_id = toUUID(%(workspace_id)s)"
-            _usage_main_scope = (
-                "usage_main_scan.workspace_id = toUUID(%(workspace_id)s)"
-            )
-        else:
-            _scope_filter = "e.organization_id = toUUID(%(organization_id)s)"
-            _dataset_scope = "organization_id = toUUID(%(organization_id)s)"
-            _usage_main_scope = (
-                "usage_main_scan.organization_id = toUUID(%(organization_id)s)"
-            )
-
-        # Physical predicate first, then physical-latest, then live/status.
-        # Table-level FINAL previously merged every usage row before the
-        # template/time filters. On large tenants that was the Code 159 hot path.
-        # Keeping the deletion predicates outside LIMIT 1 BY is required: an
-        # inner live filter would resurrect a superseded row after a tombstone.
-        # Use the visible owner only to collapse reruns. Keep the winner's stamp.
-        eval_source = f"""
-            (
-                SELECT usage_main_latest.*
-                FROM (
-                    SELECT {_usage_eval_latest_projection("usage_main_scan")}
-                    FROM usage_apicalllog AS usage_main_scan
-                    PREWHERE {_usage_main_scope}
-                      AND usage_main_scan.source_id = %(eval_template_id)s
-                      AND usage_main_scan.created_at >= %(start_date)s
-                      AND usage_main_scan.created_at < %(end_date)s
-                    ORDER BY usage_main_scan._peerdb_version DESC
-                    LIMIT 1 BY usage_main_scan.id
-                ) AS usage_main_latest
-                LEFT JOIN ({_visible_trace_keys()}) AS visible_trace
-                  ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id
-                 AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)
-                WHERE usage_main_latest._peerdb_is_deleted = 0
-                  AND usage_main_latest.deleted = 0
-                  AND usage_main_latest.status = 'success'
-                  AND (usage_main_latest.eval_trace_id = '' OR ifNull(visible_trace.matched, 0) = 1)
-                ORDER BY usage_main_latest.created_at DESC,
-                         usage_main_latest.id DESC
-                LIMIT 1 BY visible_trace.owner_project_id, if(
-                    usage_main_latest.eval_trace_id = '',
-                    concat('row:', toString(usage_main_latest.id)),
-                    concat('trace:', usage_main_latest.eval_trace_id)
-                )
-            ) AS e
-        """
+        scope_column = "workspace_id" if self.workspace_id else "organization_id"
+        _scope_filter = _usage_eval_scope(scope_column, "e")
+        _dataset_scope = f"{scope_column} = toUUID(%({scope_column})s)"
 
         where_parts = [
             _scope_filter,
@@ -2093,7 +2265,7 @@ class DashboardQueryBuilder:
 
         joins = []
         need_spans_join = False
-        need_eval_join = {}
+        companion_aliases: dict[str, str] = {}
 
         _trace_id_expr = "e.eval_trace_id"
 
@@ -2188,10 +2360,7 @@ class DashboardQueryBuilder:
                             "toString(round(e.eval_score * 100)))"
                         )
                 else:
-                    ev_alias = f"ev_bd{bd_idx}"
-                    param_key = f"_ev_bd{bd_idx}_tid"
-                    params[param_key] = ev_tid
-                    need_eval_join[ev_alias] = param_key
+                    ev_alias = companion_aliases.setdefault(ev_tid, f"ev_bd{bd_idx}")
                     not_matched = f"ifNull({ev_alias}.eval_matched, 0) = 0"
                     if bd_output_type == "PASS_FAIL":
                         label_expr = eval_pass_fail_label_expr(
@@ -2333,10 +2502,7 @@ class DashboardQueryBuilder:
                         where_parts.append(f"e.eval_score {op_symbol} %({val_key})s")
                         params[val_key] = _coerce_filter_value(val, op)
                 else:
-                    ev_alias = f"ev_f{i}"
-                    fkey = f"_evf_{i}_tid"
-                    params[fkey] = ev_tid
-                    need_eval_join[ev_alias] = fkey
+                    ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
                     where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
                     if f_out_type == "PASS_FAIL":
                         ev_col = eval_pass_fail_label_expr(
@@ -2376,106 +2542,75 @@ class DashboardQueryBuilder:
         if filter_on_span:
             where_parts.append("ifNull(s.span_matched, 0) = 1")
         if need_spans_join or filter_on_span:
-            spans_joined = self._spans_source(
-                None,
-                per_metric_filters,
-                "s",
-                params=params,
-            )
-            # Bound the root-span side to recorded project/trace pairs.
+            # The date range bounds eval executions, not the start of their roots.
             usage_trace_candidates = f"""
                 SELECT DISTINCT
                     {_usage_eval_project_expr()} AS eval_project_id,
                     usage_trace_candidate.eval_trace_id
-                FROM usage_apicalllog AS usage_trace_candidate
-                PREWHERE {_usage_main_scope.replace("usage_main_scan", "usage_trace_candidate")}
-                  AND usage_trace_candidate.source_id = %(eval_template_id)s
-                  AND usage_trace_candidate.created_at >= %(start_date)s
-                  AND usage_trace_candidate.created_at < %(end_date)s
+                {_usage_eval_request_slice(scope_column, "usage_trace_candidate")}
                 WHERE usage_trace_candidate.eval_trace_id != ''
                   AND eval_project_id != toUUID('{NIL_UUID}')
             """
+            roots = self._eval_root_rows(usage_trace_candidates, per_metric_filters)
+            spans_joined = f"({roots}) AS s"
+            if self._query_references_id(None, per_metric_filters):
+                witnesses = self._eval_root_witnesses(
+                    usage_trace_candidates, "end_user_id, trace_session_id"
+                )
+                resolve_user = self._query_references_user_dimension(
+                    None, per_metric_filters
+                )
+                spans_joined = _resolved_spans_source(
+                    "s",
+                    include_end_user_dimension=(
+                        self._direct_end_users_available and resolve_user
+                    ),
+                    resolve_end_user_id=resolve_user,
+                    resolve_trace_session_id=self._query_references_session_dimension(
+                        None, per_metric_filters
+                    ),
+                    eval_roots=roots,
+                    candidate_source=f"({witnesses})",
+                )
             bounded_spans_join = f"""(
-                SELECT *, toUInt8(1) AS span_matched
-                FROM {spans_joined}
-                WHERE s.project_id IN %(project_ids)s
-                  AND (s.project_id, s.trace_id) IN ({usage_trace_candidates})
-                  AND s.parent_span_id = ''
-                  AND s._peerdb_is_deleted = 0
+                SELECT *, toUInt8(1) AS span_matched FROM {spans_joined}
             ) AS s"""
             joins.append(
                 f"LEFT JOIN {bounded_spans_join} ON s.project_id = e.eval_project_id "
                 f"AND s.trace_id = {_trace_id_expr}"
             )
 
-        _join_scope = (
-            f"AND {'{alias}'}.workspace_id = toUUID(%(workspace_id)s)"
-            if self.workspace_id
-            else f"AND {'{alias}'}.organization_id = toUUID(%(organization_id)s)"
-        )
-        for ev_alias, param_key in need_eval_join.items():
-            # Cross-eval JOIN: preselect only this config/range, collapse row
-            # versions, then keep its latest successful attempt per project/trace.
-            # The one-day edge buffer covers normal async eval ingestion skew
-            # without restoring the previous unbounded all-history FINAL.
-            scan_alias = f"usage_cross_{ev_alias}_scan"
-            latest_alias = f"usage_cross_{ev_alias}_latest"
-            cross_scope = (
-                f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
-                if self.workspace_id
-                else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
-            )
-            # Choose the latest attempt the way the main metric does, then
-            # keep it only if it recorded its project.
-            cross_source = f"""
-                (
-                    SELECT *, toUInt8(1) AS eval_matched
-                    FROM (
-                        SELECT {latest_alias}.*
-                        FROM (
-                            SELECT {_usage_eval_latest_projection(scan_alias)}
-                            FROM usage_apicalllog AS {scan_alias}
-                            PREWHERE {cross_scope}
-                              AND {scan_alias}.source_id = %({param_key})s
-                              AND {scan_alias}.created_at >=
-                                  %(start_date)s - INTERVAL 1 DAY
-                              AND {scan_alias}.created_at <
-                                  %(end_date)s + INTERVAL 1 DAY
-                            ORDER BY {scan_alias}._peerdb_version DESC
-                            LIMIT 1 BY {scan_alias}.id
-                        ) AS {latest_alias}
-                        LEFT JOIN ({_visible_trace_keys()}) AS {latest_alias}_visible
-                          ON {latest_alias}_visible.recorded_project_id = {latest_alias}.eval_project_id
-                         AND {latest_alias}_visible.trace_id = toUUIDOrZero({latest_alias}.eval_trace_id)
-                        WHERE {latest_alias}._peerdb_is_deleted = 0
-                          AND {latest_alias}.deleted = 0
-                          AND {latest_alias}.status = 'success'
-                          AND {latest_alias}.eval_trace_id != ''
-                          AND ifNull({latest_alias}_visible.matched, 0) = 1
-                        ORDER BY {latest_alias}.created_at DESC,
-                                 {latest_alias}.id DESC
-                        LIMIT 1 BY {latest_alias}_visible.owner_project_id,
-                                   {latest_alias}.eval_trace_id
-                    )
-                    WHERE eval_project_id != toUUID('{NIL_UUID}')
-                ) AS {ev_alias}
-            """
+        for ev_tid, ev_alias in companion_aliases.items():
+            param_key = f"_{ev_alias}_tid"
+            params[param_key] = ev_tid
             joins.append(
-                f"LEFT JOIN {cross_source} "
-                f"ON {ev_alias}.eval_project_id = e.eval_project_id "
-                f"AND {ev_alias}.eval_trace_id = {_trace_id_expr} "
-                f"AND {ev_alias}.source_id = %({param_key})s "
-                f"{_join_scope.format(alias=ev_alias)} "
-                f"AND {ev_alias}.status = 'success' "
-                f"AND {ev_alias}._peerdb_is_deleted = 0 "
-                f"AND {ev_alias}.deleted = 0"
+                self._cross_eval_bucket_join(
+                    ev_alias, param_key, bucket_fn, scope_column
+                )
             )
 
         join_str = "\n".join(joins)
-
+        eval_source = self._eval_primary_source(
+            scope_column, bucket_fn, cross_eval=bool(companion_aliases)
+        )
+        with_clause = ""
+        if companion_aliases:
+            # The chart streams its election. Only the companion targets are a
+            # scalar, so the election runs twice however many companions
+            # there are, and the one set held in memory is a deduplicated
+            # list of narrow triples with no output text.
+            with_clause = f"""WITH (
+                SELECT groupUniqArray(tuple(
+                    eval_project_id, eval_trace_id, {bucket_fn}(created_at)
+                ))
+                FROM {eval_source}
+                WHERE eval_trace_id != ''
+                  AND eval_project_id != toUUID('{NIL_UUID}')
+            ) AS companion_target_rows
+"""
         query = (
-            f"SELECT {', '.join(select_parts)}\n"
-            f"FROM {eval_source}\n"
+            f"{with_clause}SELECT {', '.join(select_parts)}\n"
+            f"FROM {eval_source} AS e\n"
             f"{join_str}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
             f"GROUP BY {', '.join(group_parts)}\n"

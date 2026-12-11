@@ -86,6 +86,10 @@ func Split(
 	overflow map[string]any,
 ) {
 	attrs.Range(func(k string, v pcommon.Value) bool {
+		// This namespace is assigned by the collector, never by the sender.
+		if strings.HasPrefix(strings.ReplaceAll(k, "\x00", ""), SkillReadPrefix) {
+			return true
+		}
 		if IsFileReadKey(k) && !validFileReadValue(k, v) {
 			return true
 		}
