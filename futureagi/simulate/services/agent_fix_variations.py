@@ -518,20 +518,31 @@ def _message(
         " failed on the current agent. Each variation must test the same behaviour as"
         " its parent, so that the same failure can show again.\n\n"
         'First call `read_skill("write-variations")` (load `write-scenarios` only if'
-        " `write-variations` is unavailable). Follow `write-variations` to brief one"
-        " `scenario_writer` per parent case in parallel in a single turn using the"
-        " parent scenario details below. If a parent has custom `setup.py` or"
-        " `ready.py`, read them from its `folder` only when needed; otherwise do not"
-        " read parent scenario folders.\n\n"
+        " `write-variations` is unavailable). Before spawning writers or writing"
+        " scenarios, call `aim_for` with the new total `count`, `variations=True`,"
+        " and `asked_for` listing the parents' `task` and `disposition` levels (for"
+        ' example `{"task": [...], "disposition": [...]}`) so the grid share cap'
+        " allows repeating those levels. Pass `variations=True` on every `aim_for`"
+        " call during this turn (including any `aim_for(axes=...)` call), because"
+        " omitting it resets variations mode.\n\n"
+        "Follow `write-variations` to brief one `scenario_writer` per parent case in"
+        " parallel in a single turn using the parent scenario details below. Include"
+        " the narrow-grid cell-reuse rule below in each `scenario_writer` brief, and"
+        " instruct writers not to call `aim_for` (or to pass `variations=True` if"
+        " they do). If a parent has custom `setup.py` or `ready.py`, read them from"
+        " its `folder` only when needed; otherwise do not read parent scenario"
+        " folders.\n\n"
         "For each variation:\n"
         f"- Key: {keys}.\n"
         "- Keep these fields identical to the parent: sub_goals, use_case, max_turns,"
         " keywords, and the coverage levels of task, disposition, overlay,"
         " overlay_vector and overlay_intensity.\n"
-        "- Give each variation a coverage cell of its own: set interface, interaction"
-        " or counterparty to another level the suite's grid declares, a different"
-        " one for each variation where the grid allows. The suite refuses a scenario"
-        " whose coverage and sub-goals both equal another scenario's.\n"
+        "- Give each variation a coverage cell of its own when the grid has room:"
+        " prefer unused interface, interaction or counterparty levels declared in the"
+        " suite's grid, a different one for each variation. When the grid has fewer"
+        " free cells than requested variations, reuse a cell with a distinct caller"
+        " name, persona, wording, and data values instead of refusing for grid capacity"
+        " limits.\n"
         "- Change the persona (name, location, age group, occupation, personality,"
         " communication style), the wording of the instruction and the initial"
         " message, and the data values (names, dates, ids, amounts, counts).\n"
@@ -604,6 +615,9 @@ def land(
     except HostedHarnessError as exc:
         if exc.retryable:
             raise
+        if exc.code == "fix_variations_none":
+            _end_zero_variations(fix_run)
+            return
         logger.warning(
             "agent_fix_variations_refused", fix_run=str(fix_run.id), code=exc.code
         )
@@ -1012,6 +1026,42 @@ def _hand_back(environment_id: str) -> None:
 
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" + ("" if number == 1 else "s")
+
+
+def _end_zero_variations(fix_run: AgentFixRun) -> VariationsStep:
+    """End a fix cleanly as TOO_FEW_CASES when the builder finished without writing
+    any usable variations for its failing cases."""
+    parents = failing_targets(fix_run)
+    floor = settings.AGENT_FIX_MIN_FAILING_CASES
+    # One transaction: a fix whose request says the step is over is never left running
+    # below the floor, where its next look would start the engine.
+    with transaction.atomic():
+        locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run.id)
+        if locked.state != AgentFixRun.State.RUNNING:
+            return (
+                VariationsStep.STOPPING
+                if locked.state == AgentFixRun.State.STOPPING
+                else VariationsStep.ENDED
+            )
+        if locked.suite_version_id:
+            return VariationsStep.WRITING
+        settled = FixRequest.model_validate(locked.request).model_copy(
+            update={
+                "variation_parents": {},
+                "variations_pending": False,
+            }
+        )
+        locked.request = settled.model_dump(mode="json")
+        locked.save(update_fields=["request", "updated_at"])
+        _end(
+            fix_run,
+            AgentFixRun.State.TOO_FEW_CASES,
+            "fix_variations_none",
+            f"The run had {_count(len(parents), 'failing case')}."
+            " The builder wrote no usable variations of them,"
+            f" and an epoch needs {floor}.",
+        )
+    return VariationsStep.ENDED
 
 
 def _end(

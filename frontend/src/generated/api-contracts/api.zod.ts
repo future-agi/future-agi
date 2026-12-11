@@ -63508,6 +63508,8 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotal
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin = 0;
+
 export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
   source_run: zod.object({
     id: zod.string().uuid(),
@@ -63734,6 +63736,15 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  excluded_without_sub_goal_count: zod
+    .number()
+    .min(
+      simulateApiAgentFixRunsLaunchOptionsResponseExcludedWithoutSubGoalCountMin,
+    )
+    .optional()
+    .describe(
+      "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+    ),
 });
 
 /**
