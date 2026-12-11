@@ -2289,17 +2289,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 for one in body["picks"]
             ]
             if preload_traces is not None:
+                session_unit = EvidenceImport.SourceKind.SESSION.value
                 preload_traces.preload(
                     project_id=project.id,
                     sessions=[
-                        pick.source_id
-                        for pick in picks
-                        if pick.unit == EvidenceImport.SourceKind.SESSION
+                        pick.source_id for pick in picks if pick.unit == session_unit
                     ],
                     traces=[
-                        pick.source_id
-                        for pick in picks
-                        if pick.unit != EvidenceImport.SourceKind.SESSION
+                        pick.source_id for pick in picks if pick.unit != session_unit
                     ],
                 )
             return create_error_feed_import(

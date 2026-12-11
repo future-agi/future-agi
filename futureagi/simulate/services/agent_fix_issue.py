@@ -257,10 +257,11 @@ def create_issue_job(
             evidence=evidence,
         )
         if traces is not None:
+            session_unit = EvidenceImport.SourceKind.SESSION.value
             traces.preload(
                 project_id=issue.project_id,
-                sessions=sources if unit == EvidenceImport.SourceKind.SESSION else (),
-                traces=sources if unit != EvidenceImport.SourceKind.SESSION else (),
+                sessions=sources if unit == session_unit else (),
+                traces=sources if unit != session_unit else (),
             )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
