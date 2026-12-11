@@ -45,8 +45,11 @@ def reserved_value_key(key: Any) -> bool:
 
     The evidence keys themselves, and the two container keys that hold them as
     a nested object. Reads of values by key name refuse all of these; lists and
-    searches of key names are unaffected."""
-    return reserved(key) or (isinstance(key, str) and key in CONTAINER_KEYS)
+    searches of key names are unaffected. A key is matched as it is stored, with
+    NUL characters removed."""
+    return reserved(key) or (
+        isinstance(key, str) and key.replace("\x00", "") in CONTAINER_KEYS
+    )
 
 
 def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:

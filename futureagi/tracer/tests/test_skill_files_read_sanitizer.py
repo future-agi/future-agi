@@ -968,6 +968,9 @@ def test_reserved_value_key_adds_the_containers_that_hold_the_evidence():
 
     for key in ("fi", "fi.skill", "fi.skill.files_read", "fi.skill.files_read.name"):
         assert reserved_value_key(key)
+    # Matched as stored: COPY drops NUL characters from jsonb keys.
+    for key in ("f\x00i", "fi.sk\x00ill", "fi.skill.files\x00_read.name"):
+        assert reserved_value_key(key)
     for key in ("fi.skill.load", "fi.skill.files_reader", "fi.x", "kept", "", None, 7):
         assert not reserved_value_key(key)
     # Listing key names is unchanged: the containers are not evidence names.
