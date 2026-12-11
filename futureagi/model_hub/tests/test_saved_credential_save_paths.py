@@ -7,10 +7,12 @@
 * A custom model's name may not point to another provider than its saved
   credentials, on create and on every rename. An OpenAI-compatible model id
   is opaque and always sent to OpenAI, so it may read like another vendor's.
-* Vertex AI speech and transcription refuse saved credentials, since those
-  calls would otherwise use the environment's credentials.
+* ``audio_api_key`` (single-string helper) refuses saved Vertex AI credentials,
+  while ``SpeechAPIHandler`` passes a saved Vertex AI service account via
+  ``audio_credential_kwargs`` and refuses non-service-account credentials.
 """
 
+import json
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -34,6 +36,7 @@ from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
     VERTEX_AUDIO_NOT_SUPPORTED,
+    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     audio_api_key,
     custom_model_credential_error,
@@ -507,7 +510,7 @@ def test_audio_key_for_vertex_without_saved_credential_is_unchanged(api_key):
     assert audio_api_key(api_key, "vertex_ai", VERTEX_AUDIO_MODEL) == api_key
 
 
-def test_speech_params_for_vertex_with_saved_credentials_are_refused():
+def test_speech_params_for_vertex_carry_saved_service_account():
     context = ModelHandlerContext(
         model=VERTEX_AUDIO_MODEL,
         messages=[{"role": "user", "content": "Hello"}],
@@ -518,7 +521,26 @@ def test_speech_params_for_vertex_with_saved_credentials_are_refused():
     )
     handler = speech_api_handler.SpeechAPIHandler(context)
 
+    params = handler._build_speech_params("Hello")
+
+    assert params["custom_llm_provider"] == "vertex_ai"
+    assert json.loads(params["vertex_credentials"]) == SERVICE_ACCOUNT
+    assert params["vertex_project"] == SERVICE_ACCOUNT["project_id"]
+    assert "api_key" not in params
+
+
+def test_speech_params_for_vertex_refuse_a_plain_key():
+    context = ModelHandlerContext(
+        model=VERTEX_AUDIO_MODEL,
+        messages=[{"role": "user", "content": "Hello"}],
+        organization_id="synthetic-org",
+        output_format="audio",
+        api_key="k",
+        provider="vertex_ai",
+    )
+    handler = speech_api_handler.SpeechAPIHandler(context)
+
     with pytest.raises(
-        CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        CustomModelCredentialError, match=_matches(VERTEX_CREDENTIALS_REQUIRED)
     ):
         handler._build_speech_params("Hello")

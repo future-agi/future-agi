@@ -2,12 +2,14 @@
 
 A call without a saved credential keeps its key as given. With a saved
 credential the call is pinned to the provider it was saved for and checked
-like any other LiteLLM payload: a custom endpoint, a Vertex AI route, an
-unknown provider or a model name for another provider is refused before the
-provider is called. Audio-preview completions never hand a "custom" payload
-to LiteLLM.
+like any other LiteLLM payload: a custom endpoint, an unknown provider or a
+model name for another provider is refused before the provider is called.
+Vertex AI speech and transcription receive the saved service account
+credentials and refuse non-service-account credentials. Audio-preview
+completions never hand a "custom" payload to LiteLLM.
 """
 
+import json
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -28,7 +30,7 @@ from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
     PROVIDER_UNKNOWN,
-    VERTEX_AUDIO_NOT_SUPPORTED,
+    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     audio_credential_kwargs,
     model_name_provider,
@@ -117,27 +119,68 @@ def test_audio_kwargs_refuse_a_custom_endpoint(provider, api_key):
     "provider, model",
     [
         ("vertex_ai", "chirp"),
+        ("vertex_ai", "vertex_ai/chirp"),
         ("Vertex_AI_Beta", "chirp"),
-        ("openai", "vertex_ai/chirp"),
-        ("openai", VERTEX_BETA_MODEL),
-        (None, "vertex_ai/chirp"),
     ],
     ids=[
         "vertex-provider",
+        "vertex-prefixed-model",
         "vertex-beta-provider",
-        "vertex-model",
-        "vertex-beta-model",
-        "no-provider",
     ],
+)
+def test_audio_kwargs_pass_saved_vertex_service_account(provider, model):
+    saved = {**SERVICE_ACCOUNT, "location": "us-central1"}
+
+    kwargs = audio_credential_kwargs(saved, provider, model)
+
+    assert kwargs["custom_llm_provider"] == "vertex_ai"
+    assert json.loads(kwargs["vertex_credentials"]) == SERVICE_ACCOUNT
+    assert kwargs["vertex_project"] == SERVICE_ACCOUNT["project_id"]
+    assert kwargs["vertex_location"] == "us-central1"
+    assert "api_key" not in kwargs
+
+
+@pytest.mark.parametrize(
+    "provider, model",
+    [
+        ("vertex_ai", "chirp"),
+        ("Vertex_AI_Beta", "chirp"),
+    ],
+    ids=["vertex-provider", "vertex-beta-provider"],
+)
+def test_audio_kwargs_refuse_non_service_account_on_vertex(provider, model):
+    with pytest.raises(
+        CustomModelCredentialError, match=_matches(VERTEX_CREDENTIALS_REQUIRED)
+    ):
+        audio_credential_kwargs(USER_KEY, provider, model)
+
+
+@pytest.mark.parametrize(
+    "provider, model",
+    [
+        ("openai", "vertex_ai/chirp"),
+        ("openai", VERTEX_BETA_MODEL),
+    ],
+    ids=["vertex-model", "vertex-beta-model"],
 )
 @pytest.mark.parametrize(
     "api_key", [USER_KEY, SERVICE_ACCOUNT], ids=["string", "service-account"]
 )
-def test_audio_kwargs_refuse_a_saved_credential_on_vertex(provider, model, api_key):
+def test_audio_kwargs_refuse_vertex_model_with_another_provider(
+    provider, model, api_key
+):
     with pytest.raises(
-        CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        CustomModelCredentialError, match=_matches(MODEL_PROVIDER_MISMATCH)
     ):
         audio_credential_kwargs(api_key, provider, model)
+
+
+@pytest.mark.parametrize(
+    "api_key", [USER_KEY, SERVICE_ACCOUNT], ids=["string", "service-account"]
+)
+def test_audio_kwargs_refuse_vertex_model_without_provider(api_key):
+    with pytest.raises(CustomModelCredentialError, match=_matches(PROVIDER_UNKNOWN)):
+        audio_credential_kwargs(api_key, None, "vertex_ai/chirp")
 
 
 def test_vertex_beta_model_name_routes_to_the_vertex_family():
@@ -242,7 +285,7 @@ def test_speech_params_refuse_a_saved_credential_on_a_vertex_beta_model():
     context = _audio_context(VERTEX_BETA_MODEL, "openai", USER_KEY)
 
     with pytest.raises(
-        CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        CustomModelCredentialError, match=_matches(MODEL_PROVIDER_MISMATCH)
     ):
         SpeechAPIHandler(context)._build_speech_params("Hello")
 
@@ -325,7 +368,7 @@ def test_transcription_without_a_saved_credential_is_not_pinned(monkeypatch):
 @pytest.mark.parametrize(
     "provider, model, api_key, message",
     [
-        ("openai", VERTEX_BETA_MODEL, USER_KEY, VERTEX_AUDIO_NOT_SUPPORTED),
+        ("openai", VERTEX_BETA_MODEL, USER_KEY, MODEL_PROVIDER_MISMATCH),
         ("bedrock", POLLY_MODEL, dict(BEDROCK_KEY_ROW), MODEL_PROVIDER_MISMATCH),
         ("custom", "local-stt", USER_KEY, CUSTOM_ENDPOINT_NOT_SUPPORTED),
         ("", "whisper-1", USER_KEY, PROVIDER_UNKNOWN),

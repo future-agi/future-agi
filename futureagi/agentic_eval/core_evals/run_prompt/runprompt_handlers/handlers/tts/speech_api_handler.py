@@ -75,12 +75,15 @@ class SpeechAPIHandler(BaseModelHandler):
         credential = audio_credential_kwargs(
             self.context.api_key, self.context.provider, self.context.model
         )
+        has_api_key = "api_key" in credential
         params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=credential.pop("api_key"),
+            api_key=credential.pop("api_key", None),
             run_prompt_config=self.context.run_prompt_config,
         )
+        if not has_api_key:
+            params.pop("api_key", None)
         # A saved credential goes only to its own provider.
         params.update(credential)
         return params

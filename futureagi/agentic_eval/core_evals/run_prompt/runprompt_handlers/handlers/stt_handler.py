@@ -39,7 +39,7 @@ class StandardSTTHandler(BaseModelHandler):
     - Response formatting with usage metadata
     """
 
-    def _execute_transcription(self, api_key: str) -> tuple[str, Dict[str, Any]]:
+    def _execute_transcription(self, api_key: Any) -> tuple[str, Dict[str, Any]]:
         """
         Execute STT transcription via litellm.transcription().
 
