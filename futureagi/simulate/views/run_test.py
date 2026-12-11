@@ -8243,6 +8243,7 @@ class TestExecutionRerunView(APIView):
         call_ids_to_delete_transcripts = []
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
+        closing_urls: dict[Any, frozenset[str]] = {}
 
         # First pass: prepare all objects in memory
         rerun_eval_ids = {}
@@ -8274,6 +8275,9 @@ class TestExecutionRerunView(APIView):
                     closing[call_execution.id] = (
                         snapshot.id,
                         attempt_end(call_execution),
+                    )
+                    closing_urls[call_execution.id] = frozenset(
+                        recording_urls_in(call_recording_source(call_execution))
                     )
 
                     # Mark for transcript deletion
@@ -8375,13 +8379,24 @@ class TestExecutionRerunView(APIView):
                             .order_by("id")
                             .values_list("id", "call_metadata")
                         )
+                        recordings_memo: dict[Any, Any] = {}
                         for one in call_executions_to_update:
                             snapshot_id, ending = closing[one.id]
+                            raw_metadata = current.get(one.id)
+                            urls = closing_urls.get(one.id, frozenset())
+                            urls = urls | recording_urls_in(raw_metadata)
+                            strip_recordings = False
+                            if urls:
+                                strip_recordings = not call_recordings_kept(
+                                    one, recordings_memo
+                                )
                             one.call_metadata = closed_attempt_metadata(
-                                current.get(one.id),
+                                raw_metadata,
                                 call_id=one.id,
                                 snapshot_id=snapshot_id,
                                 ending=ending,
+                                strip_recordings=strip_recordings,
+                                recording_urls=urls,
                             )
                     if rerun_type == "eval_only":
                         CallExecution.objects.bulk_update(

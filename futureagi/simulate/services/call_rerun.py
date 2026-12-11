@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import structlog
@@ -22,6 +22,12 @@ from simulate.services.harness_workers import (
     timed_messages,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
+from simulate.utils.recording_visibility import (
+    call_recording_source,
+    call_recordings_kept,
+    recording_urls_in,
+    without_recordings,
+)
 from simulate.utils.verdicts import is_harness_result, is_pending_placeholder
 
 logger = structlog.get_logger(__name__)
@@ -122,12 +128,21 @@ def closed_attempt_metadata(
     ending: dict[str, Any] | None,
     keep_metadata_keys: tuple[str, ...] = (),
     clear_metadata: bool = False,
+    strip_recordings: bool = False,
+    recording_urls: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """A rerun call's metadata from what its locked row holds now: the closing attempt kept by its snapshot's id, and
     the attempt's own keys gone. ``clear_metadata`` keeps only ``row_id``, ``keep_metadata_keys`` and the kept
     attempts; without it, the attempt's own keys (`_ATTEMPT_LIVE_KEYS`) go. Every rerun path writes this, so a new attempt
-    never starts with the earlier one's record."""
+    never starts with the earlier one's record.
+
+    When ``strip_recordings`` is True, recording links are stripped from the carried metadata and kept attempt record.
+    """
     current = metadata if isinstance(metadata, dict) else {}
+    if strip_recordings:
+        urls = frozenset(recording_urls or ()) | recording_urls_in(current)
+        scrubbed = without_recordings(current, urls)
+        current = scrubbed if isinstance(scrubbed, dict) else {}
     attempts = _kept_attempts(current, call_id, snapshot_id, ending)
     if clear_metadata:
         kept = {key: current[key] for key in keep_metadata_keys if key in current}
@@ -145,9 +160,71 @@ def closed_attempt_metadata(
     return kept
 
 
-def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
-    """The call's whole result as a call-and-eval rerun keeps it, with who spoke each turn. Not saved: single reruns
-    save it, bulk reruns create many at once; each then writes `closed_attempt_metadata` by its id."""
+def _snapshot_recording_urls(call_execution: CallExecution) -> frozenset[str]:
+    """Recording URL keys already present on ``call_execution`` across its
+    recording fields, provider payloads and metadata."""
+    return frozenset(
+        recording_urls_in(
+            {
+                **call_recording_source(call_execution),
+                "monitor_call_data": call_execution.monitor_call_data,
+                "analysis_data": call_execution.analysis_data,
+                "evaluation_data": call_execution.evaluation_data,
+                "eval_outputs": call_execution.eval_outputs,
+                "tool_outputs": call_execution.tool_outputs,
+            }
+        )
+    )
+
+
+def _has_recording_data(call_execution: CallExecution, urls: frozenset[str]) -> bool:
+    return bool(
+        urls
+        or call_execution.recording_url
+        or call_execution.stereo_recording_url
+        or call_execution.recording_available
+    )
+
+
+def _strip_recordings_if_needed(
+    call_execution: CallExecution,
+) -> tuple[bool, frozenset[str]]:
+    """Whether recording links must be omitted from rerun state for
+    ``call_execution``, and the call's recording URL keys to strip."""
+    urls = _snapshot_recording_urls(call_execution)
+    if not _has_recording_data(call_execution, urls):
+        return False, frozenset()
+    if call_recordings_kept(call_execution):
+        return False, frozenset()
+    return True, urls
+
+
+def _build_call_snapshot(
+    call_execution: CallExecution,
+    *,
+    strip_recordings: bool,
+    recording_urls: frozenset[str],
+) -> CallExecutionSnapshot:
+    recording_url = None if strip_recordings else call_execution.recording_url
+    stereo_recording_url = (
+        None if strip_recordings else call_execution.stereo_recording_url
+    )
+    recording_available = (
+        False if strip_recordings else call_execution.recording_available
+    )
+    analysis_data = call_execution.analysis_data
+    evaluation_data = call_execution.evaluation_data
+    eval_outputs = call_execution.eval_outputs
+    tool_outputs = call_execution.tool_outputs
+    provider_call_data = call_execution.provider_call_data
+    monitor_call_data = call_execution.monitor_call_data
+    if strip_recordings:
+        analysis_data = without_recordings(analysis_data, recording_urls)
+        evaluation_data = without_recordings(evaluation_data, recording_urls)
+        eval_outputs = without_recordings(eval_outputs, recording_urls)
+        tool_outputs = without_recordings(tool_outputs, recording_urls)
+        provider_call_data = without_recordings(provider_call_data, recording_urls)
+        monitor_call_data = without_recordings(monitor_call_data, recording_urls)
     snapshot = CallExecutionSnapshot(
         call_execution=call_execution,
         rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
@@ -157,8 +234,8 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         completed_at=call_execution.completed_at,
         ended_at=call_execution.ended_at,
         duration_seconds=call_execution.duration_seconds,
-        recording_url=call_execution.recording_url,
-        stereo_recording_url=call_execution.stereo_recording_url,
+        recording_url=recording_url,
+        stereo_recording_url=stereo_recording_url,
         cost_cents=call_execution.cost_cents,
         customer_cost_cents=call_execution.customer_cost_cents,
         customer_cost_breakdown=call_execution.customer_cost_breakdown,
@@ -173,15 +250,15 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         assistant_id=call_execution.assistant_id,
         customer_number=call_execution.customer_number,
         call_type=call_execution.call_type,
-        analysis_data=call_execution.analysis_data,
-        evaluation_data=call_execution.evaluation_data,
+        analysis_data=analysis_data,
+        evaluation_data=evaluation_data,
         message_count=call_execution.message_count,
         transcript_available=call_execution.transcript_available,
-        recording_available=call_execution.recording_available,
-        eval_outputs=call_execution.eval_outputs,
-        tool_outputs=call_execution.tool_outputs,
-        provider_call_data=call_execution.provider_call_data,
-        monitor_call_data=call_execution.monitor_call_data,
+        recording_available=recording_available,
+        eval_outputs=eval_outputs,
+        tool_outputs=tool_outputs,
+        provider_call_data=provider_call_data,
+        monitor_call_data=monitor_call_data,
         avg_agent_latency_ms=call_execution.avg_agent_latency_ms,
         user_interruption_count=call_execution.user_interruption_count,
         user_interruption_rate=call_execution.user_interruption_rate,
@@ -195,6 +272,20 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         transcripts=transcript_snapshot(call_execution),
     )
     return snapshot
+
+
+def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
+    """The call's whole result as a call-and-eval rerun keeps it, with who spoke each turn. Not saved: single reruns
+    save it, bulk reruns create many at once; each then writes `closed_attempt_metadata` by its id.
+
+    Recording links are omitted when the call's run keeps no recordings.
+    """
+    strip_recordings, urls = _strip_recordings_if_needed(call_execution)
+    return _build_call_snapshot(
+        call_execution,
+        strip_recordings=strip_recordings,
+        recording_urls=urls,
+    )
 
 
 # What a grader writes and an eval-only rerun snapshots before it clears.
@@ -275,14 +366,25 @@ def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
 
 
 def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
-    """The call's evaluation results as an eval-only rerun keeps them. Not saved."""
+    """The call's evaluation results as an eval-only rerun keeps them. Not saved.
+
+    Recording links are omitted when the call's run keeps no recordings.
+    """
+    eval_outputs = call_execution.eval_outputs
+    provider_call_data = call_execution.provider_call_data
+    tool_outputs = call_execution.tool_outputs
+    urls = _snapshot_recording_urls(call_execution)
+    if urls and not call_recordings_kept(call_execution):
+        eval_outputs = without_recordings(eval_outputs, urls)
+        provider_call_data = without_recordings(provider_call_data, urls)
+        tool_outputs = without_recordings(tool_outputs, urls)
     return CallExecutionSnapshot(
         call_execution=call_execution,
         rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-        eval_outputs=call_execution.eval_outputs,
-        provider_call_data=call_execution.provider_call_data,
+        eval_outputs=eval_outputs,
+        provider_call_data=provider_call_data,
         overall_score=call_execution.overall_score,
-        tool_outputs=call_execution.tool_outputs,
+        tool_outputs=tool_outputs,
     )
 
 
@@ -327,7 +429,12 @@ def clear_call_for_rerun(
         )
         call_execution.call_metadata = locked.call_metadata
         ending = attempt_end(call_execution)
-        snapshot = call_snapshot(call_execution)
+        strip_recordings, urls = _strip_recordings_if_needed(call_execution)
+        snapshot = _build_call_snapshot(
+            call_execution,
+            strip_recordings=strip_recordings,
+            recording_urls=urls,
+        )
         snapshot.save()
         call_execution.transcripts.all().delete()
         call_execution.reset_to_default(save=False)
@@ -338,5 +445,7 @@ def clear_call_for_rerun(
             ending=ending,
             keep_metadata_keys=keep_metadata_keys,
             clear_metadata=clear_metadata,
+            strip_recordings=strip_recordings,
+            recording_urls=urls,
         )
         call_execution.save()
