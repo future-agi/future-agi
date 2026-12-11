@@ -76,11 +76,7 @@ export default function FinishedDiagnosis({
       </ButtonBase>
       {open &&
         (causes.length >= 2 ? (
-          <Stack
-            component="ol"
-            spacing={0.5}
-            sx={{ mt: 0.75, mb: 0, pl: 2.5, maxWidth: 720 }}
-          >
+          <Stack component="ol" spacing={0.5} sx={{ mt: 0.75, mb: 0, pl: 2.5 }}>
             {causes.map((cause, i) => (
               // Two causes can read the same; the list never reorders.
               // eslint-disable-next-line react/no-array-index-key
@@ -90,7 +86,7 @@ export default function FinishedDiagnosis({
             ))}
           </Stack>
         ) : (
-          <Box sx={{ mt: 0.75, pl: 2.5, maxWidth: 720 }}>
+          <Box sx={{ mt: 0.75, pl: 2.5 }}>
             <Typography sx={line}>
               <EngineText text={causes[0]} />
             </Typography>
