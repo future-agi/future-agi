@@ -1,26 +1,55 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
-import { Badge, Button, MenuItem, Popover, Stack } from "@mui/material";
+import { useParams } from "react-router";
+import {
+  Badge,
+  Box,
+  Button,
+  // eslint-disable-next-line ds-no-bare-dialog
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Popover,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import { ThemeProvider, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import DisplayPanel from "./DisplayPanel";
 import TraceFilterPanel from "./TraceFilterPanel";
+import InputOutputSearch from "./InputOutputSearch.jsx";
+import { isInputOutputSearchFilter } from "./inputOutputSearch";
 import BulkActionsBar from "./BulkActionsBar";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
+import { unitMeta } from "./InstantEval/instantEvalUnits";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
-import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import {
   apiFiltersToPanelRows,
   filterPanelSettings,
+  panelRowsToApiFilters,
+  TIMESTAMP_FILTER_FIELD,
 } from "../observeFilterConfig";
 
 const DATE_OPTIONS = [
@@ -34,9 +63,87 @@ const DATE_OPTIONS = [
   { key: "Custom", label: "Custom range" },
 ];
 
+// Scope the label treatment to this one phone field; the shared search
+// keeps the same draft, validation and filter behavior.
+const searchLabel = "Search input or output";
+const phoneSearchTheme = (theme) => {
+  const textField = theme.components?.MuiTextField;
+  return {
+    ...theme,
+    components: {
+      ...theme.components,
+      MuiTextField: {
+        ...textField,
+        defaultProps: {
+          ...textField?.defaultProps,
+          placeholder: searchLabel,
+          inputProps: { "aria-label": searchLabel },
+          InputLabelProps: {
+            shrink: true,
+            sx: { "&&&&": { display: "none" } },
+          },
+        },
+      },
+    },
+  };
+};
+
+const PHONE_PILL = { height: 32 };
+
+function PhoneEvaluationAction({ title, detail, feature, onClick }) {
+  const denied = useFeatureDenied(feature);
+  return (
+    <ListItemButton onClick={onClick}>
+      <ListItemText
+        primary={
+          <>
+            {title}
+            {denied && <EnterpriseMark sx={{ ml: 0.75 }} />}
+          </>
+        }
+        secondary={detail}
+      />
+    </ListItemButton>
+  );
+}
+
+PhoneEvaluationAction.propTypes = {
+  title: PropTypes.string.isRequired,
+  detail: PropTypes.string.isRequired,
+  feature: PropTypes.string.isRequired,
+  onClick: PropTypes.func.isRequired,
+};
+
 // Views whose rows Instant eval can ask about (traces mode covers the Spans
 // tab too). Insights runs on all of them but spans.
 const ASK_MODES = new Set(["traces", "sessions", "users"]);
+
+// The trace list's Trace / Spans toggle: spans one click away, on the same
+// Group-by setting as Display → "Group traces by" (keys from its options,
+// labels from the old Trace and Spans tabs).
+const SPAN_TOGGLE_OPTIONS = [
+  { key: "trace", label: "Trace" },
+  { key: "span", label: "Spans" },
+];
+
+// The toolbar pill's type and height; the group draws the joined borders.
+const spanToggleSx = {
+  textTransform: "none",
+  fontWeight: 500,
+  fontSize: 12,
+  fontFamily: "'IBM Plex Sans', sans-serif",
+  height: 26,
+  px: 1,
+  py: 0,
+  color: "text.primary",
+  bgcolor: "background.paper",
+  borderColor: "divider",
+  "&:hover": { bgcolor: "background.neutral" },
+  "&.Mui-selected, &.Mui-selected:hover": {
+    bgcolor: "action.selected",
+    color: "text.primary",
+  },
+};
 
 const ObserveToolbar = ({
   // Mode: "traces" (default) | "sessions" | "users"
@@ -57,8 +164,16 @@ const ObserveToolbar = ({
   dateLabel,
   dateFilter,
   setDateFilter,
+  // Committed content search lives in the parent's canonical filter state.
+  inputOutputSearch = "",
+  inputOutputSearchScope = "",
+  inputOutputSearchTarget = "primary",
+  onInputOutputSearchChange,
   // Filter
   hasActiveFilter,
+  // How many filters are applied, when the caller knows; the phone Filter
+  // icon shows it.
+  activeFilterCount,
   canSaveView,
   onSaveView,
   isFilterOpen,
@@ -96,6 +211,10 @@ const ObserveToolbar = ({
   onToggleErrors,
   showNonAnnotated,
   onToggleNonAnnotated,
+  // Trace list "Bookmarked" filter (traces tab only: the caller passes the
+  // handler only there).
+  bookmarkedOnly = false,
+  onToggleBookmarked,
   // Group
   groupBy,
   hiddenGroupByOptions,
@@ -104,6 +223,9 @@ const ObserveToolbar = ({
   // Compare
   onCompareToggle,
   isCompareActive,
+  // Set on a view that draws no graphs (e.g. Sessions on a user's page):
+  // Compare graph stays listed but disabled, with this reason.
+  compareDisabledReason,
   // Bulk actions
   selectedCount,
   onClearSelection,
@@ -119,6 +241,13 @@ const ObserveToolbar = ({
   // View persistence
   onResetView,
   onSetDefaultView,
+  // Set on a view that cannot share its view (e.g. Traces or Sessions on a
+  // user's page): "Share with project" stays listed but disabled, with this
+  // reason.
+  setDefaultDisabledReason,
+  // The action's label, for a caller whose action saves without sharing;
+  // DisplayPanel says "Share with project" otherwise.
+  setDefaultLabel,
   // External filter anchor (compare mode)
   externalFilterAnchor,
   // Compare mode: which graph's filter is being edited
@@ -133,14 +262,48 @@ const ObserveToolbar = ({
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
 }) => {
+  // Traces, Sessions and project Users draw a Compare graph with its own
+  // date and filters. The standalone users page (no observeId, as in
+  // DisplayPanel) and a view with a compareDisabledReason draw none, so they
+  // ignore compare flags restored from URLs, local storage or saved views.
+  const { observeId } = useParams();
+  const isStandaloneUsersPage = mode === "users" && !observeId;
+  const isGraphCompareActive =
+    !isStandaloneUsersPage &&
+    !compareDisabledReason &&
+    Boolean(isCompareActive);
   // Asking needs a project (the views only pass handlers when they have one)
   // and isn't offered in compare mode, nor on a simulator (voice) project:
   // Ask and Find patterns read the trace list, not the calls on screen (and
   // not its "Show simulated calls" toggle). The tab bar hides Insights there
   // the same way.
-  const canAsk = ASK_MODES.has(mode) && !isCompareActive && !isSimulator;
+  const canAsk = ASK_MODES.has(mode) && !isGraphCompareActive && !isSimulator;
   const askUnit = mode === "traces" && isSpansView ? "spans" : mode;
+  // Trace / Spans shows where Display's "Group traces by" switches this list
+  // between traces and spans: a traces toolbar with a grouping handler that
+  // offers both. Sessions and Users group by navigating to another view.
+  const showSpanToggle =
+    mode === "traces" &&
+    typeof onGroupByChange === "function" &&
+    SPAN_TOGGLE_OPTIONS.every(
+      (option) => !hiddenGroupByOptions?.includes(option.key),
+    );
+  const [searchReset, setSearchReset] = useState(0);
   const [displayAnchor, setDisplayAnchor] = useState(null);
+  // On a phone Bookmarked and Display sit in one "More" menu, so the
+  // toolbar keeps Trace/Spans, search, date, Filter and Evaluate in two
+  // lines. From sm up they stay buttons.
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"), { noSsr: true });
+  const oneRowTraceToolbar =
+    isPhone && mode === "traces" && !(selectedCount > 0);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetTitleId = useId();
+  const [moreAnchor, setMoreAnchor] = useState(null);
+  const moreButtonRef = useRef(null);
+  const moreMenuId = useId();
+  const showBookmarked =
+    mode === "traces" && typeof onToggleBookmarked === "function";
   const filterButtonRef = useRef(null);
   const [filterButtonEl, setFilterButtonEl] = useState(null);
   // Callers without graphFilters keep the last applied rows locally.
@@ -148,6 +311,14 @@ const ObserveToolbar = ({
   const [dateAnchor, setDateAnchor] = useState(null);
   const [customDateOpen, setCustomDateOpen] = useState(false);
   const dateButtonRef = useRef(null);
+  // A viewport or selection change can remove the old More and Date anchors.
+  useEffect(() => {
+    setMoreAnchor(null);
+    setDisplayAnchor(null);
+    setSheetOpen(false);
+    setDateAnchor(null);
+    setCustomDateOpen(false);
+  }, [isPhone, oneRowTraceToolbar]);
   // The panel's catalog settings for this mode (see filterPanelSettings).
   const {
     effectiveFilterTab,
@@ -155,6 +326,15 @@ const ObserveToolbar = ({
     source: filterValueSource,
     attributeSource,
   } = filterPanelSettings({ mode, tab, isSimulator });
+  // The Traces list and the Spans view also filter their rows by Timestamp.
+  const panelFilterFields = useMemo(
+    () =>
+      mode === "traces" &&
+      (effectiveFilterTab === "trace" || effectiveFilterTab === "spans")
+        ? [...(filterFields || []), TIMESTAMP_FILTER_FIELD]
+        : filterFields,
+    [mode, effectiveFilterTab, filterFields],
+  );
   const setFilterButtonNode = useCallback((node) => {
     filterButtonRef.current = node;
     setFilterButtonEl(node);
@@ -183,11 +363,21 @@ const ObserveToolbar = ({
   // button switches filterTarget, so an effect would hand it the other
   // graph's filters.
   const graphPanelFilters = useMemo(
-    () => apiFiltersToPanelRows(graphFilters),
+    () =>
+      apiFiltersToPanelRows(
+        graphFilters?.filter((filter) => !isInputOutputSearchFilter(filter)),
+      ),
     [graphFilters],
   );
   const panelFilters =
     graphFilters === undefined ? appliedPanelFilters : graphPanelFilters;
+  // The number the phone Filter icon shows: the caller's count, else the
+  // rows of the filters this toolbar applied.
+  const filterCount = Number.isSafeInteger(activeFilterCount)
+    ? activeFilterCount
+    : hasActiveFilter && Array.isArray(panelFilters)
+      ? panelFilters.length
+      : 0;
   const { openCreateModal } = useTabStoreShallow((s) => ({
     openCreateModal: s.openCreateModal,
   }));
@@ -206,60 +396,363 @@ const ObserveToolbar = ({
     return () => clearTimeout(timer);
   }, []);
 
-  const toolbarContent = (
-    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-      {/* Date picker — hidden in compare mode (each graph has its own) */}
-      {dateLabel && !isCompareActive && (
-        <>
-          <Button
-            ref={dateButtonRef}
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            onClick={(e) => setDateAnchor(e.currentTarget)}
-            sx={{ ...pillSx }}
-          >
-            {dateLabel}
-          </Button>
-          <Popover
-            open={Boolean(dateAnchor)}
-            anchorEl={dateAnchor}
-            onClose={() => setDateAnchor(null)}
-            anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-            transformOrigin={{ vertical: "top", horizontal: "left" }}
-            slotProps={{
-              paper: { sx: { mt: 0.5, borderRadius: "8px", minWidth: 140 } },
-            }}
-          >
-            {DATE_OPTIONS.map((opt) => (
-              <MenuItem
-                key={opt.key}
-                selected={dateFilter?.dateOption === opt.key}
-                onClick={() => handleDateOptionChange(opt.key)}
-                sx={{ py: 0.75 }}
-              >
-                {opt.label}
-              </MenuItem>
-            ))}
-          </Popover>
-          <CustomDateRangePicker
-            open={customDateOpen}
-            onClose={() => setCustomDateOpen(false)}
-            anchorEl={dateButtonRef.current}
-            value={dateFilter?.dateFilter}
-            setDateFilter={(range) => {
-              setDateFilter?.((prev) => ({
-                ...prev,
-                dateFilter: range,
-                dateOption: "Custom",
-              }));
-              setCustomDateOpen(false);
-            }}
-            setDateOption={() => {}}
-          />
-        </>
+  const clearPanelFilters = () => {
+    setAppliedPanelFilters(null);
+    // The panel can edit a different graph from the search input. Only
+    // clearing the search's own graph should cancel its uncommitted draft.
+    const clearedTarget = filterTarget === "compare" ? "compare" : "primary";
+    if (clearedTarget === inputOutputSearchTarget) {
+      setSearchReset((version) => version + 1);
+    }
+    if (filterTarget === "compare") {
+      if (onClearCompareExtraFilters) onClearCompareExtraFilters();
+      else onApplyCompareExtraFilters?.([]);
+    } else {
+      if (onClearExtraFilters) onClearExtraFilters();
+      else onApplyExtraFilters?.([]);
+    }
+  };
+
+  const showSearch =
+    mode === "traces" && !isSimulator && onInputOutputSearchChange;
+  const search = showSearch && (
+    <InputOutputSearch
+      key={`${inputOutputSearchScope}:${tab}:${searchReset}`}
+      value={inputOutputSearch}
+      onChange={onInputOutputSearchChange}
+    />
+  );
+  const showReloadSlot = isPhone && !inline && Boolean(observeId);
+  const notifyReloadSlot = useCallback(() => {
+    // Ref cleanup runs before React removes the old host node.
+    queueMicrotask(() =>
+      window.dispatchEvent(new Event("observe-phone-reload-slot-change")),
+    );
+  }, []);
+  const compactDate =
+    DATE_OPTIONS.find((option) => option.label === dateLabel)?.key || "Custom";
+  const saveView = () => {
+    if (typeof onSaveView === "function") {
+      onSaveView();
+      return;
+    }
+    // Use the create-view trigger on mount paths without a save handler.
+    const createBtn = document.querySelector("[data-create-view-btn]");
+    if (createBtn) createBtn.click();
+    else openCreateModal();
+  };
+
+  const spanToggle = showSpanToggle && (
+    <ToggleButtonGroup
+      exclusive
+      size="small"
+      value={groupBy === "span" ? "span" : "trace"}
+      onChange={(_, key) => {
+        if (key && key !== groupBy) onGroupByChange(key);
+      }}
+      aria-label="Group traces by"
+    >
+      {SPAN_TOGGLE_OPTIONS.map((option) => (
+        <ToggleButton key={option.key} value={option.key} sx={spanToggleSx}>
+          {option.label}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+  const searchControls = (
+    <>
+      {!oneRowTraceToolbar && spanToggle}
+      {isPhone && search ? (
+        <ThemeProvider theme={phoneSearchTheme}>{search}</ThemeProvider>
+      ) : (
+        search
       )}
+      {showReloadSlot && (
+        <Box
+          ref={notifyReloadSlot}
+          id="observe-phone-reload-slot"
+          data-observe-id={observeId}
+          sx={{
+            display: "flex",
+            flexShrink: 0,
+            "&:empty": { display: "none" },
+          }}
+        />
+      )}
+    </>
+  );
+
+  const datePicker = (
+    <CustomDateRangePicker
+      open={customDateOpen}
+      onClose={() => setCustomDateOpen(false)}
+      anchorEl={dateButtonRef.current}
+      value={dateFilter?.dateFilter}
+      setDateFilter={(range) => {
+        setDateFilter?.((prev) => ({
+          ...prev,
+          dateFilter: range,
+          dateOption: "Custom",
+        }));
+        setCustomDateOpen(false);
+      }}
+      setDateOption={() => {}}
+    />
+  );
+  const dateControl = dateLabel && !isGraphCompareActive && (
+    <>
+      <Button
+        ref={dateButtonRef}
+        variant="outlined"
+        size="small"
+        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
+        endIcon={
+          isPhone ? undefined : (
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          )
+        }
+        aria-label={isPhone ? dateLabel : undefined}
+        onClick={(e) => setDateAnchor(e.currentTarget)}
+        sx={{ ...pillSx }}
+      >
+        {isPhone ? compactDate : dateLabel}
+      </Button>
+      <Popover
+        open={Boolean(dateAnchor)}
+        anchorEl={dateAnchor}
+        onClose={() => setDateAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+        slotProps={{
+          paper: { sx: { mt: 0.5, borderRadius: "8px", minWidth: 140 } },
+        }}
+      >
+        {DATE_OPTIONS.map((opt) => (
+          <MenuItem
+            key={opt.key}
+            selected={dateFilter?.dateOption === opt.key}
+            onClick={() => handleDateOptionChange(opt.key)}
+            sx={{ py: 0.75 }}
+          >
+            {opt.label}
+          </MenuItem>
+        ))}
+      </Popover>
+      {datePicker}
+    </>
+  );
+  const closeSheet = () => {
+    setSheetOpen(false);
+    setDateAnchor(null);
+    setCustomDateOpen(false);
+  };
+  const actFromSheet = (action) => () => {
+    closeSheet();
+    action();
+  };
+  const meta = unitMeta(askUnit);
+  const hasEvaluateActions = Boolean(
+    (canAsk && (onInstantEval || (!isSpansView && onInsights))) || onAddEvals,
+  );
+  const phoneSheet = (
+    <Dialog
+      open={sheetOpen}
+      onClose={closeSheet}
+      aria-labelledby={sheetTitleId}
+      fullWidth
+      maxWidth="xs"
+      slotProps={{
+        paper: {
+          sx: {
+            m: 0,
+            mt: "auto",
+            width: "100%",
+            pb: "env(safe-area-inset-bottom, 0px)",
+          },
+        },
+      }}
+    >
+      <DialogTitle id={sheetTitleId} sx={{ pr: 7 }}>
+        Trace list options
+      </DialogTitle>
+      <IconButton
+        aria-label="Close trace list options"
+        onClick={closeSheet}
+        sx={{ position: "absolute", top: 12, right: 12 }}
+      >
+        <Iconify icon="solar:close-linear" width={20} />
+      </IconButton>
+      <DialogContent dividers sx={{ px: 2 }}>
+        {dateLabel && !isGraphCompareActive && (
+          <Stack gap={0.75} mb={1.5}>
+            <Typography variant="caption" color="text.secondary">
+              {`Date range: ${dateLabel}`}
+            </Typography>
+            <Stack
+              direction="row"
+              gap={0.5}
+              flexWrap="wrap"
+              role="group"
+              aria-label="Date range"
+            >
+              {DATE_OPTIONS.map(({ key, label }) => {
+                const selected = dateFilter?.dateOption === key;
+                return (
+                  <Button
+                    key={key}
+                    ref={key === "Custom" ? dateButtonRef : undefined}
+                    variant="outlined"
+                    size="small"
+                    aria-pressed={selected}
+                    onClick={() => handleDateOptionChange(key)}
+                    sx={{
+                      ...pillSx,
+                      minWidth: 0,
+                      bgcolor: selected
+                        ? "action.selected"
+                        : "background.paper",
+                    }}
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </Stack>
+            {datePicker}
+          </Stack>
+        )}
+        {spanToggle && (
+          <Stack gap={0.75} mb={1.5}>
+            <Typography variant="caption" color="text.secondary">
+              Rows grouped by
+            </Typography>
+            {spanToggle}
+          </Stack>
+        )}
+        <Box role="group" aria-label="View actions">
+          {canSaveView && (
+            <ListItemButton onClick={actFromSheet(saveView)}>
+              <ListItemText primary="Save view" />
+            </ListItemButton>
+          )}
+          {showBookmarked && (
+            <ListItemButton
+              role="checkbox"
+              aria-label="Bookmarked"
+              aria-checked={Boolean(bookmarkedOnly)}
+              selected={Boolean(bookmarkedOnly)}
+              onClick={actFromSheet(onToggleBookmarked)}
+            >
+              <ListItemIcon>
+                <Iconify
+                  icon={
+                    bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
+                  }
+                  width={16}
+                />
+              </ListItemIcon>
+              <ListItemText
+                primary="Bookmarked"
+                secondary="Show bookmarked traces only"
+              />
+            </ListItemButton>
+          )}
+          <ListItemButton
+            aria-label="Display"
+            onClick={actFromSheet(() =>
+              setDisplayAnchor(moreButtonRef.current),
+            )}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:tuning-2-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Display"
+              secondary="Columns, row height, chart type and compare"
+            />
+          </ListItemButton>
+        </Box>
+        {hasEvaluateActions && (
+          <Box role="group" aria-label="Evaluate">
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ mt: 1, display: "block" }}
+            >
+              Evaluate
+            </Typography>
+            {canAsk && onInstantEval && (
+              <PhoneEvaluationAction
+                title="Ask a question"
+                detail={`Ask AI about these ${meta.plural}: get an answer for a sample or every ${meta.noun} in view.`}
+                feature={CAPABILITY.INSTANT_EVAL}
+                onClick={actFromSheet(onInstantEval)}
+              />
+            )}
+            {canAsk && !isSpansView && onInsights && (
+              <PhoneEvaluationAction
+                title="Find patterns"
+                detail={`Start an Insights report on these ${meta.plural}.`}
+                feature={CAPABILITY.INSIGHTS}
+                onClick={actFromSheet(onInsights)}
+              />
+            )}
+            {onAddEvals && (
+              <ListItemButton onClick={actFromSheet(onAddEvals)}>
+                <ListItemText
+                  primary="Add evaluators"
+                  secondary="Run saved evaluators on this view, once or continuously."
+                />
+              </ListItemButton>
+            )}
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+
+  // The controls wrap onto more lines inside the width the toolbar gets
+  // (under the tabs on a narrow laptop, a phone) instead of running past the
+  // screen edge. From md the toolbar sits at the right of its row, so a
+  // wrapped line stays right-aligned under the line above it.
+  const toolbarContent = (
+    <Stack
+      direction="row"
+      alignItems="center"
+      gap={1}
+      sx={{
+        flexWrap: oneRowTraceToolbar ? "nowrap" : "wrap",
+        justifyContent: { md: "flex-end" },
+        minWidth: 0,
+        maxWidth: "100%",
+        ...(isPhone && { width: "100%" }),
+      }}
+    >
+      {isPhone ? (
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            ...(oneRowTraceToolbar
+              ? { flex: showSearch ? "1 1 0" : "0 0 auto" }
+              : { width: showSearch || showSpanToggle ? "100%" : "auto" }),
+            minWidth: 0,
+            "& > .MuiToggleButtonGroup-root": { flexShrink: 0 },
+            "& > .MuiTextField-root.MuiTextField-root": {
+              minWidth: 0,
+              flexBasis: 0,
+            },
+            "&:empty": { display: "none" },
+          }}
+        >
+          {searchControls}
+        </Box>
+      ) : (
+        searchControls
+      )}
+
+      {!oneRowTraceToolbar && dateControl}
 
       {/* Action buttons OR Bulk actions */}
       {selectedCount > 0 ? (
@@ -274,8 +767,46 @@ const ObserveToolbar = ({
         />
       ) : (
         <>
-          {/* Filter — hidden in compare mode (each graph has its own) */}
-          {!isCompareActive && (
+          {/* Filter — hidden in compare mode (each graph has its own). On a
+              phone it is an icon with the number of active filters, so the
+              bar stays one row. */}
+          {!isGraphCompareActive && oneRowTraceToolbar && (
+            <IconButton
+              ref={setFilterButtonNode}
+              aria-label={
+                filterCount > 0 ? `Filter, ${filterCount} active` : "Filter"
+              }
+              onClick={onFilterToggle}
+              sx={{
+                ...pillSx,
+                ...PHONE_PILL,
+                minWidth: PHONE_PILL.height,
+                px: filterCount > 0 ? 0.75 : 0,
+                gap: 0.5,
+                flexShrink: 0,
+                bgcolor: isFilterOpen ? "action.hover" : "background.paper",
+              }}
+            >
+              {hasActiveFilter && !(filterCount > 0) ? (
+                <Badge variant="dot" color="error" overlap="circular">
+                  <Iconify icon="solar:filter-linear" width={16} />
+                </Badge>
+              ) : (
+                <Iconify icon="solar:filter-linear" width={16} />
+              )}
+              {filterCount > 0 && (
+                <Typography
+                  component="span"
+                  variant="s2"
+                  fontWeight={600}
+                  aria-hidden
+                >
+                  {filterCount}
+                </Typography>
+              )}
+            </IconButton>
+          )}
+          {!isGraphCompareActive && !oneRowTraceToolbar && (
             <Button
               ref={setFilterButtonNode}
               variant="outlined"
@@ -299,70 +830,42 @@ const ObserveToolbar = ({
             </Button>
           )}
 
-          {/* Filter Panel (popover) */}
-          <TraceFilterPanel
-            anchorEl={externalFilterAnchor || filterButtonEl}
-            open={
-              isFilterOpen && Boolean(externalFilterAnchor || filterButtonEl)
-            }
-            onClose={onFilterToggle}
-            currentFilters={panelFilters}
-            filterFields={filterFields}
-            tab={effectiveFilterTab}
-            isSimulator={isSimulator}
-            isSpansView={isSpansView}
-            source={filterValueSource}
-            propertyNamespace={propertyNamespace}
-            attributeSource={attributeSource}
-            projectId={projectId}
-            allowWorkspaceScope={allowWorkspaceScope}
-            onApply={(newFilters) => {
-              setAppliedPanelFilters(newFilters);
-              if (!newFilters || newFilters.length === 0) {
-                if (filterTarget === "compare") {
-                  if (onClearCompareExtraFilters) {
-                    onClearCompareExtraFilters();
-                  } else {
-                    onApplyCompareExtraFilters?.([]);
+          {/* Bookmarked — show only bookmarked traces */}
+          {showBookmarked && !isPhone && (
+            <Button
+              variant="outlined"
+              size="small"
+              aria-pressed={Boolean(bookmarkedOnly)}
+              startIcon={
+                <Iconify
+                  icon={
+                    bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
                   }
-                } else if (onClearExtraFilters) {
-                  onClearExtraFilters();
-                } else {
-                  onApplyExtraFilters?.([]);
-                }
-                return;
+                  width={16}
+                  sx={bookmarkedOnly ? { color: "warning.main" } : undefined}
+                />
               }
-              const apiFilters = newFilters.map(buildApiFilterFromPanelRow);
-              // Route to correct handler based on which graph's filter was clicked
-              if (filterTarget === "compare" && onApplyCompareExtraFilters) {
-                onApplyCompareExtraFilters(apiFilters);
-              } else {
-                onApplyExtraFilters?.(apiFilters);
-              }
-            }}
-          />
+              onClick={onToggleBookmarked}
+              sx={{
+                ...pillSx,
+                bgcolor: bookmarkedOnly
+                  ? "action.selected"
+                  : "background.paper",
+              }}
+            >
+              Bookmarked
+            </Button>
+          )}
 
           {/* Save view — updates the currently-active saved view in place
               when its state has diverged from the saved baseline. The "+"
               button in the tab bar handles save-as-new. */}
-          {canSaveView && (
+          {canSaveView && !isPhone && (
             <Button
               variant="outlined"
               size="small"
               startIcon={<Iconify icon="solar:diskette-linear" width={16} />}
-              onClick={() => {
-                if (typeof onSaveView === "function") {
-                  onSaveView();
-                  return;
-                }
-                // Fallback: open create-new popover via the "+" button if no
-                // explicit save handler was wired (e.g. an older mount path).
-                const createBtn = document.querySelector(
-                  "[data-create-view-btn]",
-                );
-                if (createBtn) createBtn.click();
-                else openCreateModal();
-              }}
+              onClick={saveView}
               sx={{
                 ...pillSx,
                 borderColor: "primary.main",
@@ -379,17 +882,125 @@ const ObserveToolbar = ({
           )}
 
           {/* Display */}
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
-            onClick={(e) => setDisplayAnchor(e.currentTarget)}
-            sx={{
-              ...pillSx,
-            }}
-          >
-            Display
-          </Button>
+          {!isPhone && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+              onClick={(e) => setDisplayAnchor(e.currentTarget)}
+              sx={{
+                ...pillSx,
+              }}
+            >
+              Display
+            </Button>
+          )}
+
+          {/* More — Bookmarked and Display on a phone. The dot says the
+              Bookmarked filter is on while its item is out of sight. */}
+          {isPhone && !oneRowTraceToolbar && (
+            <>
+              <Button
+                ref={moreButtonRef}
+                variant="outlined"
+                size="small"
+                aria-label="More"
+                aria-haspopup="menu"
+                aria-expanded={moreAnchor ? "true" : undefined}
+                aria-controls={moreAnchor ? moreMenuId : undefined}
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+                sx={{
+                  ...pillSx,
+                  minWidth: 26,
+                  width: 26,
+                  px: 0,
+                  bgcolor:
+                    moreAnchor || displayAnchor
+                      ? "action.hover"
+                      : "background.paper",
+                }}
+              >
+                {(showBookmarked && bookmarkedOnly) || canSaveView ? (
+                  <Badge
+                    variant="dot"
+                    color={
+                      showBookmarked && bookmarkedOnly ? "error" : "primary"
+                    }
+                    overlap="circular"
+                  >
+                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                  </Badge>
+                ) : (
+                  <Iconify icon="solar:menu-dots-bold" width={16} />
+                )}
+              </Button>
+              <Menu
+                id={moreMenuId}
+                anchorEl={moreAnchor}
+                open={Boolean(moreAnchor)}
+                onClose={() => setMoreAnchor(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                transformOrigin={{ vertical: "top", horizontal: "right" }}
+                MenuListProps={{ dense: true }}
+                slotProps={{
+                  paper: {
+                    sx: { mt: 0.5, borderRadius: "8px", minWidth: 160 },
+                  },
+                }}
+              >
+                {canSaveView && (
+                  <MenuItem
+                    onClick={() => {
+                      setMoreAnchor(null);
+                      saveView();
+                    }}
+                  >
+                    <ListItemIcon>
+                      <Iconify icon="solar:diskette-linear" width={16} />
+                    </ListItemIcon>
+                    <ListItemText primary="Save view" />
+                  </MenuItem>
+                )}
+                {showBookmarked && (
+                  <MenuItem
+                    role="menuitemcheckbox"
+                    aria-checked={Boolean(bookmarkedOnly)}
+                    selected={Boolean(bookmarkedOnly)}
+                    onClick={() => {
+                      setMoreAnchor(null);
+                      onToggleBookmarked();
+                    }}
+                  >
+                    <ListItemIcon>
+                      <Iconify
+                        icon={
+                          bookmarkedOnly
+                            ? "solar:star-bold"
+                            : "solar:star-linear"
+                        }
+                        width={16}
+                        sx={
+                          bookmarkedOnly ? { color: "warning.main" } : undefined
+                        }
+                      />
+                    </ListItemIcon>
+                    <ListItemText primary="Bookmarked" />
+                  </MenuItem>
+                )}
+                <MenuItem
+                  onClick={() => {
+                    setMoreAnchor(null);
+                    setDisplayAnchor(moreButtonRef.current);
+                  }}
+                >
+                  <ListItemIcon>
+                    <Iconify icon="solar:tuning-2-linear" width={16} />
+                  </ListItemIcon>
+                  <ListItemText primary="Display" />
+                </MenuItem>
+              </Menu>
+            </>
+          )}
 
           <DisplayPanel
             anchorEl={displayAnchor}
@@ -417,24 +1028,111 @@ const ObserveToolbar = ({
             onGroupByChange={onGroupByChange}
             hiddenGroupByOptions={hiddenGroupByOptions}
             onCompareToggle={onCompareToggle}
-            isCompareActive={isCompareActive}
+            isCompareActive={isGraphCompareActive}
+            compareDisabledReason={compareDisabledReason}
             onResetView={onResetView}
             onSetDefaultView={onSetDefaultView}
+            setDefaultDisabledReason={setDefaultDisabledReason}
+            setDefaultLabel={setDefaultLabel}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
           />
 
-          {/* Evaluate: ask Jev a question about a sample or every row in
+          {/* Evaluate: ask AI a question about a sample or every row in
               view, find patterns with Insights, or run saved evaluators. */}
-          <EvaluateMenu
-            unit={askUnit}
-            onAsk={canAsk ? onInstantEval : undefined}
-            onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
-            onAddEvaluators={onAddEvals}
-          />
+          {!oneRowTraceToolbar && (
+            <EvaluateMenu
+              unit={askUnit}
+              onAsk={canAsk ? onInstantEval : undefined}
+              onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
+              onAddEvaluators={onAddEvals}
+            />
+          )}
+
+          {oneRowTraceToolbar && (
+            <>
+              {/* A labelled More: it opens the Trace list options sheet
+                  (date range, grouping, Bookmarked, Display, Evaluate). */}
+              <Button
+                ref={moreButtonRef}
+                variant="outlined"
+                size="small"
+                aria-label="More view actions"
+                aria-haspopup="dialog"
+                aria-expanded={sheetOpen ? "true" : "false"}
+                onClick={() => setSheetOpen(true)}
+                startIcon={
+                  bookmarkedOnly || canSaveView ? (
+                    <Badge variant="dot" color="primary" overlap="circular">
+                      <Iconify icon="solar:menu-dots-bold" width={16} />
+                    </Badge>
+                  ) : (
+                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                  )
+                }
+                sx={{
+                  ...pillSx,
+                  ...PHONE_PILL,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                  bgcolor:
+                    sheetOpen || displayAnchor
+                      ? "action.hover"
+                      : "background.paper",
+                }}
+              >
+                More
+              </Button>
+              {phoneSheet}
+            </>
+          )}
         </>
       )}
+
+      {/* Filter Panel (popover). Mounted outside the selection branch: the
+          filter chips, the chip-strip "+" and the compare graphs' Filter
+          buttons open it through externalFilterAnchor while rows are
+          selected too. With no external anchor it stays closed while the
+          bulk actions bar hides the Filter button (filterButtonEl is null). */}
+      <TraceFilterPanel
+        anchorEl={externalFilterAnchor || filterButtonEl}
+        open={isFilterOpen && Boolean(externalFilterAnchor || filterButtonEl)}
+        onClose={onFilterToggle}
+        currentFilters={panelFilters}
+        filterFields={panelFilterFields}
+        tab={effectiveFilterTab}
+        isSimulator={isSimulator}
+        isSpansView={isSpansView}
+        source={filterValueSource}
+        propertyNamespace={propertyNamespace}
+        attributeSource={attributeSource}
+        projectId={projectId}
+        allowWorkspaceScope={allowWorkspaceScope}
+        onClear={clearPanelFilters}
+        onApply={(newFilters) => {
+          setAppliedPanelFilters(newFilters);
+          const contentFilters = (graphFilters || []).filter(
+            isInputOutputSearchFilter,
+          );
+          // Removing the last ordinary row must not remove content search.
+          // Explicit Clear all goes through onClear instead.
+          const apiFilters = [
+            ...panelRowsToApiFilters(newFilters || []),
+            ...contentFilters,
+          ];
+          if (apiFilters.length === 0) {
+            clearPanelFilters();
+            return;
+          }
+          // Route to correct handler based on which graph's filter was clicked
+          if (filterTarget === "compare" && onApplyCompareExtraFilters) {
+            onApplyCompareExtraFilters(apiFilters);
+          } else {
+            onApplyExtraFilters?.(apiFilters);
+          }
+        }}
+      />
     </Stack>
   );
 
@@ -452,7 +1150,12 @@ ObserveToolbar.propTypes = {
   dateLabel: PropTypes.string,
   dateFilter: PropTypes.object,
   setDateFilter: PropTypes.func,
+  inputOutputSearch: PropTypes.string,
+  inputOutputSearchScope: PropTypes.string,
+  inputOutputSearchTarget: PropTypes.oneOf(["primary", "compare"]),
+  onInputOutputSearchChange: PropTypes.func,
   hasActiveFilter: PropTypes.bool,
+  activeFilterCount: PropTypes.number,
   canSaveView: PropTypes.bool,
   onSaveView: PropTypes.func,
   isFilterOpen: PropTypes.bool,
@@ -478,6 +1181,8 @@ ObserveToolbar.propTypes = {
   showErrors: PropTypes.bool,
   onToggleErrors: PropTypes.func,
   showNonAnnotated: PropTypes.bool,
+  bookmarkedOnly: PropTypes.bool,
+  onToggleBookmarked: PropTypes.func,
   onToggleNonAnnotated: PropTypes.func,
   groupBy: PropTypes.string,
   hiddenGroupByOptions: PropTypes.arrayOf(PropTypes.string),
@@ -485,6 +1190,7 @@ ObserveToolbar.propTypes = {
   rowCount: PropTypes.number,
   onCompareToggle: PropTypes.func,
   isCompareActive: PropTypes.bool,
+  compareDisabledReason: PropTypes.string,
   selectedCount: PropTypes.number,
   selectedCountIsLowerBound: PropTypes.bool,
   allMatching: PropTypes.bool,
@@ -505,6 +1211,8 @@ ObserveToolbar.propTypes = {
   graphFilters: PropTypes.array,
   onResetView: PropTypes.func,
   onSetDefaultView: PropTypes.func,
+  setDefaultDisabledReason: PropTypes.string,
+  setDefaultLabel: PropTypes.string,
   externalFilterAnchor: PropTypes.any,
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,

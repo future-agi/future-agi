@@ -12,7 +12,7 @@ export const savedAlert = {
   warning_threshold_value: 12,
   alert_frequency: 240,
   auto_threshold_time_window: 1440,
-  slack_webhook_url: "https://hooks.slack.com/services/T0/B0/xyz",
+  slack_configured: true,
   slack_notes: "#alerts-prod",
   notification_emails: [],
   created_at: "2026-05-24T00:00:00Z",
