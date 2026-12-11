@@ -5,6 +5,17 @@
  * Labels are user-facing display names.
  */
 
+// ── Plan Alias Map ──────────────────────────────────────────────────────
+
+export const PLAN_ALIAS_MAP = Object.freeze({
+  free: "developer",
+  developer: "developer",
+  team: "team",
+  business: "business",
+  business_security: "business",
+  enterprise: "enterprise",
+});
+
 // ── Feature Labels (camelCase key → display label) ──────────────────────
 
 export const FEATURE_LABELS = {

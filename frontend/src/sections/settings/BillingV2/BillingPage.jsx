@@ -37,7 +37,10 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import BudgetManager from "./BudgetManager";
+import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
+import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
+import { useCustomBillingSummary } from "./useCustomBillingSummary";
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -436,6 +439,14 @@ export default function BillingPageV2() {
     select: (res) => res.data?.result?.banners || [],
   });
 
+  const { data: customBilling } = useCustomBillingSummary(
+    Boolean(
+      !isLoading &&
+        !billingData?.custom_contract &&
+        !billingData?.scoped_credits,
+    ),
+  );
+
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
 
   if (isLoading) {
@@ -447,6 +458,11 @@ export default function BillingPageV2() {
       </Box>
     );
   }
+
+  const customContract =
+    billingData?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const scopedCredits =
+    billingData?.scoped_credits ?? customBilling?.scoped_credits ?? null;
 
   return (
     <Box>
@@ -503,12 +519,27 @@ export default function BillingPageV2() {
         </Alert>
       )}
 
+      {/* Custom contract & category-scoped monthly credits */}
+      {(customContract || scopedCredits) && (
+        <Box mb={3}>
+          <CustomContractAndCreditsCard
+            customContract={customContract}
+            scopedCredits={scopedCredits}
+          />
+        </Box>
+      )}
+
       {/* Current period cost breakdown */}
       <CurrentPeriodSummary data={billingData} />
 
       {/* Usage budgets */}
       <Box mt={4}>
         <BudgetManager />
+      </Box>
+
+      {/* Data retention & log storage */}
+      <Box mt={4}>
+        <DataRetentionSection plan={billingData?.plan} />
       </Box>
 
       {/* Invoice history */}

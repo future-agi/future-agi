@@ -37,9 +37,13 @@ vi.mock("src/utils/format-number", () => ({
   fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/pages/dashboard/settings/stripeVariables", () => ({
   stripePromise: Promise.resolve({

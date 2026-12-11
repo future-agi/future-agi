@@ -1,0 +1,376 @@
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import CustomContractAndCreditsCard from "../CustomContractAndCreditsCard";
+import BillingPageV2 from "../BillingPage";
+import PricingPage from "../../PricingV3/PricingPage";
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => mockGet(...args),
+    post: (...args) => mockPost(...args),
+  },
+  endpoints: {
+    stripe: {
+      getBillingDetails: "/usage/get-billing-details/",
+    },
+    settings: {
+      v2: {
+        billingOverview: "/usage/v2/billing-overview/",
+        usageOverview: "/usage/v2/usage-overview/",
+        plansAndAddons: "/usage/v2/plans-and-addons/",
+        notifications: "/usage/v2/notifications/",
+        invoices: "/usage/v2/invoices/",
+        budgets: "/usage/v2/budgets/",
+        paymentMethods: "/usage/v2/payment-methods/",
+        upgradeToPayg: "/usage/v2/upgrade-to-payg/",
+        downgradeToFree: "/usage/v2/downgrade-to-free/",
+        addAddon: "/usage/v2/add-addon/",
+        removeAddon: "/usage/v2/remove-addon/",
+      },
+    },
+  },
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("../useRawBillingSettings", () => ({
+  useRawBillingSettings: () => ({ data: {}, isLoading: false }),
+}));
+
+vi.mock("../PaymentMethods", () => ({
+  default: () => <div data-testid="mock-payment-methods" />,
+}));
+vi.mock("../BudgetManager", () => ({
+  default: () => <div data-testid="mock-budget-manager" />,
+}));
+vi.mock("../DataRetentionSection", () => ({
+  default: () => <div data-testid="mock-data-retention" />,
+}));
+
+const STARTUP_CONTRACT = {
+  active: true,
+  plan_key: "startup",
+  plan_display_name: "Startup Plan",
+  status: "active",
+  billing_cadence: "monthly",
+  billing_cycle_months: 1,
+  contract_price_usd: 0.0,
+  payment_rail: "comped",
+  payment_rail_label: "Comped / Startup Program",
+  wire_instructions: "",
+  contract_start_date: "2026-12-01",
+  contract_end_date: "2027-12-01",
+  next_invoice_date: null,
+  custom_limits: {},
+  allow_self_serve_addons: true,
+  allow_plan_change: true,
+  recent_invoices: [],
+};
+
+const STARTUP_SCOPED_CREDITS = {
+  total_remaining_usd: 842.5,
+  total_monthly_usd: 1000.0,
+  grants: [
+    {
+      id: 1,
+      name: "Startup Plan Monthly Credits",
+      eligible_categories: ["observe", "evaluate"],
+      eligible_category_labels: [
+        "Observe — Tracing, Logs & Retention",
+        "Evaluate — Evals & LLM Judges",
+      ],
+      monthly_amount_usd: 1000.0,
+      remaining_balance_usd: 842.5,
+      rollover_unused: false,
+      months_granted: 1,
+      total_months: 12,
+      next_refill_at: "2027-01-01T00:00:00+00:00",
+      expires_at: "2027-12-01T00:00:00+00:00",
+    },
+  ],
+};
+
+const ENTERPRISE_MERCURY_CONTRACT = {
+  active: true,
+  plan_key: "enterprise",
+  plan_display_name: "Enterprise Custom",
+  status: "pending_payment",
+  billing_cadence: "quarterly",
+  billing_cycle_months: 3,
+  contract_price_usd: 15000.0,
+  payment_rail: "mercury_bank_transfer",
+  payment_rail_label: "Direct Bank Transfer (Mercury)",
+  wire_instructions:
+    "Bank: Choice Financial Group (Mercury)\nRouting: 091311229\nAccount: 2024998811\nMemo: ACME-Q4",
+  contract_start_date: "2026-10-01",
+  contract_end_date: "2027-10-01",
+  next_invoice_date: "2027-01-01",
+  custom_limits: {
+    sandbox_concurrency_limit: 500,
+    max_gpus: 64,
+    observe_retention_days: 365,
+    living_memory_gb: 250,
+    mcp_calls_monthly: 5000000,
+    workspaces_limit: 50,
+    hard_spend_cap_usd: 25000,
+  },
+  allow_self_serve_addons: true,
+  allow_plan_change: false,
+  recent_invoices: [
+    {
+      id: 101,
+      invoice_number: "INV-2026-Q4",
+      po_number: "PO-9912",
+      amount_usd: 15000.0,
+      period_start: "2026-10-01",
+      period_end: "2026-12-31",
+      status: "pending_transfer",
+    },
+  ],
+};
+
+function renderWithQuery(ui) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+beforeEach(() => {
+  mockGet.mockReset();
+  mockPost.mockReset();
+});
+
+describe("CustomContractAndCreditsCard", () => {
+  it("renders Startup Plan with $1,000/mo Observe + Evaluate scoped credits", () => {
+    render(
+      <CustomContractAndCreditsCard
+        customContract={STARTUP_CONTRACT}
+        scopedCredits={STARTUP_SCOPED_CREDITS}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(within(card).getByRole("heading", { name: "Startup Plan" })).toBeInTheDocument();
+    expect(within(card).getByText("Active")).toBeInTheDocument();
+    expect(within(card).getByText("Monthly · Startup Program")).toBeInTheDocument();
+    expect(within(card).getByText("$842.50 / $1,000.00")).toBeInTheDocument();
+    expect(within(card).getByText("Month 1 of 12 · Resets Jan 1")).toBeInTheDocument();
+    expect(within(card).getByText("Observe")).toBeInTheDocument();
+    expect(within(card).getByText("Evaluate")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        /Automatically covers eligible product usage first/i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("renders Enterprise Custom quarterly Mercury Bank Transfer, wire instructions, invoice, and custom limits", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(
+      <CustomContractAndCreditsCard
+        customContract={ENTERPRISE_MERCURY_CONTRACT}
+        scopedCredits={{ grants: [] }}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(
+      within(card).getByRole("heading", { name: "Enterprise Custom" }),
+    ).toBeInTheDocument();
+    expect(within(card).getByText("Pending Bank Transfer")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "Billed quarterly (every 3 months) · Direct Bank Transfer (Mercury)",
+      ),
+    ).toBeInTheDocument();
+
+    // Wire instructions + copy action
+    expect(screen.getByTestId("wire-instructions-block")).toHaveTextContent(
+      "Routing: 091311229",
+    );
+    await user.click(screen.getByTestId("copy-wire-instructions"));
+    expect(writeText).toHaveBeenCalledWith(
+      ENTERPRISE_MERCURY_CONTRACT.wire_instructions,
+    );
+
+    // Recent invoices table
+    const table = screen.getByTestId("custom-contract-invoices-table");
+    expect(within(table).getByText("INV-2026-Q4")).toBeInTheDocument();
+    expect(within(table).getByText("PO-9912")).toBeInTheDocument();
+    expect(within(table).getByText("Pending Transfer")).toBeInTheDocument();
+
+    // Custom limits grid
+    const limits = screen.getByTestId("custom-limits-grid");
+    expect(within(limits).getByText("Sandbox concurrency")).toBeInTheDocument();
+    expect(within(limits).getByText("500")).toBeInTheDocument();
+    expect(within(limits).getByText("Max GPUs")).toBeInTheDocument();
+    expect(within(limits).getByText("64")).toBeInTheDocument();
+    expect(within(limits).getByText("365 days")).toBeInTheDocument();
+    expect(within(limits).getByText("250 GB")).toBeInTheDocument();
+    expect(within(limits).getByText("$25,000.00")).toBeInTheDocument();
+  });
+});
+
+describe("BillingPage & PricingPage integration with Custom Contracts & Scoped Credits", () => {
+  it("shows CustomContractAndCreditsCard at the top of BillingPage for Startup Plan", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/billing-overview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              plan: "startup",
+              total: 0,
+              line_items: [],
+              custom_contract: STARTUP_CONTRACT,
+              scoped_credits: STARTUP_SCOPED_CREDITS,
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/notifications/") {
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      }
+      if (url === "/usage/v2/invoices/") {
+        return Promise.resolve({ data: { result: { invoices: [] } } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<BillingPageV2 />);
+
+    const card = await screen.findByTestId("billing-custom-contract-card");
+    expect(within(card).getByText("$842.50 / $1,000.00")).toBeInTheDocument();
+    expect(within(card).getByText("Observe")).toBeInTheDocument();
+    expect(within(card).getByText("Evaluate")).toBeInTheDocument();
+  });
+
+  it("shows compact Startup Plan banner on PricingPage while keeping self-serve plans & add-ons active", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "startup",
+              billing_interval: "monthly",
+              security_pack_enabled: false,
+              custom_contract: STARTUP_CONTRACT,
+              scoped_credits: STARTUP_SCOPED_CREDITS,
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    const banner = await screen.findByTestId("pricing-custom-contract-banner");
+    expect(
+      within(banner).getByRole("heading", {
+        name: "You are on the Startup Plan",
+      }),
+    ).toBeInTheDocument();
+    expect(within(banner).getByText("$842.50 / $1,000.00")).toBeInTheDocument();
+
+    // Plan tiers and self-serve add-ons remain active!
+    expect(screen.getByTestId("pricing-tiers")).toBeInTheDocument();
+    expect(screen.getByTestId("plans-addons")).toBeInTheDocument();
+  });
+
+  it("shows Enterprise Custom banner on PricingPage and keeps self-serve Add-ons active when allow_self_serve_addons is true", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "enterprise",
+              plan_change_locked: true,
+              plan_change_locked_reason: "Managed by custom enterprise contract.",
+              custom_contract: ENTERPRISE_MERCURY_CONTRACT,
+              scoped_credits: { grants: [] },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    const banner = await screen.findByTestId("pricing-custom-contract-banner");
+    expect(
+      within(banner).getByRole("heading", {
+        name: "You are on Enterprise Custom",
+      }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("plans-addons")).toBeInTheDocument();
+    });
+  });
+
+  it("never shows an expired contract as Active on CustomContractAndCreditsCard or PricingPage", async () => {
+    const EXPIRED_CONTRACT = {
+      ...ENTERPRISE_MERCURY_CONTRACT,
+      active: false,
+      expired: true,
+      status: "active", // even if stale raw DB status arrives, expired flag wins
+      plan_display_name: "Initech Enterprise",
+      contract_price_usd: 11250,
+      contract_end_date: "2026-12-09",
+    };
+
+    const { unmount } = renderWithQuery(
+      <CustomContractAndCreditsCard
+        customContract={EXPIRED_CONTRACT}
+        scopedCredits={{ grants: [] }}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(within(card).getByText("Expired")).toBeInTheDocument();
+    expect(within(card).queryByText("Active")).not.toBeInTheDocument();
+    expect(within(card).getByText("Contract ended")).toBeInTheDocument();
+    expect(within(card).queryByText("Contract ends")).not.toBeInTheDocument();
+    expect(within(card).queryByText("$11,250.00")).not.toBeInTheDocument();
+    unmount();
+
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "developer",
+              billing_interval: "monthly",
+              custom_contract: EXPIRED_CONTRACT,
+              scoped_credits: { grants: [] },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByTestId("pricing-tiers")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("pricing-custom-contract-banner"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Initech Enterprise/)).not.toBeInTheDocument();
+  });
+});

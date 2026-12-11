@@ -52,6 +52,8 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { canonicalEntries } from "src/utils/utils";
+import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
+import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -700,6 +702,10 @@ export default function PricingPage() {
     }
   }, [addonDialog.plan, addonDialog.action]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const { data: customBilling } = useCustomBillingSummary(
+    Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
+  );
+
   if (isLoading) {
     return (
       <Box p={3}>
@@ -715,8 +721,22 @@ export default function PricingPage() {
   const currentPlan = data?.current_plan || "free";
   const isCustomPricing =
     data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
-  const planChangeLocked =
+  const rawCustomContract =
+    data?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const customContract =
+    rawCustomContract &&
+    rawCustomContract.expired !== true &&
+    rawCustomContract.status !== "expired"
+      ? rawCustomContract
+      : null;
+  const scopedCredits =
+    data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
+  const rawPlanChangeLocked =
     data?.planChangeLocked ?? data?.plan_change_locked ?? false;
+  const planChangeLocked =
+    customContract?.allow_plan_change === true ? false : rawPlanChangeLocked;
+  const allowSelfServeAddons =
+    customContract?.allow_self_serve_addons === true || !planChangeLocked;
   const planChangeLockedReason =
     data?.planChangeLockedReason ?? data?.plan_change_locked_reason ?? "";
   const customDetails = data?.customDetails ?? data?.custom_details ?? null;
@@ -739,6 +759,16 @@ export default function PricingPage() {
         description="Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits."
         sx={{ mb: 3 }}
       />
+
+      {(customContract || scopedCredits) && (
+        <Box mb={3}>
+          <CustomContractAndCreditsCard
+            customContract={customContract}
+            scopedCredits={scopedCredits}
+            compact
+          />
+        </Box>
+      )}
 
       {planChangeLocked && (
         <Alert severity="info" sx={{ mb: 3 }}>
@@ -926,7 +956,10 @@ export default function PricingPage() {
       )}
 
       {/* Current plan status */}
-      {currentPlan !== "free" && !isCustomPricing && !planChangeLocked && (
+      {currentPlan !== "free" &&
+        !isCustomPricing &&
+        !planChangeLocked &&
+        !customContract && (
         <Alert
           severity="success"
           icon={false}
@@ -963,7 +996,7 @@ export default function PricingPage() {
 
       {/* Tiers: Free / PAYG (hidden for custom pricing) */}
       {!isCustomPricing && !planChangeLocked && (
-        <>
+        <Box data-testid="pricing-tiers">
           <Typography variant="subtitle1" fontWeight={600} mb={1.5}>
             Choose your tier
           </Typography>
@@ -984,12 +1017,12 @@ export default function PricingPage() {
               );
             })}
           </Stack>
-        </>
+        </Box>
       )}
 
-      {/* Add-ons: Boost / Scale / Enterprise (hidden for custom pricing) */}
-      {!isCustomPricing && !planChangeLocked && (
-        <Stack direction="column" mb={1.5}>
+      {/* Add-ons: Boost / Scale / Enterprise (hidden for custom pricing unless self-serve addons allowed) */}
+      {!isCustomPricing && allowSelfServeAddons && (
+        <Stack direction="column" mb={1.5} data-testid="plans-addons">
           <Stack
             direction="row"
             justifyContent="space-between"
