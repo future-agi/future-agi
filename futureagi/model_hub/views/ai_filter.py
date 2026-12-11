@@ -61,8 +61,17 @@ SMART_FILTER_PROJECT_SCOPE_LIMIT = settings.SMART_FILTER_PROJECT_SCOPE_LIMIT
 # filter validation and the response itself. 1500 ms is a starting allowance for
 # that one turn plus the rest, not a measured figure: a value read that finds the
 # wall nearly spent is refused as unavailable, like any other read that runs out
-# of time.
-SMART_FILTER_RECORDING_CHECK_RESERVE_MS = 1500
+# of time. It is never more than the request wall leaves after the value read
+# wall (the settings bound the value read wall to the request wall), so a
+# setting that shrinks that gap cannot make the reserve outgrow it.
+def _recording_check_reserve_ms(request_wall_ms: int, value_wall_ms: int) -> int:
+    """1500 ms, held to what the request wall leaves after the value read wall."""
+    return min(1500, max(request_wall_ms - value_wall_ms, 0))
+
+
+SMART_FILTER_RECORDING_CHECK_RESERVE_MS = _recording_check_reserve_ms(
+    SMART_FILTER_REQUEST_WALL_MS, SMART_FILTER_VALUE_READ_WALL_MS
+)
 
 
 class SmartFilterGroundingError(Exception):
@@ -353,6 +362,16 @@ def _fetch_trace_field_values(
     if not project_ids:
         return []
     search = _normalize_grounding_search(search_query)
+    # Only a caller that owns a wall of its own (the request's) lends it to the
+    # recording check; the fallback wall below is the value read wall itself.
+    recording_check = (
+        {
+            "recording_check_deadline": deadline,
+            "recording_check_reserve_ms": SMART_FILTER_RECORDING_CHECK_RESERVE_MS,
+        }
+        if deadline is not None
+        else {}
+    )
     deadline = deadline or ReadDeadline.start(SMART_FILTER_VALUE_READ_WALL_MS)
 
     try:
@@ -386,9 +405,9 @@ def _fetch_trace_field_values(
                 json_attribute_mode="arrays",
                 wall_timeout_ms=deadline.remaining_ms(SMART_FILTER_VALUE_READ_WALL_MS),
                 # The attribute statements keep the value read wall above; the
-                # recording check of the values runs in the request wall.
-                recording_check_deadline=deadline,
-                recording_check_reserve_ms=SMART_FILTER_RECORDING_CHECK_RESERVE_MS,
+                # recording check of the values runs in the caller's wall, if
+                # it gave one (see ``recording_check``).
+                **recording_check,
             ).read_values(
                 project_ids,
                 metric_name,

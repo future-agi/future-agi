@@ -46,7 +46,6 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -55,15 +54,17 @@ from rest_framework import status
 
 from model_hub.views import ai_filter
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.attribute_reads import (
     AttributeReadSelector,
     AttributeValueRead,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_service import reset_v2_query_client
 from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests.test_attribute_read_recording_check_budget import (
+    OffsetClock,
+    use_clock,
+)
 from tracer.tests.test_recording_failure_paths import install_faults, store_error
 from tracer.tests.test_recording_large_traces import Shape, _Large
 from tracer.tests.test_simulation_call_recordings import (
@@ -391,36 +392,6 @@ SLOW_EVIDENCE_MS = VALUE_READ_WALL_MS + 500
 STUCK_EVIDENCE_MS = REQUEST_WALL_MS - RESERVE_MS + 500
 
 
-class OffsetClock:
-    """A monotonic clock plus an offset the test moves forward: the one clock
-    of the request wall, the evidence deadline and the value read."""
-
-    def __init__(self, base: Callable[[], float] = time.monotonic) -> None:
-        self.base = base
-        self.offset = 0.0
-
-    def __call__(self) -> float:
-        return self.base() + self.offset
-
-    def advance(self, seconds: float) -> None:
-        self.offset += seconds
-
-
-def use_clock(monkeypatch: pytest.MonkeyPatch, clock: OffsetClock) -> None:
-    """Make ``clock`` the clock of every wall of the request: the deadlines
-    (``read_budget``) and each value read selector, whose default clock is
-    bound where the class is defined. The selector's constructor is wrapped
-    in place, not replaced, as the module refers to the class by name."""
-    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=clock))
-    construct = AttributeReadSelector.__init__
-
-    def with_clock(self: AttributeReadSelector, *args: Any, **kwargs: Any) -> None:
-        kwargs["clock"] = clock
-        construct(self, *args, **kwargs)
-
-    monkeypatch.setattr(AttributeReadSelector, "__init__", with_clock)
-
-
 def make_first_read_cold() -> None:
     """Drop what a first evidence read builds: the query client and the two
     cached statement texts. The read the test sends is then the first."""
@@ -536,113 +507,6 @@ def test_grounding_is_unavailable_where_the_check_outlasts_the_request_wall(
     )
 
 
-# --- The selector's recording check, on its own -------------------------------------
-
-
-def check_recordings(
-    monkeypatch: pytest.MonkeyPatch,
-    clock: OffsetClock,
-    selector: AttributeReadSelector,
-    *,
-    takes_seconds: float,
-) -> list[int]:
-    """Run the selector's recording check of one value with an evidence read
-    that takes ``takes_seconds`` on ``clock`` and then fails. Returns the
-    budgets (ms) the evidence reads were handed."""
-    handed: list[int] = []
-
-    def read_trace_evidence(keys: Any, *, execute: Any, deadline: Any, memo: Any):
-        handed.append(deadline.total_ms)
-        clock.advance(takes_seconds)
-        raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
-
-    monkeypatch.setattr(
-        simulation_recordings, "spans_may_link_a_call", lambda *args, **kwargs: True
-    )
-    monkeypatch.setattr(
-        simulation_recordings, "read_trace_evidence", read_trace_evidence
-    )
-    selector._begin_operation()
-    clock.advance(1.0)  # the attribute statements before the check
-    values = [{"key": "value"}]
-    withheld = selector._withheld_trace_keys(values, [("project", "trace")])
-    assert withheld is None
-    assert selector._values_unverified is True
-    return handed
-
-
-def frozen_clock() -> OffsetClock:
-    return OffsetClock(lambda: 100.0)
-
-
-def test_recording_check_budget_is_the_callers_wall_less_the_reserve(monkeypatch):
-    clock = frozen_clock()
-    use_clock(monkeypatch, clock)
-    outer = ReadDeadline(total_ms=9000, started=clock())
-    selector = AttributeReadSelector(
-        executor=SimpleNamespace(),
-        wall_timeout_ms=4000,
-        recording_check_deadline=outer,
-        recording_check_reserve_ms=1500,
-    )
-
-    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=2.0)
-
-    # 9 s, less the 1 s the statements before the check took, less the reserve:
-    # not the 3 s the selector's own wall had left.
-    assert handed == [6500]
-    # The selector's wall started at 100 s for 4 s and moves forward by the 2 s
-    # the check took, so the next statement is not charged for it.
-    assert selector._deadline == pytest.approx(106.0)
-
-
-def test_recording_check_never_moves_the_selector_wall_past_the_callers(monkeypatch):
-    clock = frozen_clock()
-    use_clock(monkeypatch, clock)
-    outer = ReadDeadline(total_ms=9000, started=clock())
-    selector = AttributeReadSelector(
-        executor=SimpleNamespace(),
-        wall_timeout_ms=4000,
-        recording_check_deadline=outer,
-        recording_check_reserve_ms=1500,
-    )
-
-    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=5.0)
-
-    assert handed == [6500]
-    # 5 s later the caller's wall has 3 s left, 1.5 s of them the reserve: the
-    # selector's wall (4 s, moved forward by the 5 s the check took) stops there.
-    assert selector._deadline == pytest.approx(106.0 + 1.5)
-
-
-def test_recording_check_is_unavailable_where_only_the_reserve_is_left(monkeypatch):
-    clock = frozen_clock()
-    use_clock(monkeypatch, clock)
-    # The caller's wall started 6.6 s ago; the check below runs 1 s later.
-    outer = ReadDeadline(total_ms=9000, started=clock() - 6.6)
-    selector = AttributeReadSelector(
-        executor=SimpleNamespace(),
-        wall_timeout_ms=4000,
-        recording_check_deadline=outer,
-        recording_check_reserve_ms=1500,
-    )
-
-    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=0.0)
-
-    # 1.4 s are left of the caller's wall, less than the reserve: no read is
-    # sent and no verdict is reached.
-    assert handed == []
-
-
-def test_recording_check_without_the_callers_wall_runs_in_the_selector_wall(
-    monkeypatch,
-):
-    clock = frozen_clock()
-    use_clock(monkeypatch, clock)
-    selector = AttributeReadSelector(executor=SimpleNamespace(), wall_timeout_ms=4000)
-
-    handed = check_recordings(monkeypatch, clock, selector, takes_seconds=2.0)
-
-    # What the selector's own wall had left, and the wall does not move.
-    assert handed == [3000]
-    assert selector._deadline == pytest.approx(104.0)
+# The selector's own recording check budget (the caller's wall less the reserve,
+# the 25 ms floor, the default branch) is tested without a database or
+# ClickHouse in test_attribute_read_recording_check_budget.

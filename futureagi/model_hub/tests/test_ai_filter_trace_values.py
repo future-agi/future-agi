@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from model_hub.views import ai_filter
 from model_hub.views.ai_filter import (
     SmartFilterGroundingError,
     _authorize_smart_property_schema,
@@ -19,6 +20,7 @@ from tracer.services.clickhouse.attribute_reads import (
     AttributeValueRow,
 )
 from tracer.services.clickhouse.filter_value_reads import FilterValueRead
+from tracer.services.clickhouse.read_budget import ReadDeadline
 
 pytestmark = pytest.mark.unit
 
@@ -79,9 +81,10 @@ def test_final_status_uses_bounded_typed_attribute_reader(monkeypatch):
     assert capture["selector_kwargs"]["typed_only"] is True
     assert capture["selector_kwargs"]["json_attribute_mode"] == "arrays"
     assert 0 < capture["selector_kwargs"]["wall_timeout_ms"] <= 4_000
-    # The recording check of the values runs in the caller's wall, less a reserve.
-    assert capture["selector_kwargs"]["recording_check_deadline"] is not None
-    assert capture["selector_kwargs"]["recording_check_reserve_ms"] > 0
+    # No caller wall was given: the recording check keeps the selector's own
+    # wall (see the test of a given deadline below).
+    assert "recording_check_deadline" not in capture["selector_kwargs"]
+    assert "recording_check_reserve_ms" not in capture["selector_kwargs"]
     assert capture["project_ids"] == [PROJECT_ID]
     assert capture["key"] == "final_status"
     assert capture["read_kwargs"] == {
@@ -89,6 +92,66 @@ def test_final_status_uses_bounded_typed_attribute_reader(monkeypatch):
         "max_values": 100,
         "horizon_days": 365,
     }
+
+
+def test_callers_deadline_is_lent_to_the_recording_check_with_the_reserve(
+    monkeypatch,
+):
+    # Fails where the deadline is not passed on as given (or not passed on),
+    # or the reserve is not the module's.
+    capture = {}
+
+    class _Selector:
+        def __init__(self, **kwargs):
+            capture["selector_kwargs"] = kwargs
+
+        def read_values(self, *args, **kwargs):
+            return AttributeValueRead(
+                rows=(AttributeValueRow("Aprobado", "string", 7),),
+                metadata=_attribute_metadata(complete=True),
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.attribute_reads.AttributeReadSelector",
+        _Selector,
+    )
+    sentinel = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID],
+        "final_status",
+        "custom_attribute",
+        search_query="apro",
+        deadline=sentinel,
+    ) == ["Aprobado"]
+    assert capture["selector_kwargs"]["recording_check_deadline"] is sentinel
+    assert (
+        capture["selector_kwargs"]["recording_check_reserve_ms"]
+        == ai_filter.SMART_FILTER_RECORDING_CHECK_RESERVE_MS
+    )
+    # The attribute statements keep the value read wall.
+    wall_ms = capture["selector_kwargs"]["wall_timeout_ms"]
+    assert 0 < wall_ms <= ai_filter.SMART_FILTER_VALUE_READ_WALL_MS
+
+
+@pytest.mark.parametrize(
+    ("request_wall_ms", "value_wall_ms", "reserve_ms"),
+    [(9_000, 4_000, 1_500), (5_000, 4_000, 1_000), (4_000, 4_000, 0)],
+)
+def test_recording_check_reserve_never_exceeds_what_the_value_wall_leaves(
+    request_wall_ms, value_wall_ms, reserve_ms
+):
+    # The reserve is 1500 ms, held to what the request wall leaves after the
+    # value read wall: a fixed 1500 fails the two narrower walls.
+    assert (
+        ai_filter._recording_check_reserve_ms(request_wall_ms, value_wall_ms)
+        == reserve_ms
+    )
+    expected = ai_filter._recording_check_reserve_ms(
+        ai_filter.SMART_FILTER_REQUEST_WALL_MS,
+        ai_filter.SMART_FILTER_VALUE_READ_WALL_MS,
+    )
+    assert ai_filter.SMART_FILTER_RECORDING_CHECK_RESERVE_MS == expected
 
 
 def test_custom_attribute_sample_is_typed_too_broad_refusal(monkeypatch):
