@@ -40,6 +40,41 @@ function decimal(value) {
   };
 }
 
+/**
+ * Formats a USD amount rounded half-up to exact cents (2 decimal places) using
+ * string/BigInt arithmetic so binary float artifacts like 18.009999999999998
+ * or 6-decimal credit balances never leak to customers.
+ */
+export function formatUsdCents(
+  value,
+  { grouping = true, prefix = "$", missing = "—" } = {},
+) {
+  const parts = decimal(value);
+  if (!parts) return missing;
+  if (parts.scientific) {
+    const sign = parts.negative ? "-" : "";
+    return `${sign}${prefix}${parts.scientific}`;
+  }
+
+  const paddedFraction = parts.fraction.padEnd(3, "0");
+  const baseCents = BigInt(parts.whole + paddedFraction.slice(0, 2));
+  const roundUp = Number(paddedFraction[2]) >= 5;
+  const totalCents = baseCents + (roundUp ? 1n : 0n);
+
+  if (totalCents === 0n) {
+    return `${prefix}0.00`;
+  }
+
+  const digits = totalCents.toString().padStart(3, "0");
+  const wholeRaw = digits.slice(0, -2);
+  const cents = digits.slice(-2);
+  const whole = grouping
+    ? wholeRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    : wholeRaw;
+  const sign = parts.negative ? "-" : "";
+  return `${sign}${prefix}${whole}.${cents}`;
+}
+
 /** Exact USD. Minimum padding is a style choice, never a maximum precision. */
 export function formatExactMoney(
   value,

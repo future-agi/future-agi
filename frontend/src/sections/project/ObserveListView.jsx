@@ -136,10 +136,9 @@ const ObserveListView = forwardRef(
       (sel) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = Object.keys(sel)
-            .filter((k) => sel[k])
-            .map((k) => items[parseInt(k, 10)]?.id)
-            .filter(Boolean);
+          const ids = items
+            .filter((item) => Boolean(sel[item.id]))
+            .map((item) => item.id);
           setSelectedRowsData(ids);
         }
       },

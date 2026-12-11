@@ -434,13 +434,11 @@ const TaskListView = ({
     }
   }, [deleteTarget, refetch]);
 
-  // Selected rows
-  const selectedItems = useMemo(() => {
-    return Object.keys(rowSelection)
-      .filter((key) => rowSelection[key])
-      .map((key) => items[parseInt(key, 10)])
-      .filter(Boolean);
-  }, [rowSelection, items]);
+  // Selected rows (DataTable keys selection by record id, never page index)
+  const selectedItems = useMemo(
+    () => items.filter((item) => Boolean(rowSelection[item.id])),
+    [rowSelection, items],
+  );
 
   // Columns
   const columns = useMemo(() => {

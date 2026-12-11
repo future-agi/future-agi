@@ -87,14 +87,13 @@ export default function AgentListView({ embedded = false }) {
     [items, selectedIds],
   );
 
-  // The table reports its selection by row position, so it is translated
-  // to and from ids against the rows shown on each render.
+  // DataTable keys selection by record id, never page index.
   const rowSelection = useMemo(
     () =>
       Object.fromEntries(
         items
-          .map((item, index) => [index, selectedIds.includes(item.id)])
-          .filter(([, selected]) => selected),
+          .filter((item) => selectedIds.includes(item.id))
+          .map((item) => [item.id, true]),
       ),
     [items, selectedIds],
   );
@@ -102,7 +101,9 @@ export default function AgentListView({ embedded = false }) {
   const handleRowSelectionChange = useCallback(
     (selection) =>
       setSelectedIds(
-        items.filter((_, index) => selection[index]).map((item) => item.id),
+        items
+          .filter((item) => Boolean(selection[item.id]))
+          .map((item) => item.id),
       ),
     [items],
   );

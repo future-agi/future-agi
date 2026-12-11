@@ -153,11 +153,7 @@ const PersonaListView = ({
   );
 
   const selectedItems = useMemo(
-    () =>
-      Object.keys(rowSelection)
-        .filter((key) => rowSelection[key])
-        .map((key) => items[parseInt(key, 10)])
-        .filter(Boolean),
+    () => items.filter((item) => Boolean(rowSelection[item.id])),
     [rowSelection, items],
   );
 

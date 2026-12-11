@@ -44,12 +44,42 @@ const SDK_KEYS =
     ? `${KEYS}\n# This instance's API\nos.environ["FI_BASE_URL"] = "${FI_BASE_URL}"`
     : KEYS;
 
+const sdkKeysFor = (sdkUrls) => {
+  if (!sdkUrls) return SDK_KEYS;
+  const lines = [KEYS];
+  if (sdkUrls.apiUrl) {
+    lines.push("# This instance's API");
+    lines.push(`os.environ["FI_BASE_URL"] = ${JSON.stringify(sdkUrls.apiUrl)}`);
+  }
+  return lines.join("\n");
+};
+
+const tracingKeysFor = (sdkUrls) => {
+  if (!sdkUrls) return `${KEYS}\n${TRACING_SELF_HOST}`;
+  const lines = [KEYS];
+  if (sdkUrls.apiUrl) {
+    lines.push("# This instance's API");
+    lines.push(`os.environ["FI_BASE_URL"] = ${JSON.stringify(sdkUrls.apiUrl)}`);
+  }
+  if (sdkUrls.tracesUrl) {
+    lines.push("# This instance's trace collector");
+    lines.push(
+      `os.environ["FI_TRACES_URL"] = ${JSON.stringify(sdkUrls.tracesUrl)}`,
+    );
+  } else {
+    lines.push(
+      '# Set os.environ["FI_TRACES_URL"] to your trace collector before enabling export, or spans go to Future AGI cloud',
+    );
+  }
+  return lines.join("\n");
+};
+
 const RUN = "# Save this as quickstart.py, then run: python quickstart.py";
 
 // Rows go through the generated client: its cells are { column_name, value },
 // the shape the add_rows API accepts. Dataset.add_rows in futureagi 0.7.0
 // sends extra cell fields, which the API rejects.
-export const QUICKSTART_DATASET = {
+const buildDatasetQuickstart = (sdkUrls = null) => ({
   title: "Or create it from code",
   snippets: [
     {
@@ -58,7 +88,7 @@ export const QUICKSTART_DATASET = {
 ${RUN}
 import os
 
-${SDK_KEYS}
+${sdkKeysFor(sdkUrls)}
 
 from fi import Client
 
@@ -87,7 +117,9 @@ print(dataset.dataset_name, "has", len(table.table), "rows")
 # Prints "my-first-dataset has 2 rows". Reload this page to see it.`,
     },
   ],
-};
+});
+
+export const QUICKSTART_DATASET = buildDatasetQuickstart();
 
 // fi.evals ships in futureagi 0.8.0 under the [evals] extra (Python 3.11+);
 // futureagi 0.7.0 has no fi.evals. Not shown on a screen yet.
@@ -110,7 +142,7 @@ print(result.score, result.passed, result.reason)
 };
 
 // Shown on the empty prompts screen, so it creates the prompt it then uses.
-export const QUICKSTART_PROMPT = {
+const buildPromptQuickstart = (sdkUrls = null) => ({
   title: "Or create one from code",
   snippets: [
     {
@@ -119,7 +151,7 @@ export const QUICKSTART_PROMPT = {
 ${RUN}
 import os
 
-${SDK_KEYS}
+${sdkKeysFor(sdkUrls)}
 
 from fi.prompt import Prompt, PromptTemplate, SystemMessage, UserMessage
 
@@ -138,7 +170,9 @@ print(messages)
 # Prints both messages with the values filled in. Find the prompt under All Prompts.`,
     },
   ],
-};
+});
+
+export const QUICKSTART_PROMPT = buildPromptQuickstart();
 
 // register() alone sends nothing: the span block is what ends the wait, and
 // shutdown() sends it before the script exits.
@@ -153,17 +187,21 @@ print(messages)
 const TRACING_SELF_HOST =
   '# Self-hosted? Also set os.environ["FI_BASE_URL"] to your Future AGI API address (for example "http://localhost:8000") and os.environ["FI_TRACES_URL"] to your trace collector (for example "http://localhost:4318"), or traces and both keys go to Future AGI cloud';
 
-export const quickstartTracing = (project = "my-project") => ({
-  title: "Send your first trace",
-  snippets: [
-    {
-      label: "Python",
-      code: `# pip install fi-instrumentation-otel
+export const quickstartTracing = (project = "my-project", sdkUrls = null) => {
+  const installLine = sdkUrls?.tracesUrl
+    ? '# pip install -U "fi-instrumentation-otel>=1.5.0"'
+    : "# pip install fi-instrumentation-otel";
+
+  return {
+    title: "Send your first trace",
+    snippets: [
+      {
+        label: "Python",
+        code: `${installLine}
 ${RUN}
 import os
 
-${KEYS}
-${TRACING_SELF_HOST}
+${tracingKeysFor(sdkUrls)}
 
 from fi_instrumentation import FITracer, register
 from fi_instrumentation.fi_types import ProjectType
@@ -182,10 +220,11 @@ finally:
     tracer_provider.shutdown()  # Sends the span before the script exits
 
 # Reload this page to see the trace under ${project}.`,
-    },
-  ],
-  waiting: "Waiting for the first trace…",
-});
+      },
+    ],
+    waiting: "Waiting for the first trace…",
+  };
+};
 
 // Matches the gateway's own quickstart: the AGENTCC_API_KEY env var and, with
 // no deployment URL to hand, its YOUR_GATEWAY_URL placeholder. Not shown on a
@@ -217,6 +256,8 @@ print(response.choices[0].message.content)`,
   waiting: "Waiting for the first request…",
 };
 
-export const quickstartDataset = () => QUICKSTART_DATASET;
+export const quickstartDataset = (sdkUrls = null) =>
+  sdkUrls ? buildDatasetQuickstart(sdkUrls) : QUICKSTART_DATASET;
 export const quickstartEval = () => QUICKSTART_EVAL;
-export const quickstartPrompt = () => QUICKSTART_PROMPT;
+export const quickstartPrompt = (sdkUrls = null) =>
+  sdkUrls ? buildPromptQuickstart(sdkUrls) : QUICKSTART_PROMPT;
