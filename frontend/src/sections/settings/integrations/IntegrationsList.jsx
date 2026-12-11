@@ -30,7 +30,11 @@ import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  PERMISSIONS,
+  ROLES,
+  RolePermission,
+} from "src/utils/rolePermissionMapping";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
@@ -40,7 +44,7 @@ const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
 
 export default function IntegrationsList() {
-  const { role } = useAuthContext();
+  const { role, user } = useAuthContext();
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -398,9 +402,9 @@ export default function IntegrationsList() {
                   </Typography>
                   {platform.id === "github" &&
                     githubRequested &&
-                    RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][
-                      role
-                    ] && (
+                    [ROLES.OWNER, ROLES.ADMIN].includes(
+                      user?.organization_role,
+                    ) && (
                       <Button
                         variant="text"
                         size="small"

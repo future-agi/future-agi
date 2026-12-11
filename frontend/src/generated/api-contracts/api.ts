@@ -95949,9 +95949,14 @@ export type simulateApiHarnessGithubWebhookCreateResponse429 = {
   status: 429;
 };
 
+export type simulateApiHarnessGithubWebhookCreateResponse503 = {
+  data: void;
+  status: 503;
+};
+
 export type simulateApiHarnessGithubWebhookCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204 | 429>;
+  status: Exclude<HTTPStatusCodes, 204 | 429 | 503>;
 };
 
 export type simulateApiHarnessGithubWebhookCreateResponseSuccess =
@@ -95960,6 +95965,7 @@ export type simulateApiHarnessGithubWebhookCreateResponseSuccess =
   };
 export type simulateApiHarnessGithubWebhookCreateResponseError = (
   | simulateApiHarnessGithubWebhookCreateResponse429
+  | simulateApiHarnessGithubWebhookCreateResponse503
   | simulateApiHarnessGithubWebhookCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -95974,7 +95980,7 @@ export const getSimulateApiHarnessGithubWebhookCreateUrl = () => {
 };
 
 /**
- * GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, or 429 when throttled.
+ * GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, 429 when throttled, or 503 when GitHub could not be read and the event should be redelivered.
  */
 export const simulateApiHarnessGithubWebhookCreate = async (
   options?: RequestInit,
