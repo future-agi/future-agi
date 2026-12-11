@@ -866,6 +866,18 @@ export default function UsageSummaryV2() {
           >
             {fCurrency(overview?.total_with_platform || 0)}
           </Typography>
+          {typeof overview?.projected_total_usd === "number" &&
+            Number.isFinite(overview.projected_total_usd) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mt={0.5}
+                data-testid="usage-projected-total"
+              >
+                Projected {fCurrency(overview.projected_total_usd)}
+              </Typography>
+            )}
           {overview?.platform_fee > 0 && (
             <Typography
               variant="caption"
@@ -876,6 +888,18 @@ export default function UsageSummaryV2() {
               Includes {fCurrency(overview.platform_fee)} platform fee
             </Typography>
           )}
+          {typeof overview?.addon_fee_usd === "number" &&
+            overview.addon_fee_usd > 0 && (
+              <Typography
+                variant="caption"
+                color="text.disabled"
+                display="block"
+                mt={0.25}
+                data-testid="usage-addon-fee"
+              >
+                Includes {fCurrency(overview.addon_fee_usd)} add-on fees
+              </Typography>
+            )}
         </Box>
       </Stack>
 

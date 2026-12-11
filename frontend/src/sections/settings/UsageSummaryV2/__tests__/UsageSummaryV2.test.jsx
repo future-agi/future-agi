@@ -250,6 +250,36 @@ describe("UsageSummaryV2", () => {
 
     expect(await screen.findByText("$76.80")).toBeInTheDocument();
   });
+
+  it("renders server-authoritative projected_total_usd and addon_fee_usd without hardcoded client math", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "business",
+      plan_display_name: "Business",
+      is_pricing_v2: true,
+      plan_minimum_usd: 150,
+      security_pack_enabled: true,
+      warm_pool_packs: 2,
+      total_estimated_cost: 42,
+      total_with_platform: 792,
+      projected_total_usd: 815.5,
+      addon_fee_usd: 642,
+      platform_fee: 0,
+      dimensions: [],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("$792.00")).toBeInTheDocument();
+    expect(screen.getByTestId("usage-projected-total")).toHaveTextContent(
+      "Projected $815.50",
+    );
+    expect(screen.getByTestId("usage-addon-fee")).toHaveTextContent(
+      "Includes $642.00 add-on fees",
+    );
+  });
 });
 
 describe("WorkspaceBreakdown", () => {
