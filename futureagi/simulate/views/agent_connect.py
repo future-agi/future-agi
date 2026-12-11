@@ -280,7 +280,11 @@ class ConnectedAgentView(_ConnectView):
 
         organization, workspace = self._scope(request)
         if self._has_no_workspace_access(request, workspace):
-            empty = {"agent_id": None, "agent_name": None, "secret_refs": {}}
+            empty: dict[str, object] = {
+                "agent_id": None,
+                "agent_name": None,
+                "secret_refs": {},
+            }
             return Response(ConnectedAgentResponseSerializer(empty).data)
         query = request.validated_query_data
         config = {
