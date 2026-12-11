@@ -130,6 +130,14 @@ _ERROR_MARKER_RE = re.compile(
 )
 _ERROR_WINDOW_CHARS = 240  # verbatim context kept around each marker
 _ERROR_BLOCK_BUDGET = 24_000  # cap on the total verbatim-error block
+# Claims about an evaluator's configuration on an eval-sourced cluster must be
+# grounded in a read(entity='eval_config') call. Negative lookbehind on ASCII
+# letters avoids false hits like "prevalence" matching "eval" while matching
+# snake_case ("eval_config", "pass_threshold") and hyphenated forms.
+_EVAL_CONFIG_DIAGNOSIS_RE = re.compile(
+    r"(?<![a-z])(?:eval|evaluator|judge|metric|threshold)|mapping",
+    re.IGNORECASE,
+)
 
 # Inline span I/O budgets for read(trace).
 #
@@ -416,6 +424,12 @@ class ClusterAnalysisAgent:
     # Set when the gate refuses the forced synthesis; ``run()`` then reports
     # ``workspace_unavailable``.
     _workspace_refused: bool = False
+    # Eval-config read gate state (class defaults keep __new__ test harnesses safe).
+    _cluster_source: str | None = None
+    _cluster_eval_config_uuid: str | None = None
+    _read_eval_config_uuids: set[str] | None = None
+    _eval_config_read: bool = False
+    _forcing_synthesis: bool = False
 
     def __init__(
         self,
@@ -521,6 +535,11 @@ class ClusterAnalysisAgent:
         # Public attribute — the LLM-facing identifier. UI / logs see this.
         self.cluster_id: str = self.cluster_label
         self.project_id: str = cluster_ctx["project_id"]
+        self._cluster_source = cluster_ctx.get("source")
+        self._cluster_eval_config_uuid = cluster_ctx.get("eval_config_id")
+        self._read_eval_config_uuids = set()
+        self._eval_config_read = False
+        self._forcing_synthesis = False
 
         # Pre-register the cluster alias both ways so any tool that receives
         # the label as filter.cluster_id can resolve it.
@@ -1173,7 +1192,11 @@ class ClusterAnalysisAgent:
                     return False
                 if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
                     return False
-                result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                self._forcing_synthesis = True
+                try:
+                    result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                finally:
+                    self._forcing_synthesis = False
                 self.on_event(
                     "tool_result",
                     {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
@@ -2312,6 +2335,11 @@ class ClusterAnalysisAgent:
         group = selectors.get_cluster_for_read(uuid, self.project_id)
         if group is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"cluster '{id}' not found")
+        if str(group.id) == self.cluster_uuid:
+            self._cluster_source = group.source
+            self._cluster_eval_config_uuid = (
+                str(group.eval_config_id) if group.eval_config_id else None
+            )
 
         payload: dict[str, Any] = {
             # `id` is the LLM-facing label. _uuid is kept for client deep-links.
@@ -2919,7 +2947,19 @@ class ClusterAnalysisAgent:
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
         cfg = selectors.get_eval_config_for_read(cfg_uuid, self.project_id)
         if cfg is None:
+            if (
+                self._cluster_eval_config_uuid
+                and cfg_uuid == self._cluster_eval_config_uuid
+            ):
+                if self._read_eval_config_uuids is None:
+                    self._read_eval_config_uuids = set()
+                self._read_eval_config_uuids.add(cfg_uuid)
+                self._eval_config_read = True
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
+        if self._read_eval_config_uuids is None:
+            self._read_eval_config_uuids = set()
+        self._read_eval_config_uuids.add(str(cfg.id))
+        self._eval_config_read = True
         return {
             "id": self._mint_alias("eval_config", cfg.id),
             "_uuid": str(cfg.id),
@@ -2993,6 +3033,45 @@ class ClusterAnalysisAgent:
     # WRITE TOOLS — submit_finding / submit_synthesis (in-memory for now)
     # ------------------------------------------------------------------------
 
+    def _eval_config_gate_error(self, *texts: Any) -> dict[str, Any] | None:
+        """Gate eval-configuration claims on eval-sourced clusters until
+        ``read(entity='eval_config')`` has run.
+
+        Returns a ``tool_error`` naming the exact call to make when a
+        submission must be rejected, or ``None`` when it may proceed.
+        """
+        if self._forcing_synthesis or self._cluster_source != "eval":
+            return None
+        combined = "\n".join(str(t) for t in texts if t)
+        if not combined or not _EVAL_CONFIG_DIAGNOSIS_RE.search(combined):
+            return None
+        read_ids = self._read_eval_config_uuids or set()
+        if self._cluster_eval_config_uuid:
+            if self._cluster_eval_config_uuid in read_ids:
+                return None
+            cfg_alias = self._mint_alias("eval_config", self._cluster_eval_config_uuid)
+        else:
+            if self._eval_config_read:
+                return None
+            cfg_alias = next(
+                (
+                    label
+                    for label in self._alias_to_uuid
+                    if label.startswith(self._ALIAS_PREFIXES["eval_config"])
+                ),
+                None,
+            )
+            if cfg_alias is None:
+                return None
+        return tool_error(
+            ERROR_CODE_INVALID_ARGS,
+            "This is an eval-sourced cluster and your submission diagnoses "
+            "the evaluator or its configuration, but you have not read its "
+            f"eval_config yet. Call read(entity='eval_config', id='{cfg_alias}') "
+            "first to inspect the actual mapping, config, and thresholds "
+            "before submitting.",
+        )
+
     def _tool_submit_finding(self, **finding: Any) -> dict:
         try:
             finding_type = FindingType(finding["finding_type"])
@@ -3000,14 +3079,20 @@ class ClusterAnalysisAgent:
         except (KeyError, ValueError) as exc:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Invalid enum: {exc}")
 
+        title = finding.get("title", "")
+        description = finding.get("description", "")
+        gate_err = self._eval_config_gate_error(title, description)
+        if gate_err is not None:
+            return gate_err
+
         with self._counter_lock:
             self._finding_counter += 1
             finding_id = f"F{self._finding_counter:03d}"
 
         new_finding = ClusterFinding(
             finding_type=finding_type,
-            title=finding.get("title", ""),
-            description=finding.get("description", ""),
+            title=title,
+            description=description,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(finding.get("evidence_trace_ids")),
             evidence_span_ids=self._evidence_uuids(finding.get("evidence_span_ids")),
@@ -3036,9 +3121,14 @@ class ClusterAnalysisAgent:
                 "2-sentence root cause (what is wrong + why).",
             )
 
+        fix_text = payload.get("fix", "")
+        gate_err = self._eval_config_gate_error(synthesis_text, fix_text)
+        if gate_err is not None:
+            return gate_err
+
         self.synthesis = ClusterSynthesis(
             synthesis=synthesis_text,
-            fix=payload.get("fix", ""),
+            fix=fix_text,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(payload.get("evidence_trace_ids")),
             suggested_questions=[
