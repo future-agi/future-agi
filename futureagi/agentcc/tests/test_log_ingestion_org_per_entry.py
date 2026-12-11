@@ -286,3 +286,28 @@ class TestKeyIdsThatAreNotText:
 
         assert count == 1
         assert _stored_orgs() == {"other-1": other_org.id}
+
+    @pytest.mark.parametrize(
+        "served",
+        [0, False, [], {}, ["key-owner"]],
+        ids=["zero", "false", "empty-list", "empty-dict", "list"],
+    )
+    @pytest.mark.parametrize(
+        "second", [None, "key-other"], ids=["alone", "with-second"]
+    )
+    def test_a_served_key_id_that_is_not_text_is_not_replaced(
+        self, organization, other_org, served, second
+    ):
+        entry = {
+            **_entry("not-text"),
+            "auth_key_id": served,
+            "metadata": {"org_id": str(organization.id)},
+        }
+        if second is not None:
+            entry["api_key_id"] = second
+
+        count = ingest_request_logs([entry, _entry("owner-1", "key-owner")])
+
+        assert count == 1
+        assert _stored_orgs() == {"owner-1": organization.id}
+        assert _last_used("key-other") is None

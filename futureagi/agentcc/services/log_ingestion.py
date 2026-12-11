@@ -653,13 +653,16 @@ def _entry_key_id(entry):
     """The gateway key an entry was served with: "" for none, None if malformed.
 
     The key the gateway authenticated (``auth_key_id``) comes first, then
-    ``api_key_id``. Only text is a key id; any other value marks the entry
-    malformed.
+    ``api_key_id``; a field that is absent or empty text is passed over. Only
+    text is a key id: any other value in the first field set, even 0 or an
+    empty list, marks the entry malformed rather than falling through.
     """
-    key_id = entry.get("auth_key_id") or entry.get("api_key_id")
-    if key_id is None:
-        return ""
-    return key_id if isinstance(key_id, str) else None
+    for field in ("auth_key_id", "api_key_id"):
+        key_id = entry.get(field)
+        if key_id is None or key_id == "":
+            continue
+        return key_id if isinstance(key_id, str) else None
+    return ""
 
 
 def _metadata_org_id(entry):
