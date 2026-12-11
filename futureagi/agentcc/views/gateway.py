@@ -1675,6 +1675,24 @@ class AgentccGatewayViewSet(ViewSet):
     # test-playground
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _is_guardrail_block(status_code: int, body: object) -> bool:
+        """Return whether a gateway chat response is a guardrail block.
+
+        HTTP 446 is the legacy block status. HTTP 403 is also used for model,
+        key, and permission errors, so a 403 counts as blocked only when the
+        error envelope reports ``error.type == "guardrail_error"``.
+        """
+        if status_code == 446:
+            return True
+        if status_code != 403 or not isinstance(body, dict):
+            return False
+        error = body.get("error")
+        if not isinstance(error, dict):
+            return False
+        error_type = error.get("type")
+        return isinstance(error_type, str) and error_type == "guardrail_error"
+
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
@@ -1738,7 +1756,7 @@ class AgentccGatewayViewSet(ViewSet):
                     guardrail_info[key] = val
                 if lk == "x-agentcc-guardrail-triggered":
                     triggered = str(val).lower() == "true"
-            blocked = status_code in (403, 446)
+            blocked = self._is_guardrail_block(status_code, body)
 
             return self._gm.success_response(
                 {
