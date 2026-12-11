@@ -150,10 +150,12 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
+            checks_list_input = raw_checks if isinstance(raw_checks, list) else []
+            rules_list_input = raw_rules if isinstance(raw_rules, list) else []
 
             with transaction.atomic():
                 policy = None
-                if checks_map or (isinstance(raw_rules, list) and raw_rules):
+                if checks_map or checks_list_input or rules_list_input:
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
                         AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
@@ -195,14 +197,15 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
                 if policy is not None:
                     # The checks map key is the name the gateway and validation use.
-                    checks_list = (
-                        [
+                    if checks_map:
+                        checks_list = [
                             {**copy.deepcopy(cd), "name": name}
                             for name, cd in checks_map.items()
                         ]
-                        if checks_map
-                        else copy.deepcopy(raw_rules)
-                    )
+                    elif checks_list_input:
+                        checks_list = copy.deepcopy(checks_list_input)
+                    else:
+                        checks_list = copy.deepcopy(rules_list_input)
                     policy_serializer = AgentccGuardrailPolicySerializer(
                         policy,
                         data={"checks": checks_list},
@@ -224,6 +227,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             if name:
                                 sanitized[name] = {**check_copy, "_policy": policy_id}
                         data["guardrails"] = {**guardrails, "checks": sanitized}
+                    elif checks_list_input:
+                        sanitized_checks = [
+                            {**check, "_policy": policy_id} for check in policy.checks
+                        ]
+                        data["guardrails"] = {**guardrails, "checks": sanitized_checks}
                     else:
                         # rules list — inject _policy metadata into each rule
                         sanitized_rules = []

@@ -132,6 +132,7 @@ from agentcc.services.gateway_client import (
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
+    contains_plaintext_guardrail_secret,
     mask_org_config_secrets,
     refuse_control_characters,
     restore_mcp_secrets,
@@ -776,17 +777,42 @@ class AgentccGatewayViewSet(ViewSet):
 
             gateway_status = "unreachable"
             gateway_cache_enabled = None
+            gateway_org_sections_enforced = None
             try:
                 client = get_gateway_client()
                 health = client.health_check()
                 gateway_status = "healthy"
+                probe_sources = []
+                try:
+                    gw_cfg = client.get_config()
+                    if isinstance(gw_cfg, dict):
+                        probe_sources.append(gw_cfg)
+                except GatewayClientError:
+                    pass
                 if isinstance(health, dict):
-                    if isinstance(health.get("cache_enabled"), bool):
-                        gateway_cache_enabled = health["cache_enabled"]
-                    elif isinstance(health.get("cache"), dict) and isinstance(
-                        health["cache"].get("enabled"), bool
+                    probe_sources.append(health)
+                for src in probe_sources:
+                    enforced = src.get("org_sections_enforced")
+                    if (
+                        gateway_org_sections_enforced is None
+                        and isinstance(enforced, list)
                     ):
-                        gateway_cache_enabled = health["cache"]["enabled"]
+                        gateway_org_sections_enforced = list(enforced)
+                    not_enforced = src.get("org_sections_not_enforced")
+                    if isinstance(not_enforced, dict) and "cache" in not_enforced:
+                        gateway_cache_enabled = False
+                        break
+                    if isinstance(enforced, list):
+                        gateway_cache_enabled = "cache" in enforced
+                        break
+                    if isinstance(src.get("cache_enabled"), bool):
+                        gateway_cache_enabled = src["cache_enabled"]
+                        break
+                    if isinstance(src.get("cache"), dict) and isinstance(
+                        src["cache"].get("enabled"), bool
+                    ):
+                        gateway_cache_enabled = src["cache"]["enabled"]
+                        break
             except GatewayClientError:
                 pass
 
@@ -795,6 +821,8 @@ class AgentccGatewayViewSet(ViewSet):
             gateway_info = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
+            if gateway_org_sections_enforced is not None:
+                gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -1616,6 +1644,12 @@ class AgentccGatewayViewSet(ViewSet):
             )
             if reason:
                 return self._gm.bad_request(reason)
+            if contains_plaintext_guardrail_secret(guardrail_config):
+                return self._gm.bad_request(
+                    "Plaintext guardrail credentials cannot be saved via "
+                    "update-guardrail; save through org-configs or "
+                    "guardrail-policies so credentials are encrypted."
+                )
 
             @_validate_guardrail_edit
             def updater(cfg: AgentccOrgConfig) -> None:

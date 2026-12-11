@@ -329,3 +329,174 @@ class TestGuardrailFeedbackReviewerOwnership:
         own_del = auth_client.delete(f"/agentcc/guardrail-feedback/{alice_row_id}/")
         assert own_del.status_code == status.HTTP_200_OK
         bob_client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
+    def test_gateway_config_probes_org_sections_enforced_for_cache_enabled(
+        self, auth_client, organization
+    ):
+        """OME-1526: GET /agentcc/gateways/<id>/config/ probes /-/config
+        org_sections_enforced / org_sections_not_enforced for gateway.cache_enabled."""
+        from unittest.mock import MagicMock, patch
+
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            cache={"enabled": True, "backend": "memory"},
+        )
+
+        # 1) org_sections_enforced omits "cache" -> cache_enabled=False
+        mock_client = MagicMock()
+        mock_client.health_check.return_value = {"status": "ok"}
+        mock_client.get_config.return_value = {
+            "org_sections_enforced": ["guardrails", "budgets"],
+        }
+        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+            resp = auth_client.get("/agentcc/gateways/default/config/")
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        gw = resp.json()["result"]["gateway"]
+        assert gw["status"] == "healthy"
+        assert gw["cache_enabled"] is False
+        assert gw["org_sections_enforced"] == ["guardrails", "budgets"]
+
+        # 2) org_sections_enforced includes "cache" -> cache_enabled=True
+        mock_client.get_config.return_value = {
+            "org_sections_enforced": ["cache", "guardrails"],
+        }
+        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+            resp2 = auth_client.get("/agentcc/gateways/default/config/")
+        assert resp2.status_code == status.HTTP_200_OK
+        assert resp2.json()["result"]["gateway"]["cache_enabled"] is True
+
+        # 3) org_sections_not_enforced explicitly marks cache disabled -> cache_enabled=False
+        mock_client.get_config.return_value = {
+            "org_sections_enforced": ["cache"],
+            "org_sections_not_enforced": {"cache": "disabled"},
+        }
+        with patch("agentcc.views.gateway.get_gateway_client", return_value=mock_client):
+            resp3 = auth_client.get("/agentcc/gateways/default/config/")
+        assert resp3.status_code == status.HTTP_200_OK
+        assert resp3.json()["result"]["gateway"]["cache_enabled"] is False
+
+    def test_update_guardrail_refuses_plaintext_secrets_and_org_config_encrypts_list_checks_and_scrubs_rows(
+        self, auth_client, organization
+    ):
+        """OME-1850 AC1/AC4:
+        - SENSITIVE_KEYS includes token, client_id, client_secret
+        - update-guardrail refuses plaintext secrets (400) and allows sentinel/non-secret edits
+        - POST /agentcc/org-configs/ encrypts list-shaped guardrails.checks
+        - scrub_existing_guardrail_secrets migrates & scrubs pre-existing plaintext rows"""
+        from unittest.mock import patch
+
+        from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.serializers.guardrail_policy import _decrypt_secrets
+        from agentcc.services.org_config_secrets import (
+            scrub_existing_guardrail_secrets,
+        )
+        from agentcc.services.outbound_settings import SENSITIVE_KEYS
+
+        assert {"token", "client_id", "client_secret"}.issubset(SENSITIVE_KEYS)
+
+        # 1) update-guardrail refuses plaintext api_key / token / client_id / client_secret
+        for secret_field, secret_val in (
+            ("api_key", "raw-guardrail-api-val"),
+            ("token", "raw-pangea-token-val"),
+            ("client_id", "raw-oauth-client-id"),
+            ("client_secret", "raw-oauth-client-secret"),
+        ):
+            resp = auth_client.post(
+                "/agentcc/gateways/default/update-guardrail/",
+                {
+                    "name": "lakera-guard",
+                    "config": {"enabled": True, "config": {secret_field: secret_val}},
+                },
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, (
+                secret_field,
+                resp.status_code,
+                resp.json(),
+            )
+            assert "encrypted" in str(resp.json()).lower()
+
+        # 2) POST /agentcc/org-configs/ with list-shaped guardrails.checks encrypts secrets
+        with patch(
+            "agentcc.views.org_config.push_active_org_config",
+            return_value=(True, 1),
+        ):
+            create_resp = auth_client.post(
+                "/agentcc/org-configs/",
+                {
+                    "guardrails": {
+                        "checks": [
+                            {
+                                "name": "pangea-guard",
+                                "enabled": True,
+                                "action": "block",
+                                "config": {
+                                    "token": "pangea-list-secret-val",
+                                    "client_id": "cid-list-val",
+                                    "client_secret": "csec-list-val",
+                                },
+                            }
+                        ]
+                    }
+                },
+                format="json",
+            )
+        assert create_resp.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ), create_resp.json()
+        latest_cfg = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=organization, is_active=True
+            )
+            .order_by("-version")
+            .first()
+        )
+        assert latest_cfg is not None
+        assert isinstance(latest_cfg.guardrails["checks"], list)
+        stored_cfg = latest_cfg.guardrails["checks"][0]["config"]
+        assert stored_cfg["token"] == ENCRYPTED_SENTINEL
+        assert stored_cfg["client_id"] == ENCRYPTED_SENTINEL
+        assert stored_cfg["client_secret"] == ENCRYPTED_SENTINEL
+
+        policy = AgentccGuardrailPolicy.no_workspace_objects.get(
+            organization=organization, name="__ui_guardrails__", deleted=False
+        )
+        decrypted = _decrypt_secrets(policy.encrypted_check_configs)
+        assert decrypted["pangea-guard"]["token"] == "pangea-list-secret-val"
+        assert decrypted["pangea-guard"]["client_id"] == "cid-list-val"
+        assert decrypted["pangea-guard"]["client_secret"] == "csec-list-val"
+
+        # 3) Existing-row scrubbing migrates pre-existing plaintext rows to encrypted policy
+        legacy_row = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=latest_cfg.version + 1,
+            is_active=False,
+            guardrails={
+                "checks": {
+                    "zscaler-guard": {
+                        "enabled": True,
+                        "api_key": "legacy-top-level-key",
+                        "config": {"client_secret": "legacy-nested-secret"},
+                    }
+                }
+            },
+        )
+        summary = scrub_existing_guardrail_secrets(organization=organization)
+        assert summary["rows_scrubbed"] == 1
+        assert summary["secrets_migrated"] >= 2
+        legacy_row.refresh_from_db()
+        assert legacy_row.guardrails["checks"]["zscaler-guard"]["api_key"] == ENCRYPTED_SENTINEL
+        assert (
+            legacy_row.guardrails["checks"]["zscaler-guard"]["config"]["client_secret"]
+            == ENCRYPTED_SENTINEL
+        )
+        policy.refresh_from_db()
+        decrypted_after = _decrypt_secrets(policy.encrypted_check_configs)
+        assert decrypted_after["zscaler-guard"]["api_key"] == "legacy-top-level-key"
+        assert decrypted_after["zscaler-guard"]["client_secret"] == "legacy-nested-secret"
