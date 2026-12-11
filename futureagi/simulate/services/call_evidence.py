@@ -48,7 +48,11 @@ from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_contracts import stored_version_contract
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_ingestion import _ALLOWED_ARTIFACTS
-from simulate.services.run_traces_v3 import read_run_traces, run_traces_source
+from simulate.services.run_traces_v3 import (
+    call_resets,
+    read_run_traces,
+    run_traces_source,
+)
 from simulate.utils.speaker_roles import SpeakerRoleResolver
 from simulate.utils.stored_transcript_roles import call_actor_label
 from tracer.models.observability_provider import ProviderChoices
@@ -733,7 +737,14 @@ def _agent_traces(read: _Read) -> Evidence:
     if read.states_only:
         # Present whether or not the agent recorded any: an empty record is a record.
         return _present_unread(kind, "agent_traces")
-    traces = read_run_traces(source, call_execution_id=str(read.call.id))
+    # A re-run keeps the call's id: only the traces begun after its last reset are
+    # this attempt's.
+    call_id = str(read.call.id)
+    traces = read_run_traces(
+        source,
+        call_execution_id=call_id,
+        since=call_resets(run, call_execution_id=read.call.id).get(call_id),
+    )
     if not traces:
         return _present(kind, "agent_traces", EMPTY_TRACE_RECORD)
     kept, marks = _masked([_trace_row(trace) for trace in traces])
