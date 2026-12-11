@@ -22,10 +22,12 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
-from model_hub.services.custom_endpoint import post_custom_endpoint
+from model_hub.services.custom_endpoint import CustomEndpointError, post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
+    MODEL_VALIDATION_FAILED,
+    CustomModelCredentialError,
     api_key_kwargs,
     bedrock_api_keys,
     check_litellm_payload_credentials,
@@ -380,7 +382,7 @@ def validate_model_working(model_name, api_key, provider):
     # from the environment.
     credential_error = custom_model_credential_error(provider, api_key)
     if credential_error:
-        return Exception(credential_error)
+        return CustomModelCredentialError(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -397,7 +399,7 @@ def validate_model_working(model_name, api_key, provider):
             # at run time; a blank one is no key, and the AWS keys are used.
             bedrock_keys = bedrock_api_keys(api_key)
             if len(bedrock_keys) > 1:
-                return Exception(BEDROCK_API_KEYS_CONFLICT)
+                return CustomModelCredentialError(BEDROCK_API_KEYS_CONFLICT)
             if bedrock_keys:
                 api_key = {
                     "key": bedrock_keys[0],
@@ -476,7 +478,7 @@ def validate_model_working(model_name, api_key, provider):
                     config = api_key["config_json"]
                     url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
-                        raise Exception("Please provide the API Base.")
+                        raise CustomEndpointError("Please provide the API Base.")
                     response = post_custom_endpoint(
                         url=url,
                         headers=config.get("headers", {}),
@@ -490,7 +492,7 @@ def validate_model_working(model_name, api_key, provider):
                         reason = HTTPStatus(response.status_code).phrase
                         # Credentials can be embedded in the URL path as well
                         # as its query, so never repeat the configured URL.
-                        raise Exception(
+                        raise CustomEndpointError(
                             f"Custom model endpoint answered {response.status_code} "
                             f"{reason}. API Base URL must be the full "
                             "chat-completions URL, such as "
@@ -499,28 +501,33 @@ def validate_model_working(model_name, api_key, provider):
                         )
                     response.raise_for_status()
                     return response.text
+                except CustomEndpointError as e:
+                    return e
                 except Exception as e:
-                    return Exception(e)
+                    logger.warning(
+                        "custom_model_endpoint_validation_failed",
+                        provider=provider,
+                        error_type=type(e).__name__,
+                    )
+                    return Exception(MODEL_VALIDATION_FAILED)
             return response.choices[0].message.content
 
+    except CustomModelCredentialError as e:
+        return e
     except Exception as e:
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
-        # breadcrumb. See CORE-BACKEND-119X.
-        logger.warning(f"An error occurred: {str(e)}")
-        status = False
-        try:
-            error_message = str(e).split("litellm.")[1].split("Traceback")[0]
-            status = True
-            return Exception(error_message)
-        except Exception as e:
-            if status:
-                return Exception(error_message)
-            else:
-                return Exception(str(e))
+        # breadcrumb. Never log or return raw upstream error text: it may carry
+        # credentials or internal response bodies. See CORE-BACKEND-119X.
+        logger.warning(
+            "custom_model_validation_failed",
+            provider=provider,
+            error_type=type(e).__name__,
+        )
+        return Exception(MODEL_VALIDATION_FAILED)
 
 
 async def send_message_to_channel_async(organization_id, message):
