@@ -167,7 +167,11 @@ def membership_snapshot():
 
 def write_snapshot():
     models: list[Any] = [Dataset, Column, Row, Cell]
-    for label in ("falcon_ai.FalconMemory", "falcon_ai.Conversation", "falcon_ai.Message"):
+    for label in (
+        "falcon_ai.FalconMemory",
+        "falcon_ai.Conversation",
+        "falcon_ai.Message",
+    ):
         try:
             models.append(apps.get_model(label))
         except LookupError:
@@ -235,7 +239,9 @@ class LoopbackServer:
     def __init__(self, answer=None, ipv6=False):
         self.requests: list[RecordedRequest] = []
         server = self
-        answer = answer or (lambda request: (200, _json_headers(), json.dumps({}).encode()))
+        answer = answer or (
+            lambda request: (200, _json_headers(), json.dumps({}).encode())
+        )
 
         class _Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.0"

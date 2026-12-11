@@ -132,6 +132,8 @@ def _usage_change(chunk, reported):
     if any(change.values()):
         chunk["usage"] = {**change, "total_tokens": sum(change.values())}
     return chunk, latest
+
+
 class EmptyStreamError(RuntimeError):
     """Raised when an upstream streaming response closes without events."""
 
@@ -326,7 +328,8 @@ class FalconLLMClient:
                     "bedrock-runtime", region_name=self.bedrock_region
                 )
                 client.meta.events.register(
-                    "before-send.bedrock-runtime.InvokeModelWithResponseStream", _bedrock_request_ready
+                    "before-send.bedrock-runtime.InvokeModelWithResponseStream",
+                    _bedrock_request_ready,
                 )
                 response = client.invoke_model_with_response_stream(
                     modelId=self.model,
@@ -581,7 +584,9 @@ class FalconLLMClient:
             "anthropic-version": "2023-06-01",
         }
 
-        async with httpx.AsyncClient(timeout=300.0, **_model_client_options()) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
                 f"{self.api_url}/v1/messages",
@@ -753,7 +758,9 @@ class FalconLLMClient:
             "x-agentcc-include-metadata": "true",
         }
 
-        async with httpx.AsyncClient(timeout=300.0, **_model_client_options()) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
                 f"{self.api_url}/v1/chat/completions",

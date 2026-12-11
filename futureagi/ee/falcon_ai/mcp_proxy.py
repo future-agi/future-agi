@@ -543,7 +543,7 @@ class MCPConnectorProxy:
 
             await database_sync_to_async(self._save_error)(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
@@ -581,7 +581,7 @@ class MCPConnectorProxy:
             logger.error("mcp_discovery_error", error_class=type(error).__name__)
             self._save_error(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
@@ -650,7 +650,7 @@ class MCPConnectorProxy:
                     )
                     await self._check_background_async()
                     await asyncio.sleep(self._background_timeout(1))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             # Access revocation takes precedence over a connector auth result.
             await self._check_background_async()
             if isinstance(error, FalconCredentialError):
@@ -718,7 +718,7 @@ class MCPConnectorProxy:
                     )
                     self._check_background()
                     time.sleep(self._background_timeout(1))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             self._check_background()
             if isinstance(error, FalconCredentialError):
                 return {
@@ -757,7 +757,7 @@ class MCPConnectorProxy:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             return {"success": False, "error": "MCP request failed"}
 
     def _build_headers(self, connector):

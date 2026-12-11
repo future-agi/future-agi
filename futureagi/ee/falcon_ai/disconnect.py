@@ -59,7 +59,7 @@ def capture_mcp_revocation(connector):
                     method = "none"
                 else:
                     return "mcp", _failed
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         return "mcp", _failed
 
     def revoke():

@@ -11,9 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
-def save_memory_value(
-    memory_cls, *, organization, workspace, key, value, source, user
-):
+def save_memory_value(memory_cls, *, organization, workspace, key, value, source, user):
     """Create or update a FalconMemory row without reusing a deleted row's ID."""
     fields = {"value": value, "created_by": user, "source": source}
     memory, created = memory_cls.all_objects.select_for_update().get_or_create(
@@ -64,7 +62,7 @@ def memory_write_denial(context: ToolContext) -> ToolResult | None:
                 and current_user.can_write_to_workspace(current_workspace)
             ):
                 return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         # Authorization lookup failures must not fall through to an ORM write.
         logger.warning("Failed to verify Falcon memory write access")
 

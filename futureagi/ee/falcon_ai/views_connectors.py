@@ -164,7 +164,6 @@ def _owner_or_admin_refusal(request, view, sentence):
     return _gm.forbidden_response(sentence)
 
 
-
 def _connector_changed_response():
     """The connector was changed mid-request; nothing from the call to its
     server was saved."""
@@ -654,7 +653,7 @@ class MCPConnectorAuthenticateView(FalconCredentialAPIView):
                 )
             except FalconCredentialError:
                 return credential_auth_required_response()
-            except Exception:
+            except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
                 logger.error(
                     "oauth_auth_url_error",
                     connector=str(connector_id),
@@ -848,7 +847,7 @@ class MCPConnectorOAuthCallbackView(APIView):
                 message=AUTH_REQUIRED,
                 status_code=status.HTTP_409_CONFLICT,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "oauth_token_exchange_error",
                 connector=connector.name,
@@ -907,7 +906,7 @@ class MCPConnectorOAuthCallbackView(APIView):
                     {"is_verified": True, "last_error": ""},
                     discard_stale=True,
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.warning(
                 "oauth_callback_discovery_error",
                 connector=connector.name,

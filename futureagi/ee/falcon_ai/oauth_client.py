@@ -35,6 +35,7 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
         previous.get(key) != current.get(key) for key in ("issuer", "token_endpoint")
     )
 
+
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
@@ -145,7 +146,7 @@ def discover_oauth_metadata(server_url: str) -> dict:
                     issuer=metadata.get("issuer"),
                 )
                 return metadata
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.debug("oauth_metadata_attempt_failed")
             continue
         if metadata is None:

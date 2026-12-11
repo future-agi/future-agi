@@ -24,7 +24,7 @@ def require_persistent_key():
         # Constructing Fernet validates missing/malformed configured keys. Never
         # include the shared helper's exception text or the key in our error.
         CredentialManager._get_fernet()
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         raise FalconCredentialError("Connector credential key unavailable") from None
 
 
@@ -44,7 +44,7 @@ def encrypt_falcon_token(value: str) -> str:
             blob = CredentialManager.encrypt({"v": value})
             return ENCRYPTED_PREFIX + blob.decode("utf-8")
         return encrypt_token(value)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         raise FalconCredentialError("Connector credential encryption failed") from None
 
 
@@ -60,5 +60,5 @@ def decrypt_falcon_token(value: str) -> str:
         if not isinstance(plaintext, str) or not plaintext:
             raise ValueError
         return plaintext
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         raise FalconCredentialError("Connector credential decryption failed") from None

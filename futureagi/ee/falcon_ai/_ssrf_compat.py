@@ -175,18 +175,25 @@ def _is_hosted() -> bool:
         from django.conf import settings
 
         env_type = getattr(settings, "ENV_TYPE", None)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         env_type = None
     if env_type is None:
         env_type = os.environ.get("ENV_TYPE", "")
-    if str(env_type).strip().lower() in {"prod", "production", "staging", "stage", "hosted", "cloud"}:
+    if str(env_type).strip().lower() in {
+        "prod",
+        "production",
+        "staging",
+        "stage",
+        "hosted",
+        "cloud",
+    }:
         return True
     try:
         mod = importlib.import_module("tfc.views.deployment_mode")
         fn = getattr(mod, "is_hosted_deployment", None)
         if callable(fn):
             return bool(fn())
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - fail closed; the cause is not exposed
         pass
     return False
 
@@ -314,7 +321,7 @@ def _env_proxy_for(url: str) -> str | None:
     try:
         if should_bypass_proxies(url, no_proxy=None):
             return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         return None
     proxy = select_proxy(url, proxies)
     if not proxy:

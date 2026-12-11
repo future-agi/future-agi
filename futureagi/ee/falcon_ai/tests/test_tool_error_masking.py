@@ -33,7 +33,7 @@ def _make_agent():
 def test_operational_error_masks_raw_sql():
     agent = _make_agent()
     exc = OperationalError(
-        'FATAL: password authentication failed; SELECT * FROM accounts_user WHERE org_id = 42'
+        "FATAL: password authentication failed; SELECT * FROM accounts_user WHERE org_id = 42"
     )
     result = agent._sanitize_tool_exception(exc)
 
@@ -46,7 +46,9 @@ def test_operational_error_masks_raw_sql():
 
 def test_database_error_masks_relation_details():
     agent = _make_agent()
-    exc = DatabaseError('relation "secret_billing_ledger" does not exist\nLINE 1: SELECT * FROM secret_billing_ledger')
+    exc = DatabaseError(
+        'relation "secret_billing_ledger" does not exist\nLINE 1: SELECT * FROM secret_billing_ledger'
+    )
     result = agent._sanitize_tool_exception(exc)
 
     assert result.is_error is True
@@ -107,7 +109,7 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
     from ee.falcon_ai import agent as agent_mod
 
     agent = _make_agent()
-    raw_sql_err = 'OperationalError: SELECT secret_col FROM private_table'
+    raw_sql_err = "OperationalError: SELECT secret_col FROM private_table"
 
     class _BoomTool:
         name = "query_metrics"
@@ -117,7 +119,11 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
 
     mock_logger = MagicMock()
     # Call the underlying sync function wrapped by @database_sync_to_async
-    sync_fn = agent._execute_tool.__wrapped__ if hasattr(agent._execute_tool, "__wrapped__") else agent._execute_tool.func
+    sync_fn = (
+        agent._execute_tool.__wrapped__
+        if hasattr(agent._execute_tool, "__wrapped__")
+        else agent._execute_tool.func
+    )
 
     with (
         patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),

@@ -324,7 +324,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     if context.workspace is not None
                     else acts_in_organization(context.user, context.organization)
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             # Database/authorization failures are not permission to use a cached
             # membership. Do not expose credentials or context in a new log.
             return False
@@ -936,7 +936,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     await self._save_assistant_message(
                         conversation_id, partial_result, mode=agent.mode
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
                     logger.warning("Failed to save partial response on cancel")
                 # Emit usage for tokens consumed before cancellation
                 if agent.total_input_tokens or agent.total_output_tokens:

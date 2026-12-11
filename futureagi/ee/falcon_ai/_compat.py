@@ -417,14 +417,14 @@ def _after_commit(provider: str, revoke: Any) -> None:
         return
     try:
         status = revoke()
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
         status = "REVOCATION_FAILED"
     try:
         logger.info(
             "credential_revocation",
             extra={"provider": provider, "status": status},
         )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - fail closed; the cause is not exposed
         pass
 
 

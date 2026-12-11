@@ -42,14 +42,12 @@ def main():
     # ── Trace collector ─────────────────────────────────────────────────────────
     TRACE_STEPS = []
 
-
     def _step(name, **data):
         """Record a step with full payload."""
         entry = {"step": name, "timestamp": time.time(), **data}
         TRACE_STEPS.append(entry)
         # Also print a short summary to terminal
         print(f"  [{len(TRACE_STEPS):02d}] {name}")
-
 
     # ── Monkey-patch AgentEvaluator._render_prompt ──────────────────────────────
     from agentic_eval.core_evals.fi_evals.llm.agent_evaluator import (
@@ -58,24 +56,23 @@ def main():
 
     _orig_render_prompt = agent_eval_mod.AgentEvaluator._render_prompt
 
-
     def _patched_render_prompt(self, required_keys, kwargs, optional_keys=None):
         _step(
             "render_prompt_input",
             rule_prompt=self.rule_prompt,
             required_keys=required_keys,
-            template_variables={k: str(kwargs.get(k, ""))[:5000] for k in required_keys},
+            template_variables={
+                k: str(kwargs.get(k, ""))[:5000] for k in required_keys
+            },
         )
         rendered = _orig_render_prompt(self, required_keys, kwargs, optional_keys)
         _step("render_prompt_output", rendered_prompt=rendered)
         return rendered
 
-
     agent_eval_mod.AgentEvaluator._render_prompt = _patched_render_prompt
 
     # ── Monkey-patch AgentEvaluator._run_agent to capture system prompt + tools ─
     _orig_run_agent = agent_eval_mod.AgentEvaluator._run_agent
-
 
     def _patched_run_agent(
         self, eval_prompt, image_urls=None, include_trace_explorer=False
@@ -106,12 +103,10 @@ def main():
         )
         return result
 
-
     agent_eval_mod.AgentEvaluator._run_agent = _patched_run_agent
 
     # ── Monkey-patch AgentEvaluator._build_result ───────────────────────────────
     _orig_build_result = agent_eval_mod.AgentEvaluator._build_result
-
 
     def _patched_build_result(self, agent_result, runtime_ms):
         eval_result = _orig_build_result(self, agent_result, runtime_ms)
@@ -126,14 +121,12 @@ def main():
         )
         return eval_result
 
-
     agent_eval_mod.AgentEvaluator._build_result = _patched_build_result
 
     # ── Monkey-patch the LLM client stream_completion to capture messages → LLM ─
     from ee.falcon_ai import llm_client as llm_client_mod
 
     _orig_stream_completion = llm_client_mod.FalconLLMClient.stream_completion
-
 
     async def _patched_stream_completion(self, messages, tools=None):
         # Serialize messages for the trace (strip large base64 images)
@@ -146,7 +139,9 @@ def main():
                 for block in content:
                     if isinstance(block, dict):
                         if block.get("type") == "text":
-                            parts.append({"type": "text", "text": block.get("text", "")})
+                            parts.append(
+                                {"type": "text", "text": block.get("text", "")}
+                            )
                         elif block.get("type") == "image":
                             parts.append(
                                 {"type": "image", "note": "(base64 image omitted)"}
@@ -164,7 +159,9 @@ def main():
             api_url=self.api_url,
             messages=[_safe_msg(m) for m in messages],
             tools=[
-                t.get("function", {}).get("name", str(t)) if isinstance(t, dict) else str(t)
+                t.get("function", {}).get("name", str(t))
+                if isinstance(t, dict)
+                else str(t)
                 for t in (tools or [])
             ],
             message_count=len(messages),
@@ -203,7 +200,9 @@ def main():
                         if tc.get("function", {}).get("name"):
                             full_tool_calls[idx]["name"] = tc["function"]["name"]
                         if tc.get("function", {}).get("arguments"):
-                            full_tool_calls[idx]["arguments"] += tc["function"]["arguments"]
+                            full_tool_calls[idx]["arguments"] += tc["function"][
+                                "arguments"
+                            ]
 
         _step(
             "llm_call_output",
@@ -213,18 +212,15 @@ def main():
             usage=total_usage,
         )
 
-
     llm_client_mod.FalconLLMClient.stream_completion = _patched_stream_completion
 
     # ── Monkey-patch _build_eval_system_prompt to capture system prompt ──────────
     _orig_build_system = agent_eval_mod._build_eval_system_prompt
 
-
     def _patched_build_system(*args, **kwargs):
         prompt = _orig_build_system(*args, **kwargs)
         _step("system_prompt_built", system_prompt=prompt, args=str(kwargs))
         return prompt
-
 
     agent_eval_mod._build_eval_system_prompt = _patched_build_system
 
@@ -292,7 +288,7 @@ def main():
     for i, step in enumerate(TRACE_STEPS):
         name = step["step"]
         keys = [k for k in step if k not in ("step", "timestamp")]
-        print(f"  [{i+1:02d}] {name}  ({', '.join(keys)})")
+        print(f"  [{i + 1:02d}] {name}  ({', '.join(keys)})")
 
 
 if __name__ == "__main__":

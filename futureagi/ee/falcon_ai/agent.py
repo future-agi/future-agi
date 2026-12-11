@@ -1193,11 +1193,20 @@ class AgentLoop:
 
         is_validation = isinstance(
             exc,
-            (ValueError, DjangoValidationError, PydanticValidationError, DRFValidationError),
+            (
+                ValueError,
+                DjangoValidationError,
+                PydanticValidationError,
+                DRFValidationError,
+            ),
         )
         has_schema_hint = "Expected schema:" in raw_message
 
-        if (is_validation or has_schema_hint) and raw_message and not _internal_leak_pattern.search(raw_message):
+        if (
+            (is_validation or has_schema_hint)
+            and raw_message
+            and not _internal_leak_pattern.search(raw_message)
+        ):
             return ToolResult.error(
                 self._clean_error_message(raw_message),
                 error_code="VALIDATION_ERROR",

@@ -50,6 +50,7 @@ def falcon_context(user, workspace):
     yield ctx
     clear_workspace_context()
 
+
 from ee.falcon_ai.tests.test_chat_reconnect_access_gate import (
     socket_harness as socket_harness,
 )
