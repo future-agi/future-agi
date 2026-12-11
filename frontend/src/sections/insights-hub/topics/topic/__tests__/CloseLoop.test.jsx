@@ -380,10 +380,11 @@ describe("CloseLoop", () => {
       expect(
         within(drawer).getByRole("link", { name: LABEL }),
       ).toBeInTheDocument();
-      expect(within(drawer).getByText(QUESTION)).toBeInTheDocument();
+      // The rows show once the server's estimate is read.
       expect(
         await within(drawer).findByText("1,000 of 4,210 sessions"),
       ).toBeInTheDocument();
+      expect(within(drawer).getByText(QUESTION)).toBeInTheDocument();
       expect(within(drawer).getByText("about 500 credits")).toBeInTheDocument();
       expect(
         within(drawer).getByText("Every new session · 0.5 credits each"),
