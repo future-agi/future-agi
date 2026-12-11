@@ -87286,6 +87286,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "System prompt",
           type: "string",
         },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+        },
+        tool_choice: {
+          title: "Tool choice",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
       },
     },
     GatewayPlaygroundTestResponse: {
@@ -154052,8 +154070,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "total_calls",
         "total_sessions",
         "avg_latency_ms",
+        "p50_latency_ms",
+        "p95_latency_ms",
+        "error_count",
         "error_rate",
         "active_sessions",
+        "buckets",
       ],
       type: "object",
       properties: {
@@ -154069,6 +154091,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Avg latency ms",
           type: "number",
         },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "number",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "number",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
         error_rate: {
           title: "Error rate",
           type: "number",
@@ -154076,6 +154110,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         active_sessions: {
           title: "Active sessions",
           type: "integer",
+        },
+        buckets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPUsageTimeline",
+          },
         },
       },
     },
@@ -154091,6 +154131,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         call_count: {
           title: "Call count",
           type: "integer",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          default: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          default: 0,
         },
       },
     },

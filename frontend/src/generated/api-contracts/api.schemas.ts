@@ -3110,11 +3110,25 @@ export interface GatewayMCPToolTestResponseApi {
   result: GatewayMCPToolTestResultApi;
 }
 
+export type GatewayPlaygroundTestRequestApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayPlaygroundTestRequestApiToolChoice = {
+  [key: string]: unknown;
+};
+
 export interface GatewayPlaygroundTestRequestApi {
   /** @minLength 1 */
   prompt: string;
   model?: string;
   system_prompt?: string;
+  tools?: GatewayPlaygroundTestRequestApiToolsItem[];
+  /** Any valid JSON value. */
+  tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;
 }
 
 export type GatewayPlaygroundTestResultApiBody = { [key: string]: unknown };
@@ -6692,12 +6706,23 @@ export interface SyncLogListResponseApi {
   result: SyncLogListResultApi;
 }
 
+export interface MCPUsageTimelineApi {
+  timestamp: string;
+  call_count: number;
+  error_count?: number;
+  avg_latency_ms?: number;
+}
+
 export interface MCPUsageSummaryApi {
   total_calls: number;
   total_sessions: number;
   avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  error_count: number;
   error_rate: number;
   active_sessions: number;
+  buckets: MCPUsageTimelineApi[];
 }
 
 export interface MCPAnalyticsSummaryResponseApi {
@@ -6737,11 +6762,6 @@ export interface MCPErrorResponseApi {
   attr?: string;
   details?: MCPErrorResponseApiDetails;
   retry_after?: number;
-}
-
-export interface MCPUsageTimelineApi {
-  timestamp: string;
-  call_count: number;
 }
 
 export interface MCPAnalyticsTimelineResponseApi {
