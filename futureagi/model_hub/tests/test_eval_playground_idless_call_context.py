@@ -4,8 +4,8 @@ Such a context names no call, so no environment can be read for it. On the
 single playground and on both composite routes it reaches the judge with
 every URL left out, the recordings of the call it was copied from included,
 where that call's environment keeps no recordings and, with no environment
-to read, where it keeps them too. Fields that hold no URL are kept. A context
-still holding a URL in a key once its URLs are left out is not handed over.
+to read, where it keeps them too. Fields that hold no URL are kept, and an
+entry whose key holds a URL is left out.
 
 A call context sent in the mapping or the config names no call either. On
 all three routes, and in a composite child's link config, it reaches the
@@ -212,6 +212,16 @@ def _url_key_context(call, shape):
     }[shape]
 
 
+def _url_key_served(shape):
+    """``_url_key_context`` as handed over: each entry whose key holds a URL is
+    left out, in JSON text too, and the rest is kept."""
+    return {
+        "top-level-key": {"status": "completed"},
+        "nested-key": {"status": "completed", "recordings": {}},
+        "key-in-json-text": {"status": "completed", "notes": "{}"},
+    }[shape]
+
+
 def _judge_context_with_no_url(call_args, call):
     """The call context handed over, once checked to hold no URL, and the
     whole call to hold none of ``call``'s recordings."""
@@ -314,26 +324,28 @@ def test_a_single_run_hands_a_call_context_that_is_not_a_dict_over_with_no_url(
 
 
 @pytest.mark.parametrize("shape", URL_KEY_SHAPES)
-def test_a_single_run_hands_over_no_id_less_call_context_with_a_url_key(
+def test_a_single_run_hands_over_an_id_less_call_context_without_its_url_key(
     playground_post, call_execution, artifact_level, shape
 ):
     artifact_level("traces")
 
     call_args = playground_post(_url_key_context(call_execution, shape))
 
-    assert _judge_context_with_no_url(call_args, call_execution) is None
+    context = _judge_context_with_no_url(call_args, call_execution)
+    assert context == _url_key_served(shape)
 
 
 @pytest.mark.parametrize("route", COMPOSITE_ROUTES)
 @pytest.mark.parametrize("shape", URL_KEY_SHAPES)
-def test_a_composite_run_hands_on_no_id_less_call_context_with_a_url_key(
+def test_a_composite_run_hands_on_an_id_less_call_context_without_its_url_key(
     composite_post, call_execution, artifact_level, route, shape
 ):
     artifact_level("traces")
 
     call_args = composite_post(route, _url_key_context(call_execution, shape))
 
-    assert _judge_context_with_no_url(call_args, call_execution) is None
+    context = _judge_context_with_no_url(call_args, call_execution)
+    assert context == _url_key_served(shape)
 
 
 # --- A call context sent in the mapping or config, run up to the judge -------
@@ -578,28 +590,30 @@ def test_a_composite_child_config_hands_the_judge_no_call_context_url(
 
 
 @pytest.mark.parametrize("place", MAPPED_PLACES)
-def test_a_single_run_hands_the_judge_no_mapped_call_context_with_a_url_key(
+def test_a_single_run_hands_the_judge_a_mapped_call_context_without_its_url_key(
     judge, playground_run, call_execution, place
 ):
-    # Sent at the top level too, where it is not handed over: the copy sent
-    # below it does not stand in for it.
+    # Sent at the top level too: the copy handed over from there does not
+    # stand in for the one sent below it, which is served the same way.
     context = _url_key_context(call_execution, "top-level-key")
 
     playground_run({**_sent_in(place, context), "call_context": context})
 
-    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    assert run_kwargs["call_context"] == _url_key_served("top-level-key")
 
 
 @pytest.mark.parametrize("route", COMPOSITE_ROUTES)
 @pytest.mark.parametrize("place", MAPPED_PLACES)
-def test_a_composite_run_hands_the_judge_no_mapped_call_context_with_a_url_key(
+def test_a_composite_run_hands_the_judge_a_mapped_call_context_without_its_url_key(
     judge, composite_run, call_execution, route, place
 ):
     context = _url_key_context(call_execution, "top-level-key")
 
     composite_run(route, {**_sent_in(place, context), "call_context": context})
 
-    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    assert run_kwargs["call_context"] == _url_key_served("top-level-key")
     _composite_mapping_kept_with_no_url(composite_run, route)
 
 

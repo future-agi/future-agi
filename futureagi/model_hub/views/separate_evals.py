@@ -544,8 +544,9 @@ def playground_call_context_for_run(call, call_context: Any) -> Any:
 
     Where no call is named, the context is the caller's own, of any type, and
     no environment can be read for it, so every URL is left out of it too.
-    ``without_urls`` keeps keys as sent, so a context with a URL left in a
-    key is not handed over at all (``None``).
+    ``without_urls`` leaves out an entry whose key holds a URL; should a URL
+    still be left in what it serves, the context is not handed over at all
+    (``None``).
     """
     from common.utils.data_injection import HostedCallContext
     from simulate.utils.recording_visibility import without_urls
