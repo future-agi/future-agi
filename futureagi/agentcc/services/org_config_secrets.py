@@ -946,3 +946,51 @@ def mask_mcp_diff_pair(old, new, shown_old, shown_new):
         for place in _changed_places(collection, old_entry, entry):
             _set_at(shown, place, MCP_CREDENTIAL_CHANGED)
     return shown_old, shown_new
+
+
+def _is_guardrail_secret_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    if is_secret_name(key):
+        return True
+    normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+    return normalized in _EXTRA_SECRET_NAMES
+
+
+def _has_secret_value(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value not in (None, [], {})
+
+
+def _mask_guardrail_node(node: object) -> object:
+    if isinstance(node, dict):
+        masked = {}
+        for key, item in node.items():
+            if _is_guardrail_secret_key(key) and _has_secret_value(item):
+                if isinstance(item, dict):
+                    # Preserve nested dict shape while masking every non-empty leaf.
+                    masked[key] = {
+                        k: (ENCRYPTED_SENTINEL if _has_secret_value(v) else v)
+                        for k, v in item.items()
+                    }
+                else:
+                    masked[key] = ENCRYPTED_SENTINEL
+            else:
+                masked[key] = _mask_guardrail_node(item)
+        return masked
+    if isinstance(node, list):
+        return [_mask_guardrail_node(item) for item in node]
+    return node
+
+
+def mask_guardrail_secrets(guardrails: object) -> object:
+    """Recursively mask sensitive guardrail credentials at every depth.
+
+    Covers nested check/rule configs (e.g. ``checks.<name>.config.api_key``),
+    key policies, and credentials stored one level up (e.g.
+    ``checks.<name>.api_key`` or top-level ``guardrails.api_key``).
+    """
+    if not isinstance(guardrails, dict):
+        return guardrails
+    return _mask_guardrail_node(copy.deepcopy(guardrails))

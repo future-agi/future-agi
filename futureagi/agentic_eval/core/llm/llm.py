@@ -337,13 +337,32 @@ class LLM:
 
         # Initialize provider-specific client
         if self.provider == "openai":
-            openai_key = self.provider_api_keys.get("openai")
-            self.llm_client = OpenAI(
-                api_key=openai_key if isinstance(openai_key, str) else None
+            openai_cred = (
+                api_key
+                if isinstance(api_key, dict)
+                else self.provider_api_keys.get("openai")
             )
-            self.llm_client_async = AsyncOpenAI(
-                api_key=openai_key if isinstance(openai_key, str) else None
-            )
+            openai_kwargs: dict[str, Any] = {}
+            if isinstance(openai_cred, dict):
+                cred_key = openai_cred.get("api_key") or openai_cred.get("apiKey")
+                cred_base = (
+                    openai_cred.get("api_base")
+                    or openai_cred.get("base_url")
+                    or openai_cred.get("baseURL")
+                )
+                openai_kwargs["api_key"] = (
+                    cred_key
+                    if isinstance(cred_key, str) and cred_key.strip()
+                    else self.provider_api_keys.get("openai")
+                )
+                if isinstance(cred_base, str) and cred_base.strip():
+                    openai_kwargs["base_url"] = cred_base.strip()
+            else:
+                openai_kwargs["api_key"] = (
+                    openai_cred if isinstance(openai_cred, str) else None
+                )
+            self.llm_client = OpenAI(**openai_kwargs)
+            self.llm_client_async = AsyncOpenAI(**openai_kwargs)
         elif self.provider == "anthropic":
             anthropic_key = self.provider_api_keys.get("anthropic")
             self.llm_client = anthropic.Client(

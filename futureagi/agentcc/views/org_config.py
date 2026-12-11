@@ -46,6 +46,7 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
+    mask_guardrail_secrets,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
     refuse_control_characters,
@@ -128,7 +129,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # saves, and each host is looked up once.
             lookups = Lookups(org, request.user)
             write_serializer = AgentccOrgConfigWriteSerializer(
-                data=request.data, context={"lookups": lookups}
+                data=request.data,
+                context={"lookups": lookups, "organization": org},
             )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
@@ -412,7 +414,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
-                "guardrails": _json_diff(other.guardrails, instance.guardrails),
+                "guardrails": _json_diff(
+                    mask_guardrail_secrets(other.guardrails),
+                    mask_guardrail_secrets(instance.guardrails),
+                ),
                 "routing": _json_diff(other.routing, instance.routing),
                 "rate_limiting": _json_diff(
                     other.rate_limiting or {}, instance.rate_limiting or {}

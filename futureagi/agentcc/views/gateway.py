@@ -107,6 +107,7 @@ from agentcc.serializers.provider_credential import (
     unencodable_text_error,
     validated_service_account_json,
 )
+from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -774,16 +775,27 @@ class AgentccGatewayViewSet(ViewSet):
                 }
 
             gateway_status = "unreachable"
+            gateway_cache_enabled = None
             try:
                 client = get_gateway_client()
-                client.health_check()
+                health = client.health_check()
                 gateway_status = "healthy"
+                if isinstance(health, dict):
+                    if isinstance(health.get("cache_enabled"), bool):
+                        gateway_cache_enabled = health["cache_enabled"]
+                    elif isinstance(health.get("cache"), dict) and isinstance(
+                        health["cache"].get("enabled"), bool
+                    ):
+                        gateway_cache_enabled = health["cache"]["enabled"]
             except GatewayClientError:
                 pass
 
             result = {**org_data}
             result["providers"] = providers_map
-            result["gateway"] = {"status": gateway_status}
+            gateway_info = {"status": gateway_status}
+            if gateway_cache_enabled is not None:
+                gateway_info["cache_enabled"] = gateway_cache_enabled
+            result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("config_error", e, READ_FAILED)
@@ -929,6 +941,8 @@ class AgentccGatewayViewSet(ViewSet):
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                    elif field == "budgets":
+                        reason = budget_keys_validation_error(org, value)
                     else:
                         reason = None
                     if reason:
@@ -1843,11 +1857,15 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("level and config are required")
 
             def updater(cfg):
-                cfg.budgets = _set_budget_level_config(
+                updated_budgets = _set_budget_level_config(
                     cfg.budgets,
                     level,
                     budget_config,
                 )
+                key_error = budget_keys_validation_error(org, updated_budgets)
+                if key_error:
+                    raise SettingsRefused(key_error)
+                cfg.budgets = updated_budgets
 
             new_config, synced = self._update_org_config(
                 org,
