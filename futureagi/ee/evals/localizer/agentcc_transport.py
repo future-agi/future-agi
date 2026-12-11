@@ -328,6 +328,11 @@ class AgentCCTransport:
                         self.usage[target] += count  # retain the observed subtotal
                     else:
                         known = False
+                # Tokens read from cache are counted apart from input_tokens;
+                # include them in the prompt total so prompts are not under-priced.
+                cached = usage.get("cache_read_input_tokens")
+                if type(cached) is int and cached >= 0:
+                    self.usage["prompt_tokens"] += cached
                 if known:
                     self.known_usage_requests += 1
 

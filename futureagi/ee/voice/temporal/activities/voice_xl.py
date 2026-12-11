@@ -83,11 +83,20 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
         from ee.voice.semantics import FAGICallData
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
         from tfc.temporal.common.heartbeat import Heartbeater
 
         # Use heartbeat context manager to prevent timeout
         async with Heartbeater() as heartbeater:
             heartbeater.details = ("fetching_client_data", input.call_id)
+
+            # The customer's key: the input's value, or else read by call id.
+            client_api_key = (
+                input.client_api_key
+                or (await read_customer_credentials(input.call_id)).api_key
+            )
 
             # Fetch our call data
             call = await CallExecution.objects.aget(id=input.call_id)
@@ -128,7 +137,7 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
             # Initialize VoiceServiceManager with client's API key
             voice_manager = VoiceServiceManager(
-                api_key=input.client_api_key,
+                api_key=client_api_key,
                 system_voice_provider=input.client_provider,
             )
 
@@ -146,7 +155,7 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                     voice_manager.find_client_call, thread_sensitive=False
                 )(
                     FindClientCallInput(
-                        customer_api_key=input.client_api_key,
+                        customer_api_key=client_api_key,
                         customer_assistant_id=input.client_assistant_id,
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,
@@ -305,6 +314,7 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                             client_log_url,
                             source=CallLogEntry.LogSource.CUSTOMER,
                             call_id=client_call_id,
+                            api_key=client_api_key,
                         )
                 except Exception as log_err:  # noqa: BLE001
                     activity.logger.warning(
@@ -388,7 +398,14 @@ async def fetch_verified_client_call_data(
         return FetchClientCallOutput(
             success=False, error="The initiated call id is required."
         )
-    if not input.client_api_key:
+    from ee.voice.temporal.activities.customer_credentials import (
+        read_customer_credentials,
+    )
+
+    client_api_key = (
+        input.client_api_key or (await read_customer_credentials(input.call_id)).api_key
+    )
+    if not client_api_key:
         return FetchClientCallOutput(
             success=False,
             error="Client call enrichment requires the customer's API key.",
@@ -416,7 +433,7 @@ async def fetch_verified_client_call_data(
                 isinstance(stored_primary, dict)
                 and stored_primary.get("id") == expected_id
             )
-            customer_service = VapiService(api_key=input.client_api_key)
+            customer_service = VapiService(api_key=client_api_key)
 
             if input.read_initiated_call:
                 client_call_id: str | None = expected_id
@@ -470,7 +487,7 @@ async def fetch_verified_client_call_data(
                     customer_service.find_client_call, thread_sensitive=False
                 )(
                     FindClientCallInput(
-                        customer_api_key=input.client_api_key,
+                        customer_api_key=client_api_key,
                         customer_assistant_id=input.client_assistant_id or "",
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,

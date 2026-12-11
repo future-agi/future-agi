@@ -390,43 +390,46 @@ class TestSessionClusterRowsStillShow:
 
 
 @pytest.mark.django_db
-class TestOneSpanReadPerRun:
-    def test_one_project_scoped_read_serves_every_tool(self, shared):
+class TestProjectScopedEvalOwnership:
+    """Eval scoping runs in Postgres via ``eval_rows_for_project_q`` without
+    requiring ClickHouse span lookups, and rejects unconfigured eval rows
+    that lack an owned Trace row."""
+
+    def test_eval_tools_scope_in_postgres_without_clickhouse_span_reads(self, shared):
         with _agent(shared) as agent:
             _listed(agent)
             _counted(agent)
             _read(agent, str(shared.home_eval.id))
-            _listed(agent)
 
-        assert shared.table.reads == [(str(shared.home.id), shared.traces)]
+        assert shared.table.reads == []
 
+    def test_unconfigured_eval_without_owned_trace_row_stays_out(self, shared):
+        orphan_eval = EvalLogger.objects.create(
+            trace_id=shared.home_eval.trace_id,
+            observation_span_id="unconfigured-span",
+            target_type=EvalTargetType.SPAN,
+            custom_eval_config=None,
+            output_float=0.5,
+            eval_explanation="orphan explanation",
+        )
+        with _agent(shared) as agent:
+            out, ids = _listed(agent)
+            read = _read(agent, str(orphan_eval.id))
 
-@pytest.mark.django_db
-class TestNoSpanIdsNoTraceLevelRows:
-    """Without span ids of home's, no trace-level row is read, and the agent
-    says so once."""
-
-    def _assert_no_trace_level_row(self, shared):
-        with _agent(shared) as agent, patch(f"{_AGENT}.logger") as log:
-            out, _ = _listed(agent)
-            counts, total = _counted(agent)
-            read = _read(agent, str(shared.home_eval.id))
-
-        assert (out["items"], out["total_count"]) == ([], 0)
-        assert (counts, total) == ({}, 0)
+        assert str(orphan_eval.id) not in ids
+        assert not any(
+            "orphan" in (item["explanation_snippet"] or "") for item in out["items"]
+        )
         assert _not_found(read)
-        assert log.warning.call_count == 1
-        return log
 
-    def test_no_span_of_this_project_reads_no_trace_level_row(self, shared):
-        shared.table.drop(shared.home)
-
-        self._assert_no_trace_level_row(shared)
-
-    def test_a_clickhouse_error_reads_no_trace_level_row_and_warns_once(self, shared):
+    def test_clickhouse_outage_does_not_leak_foreign_eval_rows(self, shared):
         shared.table.fail = True
+        with _agent(shared) as agent:
+            out, ids = _listed(agent)
+            counts, total = _counted(agent)
+            foreign_read = _read(agent, str(shared.foreign_eval.id))
 
-        log = self._assert_no_trace_level_row(shared)
-
-        assert "ClickHouse is unavailable" in str(log.warning.call_args)
-        assert len(shared.table.reads) == 1
+        assert str(shared.foreign_eval.id) not in ids
+        assert "foreign-metric" not in counts
+        assert total == 2
+        assert _not_found(foreign_read)

@@ -13,7 +13,12 @@ from unittest.mock import Mock
 import pytest
 
 from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
-from ee.jev.metering import build_usage_events
+from ee.jev.metering import (
+    build_usage_events,
+    emit_usage_events,
+    resolve_charge_event_id,
+    usage_event_id,
+)
 
 pytestmark = pytest.mark.requires_ee
 
@@ -89,3 +94,44 @@ def test_each_attempt_keeps_its_own_record():
     assert [event.properties["attempt"] for event in events] == [1, 2, 3]
     assert [event.amount for event in events] == [0, 0, FEE]
     assert len({event.event_id for event in events}) == 3
+
+
+@pytest.mark.parametrize("legacy_attempt", [1, 2, 3])
+def test_mixed_version_rollout_reuses_legacy_charge_id_without_double_charge(
+    legacy_attempt,
+):
+    legacy_id = usage_event_id("step-rollout", legacy_attempt)
+    resolved = resolve_charge_event_id("step-rollout", recorded_charge_ids={legacy_id})
+    assert resolved == legacy_id
+
+    events = build_usage_events(
+        _evaluator(["error", "success"]),
+        org_id="org",
+        cell_or_run_id="step-rollout",
+        amount=FEE,
+        charge_event_id=resolved,
+    )
+    charge_events = [event for event in events if event.amount]
+    assert len(charge_events) == 1
+    assert charge_events[0].event_id == legacy_id
+
+
+def test_emit_usage_events_honors_existing_legacy_charge_id(monkeypatch):
+    legacy_id = usage_event_id("step-emit", 1)
+    emitted = []
+    monkeypatch.setattr("ee.jev.metering.credits_per_answer", lambda: FEE)
+    monkeypatch.setattr(
+        "ee.jev.metering._existing_legacy_charge_event_id",
+        lambda run_id, max_attempts=10: legacy_id if run_id == "step-emit" else None,
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.emitter.emit", lambda event: emitted.append(event)
+    )
+
+    emit_usage_events(
+        _evaluator(["error", "success"]), org_id="org", cell_or_run_id="step-emit"
+    )
+
+    charge_events = [event for event in emitted if event.amount]
+    assert len(charge_events) == 1
+    assert charge_events[0].event_id == legacy_id

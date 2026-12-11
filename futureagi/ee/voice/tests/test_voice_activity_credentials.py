@@ -866,3 +866,11 @@ def test_executor_queues_calls_without_a_provider_key():
     from simulate.services.test_executor import TestExecutor
 
     assert "user_api_key" not in inspect.getsource(TestExecutor._execute_call)
+
+
+def test_prepare_call_omits_customer_secrets_from_workflow_history():
+    from ee.voice.temporal.activities.voice_small import prepare_call
+
+    src = inspect.getsource(prepare_call)
+    assert "strip_customer_secrets(call_metadata)" in src
+    assert "client_api_key=None" in src
