@@ -287,7 +287,7 @@ describe("StatusFilterChips", () => {
       expect(group).toHaveTextContent("1/3");
       expect(
         screen.getByLabelText(
-          /closing: Failed.*Met in 2 of 3 trials · failed in trial 1/,
+          /closing: Flaky.*Met in 2 of 3 trials · failed in trial 1/,
         ),
       ).toBeInTheDocument();
     });

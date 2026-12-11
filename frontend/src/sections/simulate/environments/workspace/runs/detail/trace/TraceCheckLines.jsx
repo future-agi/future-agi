@@ -139,6 +139,7 @@ function Row({ item }) {
   const look = STATE[item.state];
   if (item.isSubGoal) {
     const trialsLine = item.trials ? C.trialsLine(item.trials) : null;
+    const flaky = item.state === "flaky";
     const accessibleLabel = [
       subGoalTooltipAccessibleLabel({
         name: item.name,
@@ -147,7 +148,7 @@ function Row({ item }) {
         reason: item.reason,
         evidence: item.evidence,
         citedTurn: item.citedTurn,
-      }),
+      }).replace(/^([^:]*): Failed/, flaky ? `$1: ${C.state.flaky}` : "$&"),
       trialsLine,
     ]
       .filter(Boolean)
@@ -161,6 +162,7 @@ function Row({ item }) {
         evidence={item.evidence}
         citedTurn={item.citedTurn}
         subtitle={trialsLine}
+        verdictLabel={flaky ? { text: C.state.flaky, color: look.color } : null}
       >
         <Stack
           direction="row"
