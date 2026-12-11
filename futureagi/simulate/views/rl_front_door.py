@@ -701,7 +701,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
                 "train_tasks": splits.count("train"),
                 "test_tasks": splits.count("test"),
                 "env_name": playable.public_name,
-                "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+                "base_url": rl_sessions.rl_api_base_url(request),
                 "reward_version": rl_sessions.REWARD_VERSION,
                 "sessions": rows,
             }

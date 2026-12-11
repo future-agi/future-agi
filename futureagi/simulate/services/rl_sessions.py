@@ -37,6 +37,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 import structlog
@@ -46,7 +47,8 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, F, Func, JSONField, Q, Value, When
 from django.db.models.functions import Least
-from django.http import HttpResponse, StreamingHttpResponse
+from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
+from django.http.request import split_domain_port
 from django.utils import timezone
 
 from simulate.models import (
@@ -3536,6 +3538,32 @@ def session_view(session: RlSession) -> dict[str, Any]:
     }
 
 
+def _rl_base_scheme(request: HttpRequest) -> str:
+    """Derive the public scheme from ``BASE_URL`` so proxy-terminated TLS emits ``https``."""
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    scheme = urlsplit(base_url).scheme
+    return scheme or request.scheme or "https"
+
+
+def rl_api_base_url(request: HttpRequest) -> str:
+    """Return the stock-client base URL for the RL API.
+
+    When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
+    using the scheme from ``BASE_URL`` (preserving any non-default port from
+    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1``.
+    """
+    rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
+    for raw_host in rl_hosts:
+        rl_domain, rl_port = split_domain_port(raw_host.strip().lower())
+        rl_domain = rl_domain.rstrip(".")
+        if not rl_domain or "*" in rl_domain or rl_domain.startswith(".") or rl_port:
+            continue
+        _, req_port = split_domain_port(request.get_host())
+        netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
+        return f"{_rl_base_scheme(request)}://{netloc}"
+    return request.build_absolute_uri("/simulate/api/rl/v1")
+
+
 def rl_access(
     request,
     environment_id,
@@ -3603,7 +3631,7 @@ def rl_access(
         "env_name": playable.public_name if served else None,
         # "Train my model" names the environment itself, released or not.
         "model_env_name": environment_name(environment),
-        "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+        "base_url": rl_api_base_url(request),
         "reward_version": REWARD_VERSION,
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
