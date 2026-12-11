@@ -54,6 +54,8 @@ from simulate.models import (
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationMessage,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
@@ -95,6 +97,7 @@ from simulate.pydantic_schemas.agent_fix import (
     ShipPath,
     ShipReadiness,
     Surface,
+    VariationsProgress,
     VerdictTier,
     VerdictTierPart,
 )
@@ -127,6 +130,8 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    admitted_slots,
+    launch_snapshot_digest,
     requested_scenario_keys,
     run_max_duration_seconds,
 )
@@ -136,6 +141,7 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     sub_goal_result,
 )
+from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
 from simulate.services.run_results_v3_scoring import (
     ERRORED_CALL_STATUSES,
@@ -1530,6 +1536,7 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             "fix_run_id",
             "fix_label",
             "state",
+            "scenario_count",
             "run_test_id",
             "test_execution_id",
             "agent_version_id",
@@ -2143,22 +2150,107 @@ def check_run_reusable(run: HostedHarnessJob) -> bool:
     return run.id in reusable_check_run_ids((run.id,))
 
 
-def check_run_parallelism(fix_run: AgentFixRun) -> int:
-    """The parallelism a fix's next check run asks for. Arms compare only at one parallelism,
-    and a baseline can run below the setting: a bundle sealed by an older runtime can hold its
-    agent to one world while a new candidate's would not. So candidates follow the baseline."""
-    baselines = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            fix_run_id__in=fix_lineage(fix_run),
-            agent_version_id=fix_run.base_agent_version_id,
-            state=HostedHarnessJob.State.COMPLETED,
-            deleted=False,
-        ).order_by("-created_at")
+def _baseline_matches_active_runtime(baseline: HostedHarnessJob) -> bool:
+    """Whether an earlier fix's completed baseline ran on the active sandbox snapshot
+    digest and parallelism admission guard. Returns False after a snapshot upgrade,
+    missing recorded digest on a pinned runtime, or admission unlock so retries and
+    next attempts do not stay pinned to 1."""
+    payload = baseline.payload if isinstance(baseline.payload, Mapping) else {}
+    configured = settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+    raw_runtime = payload.get("runtime")
+    runtime = dict(raw_runtime) if isinstance(raw_runtime, Mapping) else {}
+    probe = {
+        **payload,
+        "runtime": {**runtime, "parallelism": configured},
+    }
+    try:
+        active = launch_snapshot_digest(probe).strip()
+    except ValueError:
+        active = sandbox_runtime_policy().digest.strip()
+    attempt = baseline.attempts.order_by("-attempt_number").first()
+    recorded = ((attempt.snapshot_digest if attempt is not None else "") or "").strip()
+    if recorded != active:
+        return False
+    metadata = payload.get("metadata")
+    clamped = (
+        metadata.get("parallelism_clamped") if isinstance(metadata, Mapping) else None
     )
+    if isinstance(clamped, Mapping):
+        raw_admitted = clamped.get("admitted")
+        if raw_admitted and not isinstance(raw_admitted, bool):
+            try:
+                previous_admitted = int(raw_admitted)
+                current_admitted = admitted_slots(probe, active)
+            except (TypeError, ValueError):
+                return False
+            if previous_admitted > 0 and current_admitted > previous_admitted:
+                return False
+    return True
+
+
+def _latched_parallelism(fix_run: AgentFixRun) -> int | None:
+    """The parallelism pinned on ``fix_run`` when it reused an earlier fix's baseline."""
+    notes = fix_run.engine_notes
+    raw = notes.get("check_run_parallelism") if isinstance(notes, Mapping) else None
+    if raw is None:
+        fresh = (
+            AgentFixRun.no_workspace_objects.filter(id=fix_run.id)
+            .values_list("engine_notes", flat=True)
+            .first()
+        )
+        raw = fresh.get("check_run_parallelism") if isinstance(fresh, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return raw
+    return None
+
+
+def check_run_parallelism(
+    fix_run: AgentFixRun, *, for_next_attempt: bool = False
+) -> int:
+    """The parallelism a fix's next check run asks for. Arms compare only at one
+    parallelism, and a baseline can run below the setting: a bundle sealed by an older
+    runtime can hold its agent to one world while a new candidate's would not. So
+    candidates follow the baseline.
+
+    The pre-engine variations run is excluded because candidates never compare against it.
+    A baseline from ``fix_run`` itself, or a parallelism latched when ``fix_run`` reused
+    an earlier fix's baseline, anchors ``fix_run``'s remaining runs so an in-flight engine
+    never sees mismatched arms after a mid-run deploy. An unlatched baseline from an
+    earlier fix in the lineage anchors only when its sandbox snapshot digest and admission
+    guard still match the active runtime, so a runtime upgrade unlocks parallelism."""
+    lineage = fix_lineage(fix_run)
+    baselines_qs = HostedHarnessJob.no_workspace_objects.filter(
+        fix_run_id__in=lineage,
+        agent_version_id=fix_run.base_agent_version_id,
+        state=HostedHarnessJob.State.COMPLETED,
+        deleted=False,
+    ).exclude(fix_label=VARIATIONS_LABEL)
+    if for_next_attempt:
+        baselines = list(baselines_qs.order_by("-created_at"))
+    else:
+        baselines = list(
+            baselines_qs.order_by(
+                Case(
+                    When(fix_run_id=fix_run.id, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                "-created_at",
+            )
+        )
     usable = reusable_check_run_ids([run.id for run in baselines])
+    if not for_next_attempt:
+        for baseline in baselines:
+            if baseline.fix_run_id == fix_run.id and baseline.id in usable:
+                return ran_at(baseline)
+        if len(lineage) > 1 and (latched := _latched_parallelism(fix_run)) is not None:
+            return latched
     for baseline in baselines:
-        if baseline.id in usable:
-            return ran_at(baseline)
+        if baseline.id not in usable:
+            continue
+        if not _baseline_matches_active_runtime(baseline):
+            return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+        return ran_at(baseline)
     return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
 
 
@@ -2167,7 +2259,7 @@ def answers_request(
     *,
     scenario_keys: Sequence[str],
     trials: int | None,
-    parallelism: int,
+    parallelism: int | None,
     usable: bool | None = None,
 ) -> bool:
     """Whether a finished check run answers a request for these scenarios (in any order),
@@ -2175,12 +2267,13 @@ def answers_request(
     running it. An attempt may ask for the same scenarios in another order, and the hold
     counts that run as read again (_reused_baselines). A run at another parallelism is not
     comparable (ran_at), and one whose trials mostly errored is not reusable, so both run
-    again."""
+    again; ``parallelism=None`` skips the parallelism check for non-comparative runs such
+    as variations."""
     metadata = (run.payload or {}).get("metadata") or {}
     if not (
         sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
-        and ran_at(run) == parallelism
+        and (parallelism is None or ran_at(run) == parallelism)
     ):
         return False
     return check_run_reusable(run) if usable is None else usable
@@ -2203,7 +2296,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     if not finished:
         return []
     newest = (finished[-1].payload or {}).get("metadata") or {}
-    parallelism = check_run_parallelism(attempt_of)
+    parallelism = check_run_parallelism(attempt_of, for_next_attempt=True)
     usable = reusable_check_run_ids([run.id for run in finished])
     matching = [
         run
@@ -2402,8 +2495,8 @@ def graded_check_runs(
         ).order_by("created_at")
     )
     labels = {run.fix_label for run in [*own, *adopted]}
-    # Newest first, as _finished_earlier reads again: parallelism only falls along
-    # a lineage, so each repeat's newest claimed run is the one this fix compared.
+    # Newest first, as _finished_earlier reads again: each repeat's newest
+    # claimed run is the one this fix compared.
     graded_earlier = [
         run
         for run in HostedHarnessJob.no_workspace_objects.filter(
@@ -3482,6 +3575,287 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         ship=ship_readiness(version_id, source_run),
         agent_constraints=constraints if version is not None else None,
     )
+
+
+_FINISHED_CHECK_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
+)
+
+
+def preload_variations_progress(
+    fix_runs: Sequence[AgentFixRun],
+) -> dict[UUID, VariationsProgress | None]:
+    """Batch-load Step 1 variation progress for active runs on the variations step so
+    list and detail reads stay free of N+1 queries."""
+    active = [
+        run
+        for run in fix_runs
+        if run.step == FixStep.VARIATIONS.value
+        and run.state in AgentFixRun.ACTIVE_STATES
+    ]
+    if not active:
+        return {}
+
+    now = timezone.now()
+    requests = {run.id: FixRequest.model_validate(run.request) for run in active}
+
+    uncached_source_ids = {
+        run.source_run_id
+        for run in active
+        if run.source_run_id is not None and not AgentFixRun.source_run.is_cached(run)
+    }
+    live_source_ids: set[UUID] = set()
+    if uncached_source_ids:
+        live_source_ids.update(
+            HostedHarnessJob.no_workspace_objects.filter(
+                id__in=uncached_source_ids, deleted=False
+            ).values_list("id", flat=True)
+        )
+    for run in active:
+        if (
+            run.source_run_id is not None
+            and AgentFixRun.source_run.is_cached(run)
+            and run.source_run is not None
+            and not run.source_run.deleted
+        ):
+            live_source_ids.add(run.source_run_id)
+
+    sources_with_executions: set[UUID] = set()
+    failing_keys_by_source: dict[UUID, set[str]] = defaultdict(set)
+    if live_source_ids:
+        for (
+            job_id,
+            scenario_key,
+            call_metadata,
+        ) in HostedHarnessExecution.no_workspace_objects.filter(
+            job_id__in=live_source_ids
+        ).values_list(
+            "job_id",
+            "source_scenario__scenario_key",
+            "call_execution__call_metadata",
+        ):
+            sources_with_executions.add(job_id)
+            receipt = graded_call_receipt(call_metadata)
+            judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
+            if any(held is False for held in judged.values()):
+                failing_keys_by_source[job_id].add(scenario_key)
+
+    writing = [run for run in active if run.suite_version_id is None]
+    checking = [run for run in active if run.suite_version_id is not None]
+
+    turn_by_run: dict[UUID, tuple[UUID, int, datetime]] = {}
+    if writing:
+        client_to_run = {f"fix-{run.id}-variations": run.id for run in writing}
+        commands = list(
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation__job_id__in=[
+                    run.environment_id
+                    for run in writing
+                    if run.environment_id is not None
+                ],
+                client_request_id__in=list(client_to_run),
+            ).values("id", "conversation_id", "client_request_id")
+        )
+        if commands:
+            conv_ids = {row["conversation_id"] for row in commands}
+            cmd_id_strs = [str(row["id"]) for row in commands]
+            starts: dict[tuple[UUID, str], tuple[int, datetime]] = {}
+            for conv_id, seq, emitted_at, payload in (
+                HostedHarnessConversationEvent.no_workspace_objects.filter(
+                    conversation_id__in=conv_ids,
+                    kind="turn_started",
+                    payload__command_message_id__in=cmd_id_strs,
+                )
+                .order_by("sequence")
+                .values_list("conversation_id", "sequence", "emitted_at", "payload")
+            ):
+                cmd_msg_id = str((payload or {}).get("command_message_id") or "")
+                if cmd_msg_id:
+                    starts[(conv_id, cmd_msg_id)] = (seq, emitted_at)
+            for row in commands:
+                client_id = row["client_request_id"]
+                run_id = client_to_run.get(client_id) if client_id else None
+                if run_id is None:
+                    continue
+                started = starts.get((row["conversation_id"], str(row["id"])))
+                if started is not None:
+                    turn_by_run[run_id] = (row["conversation_id"], *started)
+
+    submitted_by_run: dict[UUID, int] = {}
+    if turn_by_run:
+        boundary_q = Q()
+        for conv_id, start_seq, _ in turn_by_run.values():
+            boundary_q |= Q(conversation_id=conv_id, sequence__gt=start_seq)
+        boundaries = list(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                boundary_q,
+                kind__in=("turn_started", "turn_completed", "turn_interrupted"),
+            )
+            .order_by("conversation_id", "sequence")
+            .values_list("conversation_id", "sequence")
+        )
+        end_seq_by_run: dict[UUID, int | None] = {}
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            end_seq_by_run[run_id] = next(
+                (
+                    seq
+                    for b_conv, seq in boundaries
+                    if b_conv == conv_id and seq > start_seq
+                ),
+                None,
+            )
+        tool_q = Q()
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            span = Q(conversation_id=conv_id, sequence__gt=start_seq)
+            if (end_seq := end_seq_by_run[run_id]) is not None:
+                span &= Q(sequence__lt=end_seq)
+            tool_q |= span
+        submitted_events = list(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                tool_q,
+                kind="tool_started",
+                payload__tool="submit_scenario",
+            ).values_list("conversation_id", "sequence")
+        )
+        for run_id, (conv_id, start_seq, _) in turn_by_run.items():
+            end_seq = end_seq_by_run[run_id]
+            submitted_by_run[run_id] = sum(
+                1
+                for e_conv, e_seq in submitted_events
+                if e_conv == conv_id
+                and e_seq > start_seq
+                and (end_seq is None or e_seq < end_seq)
+            )
+
+    suite_versions_by_id: dict[UUID, HarnessSuiteVersion] = {}
+    uncached_sv_ids = {
+        run.suite_version_id
+        for run in checking
+        if run.suite_version_id is not None
+        and not AgentFixRun.suite_version.is_cached(run)
+    }
+    if uncached_sv_ids:
+        for suite_row in HarnessSuiteVersion.no_workspace_objects.filter(
+            id__in=uncached_sv_ids
+        ).only("id", "fix_run_id", "documents"):
+            suite_versions_by_id[suite_row.id] = suite_row
+    for run in checking:
+        if (
+            run.suite_version_id is not None
+            and AgentFixRun.suite_version.is_cached(run)
+            and run.suite_version is not None
+        ):
+            suite_versions_by_id[run.suite_version_id] = run.suite_version
+
+    check_jobs: dict[UUID, HostedHarnessJob | None] = {}
+    uncached_check_run_ids: list[UUID] = []
+    for run in checking:
+        prefetched: list[HostedHarnessJob] | None = getattr(run, "check_run_list", None)
+        if prefetched is not None:
+            check_jobs[run.id] = next(
+                (r for r in reversed(prefetched) if r.fix_label == VARIATIONS_LABEL),
+                None,
+            )
+        else:
+            uncached_check_run_ids.append(run.id)
+    if uncached_check_run_ids:
+        for job in (
+            HostedHarnessJob.no_workspace_objects.filter(
+                fix_run_id__in=uncached_check_run_ids,
+                fix_label=VARIATIONS_LABEL,
+            )
+            .only("id", "fix_run_id", "scenario_count")
+            .order_by("-created_at")
+        ):
+            if job.fix_run_id is not None and job.fix_run_id not in check_jobs:
+                check_jobs[job.fix_run_id] = job
+    job_ids = [
+        check_job.id for check_job in check_jobs.values() if check_job is not None
+    ]
+    checked_by_job: dict[UUID, int] = {}
+    if job_ids:
+        checked_by_job = dict(
+            HostedHarnessExecution.no_workspace_objects.filter(
+                job_id__in=job_ids,
+                call_execution__status__in=_FINISHED_CHECK_CALL_STATUSES,
+            )
+            .values("job_id")
+            .annotate(n=Count("id"))
+            .values_list("job_id", "n")
+        )
+
+    out: dict[UUID, VariationsProgress | None] = {}
+    for run in active:
+        req = requests[run.id]
+        orig_keys = [
+            key for key in req.target_scenario_keys if key not in req.variation_parents
+        ]
+        if (
+            run.source_run_id is not None
+            and run.source_run_id in sources_with_executions
+        ):
+            failing_keys = failing_keys_by_source[run.source_run_id]
+            failing_count = sum(1 for key in orig_keys if key in failing_keys)
+        else:
+            failing_count = len(orig_keys)
+        target_count = failing_count * VARIATIONS_PER_CASE
+
+        if run.suite_version_id is None:
+            turn = turn_by_run.get(run.id)
+            raw_submitted = submitted_by_run.get(run.id, 0)
+            submitted_count = (
+                min(raw_submitted, target_count) if target_count > 0 else raw_submitted
+            )
+            origin = turn[2] if turn is not None else (run.started_at or run.created_at)
+            out[run.id] = VariationsProgress(
+                phase="writing",
+                target_count=target_count,
+                submitted_count=submitted_count,
+                written_count=0,
+                checked_count=0,
+                check_total=0,
+                elapsed_seconds=max(0, int((now - origin).total_seconds())),
+            )
+            continue
+
+        suite_ver = suite_versions_by_id.get(run.suite_version_id)
+        written_count = len(written_variations(suite_ver))
+        check_job = check_jobs.get(run.id)
+        check_total = int(check_job.scenario_count) if check_job is not None else 0
+        checked_count = (
+            min(int(checked_by_job.get(check_job.id, 0)), check_total)
+            if check_job is not None
+            else 0
+        )
+        origin = run.started_at or run.created_at
+        out[run.id] = VariationsProgress(
+            phase="checking",
+            target_count=target_count,
+            submitted_count=0,
+            written_count=written_count,
+            checked_count=checked_count,
+            check_total=check_total,
+            elapsed_seconds=max(0, int((now - origin).total_seconds())),
+        )
+    return out
+
+
+def variations_progress(
+    fix_run: AgentFixRun,
+    *,
+    preloaded: Mapping[UUID, VariationsProgress | None] | None = None,
+) -> VariationsProgress | None:
+    """Live Step 1 variation progress for an active run on the variations step; None otherwise."""
+    if (
+        fix_run.step != FixStep.VARIATIONS.value
+        or fix_run.state not in AgentFixRun.ACTIVE_STATES
+    ):
+        return None
+    if preloaded is not None:
+        return preloaded.get(fix_run.id)
+    return preload_variations_progress([fix_run]).get(fix_run.id)
 
 
 # Sandbox-free verify-change and recheck runs do not occupy an Epoch engine sandbox slot.

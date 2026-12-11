@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, userEvent } from "src/utils/test-utils";
+import { functionCallTranscriptRows } from "src/api/simulate-environments/runDetail";
 import TranscriptView from "../TranscriptView";
 import useVoiceAudioStore, { VoiceAudioScope } from "../voiceAudioStore";
 
@@ -105,6 +106,34 @@ describe("background activity in the transcript", () => {
       name: "View span lookup_order, tool call, from 0:03.0 to 0:04.0 after call start",
     });
     expect(tool).toHaveTextContent("Tool calllookup_order0:03.0–0:04.0");
+  });
+
+  it("keeps activity anchored on a function call drawn inside a group, above the group", () => {
+    // Two function-call turns in a row draw as one group at the first; the
+    // activity is anchored on the second, which has no row of its own.
+    renderInScope(
+      <TranscriptView
+        transcript={[
+          transcript[0],
+          ...functionCallTranscriptRows([
+            { id: "fc-1", name: "find_order", start_time_seconds: 2 },
+            { id: "fc-2", name: "track_parcel", start_time_seconds: 2.2 },
+          ]),
+          transcript[2],
+        ]}
+        activity={[row({ name: "send_receipt", anchorTurnId: "fc-2" })]}
+        onSelectActivity={vi.fn()}
+      />,
+    );
+
+    const activity = screen.getByRole("button", {
+      name: "View span send_receipt, tool call, from 0:03.0 to 0:04.0 after call start",
+    });
+    const [group] = screen.getAllByTestId("tool-call-row");
+    expect(
+      activity.compareDocumentPosition(group) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("puts trailing and ungroupable activity after the speech", () => {
