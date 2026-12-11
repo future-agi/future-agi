@@ -1523,8 +1523,22 @@ def is_cloud_billing_active() -> bool:
     return bool(DeploymentMode.is_cloud())
 
 
+RL_ENVIRONMENT_MODEL_MULTIPLIER = Decimal("1.2")
+DEFAULT_SANDBOX_VCPUS = Decimal("2")
+DEFAULT_SANDBOX_RAM_GIB = Decimal("4")
+
+_V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
+    "sandbox_vcpu_hours": Decimal("0.048"),
+    "sandbox_ram_gib_hours": Decimal("0.015"),
+    "sandbox_seconds": Decimal("0.048") / Decimal("3600"),
+    "sandbox_cpu_seconds": Decimal("0.048") / Decimal("3600"),
+    "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
+    "rl_environment_model_usd": RL_ENVIRONMENT_MODEL_MULTIPLIER,
+}
+
+
 def billed_ai_usd(usd: Decimal) -> Decimal:
-    """What a model call bills the organization, in US dollars: its cost at the AI markup."""
+    """What a non-RL platform AI call bills the organization, in US dollars (1.0x)."""
     if is_oss():
         return usd
     from ee.usage.services.config import BillingConfig
@@ -1532,9 +1546,59 @@ def billed_ai_usd(usd: Decimal) -> Decimal:
     return usd * BillingConfig.get().get_ai_cost_markup()
 
 
+def billed_rl_environment_model_usd(usd: Decimal) -> Decimal:
+    """What an RL Environment / Simulate model call bills the organization (1.2x)."""
+    if is_oss():
+        return usd
+    return (Decimal(str(usd)) * RL_ENVIRONMENT_MODEL_MULTIPLIER).quantize(
+        Decimal("0.000001")
+    )
+
+
+def emit_rl_environment_model_usage(
+    org_id: Any,
+    provider_cost_usd: Decimal | float | int,
+    *,
+    event_id: str | None = None,
+    workspace_id: Any = None,
+    harness_job_id: Any = None,
+    attempt_id: Any = None,
+    properties: dict[str, Any] | None = None,
+) -> bool:
+    """Emit raw RL environment model provider cost in micros so Pricing V2 rates it at 1.2x."""
+    if is_oss():
+        return False
+    cost_usd = Decimal(str(provider_cost_usd or 0))
+    micros = int((cost_usd * Decimal("1000000")).quantize(Decimal("1")))
+    if micros <= 0:
+        return False
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    payload_props: dict[str, Any] = {
+        "source": "rl_environment",
+        "workspace_id": str(workspace_id or ""),
+        "harness_job_id": str(harness_job_id or ""),
+        "attempt_id": str(attempt_id or ""),
+        **(properties or {}),
+    }
+    emit(
+        UsageEvent(
+            event_id=event_id
+            or str(uuid5(UUID(str(attempt_id or org_id)), f"rl-model:{micros}")),
+            org_id=str(org_id),
+            event_type="rl_environment_model_micros",
+            amount=micros,
+            timestamp=timezone.now(),
+            properties=payload_props,
+        )
+    )
+    return True
+
+
 def _paid_unit_usd(config, dimension: str) -> Decimal:
-    """The first price a dimension charges past its free tiers."""
-    return next(
+    """The first price a dimension charges past its free tiers (with V2 sandbox/RL fallbacks)."""
+    legacy = next(
         (
             tier.price_per_unit
             for tier in config.get_pricing_tiers(dimension)
@@ -1542,6 +1606,9 @@ def _paid_unit_usd(config, dimension: str) -> Decimal:
         ),
         Decimal(0),
     )
+    if legacy > 0:
+        return legacy
+    return _V2_FALLBACK_UNIT_USD.get(dimension, Decimal(0))
 
 
 def _is_run_job(job: HostedHarnessJob) -> bool:
@@ -1900,10 +1967,107 @@ def harness_consumption(
     return consumption
 
 
+def _resolve_attempt_sandbox_resources(
+    attempt: HostedHarnessAttempt,
+    *,
+    vcpus: Decimal | float | int | None = None,
+    ram_gib: Decimal | float | int | None = None,
+) -> tuple[Decimal, Decimal]:
+    """Resolve active sandbox vCPU and RAM GiB allotment for metering."""
+    eff_vcpus = Decimal(str(vcpus)) if vcpus is not None else DEFAULT_SANDBOX_VCPUS
+    eff_ram = Decimal(str(ram_gib)) if ram_gib is not None else DEFAULT_SANDBOX_RAM_GIB
+    payload = getattr(getattr(attempt, "job", None), "payload", None) or {}
+    sbx_cfg = payload.get("sandbox") if isinstance(payload, dict) else None
+    if isinstance(sbx_cfg, dict):
+        if vcpus is None and sbx_cfg.get("vcpus"):
+            eff_vcpus = Decimal(str(sbx_cfg["vcpus"]))
+        if ram_gib is None and sbx_cfg.get("ram_gib"):
+            eff_ram = Decimal(str(sbx_cfg["ram_gib"]))
+    return max(Decimal("0"), eff_vcpus), max(Decimal("0"), eff_ram)
+
+
+def _emit_sandbox_runtime_delta(
+    attempt: HostedHarnessAttempt,
+    *,
+    delta_seconds: float,
+    billed_end_seconds: float,
+    vcpus: Decimal,
+    ram_gib: Decimal,
+    now: datetime,
+) -> bool:
+    """Emit idempotent Pricing V2 sandbox_vcpu_seconds & sandbox_ram_gib_seconds events."""
+    if delta_seconds <= 0 or not is_cloud_billing_active():
+        return False
+    job = getattr(attempt, "job", None)
+    org_id = getattr(job, "organization_id", None)
+    if not org_id:
+        return False
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return False
+
+    delta_dec = Decimal(str(delta_seconds))
+    watermark_key = f"{int(round(billed_end_seconds * 1000))}"
+    attempt_uuid = UUID(str(attempt.id))
+    base_props = {
+        "source": "rl_environment_sandbox",
+        "source_id": str(job.id),
+        "harness_job_id": str(job.id),
+        "attempt_id": str(attempt.id),
+        "workspace_id": str(getattr(job, "workspace_id", "") or ""),
+        "active_seconds": round(delta_seconds, 6),
+        "vcpus": float(vcpus),
+        "ram_gib": float(ram_gib),
+    }
+    vcpu_seconds = float((delta_dec * vcpus).quantize(Decimal("0.000001")))
+    ram_gib_seconds = float((delta_dec * ram_gib).quantize(Decimal("0.000001")))
+    emitted = False
+    if vcpu_seconds > 0:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(attempt_uuid, f"sandbox_vcpu_seconds:{watermark_key}")
+                ),
+                org_id=str(org_id),
+                event_type="sandbox_vcpu_seconds",
+                amount=vcpu_seconds,
+                timestamp=now,
+                properties=base_props,
+            )
+        )
+        emitted = True
+    if ram_gib_seconds > 0:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(attempt_uuid, f"sandbox_ram_gib_seconds:{watermark_key}")
+                ),
+                org_id=str(org_id),
+                event_type="sandbox_ram_gib_seconds",
+                amount=ram_gib_seconds,
+                timestamp=now,
+                properties=base_props,
+            )
+        )
+        emitted = True
+    return emitted
+
+
 def record_sandbox_runtime(
-    attempt: HostedHarnessAttempt, *, started: bool = False, final: bool = False
+    attempt: HostedHarnessAttempt,
+    *,
+    started: bool = False,
+    final: bool = False,
+    vcpus: Decimal | float | int | None = None,
+    ram_gib: Decimal | float | int | None = None,
 ) -> None:
-    """Observe provision-to-confirmed-teardown duration without billing it."""
+    """Observe provision-to-confirmed-teardown duration and emit idempotent V2 sandbox
+    compute metering events (sandbox_vcpu_seconds + sandbox_ram_gib_seconds, OME-1601)."""
+    delta_seconds = 0.0
+    total_seconds = 0.0
+    now = timezone.now()
     with transaction.atomic():
         current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
@@ -1911,13 +2075,30 @@ def record_sandbox_runtime(
         observation = dict(current.sandbox_runtime or {})
         if observation.get("ended_at") or (not observation and not started):
             return
-        now = timezone.now()
         observation.setdefault("started_at", now.isoformat())
         began = parse_datetime(observation["started_at"])
-        observation["seconds"] = max(0.0, (now - began).total_seconds())
+        total_seconds = max(0.0, (now - began).total_seconds())
+        prev_billed = float(observation.get("billed_seconds") or 0.0)
+        delta_seconds = max(0.0, total_seconds - prev_billed)
+        observation["seconds"] = total_seconds
         observation["observed_at"] = now.isoformat()
         if final:
             observation["ended_at"] = now.isoformat()
+        if delta_seconds > 0 and is_cloud_billing_active():
+            eff_vcpus, eff_ram = _resolve_attempt_sandbox_resources(
+                current, vcpus=vcpus, ram_gib=ram_gib
+            )
+            if _emit_sandbox_runtime_delta(
+                current,
+                delta_seconds=delta_seconds,
+                billed_end_seconds=total_seconds,
+                vcpus=eff_vcpus,
+                ram_gib=eff_ram,
+                now=now,
+            ):
+                observation["billed_seconds"] = total_seconds
+                observation["billed_vcpus"] = float(eff_vcpus)
+                observation["billed_ram_gib"] = float(eff_ram)
         current.sandbox_runtime = observation
         current.save(update_fields=["sandbox_runtime", "updated_at"])
 
