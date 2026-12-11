@@ -21,11 +21,13 @@ Mirrors JudgeAgent.run() + _execute_tool() + _compact_old_tool_results().
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, Optional
 
 import structlog
 
+from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.turing.client import TuringClient
@@ -36,6 +38,7 @@ from ee.agenthub.eval_orchestrator.tools import (
     TOOL_GET_FEEDBACK_EXAMPLES,
     TOOL_CALL_MCP,
 )
+from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
     build_trace_outline,
     serialize_span_full,
@@ -43,6 +46,16 @@ from ee.agenthub.eval_orchestrator.utils import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def _parse_kb_id(value: Any) -> uuid.UUID | None:
+    """Parse a knowledge base id in any form uuid.UUID accepts, else None."""
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +82,11 @@ class EvalConfig:
     eval_template_id: Optional[str] = None  # for feedback retrieval; None on first run
     kb_id: Optional[str] = None  # connected KB id, or None
     available_resources: Optional[dict] = None  # from gather_available_resources()
+
+    # Caller scope. When set, data reads are limited to this organization and
+    # workspace instead of the organization the source belongs to.
+    organization_id: str | None = None
+    workspace: Any = None  # accounts.models.Workspace
 
 
 class InputResolver:
@@ -178,6 +196,9 @@ class EvalOrchestrator:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+        # Formalization and run_eval tokens by model, for billing: run_eval
+        # can use a different model on each call.
+        self._model_token_usage: dict[str, dict] = {}
         # Auto-detected media — pre-populated at init from the source data,
         # also updated by inspect_data calls. Used as fallback in run_eval
         # when the agent doesn't explicitly pass the `media` parameter.
@@ -498,12 +519,27 @@ class EvalOrchestrator:
         else:
             return {"error": f"Unknown target_type: {target_type}"}
 
+    def _scope_to_caller(self, qs: Any, owner: str) -> Any:
+        """Limit ``qs`` to the caller's organization and workspace.
+
+        ``owner`` is the lookup path to the owning dataset or project.
+        """
+        org_id = self._org_id
+        if org_id:
+            qs = qs.filter(**{f"{owner}__organization_id": org_id})
+        workspace = self.eval_config.workspace
+        if workspace is not None:
+            from model_hub.utils.workspace_scope import workspace_filter
+
+            qs = qs.filter(
+                workspace_filter(workspace, field_name=f"{owner}__workspace")
+            )
+        return qs
+
     def _inspect_span(self, span_id: str, depth: str) -> dict:
         from tracer.models.observation_span import ObservationSpan
 
-        qs = ObservationSpan.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
         span = qs.get(id=span_id)
         if depth == "overview":
             return {
@@ -523,9 +559,7 @@ class EvalOrchestrator:
         from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
 
-        qs = Trace.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(Trace.objects.all(), "project")
         trace = qs.get(id=trace_id)
         spans = ObservationSpan.objects.filter(trace_id=trace_id).order_by(
             "start_time", "created_at"
@@ -551,9 +585,7 @@ class EvalOrchestrator:
         from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
 
-        qs = TraceSession.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(TraceSession.objects.all(), "project")
         session = qs.get(id=session_id)
         traces = Trace.objects.filter(session_id=session_id)
 
@@ -593,9 +625,7 @@ class EvalOrchestrator:
     def _inspect_dataset_row(self, row_id: str, depth: str) -> dict:
         from model_hub.models.develop_dataset import Row, Cell
 
-        qs = Row.objects.all()
-        if self._org_id:
-            qs = qs.filter(dataset__organization_id=self._org_id)
+        qs = self._scope_to_caller(Row.objects.all(), "dataset")
         row = qs.get(id=row_id)
         cells = Cell.objects.filter(row=row).select_related("column")
         result_cells = {}
@@ -612,9 +642,9 @@ class EvalOrchestrator:
     def _inspect_cell(self, cell_id: str) -> dict:
         from model_hub.models.develop_dataset import Cell
 
-        qs = Cell.objects.select_related("column", "row")
-        if self._org_id:
-            qs = qs.filter(dataset__organization_id=self._org_id)
+        qs = self._scope_to_caller(
+            Cell.objects.select_related("column", "row"), "row__dataset"
+        )
         cell = qs.get(id=cell_id)
         data_type = getattr(cell.column, "data_type", "text")
         # Auto-detect media for run_eval fallback
@@ -743,11 +773,18 @@ class EvalOrchestrator:
             elif any(seg in lower for seg in ("/documents/", ".pdf")):
                 self._collect_media("document", url)
 
-    def _tool_search_data(self, keyword: str, scope: str = "all") -> dict:
+    def _tool_search_data(self, keyword: str = "", scope: str = "all") -> dict:
         """
         Search across input data for a keyword.
         Mirrors JudgeAgent._tool_search_spans() but scope-aware.
         """
+        if not isinstance(keyword, str) or not keyword.strip():
+            return {
+                "error": "Provide a non-blank string for keyword.",
+                "matches": [],
+                "count": 0,
+            }
+
         from tracer.models.observation_span import ObservationSpan
 
         results = []
@@ -826,6 +863,14 @@ class EvalOrchestrator:
         """Search the connected knowledge base via KBIndexer."""
         from model_hub.utils.kb_indexer import KBIndexer
 
+        # Only the knowledge base connected on the eval config can be searched.
+        # Ids are compared as UUIDs so case and hyphenation do not matter.
+        connected_uuid = _parse_kb_id(self.eval_config.kb_id)
+        requested_uuid = _parse_kb_id(kb_id)
+        if connected_uuid is None or requested_uuid != connected_uuid:
+            return {"error": "Knowledge base not found.", "chunks": []}
+        kb_id = str(connected_uuid)
+
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
             if "kb" not in self._resources_used:
@@ -837,10 +882,13 @@ class EvalOrchestrator:
 
     def _resolve_organization_id(self) -> Optional[str]:
         """
-        Derive organization_id from the source object rather than requiring
-        the caller to pass it in — mirrors how eval_runner derives it from
-        the dataset/row rather than expecting it as an explicit argument.
+        Use the caller's organization when the config carries one. Otherwise
+        derive organization_id from the source object — mirrors how
+        eval_runner derives it from the dataset/row.
         """
+        if self.eval_config.organization_id:
+            return str(self.eval_config.organization_id)
+
         scope = self.eval_config.input_scope
         source_id = self.eval_config.source_id
         try:
@@ -1181,6 +1229,7 @@ Respond with ONLY the JSON object, no markdown fences."""
             self._formalization_token_usage["completion_tokens"] += usage.get(
                 "completion_tokens", 0
             )
+            self._add_model_usage(flash_config.model_name, usage)
 
             return self._parse_json_response(response)
         except Exception as e:
@@ -1271,6 +1320,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         else:
             eval_turing_client = None
             eval_llm = LLM(
+                is_judge=True,
                 provider=model_config.provider,
                 model_name=model_config.model_name,
                 temperature=0.1,
@@ -1317,12 +1367,20 @@ Respond with ONLY the JSON object, no markdown fences."""
         except Exception as e:
             logger.error("_tool_run_eval LLM call failed", model=model, error=str(e))
             return {"error": f"Eval LLM call failed: {e}"}
+        # No verdict: never let the choice fallback below turn it into a pass.
+        # A reply with a missing, null or blank "result" carries no verdict either.
+        parsed = {} if is_blank(response) else self._parse_json_response(response)
+        verdict = parsed.get("result") if isinstance(parsed, dict) else None
+        if verdict is None or (isinstance(verdict, str) and not verdict.strip()):
+            logger.error("_tool_run_eval empty judge response", model=model)
+            return {"error": "Eval LLM call failed: Empty response from model"}
 
         # Track eval call stats
         self._eval_calls += 1
         self._model_used = model  # last model used wins
         self._eval_token_usage["prompt_tokens"] += usage.get("prompt_tokens", 0)
         self._eval_token_usage["completion_tokens"] += usage.get("completion_tokens", 0)
+        self._add_model_usage(model_config.model_name, usage)
 
         result = self._parse_eval_response(response, choices)
         result["model_used"] = model_config.model_name
@@ -1557,6 +1615,43 @@ Respond with ONLY the JSON object, no markdown fences."""
                         self._execute_tool("submit_result", tc2.get("params", {}))
         except Exception as e:
             logger.error("_force_final_submission failed", error=str(e))
+
+    # ------------------------------------------------------------------
+    # Billable usage
+    # ------------------------------------------------------------------
+
+    def _add_model_usage(self, model_name: str, usage: Any) -> None:
+        """Add one formalization or run_eval call's tokens to its model."""
+        entry = usage_entry(model_name, usage)
+        if entry is None:
+            return
+        totals = self._model_token_usage.setdefault(
+            model_name, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        )
+        for key in totals:
+            totals[key] += entry[key]
+
+    def billable_usage(self) -> list[dict]:
+        """Tokens this run's model calls used so far, by model (usage.py).
+
+        The orchestrator turns are read from their client, which keeps the
+        run's running total; ``_orchestrator_token_usage`` adds that total
+        again on every turn, so it is not used here. The scout's call is
+        not included: the caller made it.
+        """
+        if self._orchestrator_is_turing:
+            client_usage = getattr(self.turing_client, "token_usage", None)
+        else:
+            client_usage = getattr(self.llm, "token_usage", None)
+        entries = []
+        entry = usage_entry(self._orchestrator_model, client_usage)
+        if entry:
+            entries.append(entry)
+        for model_name, usage in self._model_token_usage.items():
+            entry = usage_entry(model_name, usage)
+            if entry:
+                entries.append(entry)
+        return entries
 
     # ------------------------------------------------------------------
     # Final result builder

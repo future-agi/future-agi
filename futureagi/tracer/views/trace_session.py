@@ -5,6 +5,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from functools import wraps
+from typing import Any
 
 try:
     import orjson
@@ -49,7 +50,11 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixin,
+    no_rows_q,
+    withholds_workspace_rows,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
@@ -148,6 +153,11 @@ from tracer.services.clickhouse.v2.query_builders.session_detail import (
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+    hydration_window,
+    session_evidence_key,
+    session_trace_evidence_query,
+)
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.filter_attestation import (
@@ -160,6 +170,16 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    TracePageRecordingGate,
+    read_trace_evidence,
+    request_organization,
+    request_recording_memo,
+    spans_may_link_a_call,
+    strict_mode_payload,
+)
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
     BOUNDED_SESSION_EXPORT_PAGE_SIZE,
@@ -582,6 +602,128 @@ def _aggregate_session_attribute_rows(rows):
     return aggregated
 
 
+def _session_evidence_execute(
+    sql: str,
+    params: dict[str, Any],
+    statement_settings: dict[str, Any],
+    timeout_ms: int,
+) -> list[dict[str, Any]]:
+    """Run one statement of a session page's evidence read.
+
+    As ``evidence_execute`` runs it: its own settings are sent as given,
+    merged with none of the list's read settings, and the server stops it at
+    ``timeout_ms`` (what is left of the list's wall), never later than one
+    enrichment read of the page.
+    """
+    # Looked up when the statement runs, so a stand-in for it is seen here.
+    from tracer.services import simulation_recordings
+
+    return simulation_recordings.evidence_execute(
+        sql,
+        params,
+        statement_settings,
+        min(int(timeout_ms), int(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)),
+    )
+
+
+def _withheld_page_sessions(
+    request: Any,
+    *,
+    attribute_rows: list[dict[str, Any]],
+    candidates: list[tuple[str, str]],
+    project_id: str | None,
+    project_ids: list[str] | None,
+    filters: list[dict[str, Any]],
+    window: tuple[int, int] | None,
+    read_deadline: ReadDeadline,
+) -> set[str]:
+    """The sessions of a hydrated page served in strict mode (no URL at all).
+
+    A session is served in strict mode, its attributes and both messages
+    included, where any trace it holds is withheld, as the trace detail
+    withholds it; any other session is served as stored. Its traces are read
+    only where the organization has any simulation call, or is unknown, or
+    a root attribute row of the page names a call or a simulation mark
+    (``spans_may_link_a_call``, asked here on the request thread into the
+    request's memo) or holds a simulation mark among its resource paths (the
+    ``has_resource_mark`` flag of the hydration row); elsewhere no session is
+    withheld. The read's statements
+    are built from the request inputs the view handed its builder and the
+    page's ``(project_id, session_id)`` candidates
+    (``session_trace_evidence_query``), and run in a worker after the
+    hydration, under ``read_deadline``. The organization, the gate's call
+    lookups (``TracePageRecordingGate``) and the fold run here, on the
+    request thread. A read that fails, runs out of time or decides nothing
+    of a session raises: the page has no verdict.
+    """
+    organization = request_organization(request)
+    memo = request_recording_memo(request)
+    roots = [
+        (
+            session_evidence_key(row.get("session_id", "")),
+            _merge_session_attribute_sources(row),
+        )
+        for row in attribute_rows
+    ]
+    attributes = [row_attributes for _, row_attributes in roots]
+    # A root whose resource paths hold a simulation mark starts the read too
+    # (the flag is read from the hydration rows and is never served).
+    if not any(row.get("has_resource_mark") for row in attribute_rows) and (
+        not spans_may_link_a_call(
+            organization,
+            [(row_attributes, None) for row_attributes in attributes],
+            memo,
+        )
+    ):
+        return set()
+    scope = session_trace_evidence_query(
+        project_id=project_id,
+        project_ids=project_ids,
+        filters=filters,
+        candidates=candidates,
+        window=window,
+    )
+    # Statements only: no Postgres lookup runs in the worker.
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = pool.submit(
+            read_trace_evidence,
+            scope,
+            execute=_session_evidence_execute,
+            deadline=read_deadline,
+        )
+        evidence = future.result(timeout=read_deadline.remaining_ms() / 1000)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    keys = sorted(
+        {key for traces in evidence.session_traces.values() for key in traces}
+    )
+    # One gate for the page: each root attribute row by its own links, and
+    # each trace of a session by every physical row of it. A trace the read
+    # decided nothing of is withheld by the gate.
+    gate = TracePageRecordingGate(
+        organization,
+        [*attributes, *({} for _ in keys)],
+        [*(None for _ in attributes), *keys],
+        evidence=evidence,
+        memo=memo,
+    )
+    withheld = set(evidence.strict_sessions)
+    for session_id, traces in evidence.session_traces.items():
+        if any(gate.withholds_trace(key) for key in traces):
+            withheld.add(session_id)
+    for session_id, row_attributes in roots:
+        if gate.withholds(row_attributes):
+            withheld.add(session_id)
+    # A page session the read decided nothing of has no verdict.
+    withheld.update(
+        session_evidence_key(session_id)
+        for _, session_id in candidates
+        if session_evidence_key(session_id) not in evidence.session_traces
+    )
+    return withheld
+
+
 def _resolve_session_ids_to_canonical(
     analytics,
     session_ids,
@@ -638,39 +780,27 @@ def _resolve_session_ids_to_canonical(
 
 def _expand_session_group(
     analytics,
-    canonical_session_id: str,
+    requested_session_id: str,
     *,
     deadline: ReadDeadline | None = None,
 ) -> tuple[str, ...]:
-    """Return all trace_session_ids (old + new) that share the same canonical.
+    """Expand either an old or a new ID to its group; an unmapped ID stands alone."""
+    from tracer.services.clickhouse.v2.id_remap_sql import (
+        bounded_survivor_map_subquery,
+    )
 
-    For a single session detail lookup this replaces the heavy
-    ``LEFT JOIN (survivor_map_subquery)`` with a cheap ``IN (...)`` filter
-    that uses the bloom index on ``trace_session_id``.
-    """
-    q = (
-        "SELECT DISTINCT toString(old_id) AS id "
-        "FROM trace_session_id_remap FINAL "
-        "WHERE new_id = ("
-        "  SELECT new_id FROM trace_session_id_remap FINAL "
-        "  WHERE old_id = %(canonical_id)s LIMIT 1"
-        ") "
-        "UNION ALL "
-        "SELECT DISTINCT toString(new_id) AS id "
-        "FROM trace_session_id_remap FINAL "
-        "WHERE old_id = %(canonical_id)s"
+    group = bounded_survivor_map_subquery(
+        "trace_session_id_remap", candidate_param="ids"
     )
     res = analytics.execute_ch_query(
-        q,
-        {"canonical_id": canonical_session_id},
+        f"SELECT toString(any_id) AS id FROM ({group})",
+        {"ids": (requested_session_id,)},
         timeout_ms=(deadline.remaining_ms(3_000) if deadline else 3_000),
     )
-    ids = {canonical_session_id}
-    for row in res.data or []:
-        val = str(row.get("id") if isinstance(row, dict) else row[0])
-        if val and val != "00000000-0000-0000-0000-000000000000":
-            ids.add(val)
-    return tuple(ids)
+    rows = res.data or []
+    ids = {str(row["id"] if isinstance(row, dict) else row[0]) for row in rows}
+    ids.discard(NIL_UUID)
+    return tuple(ids) or (requested_session_id,)
 
 
 def _get_request_organization(request):
@@ -683,6 +813,9 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
     workspace = getattr(request, "workspace", None)
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no project.
+        return no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (
@@ -1255,19 +1388,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         page_start = page_number * page_size
         read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
 
-        # P3b step1.5: resolve the session's canonical ID and expand it to
-        # all group member IDs (old + new). Use IN (...) instead of the heavy
-        # LEFT JOIN (survivor_map_subquery) to avoid OOM on large remap tables.
-        requested_session_id = str(trace_session_id)
-        canonical_session_id = _resolve_session_ids_to_canonical(
-            analytics,
-            [requested_session_id],
-            deadline=read_deadline,
-        ).get(requested_session_id, requested_session_id)
         session_group_ids = _expand_session_group(
-            analytics,
-            canonical_session_id,
-            deadline=read_deadline,
+            analytics, str(trace_session_id), deadline=read_deadline
         )
 
         # Whole-session metrics use latest physical members, not raw versions.
@@ -1329,7 +1451,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Get paginated trace data from CH
         trace_query, trace_params = build_session_detail_traces_query(
-            project_id, session_group_ids, limit=page_size + 1, offset=page_start
+            project_id,
+            session_group_ids,
+            limit=page_size + 1,
+            offset=page_start,
+            total_traces=agg.get("total_traces"),
         )
         trace_result = analytics.execute_ch_query(
             trace_query,
@@ -1339,6 +1465,28 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         has_next = len(trace_result.data) > page_size
         traces_data = trace_result.data[:page_size]
+
+        if traces_data:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                hydrate_span_dicts,
+                is_trajectory_store_read_enabled,
+            )
+
+            if is_trajectory_store_read_enabled():
+                hydrate_span_dicts(
+                    traces_data,
+                    lambda traj_sql, traj_params: list(
+                        analytics.execute_ch_query(
+                            traj_sql,
+                            traj_params,
+                            timeout_ms=read_deadline.remaining_ms(
+                                SESSION_LIST_QUERY_TIMEOUT_MS
+                            ),
+                        ).data
+                        or []
+                    ),
+                    project_id_fallback=project_id,
+                )
 
         if not traces_data:
             next_session_id, previous_session_id = get_session_navigation(
@@ -3638,6 +3786,50 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 for key, values in session_attrs.items():
                     if key not in entry:
                         entry[key] = values
+
+        # The recording gate, after the hydration: a session any trace of
+        # which is withheld is served in strict mode, its attributes and both
+        # messages included. A page whose read reaches no verdict is
+        # unavailable, as an incomplete hydration is.
+        if formatted:
+            page_pairs = [
+                (project_id_by_session.get(sid, ""), sid) for sid in session_ids_page
+            ]
+            evidence_project_ids = (
+                [str(value) for value in org_project_ids] if org_scope else None
+            )
+            try:
+                withheld_sessions = _withheld_page_sessions(
+                    request,
+                    attribute_rows=list(attr_result_data or []),
+                    candidates=page_pairs,
+                    project_id=None if org_scope else str(project_id),
+                    project_ids=evidence_project_ids,
+                    filters=list(selection.filters),
+                    window=hydration_window(hydration_params),
+                    read_deadline=read_deadline,
+                )
+            except (
+                TraceEvidenceUnavailable,
+                RecordingLookupUnavailable,
+                FuturesTimeoutError,
+                ReadDeadlineExceeded,
+            ) as exc:
+                session_logger.warning(
+                    "session_list_trace_evidence_unavailable",
+                    project_id=str(project_id) if project_id else None,
+                    page_number=page_number,
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Session data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            for entry in formatted:
+                entry_session = session_evidence_key(entry.get("session_id", ""))
+                if entry_session in withheld_sessions:
+                    strict_mode_payload(entry)
 
         # Build config with annotation metric columns (mirrors the PG path)
         config = ensure_project_session_property_identities(

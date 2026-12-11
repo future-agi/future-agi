@@ -1,4 +1,8 @@
-"""Deployment contracts. Compose rendering and a fake CH client; no services."""
+"""Deployment contracts. Compose rendering and a fake CH client; no services.
+
+Besides the observed-attribute catalog, this module holds the Distributed
+code-executor network contract (CodeExecutorNetworkContractTests), since CI's
+Compose contract job runs these files on every Compose change."""
 
 from __future__ import annotations
 
@@ -33,7 +37,10 @@ DEV_OVERLAY_ENV = {
 
 
 def compose(
-    *overlays: str, base_file: str = "docker-compose.distributed.yml", **overrides: str
+    *overlays: str,
+    base_file: str = "docker-compose.distributed.yml",
+    env_file: str = os.devnull,
+    **overrides: str,
 ) -> dict:
     # Do not inherit credentials, .env contents or another running project's
     # transport configuration. 'config' does not contact the Docker daemon.
@@ -45,7 +52,7 @@ def compose(
         from .compose_test_tools import compose_command
     except ImportError:
         from compose_test_tools import compose_command
-    args = [*compose_command(), "--env-file", os.devnull, "-f", base_file]
+    args = [*compose_command(), "--env-file", env_file, "-f", base_file]
     for overlay in overlays:
         args.extend(["-f", overlay])
     result = subprocess.run(
@@ -139,6 +146,7 @@ class ComposeContractTests(unittest.TestCase):
         }
         production_env.update(
             **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
         )
         for overlays in (
@@ -316,6 +324,20 @@ class ComposeContractTests(unittest.TestCase):
                 )
             )
 
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
+
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(
             OBSERVED_CATALOG_KAFKA_TOPIC="customer.observed-attributes.v1",
@@ -397,6 +419,7 @@ class ComposeContractTests(unittest.TestCase):
                 "frontend",
                 "backend",
                 "worker",
+                "worker-reading",
                 "worker-exact-aggregation",
                 "worker-sql-workbench",
                 "code-executor",
@@ -412,7 +435,9 @@ class ComposeContractTests(unittest.TestCase):
                 "fi-property-catalog-consumer",
                 "mock-llm",
                 "mock-slack",
+                "mock-daytona",
                 "mock-google",
+                "skills-fakes",
                 "peerdb-server",
                 "peerdb-flow-worker",
                 "peerdb-flow-snapshot-worker",
@@ -480,6 +505,53 @@ class ComposeContractTests(unittest.TestCase):
         base = compose()["services"]["temporal"]["environment"]
         self.assertTrue(settings.keys().isdisjoint(base))
 
+    def test_hosted_simulator_google_credentials_fall_back_to_worker_values(self):
+        # Synthetic host paths only; 'config' never reads the files.
+        key_target = "/app/backend/Hosted_Simulator_Creds.json"
+        worker_target = "/app/backend/Vertex_AI_Creds.json"
+        worker_key = "/compose-contract/google/worker.json"
+        simulator_key = "/compose-contract/google/simulator.json"
+        worker = {
+            "GOOGLE_APPLICATION_CREDENTIALS": worker_key,
+            "GOOGLE_CLOUD_PROJECT": "compose-contract-worker-project",
+        }
+        explicit = {
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS": simulator_key,
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT": "compose-contract-simulator-project",
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION": "europe-west4",
+        }
+        # (case, overrides, simulator mount source, project, location, worker mount source)
+        for name, overrides, source, project, location, worker_source in (
+            ("fallback", worker, worker_key,
+             "compose-contract-worker-project", "global", worker_key),
+            # Worker values are set too, so 'explicit wins' cannot pass by fallback.
+            ("explicit", {**worker, **explicit}, simulator_key,
+             "compose-contract-simulator-project", "europe-west4", worker_key),
+            ("unset", {}, "/dev/null", "", "global", "/dev/null"),
+        ):
+            with self.subTest(case=name):
+                runner = compose(COMPOSE_PROFILES="workers", **overrides)["services"][
+                    "worker-simulation-runner"
+                ]
+                env = runner["environment"]
+                # The child always gets the in-container path, never the host path.
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"], key_target
+                )
+                self.assertEqual(env["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"], project)
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"], location
+                )
+                mounts = {mount["target"]: mount for mount in runner["volumes"]}
+                for target, expected in (
+                    (key_target, source),
+                    (worker_target, worker_source),
+                ):
+                    mount = mounts[target]
+                    self.assertEqual(mount["type"], "bind")
+                    self.assertEqual(mount["source"], expected)
+                    self.assertTrue(mount["read_only"])
+
 
 class ProductionCatalogContractTests(unittest.TestCase):
     def setUp(self):
@@ -497,11 +569,34 @@ class ProductionCatalogContractTests(unittest.TestCase):
         self.env.update(
             **PRODUCTION_PINS,
             FRONTEND_URL="https://app.example.com",
-            VITE_HOST_API="https://api.example.com",
+            BASE_URL="https://app.example.com/api",
+            VITE_HOST_API="/api",
             PROPERTY_CATALOG_API_PASSWORD="reader '\"\\$${not_an_env}\n\t ü",
             PROPERTY_CATALOG_CONSUMER_PASSWORD="writer '\"\\$${not_an_env}\n\t ø",
             COMPOSE_PROFILES="full",
         )
+
+    def test_production_requires_public_api_url(self):
+        env = self.env.copy()
+        url = env.pop("BASE_URL")
+        overlay = "deploy/docker-compose.production.yml"
+        for missing in ({}, {"BASE_URL": ""}):
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "BASE_URL"):
+                compose(overlay, **env, **missing)
+
+        services = compose(overlay, BASE_URL=url, **env)["services"]
+        workers = [name for name in services if name.startswith("worker")]
+        bootstrap_jobs = [
+            "postgres-schema-bootstrap",
+            "clickhouse-native-bootstrap",
+            "clickhouse-cdc-bootstrap",
+            "metrics-schema-bootstrap",
+            "peerdb-init",
+            "peerdb-temporal-init",
+        ]
+        apps = ["backend", "serving", "agentcc-gateway"]
+        for name in [*apps, *workers, *bootstrap_jobs]:
+            self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
 
     def test_all_production_application_images_require_explicit_pins(self):
         for key in PRODUCTION_PINS:
@@ -513,6 +608,21 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, key):
                         compose("deploy/docker-compose.production.yml", **env)
 
+    def test_all_production_workers_use_production_settings_and_pinned_images(self):
+        env = dict(self.env, COMPOSE_PROFILES="*")
+        services = compose("deploy/docker-compose.production.yml", **env)["services"]
+        self.assertIn("worker-sql-workbench", services)
+        for name, service in services.items():
+            if name.startswith("worker"):
+                with self.subTest(service=name):
+                    self.assertEqual(service["environment"]["ENV_TYPE"], "production")
+                    self.assertEqual(service["restart"], "always")
+                    self.assertTrue(service["image"].endswith(":contract-test"), service["image"])
+                    repository = service["image"].rpartition(":")[0]
+                    self.assertIn(repository, ("futureagi/future-agi", "futureagi/future-agi-simulation-runner"),
+                                  service["image"])
+                    self.assertNotIn("build", service)
+
     def test_production_pins_cover_bootstrap_and_specialized_workers(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]
         expected = {
@@ -523,7 +633,8 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "worker-simulation-runner": "futureagi/future-agi-simulation-runner:contract-test",
         }
         for name in ("backend", "postgres-schema-bootstrap", "clickhouse-native-bootstrap",
-                     "clickhouse-cdc-bootstrap", "peerdb-init", "peerdb-temporal-init"):
+                     "clickhouse-cdc-bootstrap", "metrics-schema-bootstrap", "peerdb-init",
+                     "peerdb-temporal-init"):
             expected[name] = "futureagi/future-agi:contract-test"
         for name in services:
             if name.startswith("worker") and name != "worker-simulation-runner":
@@ -556,11 +667,28 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "peerdb-temporal-init": [],
             "peerdb-init": ["--wait-for-mirrors", "--timeout", "900"],
             "clickhouse-cdc-bootstrap": ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"],
+            "metrics-schema-bootstrap": ["--check", "--advisory"],
         }
         for name, command in expected.items():
             self.assertEqual(services[name]["command"], command)
         for name in ("postgres-schema-bootstrap", "backend", "worker", "worker-exact-aggregation"):
             self.assertEqual(services[name]["environment"]["NO_STARTUP_DB_MUTATIONS"], "true")
+
+    def test_blank_simulate_cutoff_in_the_env_file_reaches_the_app(self):
+        key = "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"
+        for line, expected in (("", "2026-10-28T00:00:00Z"), (f"{key}=\n", "")):
+            with self.subTest(line=line), tempfile.NamedTemporaryFile("w") as env_file:
+                env_file.write(line)
+                env_file.flush()
+                services = compose(
+                    "deploy/docker-compose.production.yml",
+                    env_file=env_file.name,
+                    **self.env,
+                )["services"]
+                for name in ("backend", "worker", "serving"):
+                    self.assertEqual(
+                        services[name]["environment"].get(key), expected, name
+                    )
 
     def test_live_and_backfill_services_share_default_and_overridden_extraction_limits(self):
         for overlays in ((), ("deploy/docker-compose.production.yml",)):
@@ -677,15 +805,151 @@ class ProductionCatalogContractTests(unittest.TestCase):
             self.assertTrue(env[name] == value)
 
 
+def service_networks(service: dict) -> set[str]:
+    """Networks a rendered service joins; one that lists none is on default."""
+    return set(service.get("networks") or {"default": None})
+
+
+class CodeExecutorNetworkContractTests(unittest.TestCase):
+    """code-executor shares a network only with the services that call it."""
+
+    # Services that must never share a network with the executor.
+    INFRASTRUCTURE = (
+        "temporal", "peerdb-temporal", "postgres", "clickhouse", "redis",
+        "minio", "peerdb-catalog", "peerdb-minio", "property-catalog-kafka",
+        "agentcc-gateway", "fi-collector",
+    )
+
+    def production_env(self) -> dict:
+        env = {
+            key: "network-contract-only"
+            for key in (
+                "SECRET_KEY",
+                "AGENTCC_INTERNAL_API_KEY",
+                "AGENTCC_ADMIN_TOKEN",
+                "PG_PASSWORD",
+                "MINIO_ROOT_PASSWORD",
+                "PROPERTY_CATALOG_API_PASSWORD",
+                "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+            )
+        }
+        env.update(
+            **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
+            FRONTEND_URL="https://app.example.com",
+            VITE_HOST_API="https://api.example.com",
+        )
+        return env
+
+    @staticmethod
+    def callers(services: dict) -> set[str]:
+        return {
+            name
+            for name, service in services.items()
+            if name == "backend"
+            or (service.get("environment") or {}).get("SERVICE_TYPE")
+            == "temporal-worker"
+        }
+
+    def test_only_the_api_and_workers_share_the_executor_network(self):
+        for overlays, env in (
+            ((), {}),
+            (("docker-compose.distributed.dev.yml",), {}),
+            (("deploy/docker-compose.production.yml",), self.production_env()),
+        ):
+            with self.subTest(overlays=overlays):
+                config = compose(*overlays, COMPOSE_PROFILES="all", **env)
+                services = config["services"]
+                executor = service_networks(services["code-executor"])
+                self.assertTrue(executor)
+                self.assertNotIn("default", executor)
+                callers = self.callers(services)
+                # The all-queue worker, the per-queue workers (profile all)
+                # and the always-on specialised workers.
+                for name in (
+                    "backend", "worker", "worker-default", "worker-tasks-s",
+                    "worker-exact-aggregation", "worker-sql-workbench",
+                    "worker-simulation-runner",
+                ):
+                    self.assertIn(name, callers)
+                for name, service in services.items():
+                    if name == "code-executor":
+                        continue
+                    shared = executor & service_networks(service)
+                    with self.subTest(service=name):
+                        if name in callers:
+                            self.assertTrue(shared, f"{name} must reach code-executor")
+                            # The callers keep the data stores and Temporal.
+                            self.assertIn("default", service_networks(service))
+                        else:
+                            self.assertFalse(
+                                shared, f"{name} must not share a network with code-executor"
+                            )
+                for name in self.INFRASTRUCTURE:
+                    self.assertIn(name, services)
+                    self.assertFalse(executor & service_networks(services[name]), name)
+                # Code evals may fetch URLs, so the executor keeps outbound access;
+                # its host port stays on loopback.
+                for name in executor:
+                    self.assertFalse(config["networks"][name].get("internal", False), name)
+                ports = services["code-executor"].get("ports", [])
+                self.assertTrue(ports)
+                self.assertTrue(all(port["host_ip"] == "127.0.0.1" for port in ports))
+                # The Desktop/Colima host aliases resolve to the container itself.
+                hosts = services["code-executor"].get("extra_hosts") or []
+                if isinstance(hosts, dict):
+                    hosts = [f"{k}:{v}" for k, v in hosts.items()]
+                for alias in ("host.docker.internal", "gateway.docker.internal"):
+                    self.assertTrue(any(h.replace("=", ":").startswith(alias + ":") and h.endswith("127.0.0.1")
+                                        for h in hosts), alias)
+                self.assertEqual(
+                    services["backend"]["environment"]["CODE_EXECUTOR_URL"],
+                    "http://code-executor:8060",
+                )
+
+    def test_e2e_executor_stays_off_the_workflow_and_data_networks(self):
+        services = compose("e2e/stack/docker-compose.e2e.yml", COMPOSE_PROFILES="all")[
+            "services"
+        ]
+        executor = service_networks(services["code-executor"])
+        self.assertEqual(executor, {"link-public", "link-private"})
+        for name in self.INFRASTRUCTURE:
+            if name in services:
+                self.assertFalse(executor & service_networks(services[name]), name)
+        callers = self.callers(services)
+        self.assertIn("backend", callers)
+        self.assertIn("worker", callers)
+        for name in sorted(callers):
+            with self.subTest(service=name):
+                # Exact membership: the managed-mock harness attests it.
+                self.assertEqual(service_networks(services[name]), {"default", "link-public"})
+
+    def test_standalone_runs_temporal_inside_the_app_on_loopback(self):
+        # Standalone has no Temporal container for the sandbox profile's
+        # executor to share a network with; the app's dev server binds loopback.
+        services = compose(base_file="docker-compose.yml", COMPOSE_PROFILES="sandbox")[
+            "services"
+        ]
+        self.assertIn("code-executor", services)
+        self.assertFalse([name for name in services if "temporal" in name])
+        supervisor = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        temporal = next(
+            line for line in supervisor.splitlines()
+            if line.startswith("command=temporal server start-dev")
+        )
+        self.assertIn("--ip 127.0.0.1 ", temporal)
+
+
 class IntegrationHarnessContractTests(unittest.TestCase):
     def test_fixture_has_only_bounded_loopback_dependencies(self):
         config = compose(base_file="fi-collector/test/observed-catalog/compose.yml")
         services = config["services"]
-        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres"})
+        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres", "redis"})
         for name, published in (
             ("clickhouse", "18143"),
             ("kafka", "19094"),
             ("postgres", "15543"),
+            ("redis", "16379"),
         ):
             service = services[name]
             self.assertGreater(int(service["mem_limit"]), 0)
@@ -705,17 +969,31 @@ class BootstrapContractTests(unittest.TestCase):
         client.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
+            "query = sys.argv[sys.argv.index('--query') + 1] if '--query' in sys.argv else ''\n"
+            "marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
+            "if marker:\n"
+            "    count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1\n"
+            "    open(marker, 'w').write(str(count))\n"
+            "    if count < int(os.environ.get('CATALOG_TEST_READY_AFTER', '1')):\n"
+            "        print('Code: 210. Connection refused', file=sys.stderr); sys.exit(210)\n"
+            "if query == 'SELECT 1': sys.exit(0)\n"
+            "if '--param_password' in sys.argv and os.environ.get('CATALOG_TEST_USER_ERROR'):\n"
+            "    print('Code: 497. ' + os.environ['PROPERTY_CATALOG_CONSUMER_PASSWORD'], file=sys.stderr)\n"
+            "    sys.exit(241)\n"
             "with open(os.environ['CATALOG_TEST_RECORD'], 'a') as output:\n"
             "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if '--multiquery' in sys.argv: sys.stdin.read()\n"
             "if '--format' in sys.argv: print(os.environ.get('CATALOG_TEST_SCHEMA_MATCH', '1'))\n"
             "if '--query' in sys.argv:\n"
-            "    query = sys.argv[sys.argv.index('--query') + 1]\n"
             "    denied = os.environ.get('CATALOG_TEST_DENY_TABLE')\n"
             "    if denied and query.startswith('SELECT ') and denied in query: sys.exit(77)\n"
         )
         client.chmod(0o700)
+        sleep = self.directory / "sleep"
+        sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CATALOG_TEST_DELAYS"\n')
+        sleep.chmod(0o700)
         self.env = {
+            "CATALOG_TEST_DELAYS": str(self.directory / "delays"),
             "PATH": str(self.directory) + os.pathsep + os.defpath,
             "CATALOG_TEST_RECORD": str(self.record),
             "PROPERTY_CATALOG_SOURCE_DATABASE": "source_spans",
@@ -740,6 +1018,46 @@ class BootstrapContractTests(unittest.TestCase):
                 result = self.run_bootstrap(*args)
                 self.assertEqual(result.returncode, 64)
                 self.assertFalse(self.record.exists())
+
+    def test_bootstrap_waits_for_native_server_before_schema_queries(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="3"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "delays").read_text().split(), ["1", "2"])
+        first = self.queries()[0]
+        self.assertEqual(
+            first[first.index("--query") + 1],
+            "CREATE DATABASE IF NOT EXISTS `property_catalog`",
+        )
+
+    def test_readiness_timeout_reports_probe_and_server_error(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="31"
+        )
+        self.assertEqual(result.returncode, 210)
+        self.assertIn("SELECT 1", result.stderr)
+        self.assertIn("Code: 210. Connection refused", result.stderr)
+        self.assertIn("59s budget", result.stderr)
+        self.assertEqual(marker.read_text(), "8")
+        self.assertEqual(
+            (self.directory / "delays").read_text().split(), list("1245555")
+        )
+        self.assertFalse(self.record.exists())
+
+    def test_failed_user_statement_reports_error_code_but_not_password(self):
+        result = self.run_bootstrap(
+            CATALOG_TEST_USER_ERROR="1",
+            PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example",
+        )
+        self.assertEqual(result.returncode, 241)
+        self.assertIn(
+            "CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr
+        )
+        self.assertIn("497", result.stderr)
+        self.assertNotIn("private-example", result.stdout + result.stderr)
 
     def test_check_only_validates_schema_and_reads_both_indexes_with_reader(self):
         password = "reader '\"\\$${not_an_env}\n\t ü"

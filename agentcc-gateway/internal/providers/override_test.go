@@ -17,6 +17,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -498,5 +499,177 @@ func TestBaseURLError_PublicMessage(t *testing.T) {
 	}
 	if !strings.Contains(urlErr.Error(), "172.20.0.5") {
 		t.Errorf("Error() = %q, want the resolved address for the operator's logs", urlErr.Error())
+	}
+}
+
+func TestLegacyAndZeroConcurrencyInheritBase(t *testing.T) {
+	cache := NewOrgProviderCache(map[string]config.ProviderConfig{"registered": {MaxConcurrent: 37}}, false)
+	for _, branch := range []struct {
+		name    string
+		baseURL string
+		base    int
+	}{{"registered", "", 37}, {"custom", "https://synthetic.invalid", 100}} {
+		for _, limit := range []int{-1, 0, 9} {
+			t.Run(fmt.Sprintf("%s/%d", branch.name, limit), func(t *testing.T) {
+				tenantCfg := &tenant.ProviderConfig{BaseURL: branch.baseURL, MaxConcurrent: limit}
+				base, ok := cache.baseConfig(branch.name, tenantCfg)
+				if !ok || base.MaxConcurrent != branch.base {
+					t.Fatalf("base concurrency = %d, ok = %v", base.MaxConcurrent, ok)
+				}
+				want := branch.base
+				if limit > 0 {
+					want = limit
+				}
+				if got := resolveOrgConfig(base, "", tenantCfg).MaxConcurrent; got != want {
+					t.Errorf("resolved concurrency = %d; want %d", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestInferAPIFormatSpeechVendors(t *testing.T) {
+	for _, vendor := range []string{"deepgram", "cartesia"} {
+		if got := inferAPIFormat(vendor); got != vendor {
+			t.Errorf("inferAPIFormat(%q) = %q, want %q", vendor, got, vendor)
+		}
+	}
+}
+
+func TestOrgProviderCacheSpeechDialGuardBlocksLoopback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen(): %v", err)
+	}
+	defer listener.Close()
+
+	for _, testCase := range []struct {
+		vendor         string
+		path           string
+		wantDefaultURL string
+	}{
+		{vendor: "deepgram", path: "/v1/speak", wantDefaultURL: "wss://api.deepgram.com/v1/speak"},
+		{vendor: "cartesia", path: "/tts/websocket", wantDefaultURL: "wss://api.cartesia.ai/tts/websocket"},
+	} {
+		t.Run(testCase.vendor+"/custom base_url blocks live loopback", func(t *testing.T) {
+			cache := NewOrgProviderCache(nil, false)
+			provider, err := cache.GetOrCreateWithTenantConfig("org-speech", testCase.vendor, "org-vendor-key", &tenant.ProviderConfig{
+				BaseURL: "https://203.0.113.9",
+				Enabled: true,
+			})
+			if err != nil {
+				t.Fatalf("GetOrCreateWithTenantConfig(%q): %v", testCase.vendor, err)
+			}
+			relayer, ok := provider.(SpeechRelayProvider)
+			if !ok || relayer.Vendor() != testCase.vendor {
+				t.Fatalf("provider(%q) = %T (speech=%v), want SpeechRelayProvider for %q", testCase.vendor, provider, ok, testCase.vendor)
+			}
+			session, err := relayer.Open(testCase.path, nil, http.Header{})
+			if err != nil {
+				t.Fatalf("Open(%q): %v", testCase.vendor, err)
+			}
+			if session.DialContext == nil {
+				t.Fatalf("%s managed-mode org session missing connect-time netguard DialContext", testCase.vendor)
+			}
+			_, dialErr := session.DialContext(context.Background(), "tcp", listener.Addr().String())
+			var blocked *netguard.BlockedError
+			if !errors.As(dialErr, &blocked) || blocked.Class != netguard.Loopback {
+				t.Fatalf("%s session.DialContext(live loopback) = %v, want *netguard.BlockedError(Loopback)", testCase.vendor, dialErr)
+			}
+		})
+
+		t.Run(testCase.vendor+"/managed mode empty base_url uses vendor default", func(t *testing.T) {
+			cache := NewOrgProviderCache(nil, false)
+			provider, err := cache.GetOrCreateWithTenantConfig("org-managed-default", testCase.vendor, "org-vendor-key", &tenant.ProviderConfig{
+				Enabled: true,
+			})
+			if err != nil {
+				t.Fatalf("GetOrCreateWithTenantConfig(%q): %v", testCase.vendor, err)
+			}
+			relayer, ok := provider.(SpeechRelayProvider)
+			if !ok || relayer.Vendor() != testCase.vendor {
+				t.Fatalf("provider(%q) = %T (speech=%v), want SpeechRelayProvider for %q", testCase.vendor, provider, ok, testCase.vendor)
+			}
+			session, err := relayer.Open(testCase.path, nil, http.Header{})
+			if err != nil {
+				t.Fatalf("Open(%q): %v", testCase.vendor, err)
+			}
+			if session.URL != testCase.wantDefaultURL {
+				t.Errorf("session.URL = %q, want %q", session.URL, testCase.wantDefaultURL)
+			}
+		})
+	}
+}
+
+func TestOrgProviderCacheConfiguredAPIFormat(t *testing.T) {
+	baseCfgs := map[string]config.ProviderConfig{
+		"deepgram-eu": {APIFormat: "deepgram", BaseURL: "https://eu.deepgram.example"},
+		"my-voice":    {APIFormat: "openai", BaseURL: "https://voice.example"},
+		"deepgram":    {APIFormat: "openai", BaseURL: "https://non-speech.example"},
+	}
+	cache := NewOrgProviderCache(baseCfgs, false)
+
+	cases := []struct {
+		name       string
+		providerID string
+		tenantCfg  *tenant.ProviderConfig
+		want       string
+	}{
+		{
+			name:       "managed mode infers vendor format when api_format omitted",
+			providerID: "cartesia",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", Enabled: true},
+			want:       "cartesia",
+		},
+		{
+			name:       "managed mode explicit api_format on custom id",
+			providerID: "dg-custom",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", APIFormat: "deepgram", Enabled: true},
+			want:       "deepgram",
+		},
+		{
+			name:       "custom base_url enters managed mode and ignores platform entry format",
+			providerID: "deepgram-eu",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", BaseURL: "https://203.0.113.9", Enabled: true},
+			want:       "openai",
+		},
+		{
+			name:       "empty base_url inherits platform speech entry format",
+			providerID: "deepgram-eu",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", Enabled: true},
+			want:       "deepgram",
+		},
+		{
+			name:       "empty base_url layered onto non-speech base entry keeps base format",
+			providerID: "my-voice",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", APIFormat: "deepgram", Enabled: true},
+			want:       "openai",
+		},
+		{
+			name:       "empty base_url layered onto non-speech entry named deepgram keeps base format",
+			providerID: "deepgram",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", Enabled: true},
+			want:       "openai",
+		},
+		{
+			name:       "ssrf-blocked base_url still reports configured format so callers fail closed",
+			providerID: "deepgram-ssrf",
+			tenantCfg:  &tenant.ProviderConfig{APIKey: "k", BaseURL: "http://127.0.0.1:1", APIFormat: "deepgram", Enabled: true},
+			want:       "deepgram",
+		},
+		{
+			name:       "nil tenant config for unknown provider returns empty",
+			providerID: "missing",
+			tenantCfg:  nil,
+			want:       "",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := cache.ConfiguredAPIFormat(testCase.providerID, testCase.tenantCfg); got != testCase.want {
+				t.Errorf("ConfiguredAPIFormat(%q) = %q, want %q", testCase.providerID, got, testCase.want)
+			}
+		})
 	}
 }

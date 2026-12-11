@@ -1,0 +1,157 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
+import AgentEnvValues from "../AgentEnvValues";
+
+const state = {};
+const mutate = vi.fn();
+const snackbar = vi.fn();
+
+vi.mock("src/api/agents/agentDetail", async () => ({
+  ...(await vi.importActual("src/api/agents/agentDetail")),
+  useAgentVersionValues: (...args) => {
+    state.asked = args;
+    return state.values;
+  },
+  useChangeVersion: () => ({ mutate, isPending: false }),
+}));
+vi.mock("src/api/agent-definition/agent-definition-version", () => ({
+  useAgentDefinitionVersions: () => state.versions,
+}));
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSnackbar: () => ({ enqueueSnackbar: snackbar }),
+}));
+
+const agent = { id: "agent-1", activeVersionId: "v2", activeVersionNumber: 2 };
+const KEY = "ANTHROPIC_API_KEY";
+
+const show = () =>
+  render(<AgentEnvValues agentId="agent-1" agent={agent} canEdit />);
+
+const typeKey = (value) =>
+  fireEvent.change(screen.getByTestId(`agent-env-value-${KEY}`), {
+    target: { value },
+  });
+
+const rejectSave = (body) =>
+  act(() => mutate.mock.calls[0][1].onError({ response: { data: body } }));
+
+beforeEach(() => {
+  mutate.mockReset();
+  snackbar.mockReset();
+  state.versions = { data: { pages: [{ results: [] }] }, isLoading: false };
+  state.values = {
+    isLoading: false,
+    data: {
+      names: [
+        { name: KEY, required: true, madeByEnvironment: false },
+        { name: "DB_URL", required: false, madeByEnvironment: false },
+      ],
+      missingRequired: [],
+      madeByEnvironment: [],
+    },
+  };
+});
+
+describe("AgentEnvValues", () => {
+  it("lists the production version's names and marks the required one", () => {
+    show();
+
+    expect(state.asked).toEqual(["agent-1", "v2"]);
+    const row = screen.getByTestId(`agent-env-row-${KEY}`);
+    expect(within(row).getByLabelText("Required")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("agent-env-row-DB_URL")).queryByLabelText(
+        "Required",
+      ),
+    ).toBeNull();
+  });
+
+  it("saves a changed key as one new version", () => {
+    show();
+    typeKey("sk-new");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+
+    expect(mutate).toHaveBeenCalledWith(
+      { kind: "credentials", secret_values: { [KEY]: "sk-new" } },
+      expect.any(Object),
+    );
+  });
+
+  it("shows a rejected key under its row, and clears it once the value changes", () => {
+    show();
+    typeKey("sk-dead");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+    rejectSave({
+      code: "credentials_rejected",
+      message: `The provider rejected ${KEY}`,
+      details: { invalid: [KEY] },
+    });
+
+    const row = screen.getByTestId(`agent-env-row-${KEY}`);
+    expect(within(row).getByRole("alert")).toHaveTextContent(
+      "The provider rejected this value. Paste a new one.",
+    );
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(
+      within(screen.getByTestId("agent-env-save")).queryByRole("alert"),
+    ).toBeNull();
+
+    typeKey("sk-other");
+    expect(within(row).queryByRole("alert")).toBeNull();
+  });
+
+  it("reads the plain error shape too", () => {
+    show();
+    typeKey("sk-dead");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+    rejectSave({ error: "credentials_rejected", invalid: [KEY] });
+
+    expect(
+      within(screen.getByTestId(`agent-env-row-${KEY}`)).getByRole("alert"),
+    ).toHaveTextContent("The provider rejected this value");
+  });
+
+  it("shows any other refusal in the save box", () => {
+    show();
+    typeKey("sk-new");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+    rejectSave({ code: "managed_by_environment", message: "Change it there" });
+
+    expect(
+      within(screen.getByTestId("agent-env-save")).getByRole("alert"),
+    ).toHaveTextContent("Change it there");
+    expect(
+      within(screen.getByTestId(`agent-env-row-${KEY}`)).queryByRole("alert"),
+    ).toBeNull();
+  });
+
+  it("discards the draft and its rejection", () => {
+    show();
+    typeKey("sk-dead");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+    rejectSave({ code: "credentials_rejected", details: { invalid: [KEY] } });
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+
+    expect(screen.queryByTestId("agent-env-save")).toBeNull();
+    expect(
+      within(screen.getByTestId(`agent-env-row-${KEY}`)).queryByRole("alert"),
+    ).toBeNull();
+  });
+});

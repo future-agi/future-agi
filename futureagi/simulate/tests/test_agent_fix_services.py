@@ -1,28 +1,42 @@
 """Fix my agent: starting a fix, the engine's calls, closing it, and taking a candidate."""
 
+import hashlib
 import io
+import os
 import re
+import secrets
 import subprocess
 import tarfile
-from contextlib import ExitStack
+import threading
+import uuid
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings as django_settings
 from django.db import connection, transaction
 from django.test import TestCase
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from urllib3.exceptions import HTTPError
 
+from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    CodeArchive,
     HarnessAgentVersionRuntime,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    HarnessSuiteMember,
     HarnessSuiteVersion,
+    HarnessTaskSplit,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -31,6 +45,7 @@ from simulate.models import (
     TestExecution as SimTestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.harness_versioning import HarnessEnvironmentVersion, TaskSplit
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.agent_fix import (
     CandidateUpdate,
@@ -48,47 +63,73 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTier,
 )
 from simulate.selectors.agent_fix import (
+    HELD_BACK_MIN_CASES,
     TRANSCRIPT_CHARS,
+    VARIATIONS_LABEL,
     VERDICT_TIERS,
     _record,
     check_failure,
+    check_run_parallelism,
     check_run_status,
     committed_usd,
     engine_brief,
     eval_review,
+    fix_runs_for_read,
     graded_check_runs,
+    held_back_keys,
     is_retryable,
+    launch_blocker,
     launch_options,
     limited_validation,
     ran_at,
+    split_held_back,
+    unlocked_held_back,
     verdict_tiers,
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
-from simulate.services import agent_fix_github
+from simulate.services import (
+    agent_fix_github,
+    agent_fix_tree,
+    agent_fix_tree_counts,
+    harness_github,
+)
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
-    HELD_BACK_MIN_CASES,
     close_fix_run,
+    continue_fix_run,
     launch_fix_run,
+    locked_test_keys,
     make_candidate_default,
     request_stop,
     require_shippable,
     retry_fix_run,
-    split_held_back,
 )
+from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+from simulate.services.harness_github import GitHubResponse
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
+    clamp_parallelism,
     create_selected_harness_run,
     hash_secret,
     register_attempt,
 )
-from simulate.services.hosted_harness_gateway import _source_object_key
+from simulate.services.hosted_harness_gateway import (
+    HostedSourceAcquirer,
+    _source_object_key,
+)
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
+from simulate.tests.harness_validation import settle_validations
+from simulate.tests.test_agent_setup_service import source_agent
+from simulate.tests.test_code_archives import COMMIT
+from simulate.tests.test_code_archives import clones as clones
+from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
@@ -100,13 +141,14 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
     is_fix_check_run,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.settings import settings as default_settings
 from tracer.services.clickhouse.client import CHError
+from tracer.services.simulation_project import agent_of_run, ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
 
@@ -148,6 +190,10 @@ def temporal():
         patch(f"{runs}.cancel_hosted_harness_gateway_workflow") as cancel_run,
         patch(f"{fix_engine}.start_hosted_harness_gateway_workflow") as start_run,
         patch(f"{fix_engine}.require_harness_call_usage") as usage,
+        patch("simulate.services.agent_fix_sandbox.signal_agent_fix_admitted") as admit,
+        patch(
+            "simulate.services.agent_fix_sweep.signal_agent_fix_admitted"
+        ) as sweep_admit,
     ):
         yield SimpleNamespace(
             start=start,
@@ -155,13 +201,20 @@ def temporal():
             cancel_run=cancel_run,
             start_run=start_run,
             usage=usage,
+            admit=admit,
+            sweep_admit=sweep_admit,
         )
 
 
 @pytest.fixture
 def environment(user, workspace, storage):
-    """Backfilled to A1/E1/S1: a GitHub agent with two scenarios."""
-    return _environment(user, workspace, "fix-env", storage)
+    """Backfilled to A1/E1/S1: a GitHub agent with two scenarios, proved on that pair
+    so a run sends them."""
+    from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+    built = _environment(user, workspace, "fix-env", storage)
+    _proved_on(built, built.environment_version)
+    return built
 
 
 @pytest.fixture
@@ -233,6 +286,7 @@ def _fix_run(
         max_minutes=30,
     )
     environment = source_run.environment
+    fields.setdefault("started_at", timezone.now())
     return AgentFixRun.no_workspace_objects.create(
         organization_id=environment.organization_id,
         workspace_id=environment.workspace_id,
@@ -241,21 +295,85 @@ def _fix_run(
         base_agent_version_id=source_run.agent_version_id,
         state=state,
         request=request.model_dump(mode="json"),
-        started_at=timezone.now(),
         **fields,
     )
 
 
-def _launch(source_run, user, targets=(KEYS[0],)):
+def _launch(source_run, user, targets=(KEYS[0],), protected=()):
     return launch_fix_run(
         source_run,
         target_scenario_keys=list(targets),
+        protected_scenario_keys=list(protected),
         surfaces=[Surface.PROMPT],
         locked_paths=[],
         budget_usd=5.0,
         max_minutes=30,
         user=user,
     )
+
+
+def _locked_version(run, *, test=(), train=(), unlocked=False, label="2026.11.1"):
+    """A locked version of ``run``'s pair whose splits put ``test`` and ``train`` there,
+    each a member of the run's suite that grades "refunded", a goal its environment
+    version grades."""
+    assert run.environment_version_id and run.suite_version_id
+    version = HarnessEnvironmentVersion._base_manager.get(id=run.environment_version_id)
+    documents = dict(version.documents or {})
+    catalogue = list(documents.get("sub_goals") or [])
+    if not any(goal.get("name") == "refunded" for goal in catalogue):
+        documents["sub_goals"] = [*catalogue, {"name": "refunded"}]
+        HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
+            documents=documents
+        )
+    members = HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version_id=run.suite_version_id, scenario_key__in=[*test, *train]
+    )
+    for member in members:
+        member.content = {**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
+        member.save(update_fields=["content"])
+    now = timezone.now()
+    locked_version = HarnessLockedVersion.no_workspace_objects.create(
+        environment=run.environment,
+        environment_version_id=run.environment_version_id,
+        suite_version_id=run.suite_version_id,
+        label=label,
+        locked_at=now,
+        unlocked_at=now if unlocked else None,
+        train_count=len(train),
+        test_count=len(test),
+    )
+    for member in members:
+        split = TaskSplit.TEST if member.scenario_key in test else TaskSplit.TRAIN
+        HarnessTaskSplit.no_workspace_objects.create(
+            scenario_id=member.scenario_id,
+            split=split,
+            first_locked_version=locked_version,
+        )
+        # The lock's roster, as lock_version writes it.
+        HarnessLockedVersionMember.no_workspace_objects.create(
+            locked_version=locked_version, scenario_id=member.scenario_id, split=split
+        )
+    return locked_version
+
+
+def _both_failing(environment):
+    """A finished run on which both scenarios failed "refunded"."""
+    run = _run(environment, key="both-failing")
+    _receipts(run, dict.fromkeys(KEYS, {"refunded": False}))
+    return run
+
+
+def _measured_by_the_sandbox(source_run, instrumentation="none"):
+    """The run's agent as a source agent that names ``instrumentation``: with "none", only
+    the sandbox's own measuring saw its model calls, in the agent's hidden project."""
+    execution = source_run.test_execution
+    version = execution.agent_version or execution.run_test.agent_version
+    store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(instrumentation=instrumentation),
+        sdk_version="0.2.3",
+    )
+    ensure_simulation_project(agent_of_run(execution))
 
 
 def _tree(files=AGENT):
@@ -279,6 +397,54 @@ def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
         return engine.add_candidate(
             fix_run, attempt=attempt, summary=f"attempt {attempt}", tree=tree or _tree()
         )[0]
+
+
+@contextmanager
+def _legacy_objects(candidate, storage, *, missing_source=False):
+    """Re-create the objects left by the old writer, with no digest object to read.
+
+    The environment setup needs in-memory storage. Opt into local MinIO for the
+    subsequent reads/writes with AGENT_FIX_TEST_MINIO=1 and a test S3 endpoint.
+    """
+    from tfc.utils import storage_client
+
+    fix_run = candidate.fix_run
+    prefix = f"agent-fix/{fix_run.organization_id}/{fix_run.id}"
+    digest_key = candidate.patch_object_key
+    source_key = _source_object_key(
+        fix_run.organization_id,
+        _runtime(candidate.agent_version_id).source["archive_artifact_id"],
+    )
+    source = storage.objects.pop(source_key)
+    checked_patch = storage.objects.pop(digest_key)
+    assert checked_patch == PATCH
+    candidate.patch_object_key = f"{prefix}/candidate-{candidate.attempt}.patch"
+    candidate.save(update_fields=["patch_object_key"])
+
+    with ExitStack() as stack:
+        base_key = f"{prefix}/base-source.tar.gz"
+        if os.environ.get("AGENT_FIX_TEST_MINIO") == "1":
+            from urllib.parse import urlsplit
+
+            assert storage_client.STORAGE_BACKEND == "minio"
+            assert urlsplit(os.environ["S3_ENDPOINT"]).hostname in {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            }
+            stack.enter_context(patch.object(storage_client, "_client", None))
+            client = storage_client.get_storage_client()
+            for key in (base_key, source_key, candidate.patch_object_key, digest_key):
+                stack.callback(client.remove_object, engine.UPLOAD_BUCKET_NAME, key)
+        engine._put(base_key, _tree(BASE_AGENT), "application/gzip")
+        if not missing_source:
+            engine._put(source_key, source, "application/gzip")
+        engine._put(candidate.patch_object_key, checked_patch, "text/x-diff")
+        # A later writer's valid change on the same base, but not the checked tree.
+        other = engine._patch(BASE_AGENT, {"agent.py": b"PROMPT = 'thanks'\n"})
+        assert other != PATCH
+        engine._put(candidate.patch_object_key, other, "text/x-diff")
+        yield
 
 
 def _applied(directory, files, patch_body):
@@ -319,9 +485,24 @@ def _check(
         )
 
 
-def _degraded(run, *, to):
+def _complete_check(*runs, held=None):
+    """Mark check runs completed with valid judged receipts on every trial."""
+    outcome = held if held is not None else {"refunded": True}
+    for run in runs:
+        for execution in _executions(run):
+            _receipt(
+                execution.call_execution,
+                execution.source_scenario.scenario_key,
+                outcome,
+            )
+    HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[run.id for run in runs]
+    ).update(state="completed")
+
+
+def _degraded(run, *, to, snapshot_digest=None):
     """Finish a check run that really ran at parallelism ``to``."""
-    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(state="completed")
+    _complete_check(run)
     HostedHarnessAttempt.no_workspace_objects.create(
         job=run,
         attempt_number=1,
@@ -329,6 +510,7 @@ def _degraded(run, *, to):
         fence_hash=hash_secret("b"),
         expires_at=timezone.now(),
         effective_parallelism=to,
+        snapshot_digest=snapshot_digest,
     )
 
 
@@ -413,6 +595,30 @@ class TestHeldBackSplit:
             assert held
             assert "s0" not in {self.PARENTS.get(key, key) for key in held}
 
+    def test_a_tested_case_is_not_left_to_search_on_nor_outside_the_share(self):
+        # Off a lock, "tested" (an earlier lock tested it) is always held back. Only it
+        # and "untested" fail apologised, so "untested" is the last case left to search
+        # on for it; and the tested case takes one of the four a third of 13 holds back.
+        failing = {f"s{i}": ["refunded"] for i in range(11)}
+        failing |= {"tested": ["apologised"], "untested": ["apologised"]}
+
+        for seed in (str(n) for n in range(50)):
+            held = unlocked_held_back(seed, failing, {"tested"})
+            assert "tested" in held
+            assert "untested" not in held
+            assert len(held) == len(failing) // 3
+
+    def test_with_nothing_tested_it_is_the_split_as_before(self):
+        failing = {f"s{i}": ["refunded"] for i in range(15)}
+        varied = {key: ["refunded"] for key in [f"s{i}" for i in range(4)]}
+        varied |= {key: ["refunded"] for key in self.PARENTS}
+
+        for seed in ("a", "b", "c", "d", "e", "f"):
+            plain = unlocked_held_back(seed, failing, ())
+            with_variations = unlocked_held_back(seed, varied, (), self.PARENTS)
+            assert plain == split_held_back(seed, failing)
+            assert with_variations == split_held_back(seed, varied, self.PARENTS)
+
 
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
@@ -448,6 +654,8 @@ def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
         # Four held-back cases from two cases of the run: not enough to verify.
         (["a", "a-v1", "a-v2", "b"], {"a-v1": "a", "a-v2": "a"}, True),
         (["a", "b", "c", "d-v1"], {"d-v1": "d"}, False),
+        # Nothing held back: proven on the targets only, not limited validation.
+        ([], {}, False),
     ],
 )
 def test_verified_needs_held_back_cases_from_four_different_cases(
@@ -461,6 +669,299 @@ def test_verified_needs_held_back_cases_from_four_different_cases(
     }
 
     assert limited_validation(fix_run) is limited
+
+
+class TestALockedVersion:
+    """A run of a locked pair holds back the failing cases of the locked version's test
+    split, and none of its test split may be must-pass."""
+
+    def test_its_failing_test_cases_are_held_back_however_few(self, source_run):
+        _locked_version(source_run, test=KEYS)
+
+        held = held_back_keys(
+            source_run,
+            {KEYS[0]: ["refunded"], KEYS[1]: []},
+            run_locked_version(source_run),
+        )
+
+        # A picked case that passed is no failing case to hold back.
+        assert held == [KEYS[0]]
+
+    def test_the_run_s_locked_version_is_the_locked_one_of_its_own_pair(
+        self, source_run
+    ):
+        locked = _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        found = run_locked_version(source_run)
+
+        assert (found.id, found.label) == (locked.id, "2026.11.1")
+        assert found.test_keys == frozenset([KEYS[0]])
+
+    def test_an_epoch_from_a_split_run_holds_back_the_lock_that_run_recorded(
+        self, source_run
+    ):
+        # The run ran under lock A, whose roster holds only KEYS[0], in its test split.
+        recorded = _locked_version(source_run, test=[KEYS[0]], label="2026.11.1")
+        source_run.locked_version = recorded
+        source_run.split = TaskSplit.TEST
+        source_run.save(update_fields=["locked_version", "split"])
+        # Then the pair was unlocked and relocked as B, whose roster adds KEYS[1] to the
+        # test split. KEYS[0] keeps the split A first gave it.
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=recorded.id).update(
+            unlocked_at=now
+        )
+        relocked = HarnessLockedVersion.no_workspace_objects.create(
+            environment=source_run.environment,
+            environment_version_id=source_run.environment_version_id,
+            suite_version_id=source_run.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=0,
+            test_count=2,
+        )
+        for key in KEYS:
+            member = HarnessSuiteMember.no_workspace_objects.get(
+                suite_version_id=source_run.suite_version_id, scenario_key=key
+            )
+            if key == KEYS[1]:
+                HarnessTaskSplit.no_workspace_objects.create(
+                    scenario_id=member.scenario_id,
+                    split=TaskSplit.TEST,
+                    first_locked_version=relocked,
+                )
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=relocked,
+                scenario_id=member.scenario_id,
+                split=TaskSplit.TEST,
+            )
+
+        found = run_locked_version(source_run)
+
+        # The run's own lock wins over the pair's current one, though it was unlocked.
+        assert (found.id, found.label) == (recorded.id, "2026.11.1")
+        assert found.test_keys == frozenset([KEYS[0]])
+
+    def test_an_unlocked_version_is_none_but_its_test_cases_stay_held_back(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        # An unlocked version is no locked version of the run's...
+        assert run_locked_version(source_run) is None
+        # ...but a case it tested stays held back, however few cases fail.
+        assert held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None) == [KEYS[0]]
+
+    def test_a_member_keeps_the_split_its_lock_gave_it(self, source_run):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+        # A later rule that would no longer score it doesn't move it out of the lock.
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=source_run.suite_version_id, scenario_key=KEYS[0]
+        ).update(content={"name": KEYS[0], "sub_goals": []})
+
+        held = held_back_keys(
+            source_run, {KEYS[0]: ["refunded"]}, run_locked_version(source_run)
+        )
+
+        assert held == [KEYS[0]]
+
+    def test_a_scenario_outside_the_lock_s_roster_has_no_split(self, source_run):
+        locked = _locked_version(source_run, test=[KEYS[0]])
+        # A split from an earlier lock that this lock's roster doesn't hold.
+        member = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version_id=source_run.suite_version_id, scenario_key=KEYS[1]
+        )
+        member.content = {**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
+        member.save(update_fields=["content"])
+        HarnessTaskSplit.no_workspace_objects.create(
+            scenario_id=member.scenario_id,
+            split=TaskSplit.TEST,
+            first_locked_version=locked,
+        )
+
+        found = run_locked_version(source_run)
+
+        assert dict(found.splits) == {KEYS[0]: TaskSplit.TEST}
+
+    def test_a_run_off_any_locked_version_samples_by_environment(self, source_run):
+        with patch(
+            "simulate.selectors.agent_fix.split_held_back", return_value=["x"]
+        ) as split:
+            held = held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None)
+
+        assert held == ["x"]
+        assert split.call_args.args == (
+            str(source_run.environment_id),
+            {KEYS[0]: ["refunded"]},
+        )
+
+    def test_the_launch_holds_back_the_test_split_below_twelve_cases(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        locked = _locked_version(run, test=[KEYS[0]], train=[KEYS[1]])
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        # The launch names the locked version whose test split it held back.
+        assert fix_run.request["locked_version_id"] == str(locked.id)
+        # The engine reads no evidence of a held-back case.
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+        assert limited_validation(fix_run) is True
+
+    def test_a_launch_off_a_locked_version_names_none(self, source_run, user):
+        assert _launch(source_run, user).request["locked_version_id"] is None
+
+    def test_a_launch_with_every_failing_case_in_the_test_split_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_targets_all_test",
+            422,
+        )
+        assert refused.value.details == {"cases": 2}
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_the_refusal_counts_only_the_failing_cases_in_the_test_split(
+        self, source_run, user
+    ):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 1}
+
+    def test_a_protected_test_split_case_never_reaches_the_request(
+        self, source_run, user
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_the_launch_form_names_each_split_and_leaves_the_test_split_unprotected(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: "train",
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but it is in the test split.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "locked_version",
+            "2026.11.1",
+        )
+
+    def test_the_launch_form_holds_back_only_the_test_split(self, environment):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]])
+
+        # A sample would pick the train case; the lock's test split says which.
+        with patch(
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[1]]
+        ):
+            options = launch_options(run)
+
+        # Known now, though the Epoch first writes variations of so few cases.
+        assert options.held_back_scenario_keys == [KEYS[0]]
+
+    def test_the_launch_form_off_a_locked_version_samples(self, source_run):
+        options = launch_options(source_run)
+
+        assert {one.split for one in options.scenarios} == {None}
+        assert options.suggested.protected_scenario_keys == [KEYS[1]]
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
+
+    # An earlier lock put a case in test; the run's own pair has no lock now (an edit,
+    # rebuild or import moved the default pair, or it was unlocked). A scenario keeps
+    # the split it got at its first lock, and the next lock tests it again.
+
+    def test_a_case_an_earlier_lock_tested_cannot_be_must_pass(self, source_run, user):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_failing_case_an_earlier_lock_tested_is_held_back(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        # Held back however few cases there are; no locked version is named.
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        assert fix_run.request["locked_version_id"] is None
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+
+    def test_every_failing_case_an_earlier_lock_tested_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS, unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 2}
+
+    def test_the_launch_form_reads_a_case_an_earlier_lock_tested_as_test(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: None,
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but a later lock tests it.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
+
+    def test_an_issue_epoch_never_protects_a_case_an_earlier_lock_tested(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        assert locked_test_keys(source_run) == frozenset({KEYS[1]})
 
 
 def _open_suite_draft(environment):
@@ -548,12 +1049,12 @@ class TestLaunch:
 
     def test_the_split_reaches_the_request_and_the_engine(self, source_run, user):
         with patch(
-            "simulate.services.agent_fix_runs.split_held_back", return_value=[KEYS[0]]
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[0]]
         ) as split:
             fix_run = _launch(source_run, user)
 
         assert split.call_args.args == (
-            str(source_run.id),
+            str(source_run.environment_id),
             {KEYS[0]: ["refunded"]},
         )
         assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
@@ -670,6 +1171,595 @@ class TestLaunch:
         assert again.id != first.id
 
 
+def _pin_github(source_run, **access):
+    """Make ``source_run`` a run of a public GitHub repository at a commit of its own,
+    recorded as the gateway records it, or reached as ``access`` says. Its listing's
+    counts are kept per commit."""
+    commit = access.pop("commit_sha", None) or secrets.token_hex(20)
+    payload = {
+        **source_run.payload,
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "visibility": "public",
+            "commit_sha": commit,
+            **access,
+        },
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+        payload=payload
+    )
+    source_run.refresh_from_db()
+    return commit
+
+
+def _listing(
+    files,
+    *,
+    size=1,
+    links=0,
+    submodules=0,
+    folders=0,
+    truncated=False,
+    attributes=b"",
+):
+    """GitHub's recursive listing of a commit's tree, before checkout filters."""
+    tree = [
+        {"path": f"f{n}.py", "mode": "100644", "type": "blob", "size": size}
+        for n in range(files)
+    ]
+    if attributes:
+        tree.append(
+            {
+                "path": ".gitattributes",
+                "mode": "100644",
+                "type": "blob",
+                "size": len(attributes),
+            }
+        )
+    tree += [
+        {"path": f"link{n}", "mode": "120000", "type": "blob", "size": 9}
+        for n in range(links)
+    ]
+    tree += [
+        {"path": f"sub{n}", "mode": "160000", "type": "commit"}
+        for n in range(submodules)
+    ]
+    tree += [
+        {"path": f"dir{n}", "mode": "040000", "type": "tree"} for n in range(folders)
+    ]
+    return GitHubResponse("ok", {"tree": tree, "truncated": truncated})
+
+
+@contextmanager
+def _github_lists(reply, *, stored=None):
+    """GitHub answering every listing with ``reply``, the archive the platform stored
+    for the commit being ``stored``, and the agent's code never fetched."""
+    row = SimpleNamespace(object_key=str(uuid.uuid4())) if stored is not None else None
+    with (
+        patch.object(
+            agent_fix_tree, "commit_archive_record", return_value=row
+        ) as record,
+        patch.object(agent_fix_tree, "take_workspace_read"),
+        patch.object(agent_fix_tree, "github_get", return_value=reply) as listing,
+        patch.object(
+            agent_fix_tree, "read_commit_archive", return_value=stored
+        ) as archive,
+        patch.object(
+            engine, "run_source_archive", side_effect=AssertionError("fetched code")
+        ),
+    ):
+        yield SimpleNamespace(listing=listing, record=record, archive=archive)
+
+
+class TestLaunchTreeLimits:
+    """A GitHub agent's repository over the limits candidate processing enforces is
+    refused at launch, before any run of the base version is billed."""
+
+    @pytest.mark.parametrize(
+        ("setting", "limit", "listed"),
+        [
+            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 6}),
+            # Ten entries listed fit the cap of ten: the archive's own source/
+            # folder takes it over.
+            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 1, "folders": 9}),
+        ],
+        ids=["files", "entries"],
+    )
+    def test_a_repository_over_a_limit_is_refused_before_any_fix_exists(
+        self, source_run, user, settings, setting, limit, listed
+    ):
+        setattr(settings, setting, limit)
+        _pin_github(source_run)
+
+        with _github_lists(_listing(**listed)) as github:
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked.code == "fix_tree_too_large"
+        assert refused == ("fix_tree_too_large", 413)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run__isnull=False
+        ).exists()
+        # The listing of the run's commit decided: no archive was read.
+        github.archive.assert_not_called()
+        path = github.listing.call_args.args[0]
+        assert path.startswith("/repos/acme/agent/git/trees/")
+        assert path.endswith("?recursive=1")
+
+    def test_links_and_submodules_are_no_files_so_a_tree_that_fits_launches(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with _github_lists(_listing(5, links=2, submodules=1)) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_not_called()
+
+    def test_a_tree_at_the_entry_cap_with_its_source_folder_launches(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        # Nine entries listed and the archive's source/ folder: the cap of ten.
+        with _github_lists(_listing(1, folders=8)) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_not_called()
+
+    def test_measured_checkout_bytes_block_the_form_and_launch_without_io(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 101, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked.code == "fix_tree_too_large"
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_failed_upload_keeps_the_byte_limit_for_the_measured_checkout(
+        self, source_run, user, settings, storage, clones
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        settings.AGENT_FIX_MAX_TREE_BYTES = 8
+        _pin_github(source_run, commit_sha=COMMIT)
+        with patch.object(storage, "put_object", side_effect=HTTPError()) as put:
+            _, commit = HostedSourceAcquirer().acquire(source_run)
+
+        assert commit == COMMIT
+        assert len(clones) == 1
+        put.assert_called_once()
+        assert not CodeArchive.no_workspace_objects.filter(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository=source_run.payload["source"]["repository"],
+            commit_sha=commit,
+        ).exists()
+        with (
+            patch.object(agent_fix_tree, "take_workspace_read"),
+            patch.object(agent_fix_tree, "github_get", return_value=_listing(1)),
+        ):
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_listed_bytes_that_fit_are_no_proof_when_checkout_can_change_them(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        commit = _pin_github(source_run)
+        attributes = b"*.py text eol=crlf\n"
+        blob = b"x\n" * 32
+        checkout = blob.replace(b"\n", b"\r\n")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(blob) + len(attributes) <= limit < len(checkout) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        over = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=over) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            refused = _refusal(_launch, source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert refused == ("fix_tree_too_large", 413)
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run__isnull=False
+        ).exists()
+
+    def test_an_over_limit_byte_total_that_checkout_can_change_leaves_the_form_open(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        attributes = b"*.py text working-tree-encoding=ISO-8859-1\n"
+        text = "é" * 40
+        blob, checkout = text.encode("utf-8"), text.encode("latin-1")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(checkout) + len(attributes) <= limit < len(blob) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        fits = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=fits) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            fix_run = _launch(source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_called_once()
+
+    def test_an_unread_listing_leaves_the_form_open_and_the_launch_reads_the_archive(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        commit = _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+
+        with _github_lists(GitHubResponse("rate_limited"), stored=over) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            refused = _refusal(_launch, source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert refused == ("fix_tree_too_large", 413)
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_partial_listing_that_fits_so_far_is_no_proof_the_tree_fits(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+
+        with _github_lists(_listing(3, truncated=True), stored=over):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+
+    @pytest.mark.parametrize(
+        ("state", "launch", "options"),
+        [
+            (State.FAILED, retry_fix_run, {}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+        ],
+        ids=["retry", "continue"],
+    )
+    def test_an_oversized_archive_refuses_the_next_epoch(
+        self, source_run, user, settings, state, launch, options
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        commit = _pin_github(source_run)
+        original = _fix_run(source_run, state=state)
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+
+        # One failed listing; the archive still prevents another epoch.
+        with _github_lists(GitHubResponse("error"), stored=over) as github:
+            refused = _refusal(launch, original, user=user, **options)
+
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once_with(github.record.return_value)
+        github.listing.assert_called_once()
+        github.record.assert_called_once_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository="acme/agent",
+            commit_sha=commit,
+        )
+        assert AgentFixRun.no_workspace_objects.get().id == original.id
+
+    def test_without_the_listing_or_a_stored_archive_the_launch_goes_ahead(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with _github_lists(GitHubResponse("error")) as github:
+            fix_run = _launch(source_run, user)
+
+        # Candidate processing still refuses a tree over the limits.
+        assert fix_run.state == State.QUEUED
+        github.record.assert_called_once()
+        github.listing.assert_called_once()
+        github.archive.assert_not_called()
+
+    def test_a_run_without_a_github_commit_never_asks_github(self, source_run, user):
+        with _github_lists(GitHubResponse("error")) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert (options.blocked, fix_run.state) == (None, State.QUEUED)
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+
+    def test_public_run_without_a_workspace_can_launch(self, source_run, user):
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[source_run.id, source_run.environment_id]
+        ).update(workspace_id=None)
+        commit = _pin_github(source_run)
+
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        # No workspace budget or installation is borrowed. Both paths look up the
+        # checkout in the original scope; only the launch needs its bytes.
+        github.listing.assert_not_called()
+        assert github.record.call_count == 2
+        for lookup in github.record.call_args_list:
+            assert lookup.kwargs == {
+                "organization_id": source_run.organization_id,
+                "workspace_id": None,
+                "repository": "acme/agent",
+                "commit_sha": commit,
+            }
+        github.archive.assert_called_once_with(github.record.return_value)
+
+    def test_a_private_repository_whose_installation_left_is_never_read(
+        self, source_run, user, settings, temporal, django_capture_on_commit_callbacks
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+        kept = MagicMock()
+
+        with (
+            _github_lists(_listing(2), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", kept),
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=False,
+            ) as connected,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+            check = agent_fix_tree.check_tree(agent_fix_tree.run_tree(source_run))
+            refused = _refusal(_launch, source_run, user)
+
+        assert refused == ("github_installation_not_connected", 422)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        temporal.start.assert_not_called()
+        assert blocked.code == "github_installation_not_connected"
+        assert check.denied
+        github.record.assert_not_called()
+        connected.assert_called_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            installation_id="77",
+        )
+        # Neither the counts kept, GitHub nor the stored archive is read.
+        kept.get.assert_not_called()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+
+    def test_removing_one_repository_revokes_its_stored_tree(self, source_run, user):
+        installation = str(uuid.uuid4().int)
+        _pin_github(source_run, visibility="private", installation_id=installation)
+        repo = {"id": 1, "full_name": "acme/agent", "private": True}
+        other = {"id": 2, "full_name": "acme/agent-tools", "private": True}
+        with (
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch.object(
+                github_app, "installation_credential", return_value=nullcontext("token")
+            ),
+            patch.object(github_app, "_paged", side_effect=[[repo, other], [other]]),
+            _github_lists(_listing(1), stored=_tree()) as github,
+        ):
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 1, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked is None
+            # The repository-selection webhook invalidates grants, not the connection
+            # or the archive's cached measurements.
+            github_app.forget_repositories(installation)
+            with patch.object(agent_fix_tree, "kept_size") as counts:
+                blocked = launch_options(source_run).blocked
+                assert blocked.code == "github_repository_not_found"
+                assert _refusal(_launch, source_run, user) == (
+                    "github_repository_not_found",
+                    422,
+                )
+
+        counts.assert_not_called()
+        github.record.assert_called_once()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_private_repository_is_listed_with_its_own_installation_only(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        provider = MagicMock()
+        provider.from_settings.return_value.credential.return_value = nullcontext(
+            "installation-token"
+        )
+
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(agent_fix_tree, "GitHubAppTokenProvider", provider),
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch(
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
+            ),
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+
+        assert blocked.code == "fix_tree_too_large"
+        provider.from_settings.return_value.credential.assert_called_once_with("77")
+        credential = github.listing.call_args.kwargs["credential"]
+        assert (credential.token, credential.installation_id) == (
+            "installation-token",
+            "77",
+        )
+
+    def test_private_counts_are_not_reused_across_workspaces_or_installations(
+        self, source_run
+    ):
+        _pin_github(source_run, visibility="private", installation_id="77")
+        tree = agent_fix_tree.run_tree(source_run)
+        provider = MagicMock()
+        provider.credential.side_effect = lambda _: nullcontext("installation-token")
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(
+                agent_fix_tree.GitHubAppTokenProvider,
+                "from_settings",
+                return_value=provider,
+            ),
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch(
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
+            ),
+        ):
+            first = agent_fix_tree.listed_tree_size(tree)
+            assert agent_fix_tree.listed_tree_size(tree) == first
+            assert github.listing.call_count == 1
+            for other in (
+                replace(tree, workspace_id=uuid.uuid4()),
+                replace(tree, installation_id="88"),
+            ):
+                assert agent_fix_tree.listed_tree_size(other) == first
+
+        assert github.listing.call_count == 3
+
+    def test_an_unreachable_cache_still_lets_the_archive_decide(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        down = MagicMock()
+        down.get.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(3, truncated=True), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once()
+
+    def test_a_listing_that_cannot_be_kept_still_decides(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        down = MagicMock()
+        down.get.return_value = None
+        down.set.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked.code == "fix_tree_too_large"
+        assert refused == ("fix_tree_too_large", 413)
+        down.set.assert_called()
+        github.archive.assert_not_called()
+
+    def test_a_failed_quota_write_does_not_discard_the_listing(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        response = MagicMock(status_code=200, headers={"X-RateLimit-Remaining": "17"})
+        response.json.return_value = _listing(6).body
+
+        with (
+            patch.object(harness_github.requests, "get", return_value=response) as get,
+            patch.object(harness_github, "cache", wraps=harness_github.cache) as cache,
+        ):
+            cache.set.side_effect = ConnectionInterrupted(connection=None)
+            refused = _refusal(_launch, source_run, user)
+
+        cache.incr.assert_called_once()
+        get.assert_called_once()
+        cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
+        assert refused == ("fix_tree_too_large", 413)
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_with_no_workspace_reads_left_github_is_not_asked(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        spent = HostedHarnessError(
+            "github_workspace_limit", "No reads left", status_code=429
+        )
+
+        with (
+            _github_lists(_listing(6), stored=over) as github,
+            patch.object(
+                agent_fix_tree, "take_workspace_read", side_effect=spent
+            ) as take,
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        take.assert_called_with(source_run.workspace_id)
+        github.listing.assert_not_called()
+        github.archive.assert_called_once()
+
+    def test_a_kept_listing_takes_no_workspace_read(self, source_run, settings):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree, "take_workspace_read") as take,
+        ):
+            first = launch_options(source_run)
+            again = launch_options(source_run)
+
+        assert first.blocked.code == again.blocked.code == "fix_tree_too_large"
+        assert (take.call_count, github.listing.call_count) == (1, 1)
+
+
 class TestRetry:
     def test_a_failed_fix_starts_again_once_with_its_request(
         self, source_run, user, temporal, django_capture_on_commit_callbacks
@@ -694,6 +1784,153 @@ class TestRetry:
         assert not is_retryable(failed)
         assert _refusal(retry_fix_run, failed, user=user) == ("fix_not_retryable", 409)
 
+    def test_a_retry_that_fails_is_not_retried_again(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        # Once is per epoch, not per row: each retry would spend again.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_deadline", "message": "m"},
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(failed, user=user)
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.FAILED,
+            started_at=timezone.now(),
+            failure={"code": "fix_deadline", "message": "m"},
+        )
+        retried.refresh_from_db()
+
+        assert (is_retryable(retried), is_retryable(failed)) == (False, False)
+        with pytest.raises(HostedHarnessError) as caught:
+            retry_fix_run(retried, user=user)
+        assert (caught.value.code, caught.value.status_code, caught.value.message) == (
+            "fix_not_retryable",
+            409,
+            "This epoch was the retry. Run a new epoch from the run's Debug failures.",
+        )
+        assert failed.retries.count() == 1
+
+    @pytest.mark.parametrize("from_the_retry", [False, True])
+    @pytest.mark.parametrize("code", ["fix_dispatch_failed", "fix_queue_timeout"])
+    def test_a_retry_that_never_started_leaves_the_one_retry(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        code,
+        from_the_retry,
+    ):
+        # It could not be scheduled, or waited too long for a slot: it spent nothing.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        unstarted = _fix_run(
+            source_run,
+            state=State.FAILED,
+            retried_from=failed,
+            started_at=None,
+            failure={"code": code, "message": "m"},
+        )
+
+        assert (is_retryable(failed), is_retryable(unstarted)) == (True, True)
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(unstarted if from_the_retry else failed, user=user)
+
+        # Either Retry starts the failed epoch again, so its check runs are reused.
+        assert (retried.state, retried.retried_from_id) == (State.QUEUED, failed.id)
+        temporal.start.assert_called_once_with(str(retried.id))
+        assert (is_retryable(failed), is_retryable(unstarted)) == (False, False)
+
+    def test_a_retry_read_before_another_retry_started_is_refused(
+        self, source_run, user
+    ):
+        # Two Retry clicks at once: the second read the epoch before the first made its
+        # retry, which then started and ended before the second makes one.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        read = fix_runs_for_read(
+            AgentFixRun.no_workspace_objects.filter(id=failed.id)
+        ).get()
+        _fix_run(
+            source_run,
+            state=State.FAILED,
+            retried_from=failed,
+            started_at=timezone.now(),
+            failure={"code": "fix_sandbox_prepare_failed", "message": "m"},
+        )
+
+        assert _refusal(retry_fix_run, read, user=user) == ("fix_not_retryable", 409)
+        assert failed.retries.count() == 1
+
+    @pytest.mark.django_db(transaction=True)
+    def test_a_retry_waits_for_one_being_made_at_the_same_time(self, source_run, user):
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        holding, release, checked = (threading.Event() for _ in range(3))
+        refused, made = [], []
+
+        def checking(*args, **kwargs):
+            # The second Retry is past its first check, so it read no retry yet.
+            checked.set()
+            return launch_blocker(*args, **kwargs)
+
+        def first():
+            # What the first Retry does under the epoch's lock: its retry starts and ends.
+            try:
+                with transaction.atomic():
+                    AgentFixRun.no_workspace_objects.select_for_update().get(
+                        id=failed.id
+                    )
+                    _fix_run(
+                        source_run,
+                        state=State.FAILED,
+                        retried_from=failed,
+                        started_at=timezone.now(),
+                        failure={"code": "fix_sandbox_prepare_failed", "message": "m"},
+                    )
+                    holding.set()
+                    release.wait(timeout=30)
+            finally:
+                connection.close()
+
+        def second():
+            try:
+                made.append(retry_fix_run(failed, user=user))
+            except HostedHarnessError as exc:
+                refused.append(exc.code)
+            finally:
+                connection.close()
+
+        holder = threading.Thread(target=first)
+        holder.start()
+        assert holding.wait(timeout=30)
+        retrier = threading.Thread(target=second)
+        with patch(
+            "simulate.services.agent_fix_runs.launch_blocker", side_effect=checking
+        ):
+            retrier.start()
+            assert checked.wait(timeout=30)
+            # Without a check under the lock, it makes a second retry once the first
+            # commits.
+            retrier.join(timeout=2)
+            release.set()
+            holder.join(timeout=30)
+            retrier.join(timeout=30)
+
+        assert (refused, made) == (["fix_not_retryable"], [])
+        assert failed.retries.count() == 1
+
     @pytest.mark.parametrize(
         "state",
         [
@@ -701,6 +1938,7 @@ class TestRetry:
             State.READY,
             State.NO_IMPROVEMENT,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
         ],
     )
@@ -708,7 +1946,13 @@ class TestRetry:
         fix_run = _fix_run(source_run, state=state)
 
         assert not is_retryable(fix_run)
-        assert _refusal(retry_fix_run, fix_run, user=user) == ("fix_not_retryable", 409)
+        with pytest.raises(HostedHarnessError) as caught:
+            retry_fix_run(fix_run, user=user)
+        assert (caught.value.code, caught.value.status_code, caught.value.message) == (
+            "fix_not_retryable",
+            409,
+            "Only a failed epoch can be retried.",
+        )
 
     def test_a_retry_reads_what_the_failed_fix_finished_instead_of_paying_again(
         self, source_run, user, temporal, django_capture_on_commit_callbacks
@@ -716,9 +1960,7 @@ class TestRetry:
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
         cut_short = _check(failed, label="c1-target")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         # Closing cancels the check run still going.
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
@@ -747,9 +1989,7 @@ class TestRetry:
     ):
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -790,9 +2030,7 @@ class TestRetry:
         lost = _check(failed, label="baseline-r1")
         again = _check(failed, label="baseline-r1-again")
         HostedHarnessJob.no_workspace_objects.filter(id=lost.id).update(state="failed")
-        HostedHarnessJob.no_workspace_objects.filter(id=again.id).update(
-            state="completed"
-        )
+        _complete_check(again)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -807,6 +2045,182 @@ class TestRetry:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=retried
         ).exists()
+
+    @pytest.mark.parametrize(
+        ("errored_count", "reused"),
+        [
+            pytest.param(1, True, id="at-25-percent-floor"),
+            pytest.param(2, False, id="above-25-percent-floor"),
+            pytest.param(4, False, id="all-errored"),
+        ],
+    )
+    def test_a_retry_skips_a_completed_baseline_when_over_a_quarter_of_trials_errored(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        errored_count,
+        reused,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=2)
+        executions = list(_executions(baseline).order_by("execution_key"))
+        assert len(executions) == 4
+        for idx, execution in enumerate(executions):
+            key = execution.source_scenario.scenario_key
+            if idx < errored_count:
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "failure": {
+                            "domain": "harness",
+                            "code": "sealed_without_door",
+                            "message": "pre-door bundle",
+                        },
+                        "sub_goals": [],
+                    },
+                }
+                call.save(update_fields=["call_metadata"])
+            else:
+                _receipt(execution.call_execution, key, {"refunded": False})
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        got = _check(retried, label="baseline-r1", keys=KEYS, trials=2)
+        assert (got.id == baseline.id) is reused
+
+    @pytest.mark.parametrize(
+        "receipt_payload",
+        [
+            pytest.param(None, id="missing-receipt"),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "failed",
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="unmeasured-sub-goal",
+            ),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="agent-failure-with-unmeasured-sub-goal",
+            ),
+        ],
+    )
+    def test_a_retry_skips_completed_baseline_with_unmeasured_or_missing_receipts(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        receipt_payload,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        if receipt_payload is not None:
+            for execution in _executions(baseline):
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": receipt_payload,
+                }
+                call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id != baseline.id
+
+    def test_a_retry_reuses_a_completed_baseline_with_agent_domain_failures(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "held": None}],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id == baseline.id
+
+    def test_a_retry_ignores_errored_baseline_parallelism_and_uses_default(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        errored = _check(failed, label="baseline-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=errored.id).update(
+            state="completed"
+        )
+        HostedHarnessAttempt.no_workspace_objects.create(
+            job=errored,
+            attempt_number=1,
+            token_hash=hash_secret("a"),
+            fence_hash=hash_secret("b"),
+            expires_at=timezone.now(),
+            effective_parallelism=1,
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        rerun = _check(retried, label="baseline-r1")
+        assert rerun.id != errored.id
+        assert rerun.payload["runtime"]["parallelism"] == 4
 
 
 class TestAddCandidate:
@@ -834,10 +2248,13 @@ class TestAddCandidate:
         )
         scheduled.assert_not_called()
         # The same attempt again answers with the first candidate and its check status.
-        assert engine.add_candidate(fix_run, attempt=1, summary="", tree=b"") == (
-            candidate,
-            "passed",
-        )
+        with patch.object(engine, "source_archive", return_value=_tree(BASE_AGENT)):
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="", tree=_tree()
+            ) == (
+                candidate,
+                "passed",
+            )
         assert storage.objects[candidate.patch_object_key] == PATCH
         source = storage.objects[
             _source_object_key(
@@ -846,15 +2263,63 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
-    def test_the_same_attempt_again_returns_the_first_candidate(self, source_run):
+    def test_candidate_binds_the_checked_patch_to_its_content(
+        self, source_run, storage
+    ):
         fix_run = _fix_run(source_run)
         first = _candidate(fix_run)
         versions = AgentVersion.no_workspace_objects.count()
-
-        again = _candidate(fix_run, tree=_tree({"other.py": b"x = 1\n"}))
-
-        assert again.id == first.id
+        key = first.patch_object_key
+        assert hashlib.sha256(PATCH).hexdigest() in key
+        assert _refusal(_candidate, fix_run, tree=_tree({"other.py": b"x = 1\n"})) == (
+            "fix_candidate_conflict",
+            409,
+        )
+        assert storage.objects[key] == PATCH
+        assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
+
+    def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
+        self, source_run, storage
+    ):
+        fix_run = _fix_run(source_run)
+        winner = _candidate(fix_run)
+        # Model a stale pre-lock read without timing-dependent worker threads.
+        manager = type(fix_run.candidates)
+        original = manager.filter
+        reads = 0
+
+        def filter_attempt(self, **kwargs):
+            nonlocal reads
+            rows = original(self, **kwargs)
+            reads += 1
+            return rows.none() if reads == 1 else rows
+
+        with patch.object(manager, "filter", filter_attempt):
+            refusal = _refusal(
+                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
+            )
+
+        assert refusal == ("fix_candidate_conflict", 409)
+        assert storage.objects[winner.patch_object_key] == PATCH
+        assert fix_run.candidates.get().id == winner.id
+
+    def test_legacy_replay_compares_with_the_checked_tree(self, source_run, storage):
+        fix_run = _fix_run(source_run)
+        candidate = _candidate(fix_run)
+        with _legacy_objects(candidate, storage):
+            # The mutable patch matches this second tree, not the stored version.
+            assert _refusal(
+                engine.add_candidate,
+                fix_run,
+                attempt=1,
+                summary="replay",
+                tree=_tree({"agent.py": b"PROMPT = 'thanks'\n"}),
+            ) == ("fix_candidate_conflict", 409)
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="replay", tree=_tree(AGENT)
+            ) == (candidate, "passed")
+        assert fix_run.candidates.get().id == candidate.id
 
     def test_refuses_a_change_to_a_locked_file(self, source_run):
         fix_run = _fix_run(source_run, locked_paths=["prompts/*"])
@@ -1006,6 +2471,20 @@ class TestCheckRuns:
             HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run).count() == 1
         )
 
+    def test_the_same_baseline_label_replays_after_running_below_the_setting(
+        self, source_run, settings, temporal
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        fix_run = _fix_run(source_run)
+        baseline = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 4
+        _degraded(baseline, to=1)
+
+        replay = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+
+        assert replay.id == baseline.id
+        assert (temporal.usage.call_count, temporal.start_run.call_count) == (1, 1)
+
     def test_a_label_reused_for_other_scenarios_is_refused(self, source_run):
         fix_run = _fix_run(source_run)
         _check(fix_run)
@@ -1080,20 +2559,26 @@ class TestCheckRuns:
             lambda job: {
                 "text_sim_tokens": 46_000,
                 "voice_sim_minutes": 0,
-                "ai_credits": 0,
+                "ai_credits": 100,
             },
         )
         run = _check(_fix_run(source_run))
         not_a_check = source_run
+        build_job = source_run.environment
 
-        harness_usage.price_fix_check_run(run.id)
-        harness_usage.price_fix_check_run(not_a_check.id)
+        harness_usage.price_run(run.id)
+        harness_usage.price_run(not_a_check.id)
+        harness_usage.price_run(build_job.id)
 
         run.refresh_from_db()
         not_a_check.refresh_from_db()
-        # 46,000 tokens at the first paid price, $2 per million.
-        assert run.fix_cost_usd == Decimal("0.0920")
-        assert not_a_check.fix_cost_usd is None
+        build_job.refresh_from_db()
+        # Check run: 46,000 tokens ($0.0920) + 100 ai_credits ($1.0000) = $1.0920.
+        assert run.fix_cost_usd == Decimal("1.0920")
+        # Ordinary run: simulation dimensions only ($0.0920); ai_credits excluded.
+        assert not_a_check.fix_cost_usd == Decimal("0.0920")
+        # Build job (no environment_id, no fix_run_id): never priced as a run.
+        assert build_job.fix_cost_usd is None
 
     def test_a_check_run_racing_the_close_is_refused(self, source_run):
         fix_run = _fix_run(source_run)  # as the engine's request loaded it
@@ -1245,6 +2730,542 @@ class TestCheckRunSeeds:
 
         assert _check(retried, label="baseline").id == baseline.id
 
+    def test_default_check_run_parallelism_is_six_and_respects_clamp(self, settings):
+        assert django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM == 6
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-certified"]
+        settings.HARNESS_MAX_WORLD_SLOTS = 8
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (6, False)
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-uncertified"
+        ) == (1, True)
+        settings.HARNESS_MAX_WORLD_SLOTS = 4
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (4, True)
+
+    def test_clamped_variations_run_does_not_poison_baseline_candidate_or_verify(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        # Variations requests configured parallelism (6) and is clamped to 1 on uncertified digest.
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(var_run)
+        var_run.refresh_from_db()
+        assert ran_at(var_run) == 1
+
+        # Even before digest upgrades (and after), variations never anchors baseline/candidate/verify.
+        assert check_run_parallelism(fix_run) == 6
+
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 6
+        base_cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-new",
+            snapshot_digest="build-new",
+        )
+        assert base_cap.admitted_parallelism == 6
+        _complete_check(baseline)
+
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        verify = _check(
+            fix_run,
+            label="c1-finalist-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 6
+        assert verify.payload["runtime"]["parallelism"] == 6
+
+    def test_variations_run_is_admitted_at_configured_parallelism_on_certified_digest(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        assert cap.admitted_parallelism == 6
+
+    def test_retry_reuses_clamped_variations_without_poisoning_baseline(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        var_run = _check(failed, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        _degraded(var_run, to=1)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        reused = _check(retried, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+
+        assert reused.id == var_run.id
+        assert baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_upgrade_clamped_baseline_does_not_poison_retry_after_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Certified snapshot rolls out before retry.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_cert_clamped_baseline_unlocks_retry_when_same_digest_is_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Digest stays build-1, now added to the certified allowlist.
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_genuine_degraded_baseline_on_same_digest_still_anchors_retry_and_candidates(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=2, snapshot_digest="build-cert")
+
+        # Same fix's candidate matches the degraded baseline at 2.
+        candidate = _candidate(failed)
+        screen = _check(
+            failed,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 2
+
+        # Retry on the SAME digest anchors to 2 and reuses the paid-for baseline.
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 2
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_in_flight_fix_keeps_matching_its_own_baseline_across_mid_run_digest_upgrade(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        _complete_check(baseline)
+
+        # Mid-epoch deploy upgrades active digest while this fix's engine already latched 1.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+    def test_capacity_clamped_baseline_still_reuses_on_retry_when_capacity_unchanged(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-4cpu"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-4cpu"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-4cpu"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-4cpu",
+            snapshot_digest="build-4cpu",
+        )
+        assert cap.admitted_parallelism == 4
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 4
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_retry_latches_reused_baseline_parallelism_across_mid_run_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_r1 = _check(failed, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        old_r2 = _check(failed, label="baseline-r2", keys=KEYS, trials=3, repeat=2)
+        for run in (old_r1, old_r2):
+            cap = register_attempt(
+                run.id,
+                endpoint_base_url="https://platform.example.test",
+                snapshot_name="alk-hosted:build-old",
+                snapshot_digest="build-old",
+            )
+            assert cap.admitted_parallelism == 1
+        _complete_check(old_r1, old_r2)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Retry R2 starts on build-old and reuses R1's baseline-r1 at parallelism 1.
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3, repeat=1).id
+            == old_r1.id
+        )
+
+        # Mid-run deploy switches to certified build-new while R2 is still running.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        # R2 keeps matching its latched reused baseline (1) for baseline-r2 and candidates.
+        stale_handle = AgentFixRun.no_workspace_objects.get(id=retried.id)
+        stale_handle.engine_notes = None
+        assert check_run_parallelism(stale_handle) == 1
+        assert (
+            _check(retried, label="baseline-r2", keys=KEYS, trials=3, repeat=2).id
+            == old_r2.id
+        )
+        candidate = _candidate(retried)
+        screen = _check(
+            retried,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+        # A subsequent retry R3 does not inherit R2's latch and unlocks to 6.
+        close_fix_run(retried.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            third = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=retried.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=third.id).update(state=State.RUNNING)
+        third.refresh_from_db()
+        assert check_run_parallelism(third) == 6
+        fresh = _check(third, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        assert fresh.id != old_r1.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    def test_small_suite_degraded_baseline_still_anchors_and_reuses_on_retry(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        # 3 executions (< configured 6): register_attempt records parallelism_clamped={6, 3}.
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+        assert cap.admitted_parallelism == 3
+        HostedHarnessAttempt.no_workspace_objects.filter(id=cap.attempt.id).update(
+            effective_parallelism=1
+        )
+        _complete_check(baseline)
+        baseline.refresh_from_db()
+        assert baseline.payload["metadata"]["parallelism_clamped"] == {
+            "requested": 6,
+            "admitted": 3,
+        }
+        assert ran_at(baseline) == 1
+
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 1
+        assert (
+            _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3).id
+            == baseline.id
+        )
+
+    def test_small_suite_uncertified_baseline_unlocks_retry_when_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh = _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        assert fresh.id != baseline.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    @pytest.mark.parametrize("raw_admitted", ["invalid", True])
+    def test_malformed_parallelism_clamped_metadata_does_not_raise(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        settings,
+        raw_admitted,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=1)
+        baseline.refresh_from_db()
+        payload = {
+            **baseline.payload,
+            "metadata": {
+                **baseline.payload["metadata"],
+                "parallelism_clamped": {"requested": 6, "admitted": raw_admitted},
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            payload=payload
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) in (1, 6)
+
 
 class TestCheckRunStatus:
     def test_a_trial_says_how_long_its_conversation_took(self, source_run):
@@ -1347,7 +3368,7 @@ class TestCheckRunStatus:
                     "sub_goals": [{"name": "refunded", "held": None}],
                 },
                 "error",
-                "the judge decided nothing on refunded",
+                "the trial ended errored",
                 {},
             ),
         ],
@@ -1952,6 +3973,7 @@ class TestReport:
             (Ending.NO_IMPROVEMENT, State.NO_IMPROVEMENT),
             (Ending.NOT_REPRODUCED, State.NOT_REPRODUCED),
             (Ending.OUT_OF_BUDGET, State.OUT_OF_BUDGET),
+            (Ending.OUT_OF_TIME, State.OUT_OF_TIME),
             (Ending.FAILED, State.FAILED),
         ],
     )
@@ -2204,9 +4226,11 @@ class TestMakeDefault:
         candidate.refresh_from_db()
 
         outcome = make_candidate_default(candidate, user=user)
+        # Its pairing with the defaults validates before it moves.
+        settle_validations(environment)
 
         environment.refresh_from_db()
-        assert outcome == "activated"
+        assert outcome == "validating"
         assert environment.agent_version_id == candidate.agent_version_id
         assert make_candidate_default(candidate, user=user) == "already_default"
 
@@ -2252,7 +4276,9 @@ class TestMakeDefault:
         HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
             payload=payload
         )
-        assert make_candidate_default(first, user=user) == "activated"
+        # Its pairing with the defaults validates before it moves.
+        assert make_candidate_default(first, user=user) == "validating"
+        settle_validations(environment)
         retry_deferred_activations(second.agent_version_id)
         environment.refresh_from_db()
         assert environment.agent_version_id == first.agent_version_id
@@ -2267,7 +4293,9 @@ class TestMakeDefault:
         first = self._winner(source_run)
         second = self._winner(source_run)
 
-        assert make_candidate_default(first, user=user) == "activated"
+        # Its pairing with the defaults validates before it moves.
+        assert make_candidate_default(first, user=user) == "validating"
+        settle_validations(environment)
         with pytest.raises(HostedHarnessError) as refused:
             make_candidate_default(second, user=user)
 
@@ -2609,6 +4637,26 @@ class TestLaunchConstraints:
             request.cost_limit_usd,
         ) == (["m1"], True, True, 25, 25, None)
 
+    @pytest.mark.parametrize(
+        ("instrumentation", "spans", "measured"),
+        [("none", True, True), ("none", False, False), ("traceai", True, False)],
+    )
+    def test_a_fix_from_a_run_the_sandbox_measured_says_so(
+        self, source_run, user, instrumentation, spans, measured
+    ):
+        # An agent that names no tracing was seen only by the sandbox's own measuring, so
+        # the fix page and the pull request say so, once that measuring exported spans.
+        # A self-traced agent's never do.
+        _measured_by_the_sandbox(source_run, instrumentation)
+        usage = self._source_usage(
+            source_run,
+            [CallUsage(models=["gpt-5"], llm_spans=1, cost_usd=0.01)] if spans else [],
+        )
+        with patch(TRACED, _usage(usage)):
+            fix_run = _launch(source_run, user)
+
+        assert fix_run.request.get("measured_automatically") is measured
+
     def test_an_untraced_agent_s_fix_measures_nothing_it_cannot_see(
         self, source_run, user
     ):
@@ -2635,6 +4683,11 @@ class TestLaunchConstraints:
         assert (request.observes_models, request.meters_agent_cost) == (False, True)
 
     def test_the_user_s_models_and_limits_are_kept(self, source_run, user):
+        # Allow switching to m2 under the agent's Constraints so the launch narrows it.
+        agent = source_run.environment.agent_version.agent_definition
+        set_epoch_constraints(
+            agent, {"model": {"mode": "approved", "approved": ["m2"]}}
+        )
         usage = self._source_usage(
             source_run, [CallUsage(models=["m1"], llm_spans=2, cost_usd=0.01)]
         )
@@ -2723,11 +4776,20 @@ def _finished_and_sealed(run):
     for execution in _executions(run):
         call = execution.call_execution
         call.status = CallExecution.CallStatus.COMPLETED
-        call.call_metadata = {
+        metadata = {
             **(call.call_metadata or {}),
             "eval_started": True,
             "eval_completed": True,
         }
+        if "hosted_harness_receipt" not in metadata:
+            metadata["hosted_harness_receipt"] = {
+                "scenario_key": execution.source_scenario.scenario_key,
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "refunded", "held": True, "reason": "refunded?"}
+                ],
+            }
+        call.call_metadata = metadata
         call.save(update_fields=["status", "call_metadata"])
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_cost_usd=Decimal("0.01")
@@ -2779,8 +4841,8 @@ class TestWinnerGrading:
         before = committed_usd(fix_run)
         again = _check(fix_run, label="baseline-r2-again")
 
-        # The replacement holds a graded run's reserve, its eval included.
-        assert committed_usd(fix_run) - before == Decimal("0.75")
+        # Before a winner, the replacement holds simulation cost only ($0.50).
+        assert committed_usd(fix_run) - before == Decimal("0.50")
         _finished_and_sealed(again)
         winner = AgentFixCandidate.no_workspace_objects.get(id=candidate.id)
         base, final = graded_check_runs(
@@ -2811,8 +4873,9 @@ class TestWinnerGrading:
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
         settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
         fix_run, candidate, runs, config = self._fix(source_run)
-        # Before a winner, the baseline and the final check still hold their eval.
-        assert committed_usd(fix_run) == Decimal("0.03") + 2 * Decimal("0.25")
+        # Before a winner, the settled baseline and final check hold only their sealed
+        # simulation cost — no pending eval reserve.
+        assert committed_usd(fix_run) == Decimal("0.03")
 
         dispatched = self._won(fix_run, candidate)
 
@@ -2825,9 +4888,9 @@ class TestWinnerGrading:
         assert {tuple(call.args[1]) for call in dispatched.call_args_list} == {
             (str(config.id),)
         }
-        # The graded runs are held at their worst case, an eval included, until their
-        # evals are done; the screen stays at what it billed.
-        assert committed_usd(fix_run) == Decimal("0.01") + 2 * Decimal("0.75")
+        # Once grading starts (EVALUATING), each graded run holds its sealed simulation
+        # cost plus its eval reserve until grading finishes; the screen stays at billed.
+        assert committed_usd(fix_run) == Decimal("0.03") + 2 * Decimal("0.25")
         assert eval_review(fix_run).grading == EvalGrading.PENDING
 
     def test_a_winner_is_graded_on_every_billed_eval_not_only_the_first(
@@ -2855,6 +4918,100 @@ class TestWinnerGrading:
             call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
         } == {call_id: sorted([str(first.id), str(second.id)]) for call_id in graded}
 
+    def _limited(self, source_run, settings, budget_usd):
+        """A fix with a winner to grade whose limit is ``budget_usd``, and a second eval
+        added to the environment after its last check run was admitted."""
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run, candidate, runs, first = self._fix(source_run)
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request={**fix_run.request, "budget_usd": budget_usd}
+        )
+        fix_run.refresh_from_db()
+        # Before a winner, settled checks hold only their sealed $0.03 simulation cost.
+        assert committed_usd(fix_run) == Decimal("0.03")
+        added = _mapped_eval(
+            source_run, name="Accuracy", template_name="accuracy_regrade"
+        )
+        graded = {
+            str(execution.call_execution_id)
+            for key in ("base", "final")
+            for execution in _executions(runs[key])
+        }
+        return fix_run, candidate, graded, first, added
+
+    def test_an_eval_added_mid_fix_is_not_graded_past_the_limit(
+        self, source_run, settings
+    ):
+        fix_run, candidate, graded, first, _added = self._limited(
+            source_run, settings, 0.6
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        # Both evals on both runs would bring the fix to $1.03 of its $0.60: the eval the
+        # checks were held for is graded, the one added after them is not.
+        queued = {
+            call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
+        }
+        assert queued == {call_id: [str(first.id)] for call_id in graded}
+        evals = {config for configs in queued.values() for config in configs}
+        priced = Decimal("0.03") + len(graded) * len(evals) * Decimal("0.25")
+        assert priced <= Decimal("0.6")
+        # While grading runs, committed_usd holds only the 1 queued eval ($0.53 <= $0.60),
+        # not all 2 live environment evals ($1.03).
+        assert committed_usd(fix_run) == priced <= Decimal("0.6")
+
+    def test_an_eval_added_mid_fix_is_graded_when_the_limit_covers_it(
+        self, source_run, settings
+    ):
+        fix_run, candidate, graded, first, added = self._limited(
+            source_run, settings, 1.03
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        assert {
+            call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
+        } == {call_id: sorted([str(first.id), str(added.id)]) for call_id in graded}
+
+    def test_grading_no_eval_fits_queues_nothing(self, source_run, settings):
+        fix_run, candidate, _graded, _first, _added = self._limited(
+            source_run, settings, 0.5
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        dispatched.assert_not_called()
+        winner = AgentFixCandidate.no_workspace_objects.get(id=candidate.id)
+        assert winner.outcome == Outcome.WINNER
+        assert eval_review(fix_run).grading == EvalGrading.INCOMPLETE
+        fix_run.refresh_from_db()
+        assert fix_run.engine_notes["grading_eval_count"] == 0
+        # Even if a baseline is still in CSAT EVALUATING, 0 queued evals hold $0 eval reserve.
+        base = HostedHarnessJob.no_workspace_objects.get(
+            fix_run=fix_run, fix_label="baseline-r1"
+        )
+        SimTestExecution.objects.filter(id=base.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("0.03")
+
+    def test_what_a_fix_holds_without_its_evals_reserves(self, source_run, settings):
+        fix_run, candidate, _graded, _first, _added = self._limited(
+            source_run, settings, 1.03
+        )
+        # Before a winner, no evals are held yet.
+        assert committed_usd(fix_run) == Decimal("0.03")
+
+        self._won(fix_run, candidate)
+
+        # While grading runs, both evals are held on baseline and final; eval_count=0
+        # reads only sealed simulation spend.
+        assert committed_usd(fix_run) == Decimal("1.03")
+        assert committed_usd(fix_run, eval_count=0) == Decimal("0.03")
+        assert committed_usd(fix_run, eval_count=1) == Decimal("0.53")
+
     def test_a_failed_hand_off_unstamps_every_config_of_the_calls_it_did_not_reach(
         self, source_run
     ):
@@ -2879,7 +5036,9 @@ class TestWinnerGrading:
             TestCase.captureOnCommitCallbacks(execute=True),
             transaction.atomic(),
         ):
-            queue_evals_for_finished_calls(run.test_execution, [first, second])
+            queue_evals_for_finished_calls(
+                run.test_execution, [first, second], keep_replaced=False
+            )
 
         assert [call.kwargs["args"][0] for call in hand_off.call_args_list] == calls[:2]
         assert sorted(
@@ -2976,7 +5135,7 @@ class TestRetryGrading:
         )
         fix_run.refresh_from_db()
 
-    def test_a_baseline_read_again_holds_its_evals_against_the_retry_s_limit(
+    def test_a_baseline_read_again_holds_no_evals_until_grading_starts(
         self, source_run, user, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -2987,14 +5146,15 @@ class TestRetryGrading:
         candidate = _candidate(retried)
 
         assert _check(retried, label="baseline-r1").id == finished["baseline-r1"].id
-        # Its simulation was the failed fix's; its eval, which the winner runs, is not.
-        assert committed_usd(retried) == Decimal("0.25")
-        # So a screen that would fit without that eval does not.
-        assert _refusal(
-            _check, retried, label="c1-target-r1", version_id=candidate.agent_version_id
-        ) == ("fix_budget_exhausted", 402)
+        # Its simulation was the failed fix's, and no eval is held while there is no winner.
+        assert committed_usd(retried) == Decimal("0")
+        # So a screen whose simulation fits ($0.50 <= $0.70) is admitted.
+        screen = _check(
+            retried, label="c1-target-r1", version_id=candidate.agent_version_id
+        )
+        assert screen.fix_run_id == retried.id
 
-    def test_a_baseline_whose_evals_do_not_fit_is_not_read_again(
+    def test_a_baseline_is_read_again_even_when_speculative_evals_exceed_the_limit(
         self, source_run, user, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3003,12 +5163,10 @@ class TestRetryGrading:
         _failed, retried, finished = self._retry(source_run, user)
         self._limit(retried, 0.2)
 
-        assert _refusal(_check, retried, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
-        )
+        assert _check(retried, label="baseline-r1").id == finished["baseline-r1"].id
         finished["baseline-r1"].refresh_from_db()
-        assert finished["baseline-r1"].graded_for_id is None
+        assert finished["baseline-r1"].graded_for_id == retried.id
+        assert committed_usd(retried) == Decimal("0")
 
     def test_what_the_evals_of_a_baseline_read_again_bill_is_the_retry_s_spend(
         self, source_run, user, temporal
@@ -3022,7 +5180,7 @@ class TestRetryGrading:
             ).values_list("id", "fix_spent_usd")
         )
 
-        accrue_check_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
+        accrue_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
 
         now = dict(
             with_spend(
@@ -3048,6 +5206,16 @@ class TestRetryGrading:
             again = _check(retried, label="baseline-r1")
 
         assert again.id == finished["baseline-r1"].id
+        assert committed_usd(retried) == Decimal("0")
+        # Pre-winner CSAT EVALUATING on the adopted baseline holds no eval reserve.
+        SimTestExecution.objects.filter(
+            id=finished["baseline-r1"].test_execution_id
+        ).update(status=SimTestExecution.ExecutionStatus.EVALUATING)
+        assert committed_usd(retried) == Decimal("0")
+        # Once the retry has a winner grading the adopted baseline, its eval is held once.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(retried).id).update(
+            outcome=Outcome.WINNER
+        )
         assert committed_usd(retried) == Decimal("0.25")
 
     def test_a_retry_s_winner_holds_the_evals_it_grades_until_they_finish(
@@ -3060,6 +5228,9 @@ class TestRetryGrading:
         baseline = finished["baseline-r1"]
         _check(retried, label="baseline-r1")
         # The retry won and closed; its winner's grading runs the baseline's evals.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(retried).id).update(
+            outcome=Outcome.WINNER
+        )
         AgentFixRun.no_workspace_objects.filter(id=retried.id).update(state=State.READY)
         SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
             status=SimTestExecution.ExecutionStatus.EVALUATING
@@ -3110,18 +5281,21 @@ class TestCheckRunEvalCost:
         assert default is not None
         assert Decimal(default.split("::")[0].strip("'()")) == 0
 
-    def test_an_eval_s_bill_is_counted_on_its_check_run_only(self, source_run):
+    def test_an_eval_s_bill_is_counted_on_check_and_ordinary_runs(self, source_run):
         fix_run = _fix_run(source_run)
         run = _check(fix_run)
 
-        accrue_check_run_eval_cost(run.test_execution_id, 250)
-        accrue_check_run_eval_cost(run.test_execution_id, Decimal("12.5"))
-        accrue_check_run_eval_cost(source_run.test_execution_id, 999)
+        accrue_run_eval_cost(run.test_execution_id, 250)
+        accrue_run_eval_cost(run.test_execution_id, Decimal("12.5"))
+        accrue_run_eval_cost(source_run.test_execution_id, 999)
 
         run.refresh_from_db()
         source_run.refresh_from_db()
         assert run.fix_eval_cost_usd == Decimal("2.6250")
-        assert source_run.fix_eval_cost_usd == 0
+        assert source_run.fix_eval_cost_usd == Decimal("9.9900")
+        # Epoch spend still sums only its own check runs, not the source run.
+        row = with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id)).get()
+        assert row.fix_spent_usd == Decimal("2.6250")
 
     def test_a_deleted_check_run_stays_its_fix_s_and_its_eval_bill_is_counted(
         self, source_run
@@ -3134,12 +5308,12 @@ class TestCheckRunEvalCost:
 
         assert is_fix_check_run(run.test_execution_id)
         assert eval_source(run.test_execution_id) == FIX_CHECK_RUN_EVAL_SOURCE
-        accrue_check_run_eval_cost(run.test_execution_id, 40)
+        accrue_run_eval_cost(run.test_execution_id, 40)
         assert HostedHarnessJob.all_objects.get(id=run.id).fix_eval_cost_usd == Decimal(
             "0.4000"
         )
 
-    def test_a_graded_run_s_reserve_covers_each_eval_a_winner_s_grading_may_run(
+    def test_a_baseline_reserves_simulation_only_even_with_billed_evals(
         self, source_run, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "1"
@@ -3147,18 +5321,22 @@ class TestCheckRunEvalCost:
         fix_run = _fix_run(source_run, budget_usd=1.5, spent_usd=Decimal("0.5"))
         _mapped_eval(source_run)
 
-        # $0.50 spent and $1.25 for the baseline: past the $1.50 limit with its eval in.
-        assert _refusal(_check, fix_run, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
-        )
+        # $0.50 spent and $1.00 simulation for the baseline fit inside $1.50; evals wait
+        # for a winner.
+        run = _check(fix_run, label="baseline-r1")
+        assert run.fix_run_id == fix_run.id
         brief = engine_brief(fix_run)
         assert (
             brief.worst_case_usd_per_execution,
             brief.worst_case_usd_per_graded_execution,
-        ) == (1.0, 1.25)
+        ) == (1.0, 1.0)
+        # A second baseline repeat would bring committed to $2.50 > $1.50 and is refused.
+        assert _refusal(_check, fix_run, label="baseline-r2") == (
+            "fix_budget_exhausted",
+            402,
+        )
 
-    def test_a_settled_graded_run_holds_its_evals_until_the_fix_ends(
+    def test_a_settled_graded_run_holds_evals_only_while_evaluating(
         self, source_run, settings
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3166,7 +5344,7 @@ class TestCheckRunEvalCost:
         fix_run = _fix_run(source_run)
         _mapped_eval(source_run)
         run = _check(fix_run, label="baseline-r1")
-        # The baseline ends and its usage seals: a winner's grading may still run its eval.
+        # The baseline ends and its usage seals: no winner yet, so no eval is held.
         HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
             fix_cost_usd=Decimal("0.1")
         )
@@ -3174,15 +5352,27 @@ class TestCheckRunEvalCost:
             status=SimTestExecution.ExecutionStatus.COMPLETED
         )
 
+        assert committed_usd(fix_run) == Decimal("0.1")
+
+        # Pre-winner EVALUATING (post-call CSAT) holds simulation worst case only, no evals.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("0.5")
+
+        # When a winner's grading runs, the run holds its sealed cost plus its eval.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(fix_run).id).update(
+            outcome=Outcome.WINNER
+        )
         assert committed_usd(fix_run) == Decimal("0.35")
 
-        # It ended with no winner, so nothing will grade the baseline.
-        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
-            state=State.NO_IMPROVEMENT
+        # Once grading finishes, the hold drops back to actual spend.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
         )
         assert committed_usd(fix_run) == Decimal("0.1")
 
-    def test_a_screen_holds_its_simulation_only_and_a_graded_run_its_evals_too(
+    def test_in_flight_check_runs_hold_simulation_only_before_grading(
         self, source_run, settings
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3197,26 +5387,325 @@ class TestCheckRunEvalCost:
         assert committed_usd(fix_run) == Decimal("1.0")
         _check(fix_run, label="baseline-r1")
         _check(fix_run, label="c1-finalist-r1", version_id=candidate.agent_version_id)
-        assert committed_usd(fix_run) == Decimal("2.5")
+        assert committed_usd(fix_run) == Decimal("2.0")
 
-    def test_a_small_limit_still_takes_a_screen_its_evals_never_grade(
+    def test_a_small_limit_takes_check_runs_whose_simulation_fits(
         self, source_run, settings, temporal
     ):
-        """Before evals counted, a screen reserved only its simulation; it still does."""
+        """A tight budget admits baseline and screen runs based on simulation cost only."""
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
         settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
         fix_run = _fix_run(source_run, budget_usd=0.6)
         candidate = _candidate(fix_run)
         _mapped_eval(source_run)
 
-        assert _refusal(_check, fix_run, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
+        baseline = _check(fix_run, label="baseline-r1")
+        assert baseline.fix_run_id == fix_run.id
+        # A second in-flight run pushes simulation holds to $1.00 > $0.60 and is refused.
+        assert _refusal(
+            _check, fix_run, label="c1-target-r1", version_id=candidate.agent_version_id
+        ) == ("fix_budget_exhausted", 402)
+
+
+class TestPendingEvalHold:
+    """Ungraded check runs hold simulation cost only; eval budget is enforced and held
+    once a winner actually triggers grading."""
+
+    def test_thirty_case_suite_with_four_evals_fits_base_and_verify_in_default_budget(
+        self, environment, user, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.05"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.02"
+        names = [f"Case {idx}" for idx in range(30)]
+        keys = [_key(name) for name in names]
+        record_authoring(
+            environment, _authoring(names=names), origin="manual", user=user
         )
+        environment.refresh_from_db()
+        _proved_on(environment, environment.environment_version)
+        source = _run(environment, keys=keys)
+        configs = [
+            _mapped_eval(source, name=f"Eval {idx}", template_name=f"eval_{idx}_hold")
+            for idx in range(4)
+        ]
+        fix_run = _fix_run(source, budget_usd=15.0)
+        candidate = _candidate(fix_run)
+
+        brief = engine_brief(fix_run)
+        assert (
+            brief.worst_case_usd_per_execution,
+            brief.worst_case_usd_per_graded_execution,
+        ) == (0.05, 0.05)
+
+        base_runs = [
+            _check(fix_run, label=f"baseline-r{rep}", keys=keys, repeat=rep)
+            for rep in (1, 2, 3)
+        ]
+        # 90 in-flight base executions hold simulation worst case ($4.50), not evals ($11.70).
+        assert committed_usd(fix_run) == Decimal("4.50")
+
+        # Post-call CSAT scoring puts completed runs into EVALUATING before any winner exists:
+        # still simulation worst case ($4.50), never the $7.20 phantom eval reserve.
+        SimTestExecution.objects.filter(
+            id__in=[run.test_execution_id for run in base_runs]
+        ).update(status=SimTestExecution.ExecutionStatus.EVALUATING)
+        assert committed_usd(fix_run) == Decimal("4.50")
+
+        for run in base_runs:
+            _finished_and_sealed(run)
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                fix_cost_usd=Decimal("1.47")
+            )
+        # Sealed base runs hold only their actual cost ($4.41), no pending evals ($7.20).
+        assert committed_usd(fix_run) == Decimal("4.41")
+
         screen = _check(
-            fix_run, label="c1-target-r1", version_id=candidate.agent_version_id
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=keys,
         )
-        assert screen.fix_run_id == fix_run.id
+        _finished_and_sealed(screen)
+        HostedHarnessJob.no_workspace_objects.filter(id=screen.id).update(
+            fix_cost_usd=Decimal("1.50")
+        )
+        assert committed_usd(fix_run) == Decimal("5.91")
+
+        final_runs = [
+            _check(
+                fix_run,
+                label=f"c1-finalist-r{rep}",
+                version_id=candidate.agent_version_id,
+                keys=keys,
+                repeat=rep,
+            )
+            for rep in (1, 2, 3)
+        ]
+        assert committed_usd(fix_run) == Decimal("10.41")
+
+        for run in final_runs:
+            _finished_and_sealed(run)
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                fix_cost_usd=Decimal("1.47")
+            )
+        assert committed_usd(fix_run) == Decimal("10.32")
+
+        with (
+            patch("simulate.services.harness_run_evals._dispatch_one") as dispatched,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            engine.apply_report(
+                fix_run,
+                EngineReport(stage="Select", winner_candidate_id=str(candidate.id)),
+            )
+
+        # $4.68 left of $15.00; 180 graded executions * $0.02 = $3.60 per eval -> 1 config fits.
+        queued_configs = {tuple(call.args[1]) for call in dispatched.call_args_list}
+        assert queued_configs == {(str(configs[0].id),)}
+        assert len(dispatched.call_args_list) == 180
+        # While grading runs, committed holds exact queued evals ($10.32 + $3.60 = $13.92 <= $15),
+        # not all 4 live evals ($24.72), and stays stable if another eval is added mid-grading.
+        assert committed_usd(fix_run, eval_count=0) == Decimal("10.32")
+        assert committed_usd(fix_run) == Decimal("13.92") <= Decimal("15.00")
+        _mapped_eval(source, name="Eval 4", template_name="eval_4_mid_grading")
+        assert committed_usd(fix_run) == Decimal("13.92")
+
+        accrue_run_eval_cost(base_runs[0].test_execution_id, 180)
+        SimTestExecution.objects.filter(
+            id__in=[run.test_execution_id for run in (*base_runs, *final_runs)]
+        ).update(status=SimTestExecution.ExecutionStatus.COMPLETED)
+        row = with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id)).get()
+        assert row.fix_spent_usd == Decimal("12.12")
+        assert row.committed_usd == Decimal("12.12")
+
+    def test_evaluating_run_whose_simulation_exceeded_worst_case_still_holds_its_evals(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run = _fix_run(source_run)
+        _mapped_eval(source_run)
+        run = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(run)
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            fix_cost_usd=Decimal("1.00")
+        )
+        assert committed_usd(fix_run) == Decimal("1.00")
+
+        # Pre-winner CSAT EVALUATING holds only the sealed simulation cost ($1.00), no evals.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("1.00")
+
+        # Once a winner exists, the eval reserve ($0.25) sits on top of sealed simulation ($1.00).
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(fix_run).id).update(
+            outcome=Outcome.WINNER
+        )
+        assert committed_usd(fix_run) == Decimal("1.25")
+        assert committed_usd(fix_run, eval_count=0) == Decimal("1.00")
+
+        # Actual billed evals exceeding the reserve take over immediately.
+        accrue_run_eval_cost(run.test_execution_id, 40)
+        assert committed_usd(fix_run) == Decimal("1.40")
+
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
+        )
+        assert committed_usd(fix_run) == Decimal("1.40")
+
+    def test_rejected_finalist_holds_no_pending_evals_and_allows_second_finalist(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run = _fix_run(source_run, budget_usd=0.65)
+        first = _candidate(fix_run, attempt=1)
+        second = _candidate(fix_run, attempt=2)
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_rej_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_rej_2")
+
+        base = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(base)
+        HostedHarnessJob.no_workspace_objects.filter(id=base.id).update(
+            fix_cost_usd=Decimal("0.05")
+        )
+        final_1 = _check(
+            fix_run, label="c1-finalist-r1", version_id=first.agent_version_id
+        )
+        _finished_and_sealed(final_1)
+        HostedHarnessJob.no_workspace_objects.filter(id=final_1.id).update(
+            fix_cost_usd=Decimal("0.05")
+        )
+        AgentFixCandidate.no_workspace_objects.filter(id=first.id).update(
+            outcome=Outcome.REJECTED
+        )
+        assert committed_usd(fix_run) == Decimal("0.10")
+
+        final_2 = _check(
+            fix_run, label="c2-finalist-r1", version_id=second.agent_version_id
+        )
+        assert final_2.fix_run_id == fix_run.id
+        assert committed_usd(fix_run) == Decimal("0.60")
+
+    def test_pre_winner_csat_and_rejected_finalist_evaluating_hold_no_evals(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "1.0"
+        fix_run = _fix_run(source_run, budget_usd=10.0)
+        rejected = _candidate(fix_run, attempt=1)
+        winner = _candidate(fix_run, attempt=2)
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_csat_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_csat_2")
+
+        base = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(base)
+        HostedHarnessJob.no_workspace_objects.filter(id=base.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        rejected_final = _check(
+            fix_run, label="c1-finalist-r1", version_id=rejected.agent_version_id
+        )
+        _finished_and_sealed(rejected_final)
+        HostedHarnessJob.no_workspace_objects.filter(id=rejected_final.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        winner_final = _check(
+            fix_run, label="c2-finalist-r1", version_id=winner.agent_version_id
+        )
+        _finished_and_sealed(winner_final)
+        HostedHarnessJob.no_workspace_objects.filter(id=winner_final.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        # Rejected finalist is still stuck in post-call CSAT EVALUATING when winner wins.
+        SimTestExecution.objects.filter(id=rejected_final.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        # No winner yet: rejected finalist holds simulation worst case ($0.50), zero evals.
+        assert committed_usd(fix_run) == Decimal("0.70")
+
+        AgentFixCandidate.no_workspace_objects.filter(id=rejected.id).update(
+            outcome=Outcome.REJECTED
+        )
+        # Winner wins with room for 1 eval on base + winner_final ($2.00):
+        # remaining budget = $10.00 - $0.70 = $9.30 -> both evals fit if budget is 10, so
+        # cap budget to $3.00 ($2.30 left -> only 1 eval fits on the 2 graded runs).
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request={**fix_run.request, "budget_usd": 3.0}
+        )
+        fix_run.refresh_from_db()
+        with (
+            patch("simulate.services.harness_run_evals._dispatch_one"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            engine.apply_report(
+                fix_run,
+                EngineReport(stage="Select", winner_candidate_id=str(winner.id)),
+            )
+
+        # Rejected finalist in EVALUATING holds simulation worst case ($0.50), zero evals;
+        # base ($0.10 + $1.00) + winner_final ($0.10 + $1.00) hold only the 1 queued eval.
+        assert committed_usd(fix_run) == Decimal("2.70") <= Decimal("3.00")
+
+        # When zero evals fit within budget (grading_eval_count == 0), a baseline still in
+        # CSAT EVALUATING holds no live eval reserve either.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            engine_notes={"grading_eval_count": 0}
+        )
+        assert committed_usd(fix_run) == Decimal("0.70")
+
+    def test_retried_fix_adopts_finished_baseline_without_holding_speculative_evals(
+        self, source_run, user, settings, temporal
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_retry_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_retry_2")
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        _finished_and_sealed(baseline)
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING,
+            request={**retried.request, "budget_usd": 0.60},
+        )
+        retried.refresh_from_db()
+        candidate = _candidate(retried)
+
+        reused = _check(retried, label="baseline-r1")
+        assert reused.id == baseline.id
+        baseline.refresh_from_db()
+        assert baseline.graded_for_id == retried.id
+        # Adopting an already-paid baseline holds $0 while searching, so the screen fits.
+        assert committed_usd(retried) == Decimal("0")
+        screen = _check(
+            retried, label="c1-target-r1", version_id=candidate.agent_version_id
+        )
+        assert screen.fix_run_id == retried.id
+
+        # Pre-winner CSAT EVALUATING on the adopted baseline still holds $0 evals.
+        SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(retried) == Decimal("0.50")
+
+        # Once the retry has a winner grading the adopted baseline, its evals are held.
+        AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+            outcome=Outcome.WINNER
+        )
+        assert committed_usd(retried) == Decimal("1.00")
+        SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
+        )
+        assert committed_usd(retried) == Decimal("0.50")
 
 
 class TestPullRequestEvals:
@@ -3260,8 +5749,8 @@ class TestPullRequestEvals:
             source_run, EvalReview(grading=EvalGrading.DONE, compared=1)
         )
         assert (
-            "**Platform evals did not finish on this candidate,** so their results are missing."
-            " Review it closely before you merge."
+            "- Platform evals did not finish on this candidate, so their results are"
+            " missing. Review it closely."
             in self._body(
                 source_run, EvalReview(grading=EvalGrading.INCOMPLETE, compared=1)
             )
@@ -3503,7 +5992,7 @@ class TestPullRequestDescription:
         assert len(re.findall(r"(?<!\\)\|", target)) == 4
         assert "| ``a`b\\|c.py`` | +1 | −1 |" in body
 
-    def test_a_verified_fix_reads_each_check_as_the_fix_page_says_it(self, source_run):
+    def test_a_normal_result_reads_each_check_as_the_fix_page_says_it(self, source_run):
         candidate, title, body = self._described(
             source_run,
             diagnosis={"causes": _CAUSES},
@@ -3513,13 +6002,14 @@ class TestPullRequestDescription:
 
         assert title == "Epoch: fix 2 diagnosed causes in 3 files"
         # The fix page's headline: the pass rates and the must-pass cases it broke.
+        # A normal result carries no strength label.
         assert (
-            "Verified by Epoch: held-back pass rate 25% → 75%, target pass rate"
-            " 0% → 63%, broke none\n\n### Verdict" in body
+            "Held-back pass rate 25% → 75%. No must-pass scenario broke."
+            "\n\n### Verdict\n\n| Check |" in body
         )
+        assert "Verified" not in title and "Verified" not in body
         # The engine's own reason is not product text: the checks say it in words.
         assert "passed every tier" not in body
-        assert "### Verdict: Verified" in body
         # The fix page's words for each check, from the verdict's own numbers.
         table, decided = body.split("<details><summary>How it was decided</summary>")
         for row in (
@@ -3544,7 +6034,11 @@ class TestPullRequestDescription:
         assert "Measured automatically" not in body
         # The feature is Epoch wherever the user reads it.
         assert "Fix my agent" not in title + body
-        assert "### What changed" in body
+        # The change in one line, then each file, from the patch that ships.
+        assert (
+            "### What changed\n\nChanges concierge/agents.py, prompts/booking.md and"
+            " config.yaml: 17 lines added, 5 removed.\n\n| File |" in body
+        )
         assert "| `concierge/agents.py` | +12 | −3 |" in body
         assert "| `prompts/booking.md` | +4 | −1 |" in body
         assert "### Why" in body and f"- {_CAUSES[1]}" in body
@@ -3608,6 +6102,14 @@ class TestPullRequestDescription:
                 "limited validation, known regression",
                 "Epoch (limited validation, known regression): fix 2 causes in 3 files",
                 id="both-marks",
+            ),
+            # The longer mark leaves no room for the causes.
+            pytest.param(
+                2,
+                ["agent.py", "config.yaml", "prompts/booking.md"],
+                "proven on the targets only, known regression",
+                "Epoch (proven on the targets only, known regression): change 3 files",
+                id="both-marks-targets-only",
             ),
         ],
     )
@@ -3689,7 +6191,10 @@ class TestPullRequestDescription:
         assert title == "Epoch: fix 6 diagnosed causes in instructions.md"
         table, decided = body.split("<details><summary>How it was decided</summary>")
         # The headline and its row quote the verdict's one held-back rate.
-        assert "held-back pass rate 0% → 56%" in table
+        assert table.startswith(
+            "Held-back pass rate 0% → 56%. No must-pass scenario broke."
+        )
+        assert table.count("0% → 56%") == 2
         assert (
             "| Held-back scenarios | Passed | 0% → 56% on scenarios the epoch never saw,"
             " a clear gain. |" in table
@@ -3827,7 +6332,7 @@ class TestPullRequestDescription:
             "**Limited validation.** Only 2 failing cases were held back from the epoch to"
             " verify it; it takes 4 or more."
         )
-        assert "Checked by Epoch" in body and "Verified by" not in body
+        assert "Target pass rate 0% → 63%." in body and "Verified by" not in body
         assert "### Verdict: Limited validation" in body
         assert "### Why" not in body
         # A check that could not measure says so, and an untraced agent's cost says why.
@@ -3849,15 +6354,18 @@ class TestPullRequestDescription:
         )
         # No cost was measured, so nothing says how one is.
         assert "Measured automatically" not in body
-        # A protected case reads once, by its name, and by its key only without one.
+        # A protected scenario reads once, by its name; one without a name is only
+        # counted. Never a key or a check's id.
         assert (
-            "- Protected case “case-2” is flaky on the current version, so this epoch"
-            " wasn't held to it: its “refunded” check passed 2 of 3 runs, its “polite”"
-            " check passed 1 of 3 runs." in body
+            "- Protected scenario “Refund a late order” is flaky on the current"
+            " version, so this epoch wasn't held to it:" in body
         )
-        assert body.count("Protected case “case-2”") == 1
-        assert "- Protected case “Refund a late order” is flaky" in body
-        assert "case-4" not in body
+        assert (
+            "- 1 protected scenario is flaky on the current version, so this epoch"
+            " wasn't held to it." in body
+        )
+        for raw in ("case-2", "case-4", "“refunded”", "“polite”", "“apologised”"):
+            assert raw not in body
 
     def test_every_check_the_engine_records_reads_as_the_fix_page_names_it(self):
         _check_label = agent_fix_github._check_label
@@ -3901,18 +6409,20 @@ class TestPullRequestDescription:
 
         assert title == "Epoch (known regression): fix 1 diagnosed cause in 3 files"
         assert body.startswith("**Known regression.**")
-        # The case and its check apart, and who chose to open it anyway.
-        assert "- Must-pass case “case-1”: its “refunded” check" in body
+        # Who chose to open it anyway, and the check it broke, never by a key the
+        # environment has no scenario for.
+        assert "- A must-pass scenario\n" in body and "case-1" not in body
         assert "It was opened anyway, for this reason:" in body
         assert "> The regression is a test we are retiring." in body
-        assert "Checked by Epoch: target pass rate 0% → 63%, broke 1" in body
+        assert "Target pass rate 0% → 63%. 1 must-pass scenario broke." in body
         assert "### Verdict: Known regression" in body
         assert "| Must-pass scenarios | Failed | 1 must-pass scenario broke. |" in body
         assert "- Must-pass scenarios: 1 of 6 regressed." in body
         assert (
-            "- Must-pass case “case-3”: its “polite” check passed less often, within"
-            " normal noise, so it was not counted." in body
+            "- A must-pass scenario passed less often, within normal noise, so it was"
+            " not counted." in body
         )
+        assert "case-3" not in body
 
     def test_a_fix_from_evidence_counts_each_imports_sources_and_never_names_them(
         self, source_run
@@ -3930,7 +6440,12 @@ class TestPullRequestDescription:
                 "source_ids": ["row-1", "row-2", "row-3"],
                 "scenario_keys": ["evidence-1", "evidence-2", "evidence-3"],
             },
-            {"source_kind": "a-kind-from-later", "scenario_keys": ["evidence-4"]},
+            {
+                "import_id": "8f3f0b52-0b7a-4c4e-9a43-2b1a8f0c1d13",
+                "source_kind": "transcript",
+                "source_ids": ["transcript-1"],
+                "scenario_keys": ["evidence-4"],
+            },
         ]
         _, _, body = self._described(
             source_run, diagnosis={"causes": _CAUSES}, evidence=evidence
@@ -3941,11 +6456,28 @@ class TestPullRequestDescription:
             "### Evidence\n\nThis epoch started from imported evidence:\n\n"
             "- 2 sessions from Observe\n"
             "- 3 dataset rows\n"
-            "- 1 imported case"
+            "- 1 transcript"
         ) in body
         # Never an import's id, nor its sources.
         assert "6d1f0b52" not in body and "row-1" not in body
         assert "session-with-a-customer-name" not in body
+
+    def test_an_import_kind_the_body_does_not_know_reads_as_imported_cases(self):
+        # A stored request holds only known kinds (FixEvidence), but a kind added later
+        # must still be counted, not dropped.
+        candidate = SimpleNamespace(
+            fix_run=SimpleNamespace(
+                request={
+                    "evidence": [
+                        {"source_kind": "a-kind-from-later", "scenario_keys": ["e-1"]}
+                    ]
+                }
+            )
+        )
+
+        assert agent_fix_github._evidence_origin(candidate).endswith(
+            "- 1 imported case"
+        )
 
 
 class TestCheckRunReceipts:
@@ -3992,3 +6524,76 @@ class TestCheckRunReceipts:
             call.call_metadata.get("eval_started"),
             call.call_metadata.get("eval_completed"),
         ) == (True, True)
+
+
+def test_a_suite_private_to_a_fix_is_never_reused_as_a_saved_twin(source_run):
+    """Save and Validate reuse an active version with the same content; never one only a fix's check runs see."""
+    from simulate.models import HarnessSuiteVersion
+    from simulate.services.harness_versioning.draft_pieces import active_twin
+
+    environment = source_run.environment
+    suite = environment.suite_version
+    HarnessSuiteVersion._base_manager.filter(id=suite.id).update(
+        fix_run=_fix_run(source_run)
+    )
+
+    assert (
+        active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind)
+        is None
+    )
+    HarnessSuiteVersion._base_manager.filter(id=suite.id).update(fix_run=None)
+    assert (
+        active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind).id
+        == suite.id
+    )
+
+
+def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refusals(
+    source_run,
+):
+    from simulate.selectors.agent_fix import (
+        candidate_display_number,
+        candidate_display_numbers,
+    )
+    from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+
+    fix_run = _fix_run(source_run)
+    c1 = _candidate(fix_run, attempt=1)
+    c2 = _candidate(fix_run, attempt=102)
+    c3 = _candidate(fix_run, attempt=104)
+
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        state=AgentFixRun.State.READY
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c2.id).update(
+        summary="Tighten refund check before confirming.",
+        outcome=AgentFixCandidate.Outcome.REJECTED,
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c3.id).update(
+        outcome=AgentFixCandidate.Outcome.WINNER
+    )
+    c2.refresh_from_db()
+    c3.refresh_from_db()
+
+    assert candidate_display_numbers([c3, c1, c2]) == {
+        c1.id: 1,
+        c2.id: 2,
+        c3.id: 3,
+    }
+    assert candidate_display_number(c2) == 2
+    assert candidate_display_number(c3) == 3
+
+    notes = agent_fix_github._notes_section(c2)
+    assert (
+        "<details><summary>Notes from Epoch on the last change of Candidate 2</summary>"
+        in notes
+    )
+    assert "Candidate 102" not in notes
+
+    with pytest.raises(HostedHarnessError) as exc:
+        refuse_outside_the_epoch(
+            organization_id=source_run.organization_id,
+            agent_version_id=c2.agent_version_id,
+        )
+    assert "This version is Candidate 2 of Epoch 1" in exc.value.message
+    assert "Candidate 102" not in exc.value.message

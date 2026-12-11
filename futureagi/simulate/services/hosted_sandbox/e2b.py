@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import shlex
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+import structlog
 from django.conf import settings
 
 from .base import (
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
+    SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -21,14 +24,19 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
+from .command_env import hosted_command_env
+
+logger = structlog.get_logger(__name__)
 
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
-    from e2b import SandboxException, SandboxNotFoundException
+    from e2b import FileNotFoundException, SandboxException, SandboxNotFoundException
 
     status_code = getattr(exc, "status_code", None)
     if isinstance(exc, SandboxNotFoundException):
         return SandboxNotFoundError(str(exc), status_code=status_code)
+    if isinstance(exc, FileNotFoundException):
+        return SandboxFileNotFoundError(str(exc), status_code=status_code)
     if isinstance(exc, SandboxException):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
@@ -69,18 +77,28 @@ class E2BFilesystem:
     def download_file_stream(
         self, path: str, timeout: int | None = None
     ) -> Iterator[bytes]:
-        with _call(
-            self._sandbox.files.read,
-            path,
-            format="stream",
-            request_timeout=timeout,
-            user=self._os_user,
-        ) as reader:
-            yield from reader
+        # Translated as download_file does, whether the read fails as it opens or
+        # part way, so a missing file reads as missing here too.
+        try:
+            with self._sandbox.files.read(
+                path, format="stream", request_timeout=timeout, user=self._os_user
+            ) as reader:
+                yield from reader
+        except Exception as exc:
+            if _is_file_not_found(exc):
+                raise SandboxFileNotFoundError(str(exc)) from exc
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            raise translated from exc
 
 
 class E2BProcess:
     _COMMAND_DIR = "/run/futureagi/provider-commands"
+    # An ALK image whose harness can run each customer process as its own OS user has this.
+    _ISOLATION_MARKER = "/opt/alk/process-isolation"
+    # What that harness holds: start a declared user, then stop and remove what it owns.
+    _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -102,7 +120,7 @@ class E2BProcess:
             self._sandbox.commands.run,
             wrapped,
             timeout=timeout or 60,
-            envs=env,
+            envs=hosted_command_env(env),
             user=self._os_user,
         )
         stdout = str(getattr(result, "stdout", "") or "")
@@ -132,6 +150,10 @@ class E2BProcess:
         self, _session_id: str, request: SandboxCommandRequest
     ) -> SandboxCommand:
         if not request.run_async:
+            if request.require_isolation:
+                raise SandboxIsolationUnavailable(
+                    "synchronous session commands cannot isolate"
+                )
             result = self.exec(request.command, env=request.env)
             return SandboxCommand(
                 cmd_id=uuid.uuid4().hex,
@@ -141,22 +163,74 @@ class E2BProcess:
         command_token = uuid.uuid4().hex
         log_path = f"{self._COMMAND_DIR}/{command_token}.log"
         exit_path = f"{self._COMMAND_DIR}/{command_token}.exit"
-        wrapped = (
-            f"mkdir -p {shlex.quote(self._COMMAND_DIR)}; set +e; "
-            f"( {request.command} ) > {shlex.quote(log_path)} 2>&1; "
-            "_futureagi_code=$?; "
-            f"printf '%s' \"$_futureagi_code\" > {shlex.quote(exit_path)}; "
-            'exit "$_futureagi_code"'
-        )
+        isolate = False
+        if request.steps:
+            isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
+            if not isolate:
+                if request.require_isolation:
+                    raise SandboxIsolationUnavailable("isolation marker missing")
+                # An image the platform expects to isolate: one without the marker is a pin moved back.
+                logger.warning(
+                    "hosted_isolation_marker_missing",
+                    sandbox_id=getattr(self._sandbox, "sandbox_id", None),
+                )
+        if isolate:
+            wrapped = self._isolated_command(request.steps, log_path, exit_path)
+            user = "root"
+        else:
+            wrapped = (
+                f"mkdir -p {shlex.quote(self._COMMAND_DIR)}; set +e; "
+                f"( {request.command} ) > {shlex.quote(log_path)} 2>&1; "
+                "_futureagi_code=$?; "
+                f"printf '%s' \"$_futureagi_code\" > {shlex.quote(exit_path)}; "
+                'exit "$_futureagi_code"'
+            )
+            user = self._os_user
         handle = _call(
             self._sandbox.commands.run,
             wrapped,
             background=True,
             timeout=0,
-            envs=request.env,
-            user=self._os_user,
+            envs=hosted_command_env(request.env),
+            user=user,
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
+
+    def _isolated_command(
+        self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
+    ) -> str:
+        """The root shell of an isolated session. It only wraps each step: every step runs as the
+        sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
+        locks /work down first, since it can hold files a declared user owns, and writes the exit
+        file, so a step that could not even start still ends with its code."""
+        name = self._os_user
+        user = shlex.quote(name)
+        caps = self._ISOLATION_CAPABILITIES
+
+        def drop(step: SandboxCommandStep) -> str:
+            grant = (
+                f"--inh-caps={caps} --ambient-caps={caps} "
+                if step.harness
+                else "--inh-caps=-all --ambient-caps=-all "
+            )
+            required = " ALK_PROCESS_ISOLATION=required" if step.harness else ""
+            return (
+                f"setpriv --reuid={user} --regid={user} --init-groups {grant}-- "
+                f"env HOME=/home/{name} USER={name} LOGNAME={name}{required} "
+                f"sh -c {shlex.quote(f'umask 077; {step.command}')}"
+            )
+
+        chain = " && ".join(drop(step) for step in steps)
+        log, exit_file = shlex.quote(log_path), shlex.quote(exit_path)
+        return (
+            f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
+            f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
+            f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
+            "_futureagi_code=$?; "
+            f"printf '%s' \"$_futureagi_code\" > {exit_file}; "
+            f"chown {user}:{user} {exit_file}; "
+            'exit "$_futureagi_code"'
+        )
 
     @staticmethod
     def _command_parts(command_id: str) -> tuple[int, str]:
@@ -280,6 +354,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ALK_E2B_TEMPLATE_REFERENCE must pin ALK_E2B_TEMPLATE_BUILD_ID"
             )
         self.template_reference = self.runtime_name
+        self.desktop_template_reference = (
+            str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or "")
+            or self.template_reference
+        )
         (
             self.template_cpu_units,
             self.template_memory_mb,
@@ -327,6 +405,22 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 f"runtime, but the job requires a {ttl_seconds}-second sandbox lifetime"
             )
 
+    def template_reference_for_needs(
+        self, environment_needs: list[str] | tuple[str, ...] | set[str] | str | None
+    ) -> str:
+        """Select the E2B desktop template when ``desktop`` is requested (P1-7)."""
+        if isinstance(environment_needs, str):
+            needs = {
+                part.strip().lower()
+                for part in environment_needs.split(",")
+                if part.strip()
+            }
+        else:
+            needs = {str(n).strip().lower() for n in (environment_needs or ())}
+        if "desktop" in needs:
+            return self.desktop_template_reference
+        return self.template_reference
+
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> E2BSandbox:
         from e2b import Sandbox
 
@@ -342,9 +436,17 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             network["deny_out"] = ["0.0.0.0/0"]
             if allow_out:
                 network["allow_out"] = allow_out
+        needs_template = self.template_reference_for_needs(
+            (spec.labels or {}).get("environment_needs")
+        )
+        template = (
+            spec.runtime_name
+            if spec.runtime_name and spec.runtime_name != self.template_reference
+            else needs_template
+        )
         sandbox = _call(
             Sandbox.create,
-            template=spec.runtime_name or self.template_reference,
+            template=template,
             timeout=spec.ttl_seconds,
             secure=True,
             allow_internet_access=True,
@@ -368,6 +470,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ln -sfn /opt/alk-venv/bin/uvx /usr/local/bin/uvx; fi && "
                 "test -x /usr/local/bin/uv && test -x /usr/local/bin/uvx",
                 timeout=min(timeout, 60),
+                envs=hosted_command_env(),
                 user="root",
             )
             if getattr(initialized, "exit_code", None) != 0:

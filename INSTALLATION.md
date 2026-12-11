@@ -384,10 +384,11 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. Like Distributed's
-`code-executor`, nsjail still allows network access, so keep code-eval
-authorship to people you trust with the databases on any install that holds
-sensitive data.
+the filesystem. It needs privileged containers. nsjail still allows network
+access, and in Standalone the sandbox shares the Compose network with Postgres
+and ClickHouse, so keep code-eval authorship to people you trust with the
+databases on any install that holds sensitive data. (Distributed's
+`code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 
@@ -414,6 +415,31 @@ code-executor and the data stores on `127.0.0.1` (see
 [Host ports](https://docs.futureagi.com/docs/self-hosting/configuration/reference#host-ports)). Put a reverse proxy in front for HTTPS in
 any non-laptop deployment. For production on Compose, layer the
 [production overlay](deploy/README.md) on this file.
+
+`code-executor` runs on its own Compose network, `executor`
+(`<project>_executor`), which only the backend and the Temporal workers join
+besides it. Temporal and the data stores are only on the default network,
+which `code-executor` is not on. Code evals keep outbound access, so they can
+still fetch URLs, and reach whatever is published on the host's interfaces
+(the UI, API and gateway ports) as any other client would. On Linux Docker
+Engine the loopback-only ports (Temporal and the data stores) are not
+reachable from containers. On Docker Desktop and Colima the host can be
+reached from containers. `code-executor` maps `host.docker.internal` and
+`gateway.docker.internal` to itself, which only stops those names resolving
+to the host; it does not block the host's address, so Docker Desktop and
+Colima installs are not isolated this way. Run production on Linux Docker
+Engine, where the loopback ports stay host-only.
+
+Outbound access from code evals is not restricted: they can reach cloud
+metadata endpoints, listeners the host publishes on all interfaces
+(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
+host or network level if your environment needs it.
+
+Upgrade note: code evals that called `host.docker.internal` (for example a
+model server on the host) now reach the `code-executor` container itself and
+fail; give them the host's address explicitly if they need it. A service you add
+in `docker-compose.override.yml` that sends code evals to `code-executor` must
+list `networks: [default, executor]`.
 
 An install made before Standalone existed ran this stack from
 `docker-compose.yml`. `./bin/install` recognises one by its volumes (MinIO,
@@ -448,10 +474,15 @@ kubectl -n futureagi port-forward svc/futureagi-minio 9005:9000 &          # fil
 kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user
 ```
 
-Then open <http://localhost:3000>. SDKs on this machine send traces with
-`FI_BASE_URL=http://localhost:4318`, as in the README's Quickstart. On Docker
-Desktop, k3s or OrbStack, `examples/local.yaml` publishes the same ports on
-localhost without port-forwards.
+Then open <http://localhost:3000>. SDKs on this machine use
+`FI_BASE_URL=http://localhost:8000` (the API) and
+`FI_TRACES_URL=http://localhost:4318` (the trace collector), as in the README's
+Quickstart. `FI_TRACES_URL` needs fi-instrumentation-otel 1.5.0+
+(`pip install -U "fi-instrumentation-otel>=1.5.0"`) or @traceai/fi-core 1.4.0+
+(`npm install "@traceai/fi-core@^1.4.0"`); with an older SDK, set
+`FI_BASE_URL` to the collector URL instead. On Docker Desktop, k3s or OrbStack,
+`examples/local.yaml` publishes the same ports on localhost without
+port-forwards.
 
 Verify the chart before you install it: it is signed keylessly by the
 release workflow and carries a build provenance attestation. The chart
@@ -718,7 +749,7 @@ built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
-`SLACK_WEBHOOK_CHANNEL`, `MIX_PANEL_TOKEN`, `POSTHOG_API_KEY`, ...) stay empty
+`SLACK_WEBHOOK_CHANNEL`, `POSTHOG_API_KEY`, ...) stay empty
 on a self-hosted install: empty means the feature is skipped and nothing is
 sent. See [Telemetry and outbound connections](#telemetry-and-outbound-connections).
 
@@ -754,6 +785,52 @@ password that is already set changes the same way, with the same caveat on
 Distributed, but removing one is not supported: the bootstrap re-creates the
 dictionaries only with a password, so they would keep the old one. No `<`,
 `>` or `&` in it: ClickHouse reads it into its XML configuration.
+
+#### Rotating the gateway admin token
+
+**Before step 1:** If the gateway stores batches in memory rather than Redis,
+pause batch submissions, finish outstanding work and collect results before
+recreating the gateway. Recreation discards both the batches and their
+idempotency records, even with an explicit owner. A retry can submit the work
+again. Keep submissions paused until rotation is complete.
+
+Apply each step to both the backend and the gateway. Recreate the affected
+containers after each step's edits; a restart keeps the old environment.
+Wait for every replica of both services to pick up the change before checking it
+and moving on. Use the command for your deployment each time:
+
+- **Root `.env` installs:** Set both tokens in the repository-root `.env` and
+  run `docker compose up -d` with the install's existing Compose file selection.
+- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
+  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
+  the container environment file for both `backend` and `agentcc-gateway`.
+  The overlay passes the current token from `--env-file`, not the previous one.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
+  do not delete the entry. Run the production command from the repository root
+  at every step:
+
+  ```bash
+  docker compose --env-file deploy/.env.production \
+    -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+    up -d --no-build --wait --wait-timeout 1200
+  ```
+
+1. **Enable overlap.** Keep `AGENTCC_ADMIN_TOKEN` set to the old token and
+   set `AGENTCC_ADMIN_TOKEN_PREVIOUS` to the new one. Verify that both tokens
+   work before switching any caller.
+2. **Switch callers.** Swap the values so the new token is current and the
+   old one remains accepted. Move callers to the new token. Direct batch
+   clients that omitted `X-Agentcc-Batch-Owner` must finish outstanding
+   reads, cancellations and idempotent retries with the submitting token
+   before retiring it. To carry a Redis-backed batch across gateway recreation
+   and the token switch, send the same explicit owner on the initial submission
+   and on every read, cancel and retry.
+3. **Retire the old token.** Leave the new token current and explicitly set
+   `AGENTCC_ADMIN_TOKEN_PREVIOUS=`. On every replica, check a protected route
+   directly: `GET /-/config` on each gateway and `GET /agentcc/api-keys/bulk/`
+   on each backend. Check only the status, not the response body. Retirement
+   is complete when the current bearer returns 200 on both routes and the
+   retired bearer returns 401 on the gateway and 403 on the backend.
 
 ### Ports reference
 
@@ -800,7 +877,18 @@ For a domain name, also set `BASE_URL`, `FRONTEND_URL` and `APP_URL`
 ([Public URLs](https://docs.futureagi.com/docs/self-hosting/configuration/reference#public-urls)). To send traces from SDKs on
 other machines, put the proxy in front of the collector's `127.0.0.1:4318` the
 same way and set `FI_COLLECTOR_PUBLIC_URL` to its URL: the in-app SDK snippet
-and the setup screen then show it as `FI_BASE_URL`.
+and the setup screen then show it as `FI_TRACES_URL`, next to the API's URL
+(`BASE_URL`, else `VITE_HOST_API`) as `FI_BASE_URL`.
+
+The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP
+transport accepts all use one address: `MCP_SERVER_BASE_URL` when set on the
+backend, else the backend's `MCP_SERVER_HOST` Django setting, else the API's
+public URL (`BASE_URL`, else `VITE_HOST_API`, else
+`http://localhost:<BACKEND_PORT>`; `BASE_URL` alone on Future AGI Cloud). If
+MCP is served at a different address, set `MCP_SERVER_BASE_URL` to that base
+URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
+must use HTTPS. HTTP is supported for sign-in only on `localhost` or
+`127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
 ---
 
@@ -863,8 +951,10 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
 
 The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
-`clickhouse-cdc-bootstrap`, `peerdb-temporal-init`, `peerdb-init` and four for
-the catalog) set up the schema, the mirrors and the catalog, then exit.
+`clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
+`peerdb-init` and four for the catalog) set up the schema, the mirrors and the
+catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
+`METRICS_ENABLED=1` is set in `.env`.
 
 ---
 
@@ -924,6 +1014,13 @@ JSON file, set `GOOGLE_APPLICATION_CREDENTIALS` to its absolute host path:
 Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
+
+For an operator-configured Vertex provider on an official Google endpoint, you
+can omit `api_key`. With no explicit provider credentials, the gateway uses the
+service-account file named by `GOOGLE_APPLICATION_CREDENTIALS` if that variable
+is set, or the GKE Workload Identity metadata server otherwise. An unreadable
+or invalid ambient file does not prevent gateway startup, but the provider has
+no bearer token; correct the file or unset the variable to use Workload Identity.
 
 ### Local models (Ollama, vLLM)
 
@@ -1651,9 +1748,9 @@ The app then sends every code eval to it. See
 
 ### Code evals fail with `Code executor unavailable`
 
-Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
+Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
-If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
 
 ### `temporal-server` keeps restarting
 

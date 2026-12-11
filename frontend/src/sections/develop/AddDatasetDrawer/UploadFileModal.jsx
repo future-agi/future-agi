@@ -57,9 +57,18 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
         headers: { "Content-Type": "multipart/form-data" },
       }),
     onSuccess: (data) => {
-      enqueueSnackbar("Dataset uploaded successfully", {
-        variant: "success",
-      });
+      // The file is processed in the background; rows appear as it runs.
+      const status = data?.data?.result?.processing_status;
+      if (status && status !== "completed") {
+        enqueueSnackbar(
+          "Dataset upload started. Rows will appear as the file is processed.",
+          { variant: "info" },
+        );
+      } else {
+        enqueueSnackbar("Dataset uploaded successfully", {
+          variant: "success",
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["develop", "dataset-list"] });
       queryClient.invalidateQueries({
         queryKey: ["develop", "dataset-name-list"],

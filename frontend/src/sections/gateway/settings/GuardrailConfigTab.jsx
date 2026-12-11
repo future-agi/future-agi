@@ -15,71 +15,11 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import InheritedBadge from "../components/InheritedBadge";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-
-const GUARDRAIL_CHECKS = [
-  {
-    name: "pii-detection",
-    label: "PII Detection",
-    icon: "solar:shield-user-linear",
-  },
-  {
-    name: "content-moderation",
-    label: "Content Moderation",
-    icon: "solar:shield-check-linear",
-  },
-  {
-    name: "prompt-injection",
-    label: "Prompt Injection",
-    icon: "solar:shield-warning-linear",
-  },
-  {
-    name: "keyword-blocklist",
-    label: "Keyword Blocklist",
-    icon: "solar:shield-cross-linear",
-    description: "Block prompts containing specific keywords or phrases.",
-    fields: [
-      {
-        key: "words",
-        label: "Blocked Keywords",
-        type: "multiline-list",
-        required: true,
-        placeholder: "Enter one keyword or phrase per line",
-        helperText:
-          "Add one keyword or phrase per line. Commas are also supported.",
-      },
-    ],
-  },
-  {
-    name: "secret-detection",
-    label: "Secret Detection",
-    icon: "solar:shield-keyhole-linear",
-  },
-  {
-    name: "topic-restriction",
-    label: "Topic Restriction",
-    icon: "solar:shield-keyhole-linear",
-  },
-  {
-    name: "language-detection",
-    label: "Language Detection",
-    icon: "solar:translation-linear",
-  },
-  {
-    name: "system-prompt-protection",
-    label: "System Prompt Protection",
-    icon: "solar:shield-linear",
-  },
-  {
-    name: "hallucination-detection",
-    label: "Hallucination Detection",
-    icon: "solar:shield-linear",
-  },
-  {
-    name: "data-leakage-prevention",
-    label: "Data Leakage Prevention",
-    icon: "solar:shield-cross-linear",
-  },
-];
+import {
+  GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
+  storedCheckKey,
+} from "./guardrailChecks";
 
 // Future AGI star logo as inline SVG icon
 const FutureAGIIcon = ({ size = 20, enabled }) => (
@@ -189,14 +129,15 @@ const MODEL_GUARDRAIL_CHECKS = [
       },
       // No defaultValue: an empty Base URL means "this platform", which is
       // what gets the org's keys injected. A filled-in api.futureagi.com
-      // would be saved and point self-hosted installs at the cloud.
+      // would be saved and point self-hosted installs at the cloud. Saves
+      // accept only this platform's own API URL or https://api.futureagi.com.
       {
         key: "base_url",
         label: "Base URL",
         type: "text",
         placeholder: "https://api.futureagi.com",
         helperText:
-          "Leave empty to use this platform. Set only to target another Future AGI environment.",
+          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
     ],
   },
@@ -263,12 +204,14 @@ const MODEL_GUARDRAIL_CHECKS = [
     hideConfidence: true,
     description: "AI-powered PII detection via Microsoft Presidio",
     fields: [
+      // No defaultValue: Presidio runs on the customer's own host, and the
+      // gateway's address on its own machine is not one settings may name.
       {
         key: "endpoint",
         label: "Endpoint URL",
         type: "text",
-        defaultValue: "http://localhost:5001",
-        placeholder: "http://localhost:5001",
+        required: true,
+        placeholder: "https://presidio.example.com",
       },
       {
         key: "language",
@@ -814,22 +757,43 @@ function checksArrayToObject(checks) {
     const originalName = check.name;
     if (!originalName) continue;
     const catalogName = RULE_TO_CATALOG[originalName] || originalName;
-    normalized[catalogName] = {
-      ...check,
-      _originalName: originalName,
-    };
+    const entry = { ...check, _originalName: originalName };
+    // The gateway reads a list entry's `threshold`. The card, the check editor
+    // and the Rules save read `confidence_threshold`, so carry it over.
+    const { threshold } = entry;
+    delete entry.threshold;
+    if (threshold !== undefined && threshold !== null) {
+      entry.confidence_threshold = threshold;
+    }
+    normalized[catalogName] = entry;
   }
 
   return normalized;
 }
 
 /**
+ * The gateway reads `timeout_ms` and uses its own default unless the value is
+ * positive. A camelCase `timeoutMs` is renamed and a cleared value (0 or
+ * empty) is dropped, so the field shows the value a save sends.
+ */
+function withCanonicalTimeout(raw) {
+  const result = { ...raw };
+  const timeout = result.timeout_ms ?? result.timeoutMs;
+  delete result.timeout_ms;
+  delete result.timeoutMs;
+  if (Number(timeout) > 0) result.timeout_ms = timeout;
+  return result;
+}
+
+/**
  * Convert org-config "rules" array to "checks" object map that the UI uses.
  * Handles both formats: { rules: [...] } and { checks: { ... } }.
  */
-function normalizeGuardrails(raw) {
-  if (!raw) return { checks: {} };
-  // Already has checks as object map — use it directly
+function normalizeGuardrails(input) {
+  if (!input) return { checks: {} };
+  const raw = withCanonicalTimeout(input);
+  // Already has checks as object map — use it directly. Alias keys are kept:
+  // cards find them with storedCheckKey, and saves keep the stored name.
   if (
     raw.checks &&
     typeof raw.checks === "object" &&
@@ -873,6 +837,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
 
   const handlePipelineChange = (field, value) => {
     onChange({ ...config, [field]: value });
+  };
+
+  // An emptied field means unset, so the gateway uses its default. Only whole
+  // positive milliseconds are saved as an override.
+  const handleTimeoutChange = (value) => {
+    const next = { ...config };
+    delete next.timeout_ms;
+    const ms = Math.round(Number(value));
+    if (Number.isSafeInteger(ms) && ms > 0) next.timeout_ms = ms;
+    onChange(next);
   };
 
   const handleEdit = (checkName, meta) => {
@@ -924,7 +898,9 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
   };
 
   const renderCheckCard = ({ name, label, icon }, meta) => {
-    const check = checks[name];
+    // Edits, toggles and resets use the stored key, which may be an alias.
+    const key = storedCheckKey(checks, name);
+    const check = checks[key];
     const isCustom = Boolean(check);
     const enabled = check?.enabled ?? false;
     const action = check?.action || "block";
@@ -964,16 +940,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             <Switch
               size="small"
               checked={enabled}
-              onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
+              onChange={(e) => handleToggleCheck(key, e.target.checked, meta)}
             />
-            <IconButton size="small" onClick={() => handleEdit(name, meta)}>
+            <IconButton size="small" onClick={() => handleEdit(key, meta)}>
               <Iconify icon="solar:pen-linear" width={20} />
             </IconButton>
             {isCustom && (
               <Button
                 size="small"
                 color="inherit"
-                onClick={() => handleResetCheck(name)}
+                onClick={() => handleResetCheck(key)}
               >
                 Reset
               </Button>
@@ -999,6 +975,15 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
               </Typography>
             )}
           </Stack>
+        )}
+        {action === "mask" && (
+          <Typography
+            variant="caption"
+            color="status.warning.fg"
+            sx={{ display: "block", mt: 0.5, pl: 3.5 }}
+          >
+            {MASK_ACTION_WARNING}
+          </Typography>
         )}
       </Section>
     );
@@ -1029,9 +1014,9 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             control={
               <Switch
                 size="small"
-                checked={
-                  [true, "true"].includes(config.fail_open ?? config.failOpen)
-                }
+                checked={[true, "true"].includes(
+                  config.fail_open ?? config.failOpen,
+                )}
                 onChange={(e) =>
                   handlePipelineChange("fail_open", e.target.checked)
                 }
@@ -1043,9 +1028,11 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             size="small"
             label="Timeout (ms)"
             type="number"
-            value={config.timeout_ms ?? config.timeoutMs ?? 5000}
-            onChange={(e) =>
-              handlePipelineChange("timeout_ms", Number(e.target.value))
+            value={config.timeout_ms ?? ""}
+            onChange={(e) => handleTimeoutChange(e.target.value)}
+            inputProps={{ min: 1, step: 1 }}
+            helperText={
+              config.timeout_ms === undefined ? "Gateway default" : undefined
             }
             sx={{ width: 120 }}
           />

@@ -22,17 +22,18 @@ notify-only. Legacy/manual CLI behavior is unchanged.
 
 ## What fails and what to change
 
-| Change | Required action |
-| --- | --- |
-| Models changed without migrations | `makemigrations --check --dry-run` fails. Add a migration. |
-| Existing migration edited/deleted | Deployed histories are immutable; add a new migration. The sole exemption is a modified (`M`) path whose merge-base version has no module-level `UPDATE_SAFETY` assignment and whose working-tree version adds exactly one: removing that statement must leave an identical `ast.dump()` of the module, without line/column attributes (comments/formatting are not compared). The declaration still receives the same static metadata and Django operation/table-risk validation as a new migration. Deletions, renames, changes/removals of an existing declaration, and any other AST edit remain forbidden. |
-| New non-noop `RunPython` or `RunSQL` | Add a reviewed module-level `UPDATE_SAFETY` declaration, including small tables, read-only payloads and imported helpers. Only exact Django forward/reverse noop pairs are exempt. |
-| Risky schema operation on a registered existing high-volume table | Declare its resolved physical tables and risks. Real Django loader/model state and backend field parameters resolve these, not filename or class-name guesses. |
-| Changed production source containing a schema/mutation statement in either blob | Add an exact before/after hash-bound human review to `clickhouse-change-reviews.json`. |
-| New statement source outside the scan roots | Register its path/root in `clickhouse-sources.json`, then add its review. |
-| Required env variable with no unattended value | Supply a Compose default or a real generator/entrypoint in `env-generators.json`, and document it in `env-reference.toml`. |
-| Unsupported Compose service, mount, named volume, profile or restart policy | Update `automatic-layout.json`, runtime support and backup/restore coverage together. Only `unless-stopped` and string `"no"` restart policies are supported. |
-| Unknown active app, squash/replacement, custom `MIGRATION_MODULES`, or unclassified operation | Update the fixed mapping/classifier and its tests, or keep that layout unsupported. |
+| Change                                                                                              | Required action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Models changed without migrations                                                                   | `makemigrations --check --dry-run` fails. Add a migration.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Existing migration edited/deleted                                                                   | Deployed histories are immutable; add a new migration. The sole exemption is a modified (`M`) path whose merge-base version has no module-level `UPDATE_SAFETY` assignment and whose working-tree version adds exactly one: removing that statement must leave an identical `ast.dump()` of the module, without line/column attributes (comments/formatting are not compared). The declaration still receives the same static metadata and Django operation/table-risk validation as a new migration. Deletions, renames, changes/removals of an existing declaration, and any other AST edit remain forbidden. |
+| New non-noop `RunPython` or `RunSQL`                                                                | Add a reviewed module-level `UPDATE_SAFETY` declaration, including small tables, read-only payloads and imported helpers. Only exact Django forward/reverse noop pairs are exempt.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Risky schema operation on a registered existing high-volume table                                   | Declare its resolved physical tables and risks. Real Django loader/model state and backend field parameters resolve these, not filename or class-name guesses.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| New migration whose A9 scope reaches a registered high-volume table, for example through a relation | `deploy/tests/test_update_usage_pending_scope.py` fails. List those tables, as `<database>:<table>`, in the migration's `UPDATE_SAFETY` `tables`, or in a module-level `UPDATE_SCOPE = ("postgres:<table>",)`. The database must match: `clickhouse:<table>` does not declare a Postgres table. A migration that reaches no high-volume table needs no declaration.                                                                                                                                                                                                                                             |
+| Changed production source containing a schema/mutation statement in either blob                     | Add an exact before/after hash-bound human review to `clickhouse-change-reviews.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| New statement source outside the scan roots                                                         | Register its path/root in `clickhouse-sources.json`, then add its review.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Required env variable with no unattended value                                                      | Supply a Compose default or a real generator/entrypoint in `env-generators.json`, and document it in `env-reference.toml`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Unsupported Compose service, mount, named volume, profile or restart policy                         | Update `automatic-layout.json`, runtime support and backup/restore coverage together. Only `unless-stopped` and string `"no"` restart policies are supported.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Unknown active app, squash/replacement, custom `MIGRATION_MODULES`, or unclassified operation       | Update the fixed mapping/classifier and its tests, or keep that layout unsupported.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Declarations cannot authorize a manual script, new credentials or an operator
 step during an automatic update. Those transitions need genuinely unattended
@@ -67,12 +68,30 @@ and `MigrationLoader`. `tfc.settings.test` deliberately enables EE and is not th
 OSS app inventory. Python, Go, SQL, shell, bootstrap and deployment changes must
 trigger the job.
 
+The OSS loader cannot see migrations of EE-only apps (`unsupported_ee` in
+`migration-apps.json`, today `ee.falcon_ai`). `--django` defers those paths and
+lints them in a separate child process with the EE inventory, still under
+`tfc.settings.settings`, not `tfc.settings.test`. The child gets no license,
+cloud, activation or gateway (`AGENTCC_*`) setting from your environment. Its
+`EE_LICENSE_KEY` is the fixed placeholder `update-safety-gate-not-a-license`,
+which only switches EE apps on. Its license, telemetry, cloud-gateway and
+gateway URLs point at a closed loopback port, so those services cannot
+be reached; sockets are not otherwise blocked. Other variables in your
+environment, such as database or provider credentials, are still inherited, and
+a failing child's last stderr lines appear in the gate error. The EE pass must
+lint exactly the deferred paths, and a crash,
+nonzero exit, timeout or unreadable result fails the gate. The same declaration
+rules apply, and its rehearsal rows join the same list. Cloud-only apps
+(`ee.cloud`) are out of scope.
+
 The real upgrade/restore E2E is a separate requirement, not part of this gate:
 Update CI's `Real automatic latest-stable to PR and cold restore` job installs the
 latest stable release, seeds witnesses, upgrades to the PR's images through the
 real automatic path, then induces a failure after the migration and checks that
 the automatic restore brings back the previous version with every witness
-intact. A green gate is not evidence that this job passes.
+intact. It runs as two legs on separate runners, `(forward)` and `(restore)`.
+Each leg builds the PR images and qualifies them on its own, and both legs must
+pass. A green gate is not evidence that this job passes.
 
 Layout validation renders all profiles with Compose >=2.30 `config` only,
 without shell or `.env` overrides. It does not start containers or use the daemon.
@@ -144,6 +163,24 @@ version and collect PostgreSQL DDL without a live database.
 A Python `default=0` is not `db_default=0`. Unmanaged/proxy aliases of a physical
 registered table do not certify it as empty. Prefer **add a nullable column,
 backfill in batches, add the index in its own migration**.
+
+**A new FK also locks the table it references.** A constrained `ForeignKey`,
+`OneToOneField` or auto-created `ManyToManyField` through table, added by
+`AddField` or `CreateModel`, is reported as `constraint` on each registered
+existing parent table. Adding the constraint takes SHARE ROW EXCLUSIVE on that
+parent, blocking its writes; in an atomic migration the lock is held until the
+migration commits. The failure message lists these locks. A new or small child
+table does not exempt the parent. No lock is reported for `db_constraint=False`,
+an unmanaged/proxy model, an explicit `through` model's field (that model's own
+`CreateModel` is checked) or a parent created in the same migration. A
+state-only `CreateModel` (inside `SeparateDatabaseAndState`) is still reported;
+declare it, and say in the mitigation that no DDL runs. An FK to a proxy model
+fails; target its concrete model. A `NOT VALID` FK added through `RunSQL` still
+needs `data_migration`, and its declaration must list the parent table. The
+mitigation should state a `lock_timeout` with retry, or an off-peak window.
+An `AlterField` that re-adds an FK, retargets it to another model or turns
+`db_constraint` on, and dropping an FK through `RemoveField` or `DeleteModel`,
+also lock the parent but are not yet reported here; review those by hand.
 
 ## ClickHouse statement review, not client/path review
 
@@ -249,4 +286,8 @@ command exits nonzero with `status: blocked`, a real error and **null** exact
 migration declaration cost, not an invented zero. Current exact-blob exclusions
 may need fresh test/non-ClickHouse inspection for historical versions; those
 conservative candidates remain visible. This is developer-cost visibility, never
-real large-volume qualification or a claim that Phase 1 is complete.
+real large-volume qualification or a claim that Phase 1 is complete. EE-only
+migrations are recorded with status `deferred_ee`, never `passed`. Their EE-loader
+result under `ee` is report-only and never changes `status`: these old tags were
+never qualified in EE mode. EE children get 90 seconds each and 180 seconds in
+total; a release past that budget records `"ee": {"skipped": "budget"}`.

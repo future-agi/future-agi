@@ -5,6 +5,7 @@ import math
 import os
 import re
 import traceback
+import uuid
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from functools import wraps
@@ -15,6 +16,7 @@ from urllib.parse import urlencode
 import structlog
 from django.db import DatabaseError, connection, models, transaction
 from django.db.models import Avg, Count, Max, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import viewer_denied
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -38,7 +41,6 @@ from simulate.models import (
     CallExecution,
     CallLogEntry,
     ChatMessageModel,
-    HostedHarnessJob,
     RunTest,
     Scenarios,
     SimulateEvalConfig,
@@ -52,7 +54,18 @@ from simulate.models.test_execution import (
     CallExecutionSnapshot,
     EvalExplanationSummaryStatus,
 )
-from simulate.selectors.runs import user_executions
+from simulate.selectors.debug_failures import (
+    connected_call_count,
+    failing_call_count,
+    has_debug_failures_analysis,
+)
+from simulate.selectors.run_resume import status_reasons, unfinished_and_status_reasons
+from simulate.selectors.runs import (
+    planned_scenario_count,
+    run_agent_version,
+    user_executions,
+)
+from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -105,6 +118,7 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.response.test_execution import (
     CancelTestExecutionResponseSerializer,
     ErrorResponseSerializer,
+    ExecutionStatusOnlySerializer,
     RerunCallsResponseSerializer,
 )
 from simulate.serializers.run_test import (
@@ -130,6 +144,7 @@ from simulate.serializers.test_execution import (
     TestExecutionBulkDeleteSerializer,
     TestExecutionColumnOrderResponseSerializer,
     TestExecutionColumnOrderSerializer,
+    TestExecutionDebugAnalysisErrorSerializer,
     TestExecutionDetailResponseSerializer,
     TestExecutionListQuerySerializer,
     TestExecutionRerunResponseSerializer,
@@ -137,24 +152,52 @@ from simulate.serializers.test_execution import (
     TestExecutionSerializer,
     TestExecutionStatusSerializer,
 )
-
-# Import Temporal activities (using @temporal_activity drop-in decorator)
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.call_rerun import clear_call_for_rerun
+from simulate.services.call_provider import (
+    call_agent_provider_expression,
+    execution_agent_provider,
+)
+from simulate.services.call_rerun import (
+    call_snapshot,
+    clear_call_for_rerun,
+    cleared_on_eval_rerun,
+    closed_attempt_metadata,
+    eval_snapshot,
+    kept_on_eval_rerun,
+    reread_under_lock,
+    restore_eval_only_rerun_state,
+)
+from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    resolve_eval_groups,
     update_eval_config,
     visible_eval_template_query,
 )
-from simulate.services.harness_environment import receipt_outcome_counts
+from simulate.services.eval_result_store import (
+    ClearedVerdicts,
+    Replacement,
+    question_definition,
+)
+from simulate.services.harness_cancel import stop_summaries
 from simulate.services.harness_evals import (
+    EvalSelectionRefused,
     effective_simulation_mapping,
+    harness_artifact_level,
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
+    require_recording_if_mapped,
     runnable_eval_config_ids,
+    with_hosted_call_context,
 )
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.harness_versioning.read import run_version_labels
+from simulate.services.harness_workers import attempt_end
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
+from simulate.services.run_outcome import hosted_receipt_outcomes, outcome_fields
 from simulate.services.run_regrade import (
     RegradeAlreadyRunning,
     RegradeDispatchFailed,
@@ -163,18 +206,31 @@ from simulate.services.run_regrade import (
     RegradeNoCompletedCall,
     RegradeRefused,
     RegradeStillFinishing,
+    pend_evals,
     regrade_run_evals,
     regrade_still_finishing,
 )
+
+# Import Temporal activities (using @temporal_activity drop-in decorator)
+from simulate.services.run_reliability_v3 import (
+    default_baseline_candidates,
+    default_baselines,
+    run_verdict_summaries,
+)
+from simulate.services.scoring_status import (
+    summary_job_alive,
+    summary_status_as_read,
+)
 from simulate.services.test_executor import (
     TestExecutor,
-    _run_simulate_evaluations_task,
     build_eval_configs_map,
     run_new_evals_on_call_executions_task,
 )
 from simulate.tasks.eval_summary_tasks import run_eval_summary_task
 from simulate.utils.agent_optimiser import (
+    analysis_on_its_way,
     create_optimiser_run_for_test_execution,
+    dispatch_optimiser_run,
     get_latest_optimiser_result,
     get_or_create_optimiser_for_test_execution,
 )
@@ -186,11 +242,24 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
+    call_recordings_kept,
+    prime_recordings_kept,
+    recording_urls_in,
+    recordings_kept_context,
+    recordings_kept_context_for_test_executions,
+    run_test_recordings_kept,
+    text_without_recordings,
+    withhold_call_recordings,
+    without_recordings,
+    without_urls,
+)
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.sql_query import (
     get_combined_call_executions_and_snapshots_count_query,
     get_combined_call_executions_and_snapshots_query,
-    get_kpi_eval_metrics_query,
     get_kpi_metrics_query,
 )
 from simulate.utils.test_execution import (
@@ -221,6 +290,10 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.span_attribute_lookups import (
     spans_by_eval_attribute_call_execution_ids,
+)
+from tracer.services.simulation_investigation import (
+    SimulationInvestigationConflict,
+    debug_failures_refusal,
 )
 
 logger = structlog.get_logger(__name__)
@@ -265,6 +338,53 @@ def _ensure_run_test_response_bounded(value):
             remaining -= 4 * len(str(item)) + 2
         if remaining < 0:
             raise RunTestReadLimitExceeded
+
+
+def _filter_run_test_list(
+    queryset: models.QuerySet[RunTest], query_data: dict[str, Any]
+) -> models.QuerySet[RunTest]:
+    simulation_type = query_data.get("simulation_type")
+    if simulation_type:
+        queryset = queryset.filter(source_type=simulation_type)
+    prompt_template_id = query_data.get("prompt_template_id")
+    if simulation_type == RunTest.SourceTypes.PROMPT and prompt_template_id:
+        queryset = queryset.filter(prompt_template_id=prompt_template_id)
+
+    if search := query_data.get("search", "").strip():
+        pattern = rf"(?i){re.escape(search)}"
+        queryset = queryset.filter(
+            Q(name__regex=pattern) | Q(agent_definition__agent_name__regex=pattern)
+        )
+
+    agent_type = query_data.get("agent_type")
+    if agent_type is None:
+        return queryset
+
+    # Match agent_field_for_run at dispatch: pin, then active, then latest.
+    active_first = models.Case(
+        models.When(status=AgentVersion.StatusChoices.ACTIVE, then=0),
+        default=1,
+    )
+    current_version = AgentVersion.objects.filter(
+        agent_definition_id=OuterRef("agent_definition_id"),
+    ).order_by(active_first, "-version_number")
+    queryset = queryset.alias(
+        run_snapshot=Coalesce(
+            "agent_version__configuration_snapshot",
+            Subquery(current_version.values("configuration_snapshot")[:1]),
+        ),
+    )
+    from_definition = Q(
+        run_snapshot__agent_type__isnull=True,
+        agent_definition__agent_type=agent_type,
+    )
+    predicate = Q(
+        source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        agent_definition__isnull=False,
+    ) & (Q(run_snapshot__agent_type=agent_type) | from_definition)
+    if agent_type == AgentDefinition.AgentTypeChoices.TEXT:
+        predicate |= Q(source_type=RunTest.SourceTypes.PROMPT)
+    return queryset.filter(predicate)
 
 
 def _run_test_read_queryset(queryset):
@@ -316,6 +436,7 @@ def _run_test_read_queryset(queryset):
     )
     return queryset.select_related(
         "agent_definition",
+        "agent_definition__epoch_constraints_record",
         "agent_version",
         "agent_version__credentials",
         "simulator_agent",
@@ -505,6 +626,60 @@ def _soft_delete_run_test_eval_configs(run_test):
     )
 
 
+class RecordingVerdictUnavailable(RuntimeError):
+    """Whether a read's runs keep their call recordings could not be answered."""
+
+
+def _recording_verdict(ask, *args):
+    """``ask(*args)``, a lookup of whether runs keep their call recordings.
+
+    Run in its own savepoint, so a lookup that fails leaves the request's
+    transaction usable. Any error, a statement timeout included, raises
+    ``RecordingVerdictUnavailable``; only the error's type is logged.
+    """
+    try:
+        with transaction.atomic():
+            return ask(*args)
+    except Exception as exc:
+        logger.warning("recording_verdict_unavailable", error_type=type(exc).__name__)
+        raise RecordingVerdictUnavailable from None
+
+
+def _recording_verdict_unavailable_response():
+    """The answer of a call read whose runs' recordings could not be checked:
+    it serves none of its calls, and no detail of the error."""
+    return _gm.internal_server_error_response(
+        "Call details are temporarily unavailable. Please retry."
+    )
+
+
+def _run_keeps_recordings(run_test_id) -> bool:
+    """Whether a run test keeps its calls' recordings, for a read that leaves
+    them out itself.
+
+    Only an answer of ``True`` keeps them. ``False`` where that cannot be
+    answered (no run test, an error or a statement timeout), so the read
+    serves them withheld.
+    """
+    if not run_test_id:
+        return False
+    try:
+        return _recording_verdict(run_test_recordings_kept, run_test_id) is True
+    except RecordingVerdictUnavailable:
+        return False
+
+
+def _withhold_row_recordings(row: dict, *recording_sources) -> dict:
+    """``row``, a served call or snapshot of a run that keeps no recordings,
+    with the recordings of each of ``recording_sources`` (the calls or
+    snapshots it was built from) left out under any key too, as
+    ``withhold_call_recordings`` leaves them out. Changes ``row`` in place
+    and returns it."""
+    return withhold_call_recordings(
+        row, [call_recording_source(source) for source in recording_sources]
+    )
+
+
 class RunTestListView(APIView):
     """
     API View to list run tests for an organization with pagination and search
@@ -537,6 +712,8 @@ class RunTestListView(APIView):
             'agent_definition' or 'prompt')
         - prompt_template_id: filter by prompt template ID (used when
             simulation_type is 'prompt')
+        - agent_type: filter by agent type ('voice' or 'text'); 'text' also
+            matches prompt simulations
         - summary: return the bounded list-card representation
         """
         try:
@@ -549,43 +726,16 @@ class RunTestListView(APIView):
                 return self.gm.not_found("Organization not found for the user.")
 
             query_data = request.validated_query_data
-            search_query = query_data.get("search", "").strip()
-            simulation_type = query_data.get("simulation_type", "").strip()
-            prompt_template_id = query_data.get("prompt_template_id")
             summary = query_data.get("summary", False)
-
-            # Filter run tests by organization (only non-deleted)
-            # Prefetch simulate_eval_configs to avoid N+1 in serializer's to_representation
-            # Prefetch agent_definition__versions for latest_version lookup (ordered by version_number desc)
-            run_tests = RunTest.objects.filter(
-                organization=user_organization,
-                deleted=False,
+            run_tests = _filter_run_test_list(
+                RunTest.objects.filter(organization=user_organization, deleted=False),
+                query_data,
             )
             run_tests = (
                 _run_test_summary_queryset(run_tests)
                 if summary
                 else _run_test_read_queryset(run_tests)
             )
-
-            # Apply simulation_type filter using RunTest.SourceTypes enum
-            if simulation_type == RunTest.SourceTypes.PROMPT:
-                run_tests = run_tests.filter(source_type=RunTest.SourceTypes.PROMPT)
-                # Filter by prompt_template_id if provided
-                if prompt_template_id:
-                    run_tests = run_tests.filter(prompt_template_id=prompt_template_id)
-            elif simulation_type == RunTest.SourceTypes.AGENT_DEFINITION:
-                run_tests = run_tests.filter(
-                    source_type=RunTest.SourceTypes.AGENT_DEFINITION
-                )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                # Create case-insensitive regex pattern for search
-                pattern = rf"(?i){re.escape(search_query)}"
-                run_tests = run_tests.filter(
-                    models.Q(name__regex=pattern)
-                    | models.Q(agent_definition__agent_name__regex=pattern)
-                )
 
             # Annotate with the most recent execution's created_at
             run_tests = run_tests.annotate(last_run_at=Max("executions__created_at"))
@@ -629,6 +779,7 @@ class CreateRunTestView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
+    @viewer_denied("create a test run")
     @validated_request(
         request_serializer=CreateRunTestSerializer,
         responses={
@@ -695,6 +846,17 @@ class CreateRunTestView(APIView):
                 if forbidden is not None:
                     return forbidden
 
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -731,6 +893,8 @@ class CreateRunTestView(APIView):
                     for eval_config_data in evaluations_config:
                         # Get EvalTemplate by ID if template_id is provided (converted from templateId by middleware)
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
@@ -757,9 +921,7 @@ class CreateRunTestView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 # Skip if template doesn't exist
@@ -974,12 +1136,14 @@ class RunTestExecutionView(APIView):
             self._test_executor = TestExecutor()
         return self._test_executor
 
+    @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=ExecuteRunTestSerializer,
         responses={
             200: RunTestExecutionResponseSerializer,
             400: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
+            422: RunLimitRefusalSerializer,
             500: RunTestErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1004,6 +1168,7 @@ class RunTestExecutionView(APIView):
                 deleted=False,
             )
 
+            is_voice_agent = False
             if run_test.agent_definition:
                 from simulate.services.hosted_runner import agent_field_for_run
 
@@ -1013,7 +1178,8 @@ class RunTestExecutionView(APIView):
                 agent_type = agent_field_for_run(
                     run_test, "agent_type", run_test.agent_definition.agent_type
                 )
-                if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
+                is_voice_agent = agent_type == AgentDefinition.AgentTypeChoices.VOICE
+                if is_voice_agent:
                     forbidden = _voice_sim_gate_response(user_organization, self.gm)
                     if forbidden is not None:
                         return forbidden
@@ -1021,6 +1187,7 @@ class RunTestExecutionView(APIView):
             # Get parameters from the runtime-validated request contract.
             scenario_ids = request.validated_data.get("scenario_ids", [])
             simulator_id = request.validated_data.get("simulator_id", None)
+            requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
             # Get all available scenario IDs for this run test
@@ -1051,6 +1218,17 @@ class RunTestExecutionView(APIView):
             # Compose/process environment or seeded world.
             repository_execution = _latest_repository_harness_execution(run_test)
             if repository_execution is not None:
+                if requested_max_credits is not None:
+                    from simulate.services.hosted_harness import HostedHarnessError
+
+                    return Response(
+                        HostedHarnessError(
+                            "run_limit_unavailable",
+                            "Run credit limits must be set on the environment run endpoint for repository harness runs.",
+                            status_code=422,
+                        ).as_dict(),
+                        status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    )
                 if set(map(str, final_scenario_ids)) != set(
                     map(str, repository_execution.scenario_ids or [])
                 ):
@@ -1058,9 +1236,16 @@ class RunTestExecutionView(APIView):
                         "Repository harness reruns currently require the complete saved scenario "
                         "suite so the recreated environment and seeded worlds remain aligned."
                     )
-                queued = _dispatch_repository_harness_rerun(
-                    repository_execution, environment_values={}
-                )
+                from simulate.services.hosted_harness import HostedHarnessError
+
+                try:
+                    queued = _dispatch_repository_harness_rerun(
+                        repository_execution, environment_values={}
+                    )
+                except HostedHarnessError as exc:
+                    if exc.code not in _CREDENTIALS_RERUN_REFUSALS:
+                        raise
+                    return Response(exc.as_dict(), status=exc.status_code)
                 return Response(
                     {
                         "message": (
@@ -1076,12 +1261,42 @@ class RunTestExecutionView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
+            from simulate.services.harness_usage import resolve_run_limit
+            from simulate.services.hosted_harness import HostedHarnessError
+
+            use_hosted_runner = getattr(
+                app_settings, "HOSTED_RUNNER_ENABLED", False
+            ) and self._hosted_runner_eligible(run_test)
+            # Only the native voice paths (CallExecutionWorkflow / legacy TestExecutor)
+            # enforce per-run credit limits per call. SimulationRunnerWorkflow and
+            # non-voice native paths have no per-call credit gate, so never promise a cap.
+            enforces_run_limit = is_voice_agent and not use_hosted_runner
+            if enforces_run_limit:
+                try:
+                    resolved_max_credits = resolve_run_limit(
+                        run_test.workspace_id,
+                        requested_max_credits,
+                        apply_policy=True,
+                        voice=True,
+                    )
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
+            else:
+                if requested_max_credits is not None:
+                    return Response(
+                        HostedHarnessError(
+                            "run_limit_unavailable",
+                            "Run credit limits are not enforced on this execution path.",
+                            status_code=422,
+                        ).as_dict(),
+                        status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    )
+                resolved_max_credits = None
+
             # Route to the hosted runner (released SDK) when enabled and the run
             # is eligible; otherwise fall through to the native Temporal/Celery
             # paths. Default off — existing flows are unaffected.
-            if getattr(
-                app_settings, "HOSTED_RUNNER_ENABLED", False
-            ) and self._hosted_runner_eligible(run_test):
+            if use_hosted_runner:
                 result = self._execute_with_hosted_runner(
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
@@ -1093,6 +1308,8 @@ class RunTestExecutionView(APIView):
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
+                    max_credits=resolved_max_credits,
+                    track_run_budget=enforces_run_limit,
                 )
             else:
                 # Execute the test using the legacy test executor (Celery)
@@ -1101,6 +1318,8 @@ class RunTestExecutionView(APIView):
                     user_id=str(request.user.id),
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
+                    max_credits=resolved_max_credits,
+                    track_run_budget=enforces_run_limit,
                 )
 
             if result["success"]:
@@ -1115,6 +1334,7 @@ class RunTestExecutionView(APIView):
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
+                        "max_credits": resolved_max_credits,
                     },
                     status=status.HTTP_200_OK,
                 )
@@ -1129,7 +1349,12 @@ class RunTestExecutionView(APIView):
             )
 
     def _execute_with_temporal(
-        self, run_test: RunTest, scenario_ids: list[str], simulator_id: str | None
+        self,
+        run_test: RunTest,
+        scenario_ids: list[str],
+        simulator_id: str | None,
+        max_credits: int | None = None,
+        track_run_budget: bool = False,
     ) -> dict:
         """
         Execute test using Temporal workflow.
@@ -1137,6 +1362,10 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.harness_usage import (
+            NATIVE_RUN_BUDGET_KEY,
+            is_cloud_billing_active,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
         try:
@@ -1150,6 +1379,16 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
+            exec_metadata: dict = {
+                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+            }
+            if track_run_budget and (
+                max_credits is not None or is_cloud_billing_active()
+            ):
+                exec_metadata[NATIVE_RUN_BUDGET_KEY] = {
+                    "max_credits": max_credits,
+                    "eval_cost_usd": "0.0000",
+                }
             # Create TestExecution record
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
@@ -1161,6 +1400,7 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata=exec_metadata,
             )
 
             # Start Temporal workflow
@@ -1229,7 +1469,10 @@ class RunTestExecutionView(APIView):
         return resolve_runner_mode(run_test.agent_definition, agent_version)
 
     def _execute_with_hosted_runner(
-        self, run_test: RunTest, scenario_ids: list[str], simulator_id: str | None
+        self,
+        run_test: RunTest,
+        scenario_ids: list[str],
+        simulator_id: str | None,
     ) -> dict:
         """Dispatch the run to the hosted simulation-runner (released SDK).
 
@@ -1237,7 +1480,9 @@ class RunTestExecutionView(APIView):
         starts SimulationRunnerWorkflow; results stream back via ALK ingestion.
         """
         from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
             precreate_alk_sim_call_executions,
+            with_result_sink,
         )
         from simulate.temporal.client import start_simulation_runner_workflow
 
@@ -1251,6 +1496,11 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
+            # The hosted runner records this execution's call results.
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                HOSTED_RUNNER_RESULT_SINK,
+            )
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
                 status=TestExecution.ExecutionStatus.PENDING,
@@ -1261,6 +1511,7 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata=exec_metadata,
             )
             call_execution_ids = precreate_alk_sim_call_executions(test_execution)
 
@@ -1340,6 +1591,14 @@ class TestExecutionStatusView(APIView):
             )
 
 
+# A run in one of these has finished; stopping it leaves its outcome as it is.
+FINISHED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+
 class TestExecutionCancelView(APIView):
     """
     API View to cancel a test execution
@@ -1352,6 +1611,7 @@ class TestExecutionCancelView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
+    @viewer_denied("cancel a run")
     @validated_request(
         request_serializer=EmptyRequestSerializer,
         responses={
@@ -1406,8 +1666,22 @@ class TestExecutionCancelView(APIView):
                     "Grading can't be stopped. It finishes on its own.",
                 )
 
+            # A finished run keeps its outcome: stopping it would turn Completed or
+            # Failed into Cancelled. One conditional UPDATE, so a run that finishes
+            # at the same moment is not overwritten either.
+            stopping = (
+                TestExecution.no_workspace_objects.filter(id=test_execution.id)
+                .exclude(status__in=FINISHED_RUN_STATUSES)
+                .update(
+                    status=TestExecution.ExecutionStatus.CANCELLING,
+                    updated_at=timezone.now(),
+                )
+            )
+            if not stopping:
+                return self.gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, "This run has already finished."
+                )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
-            test_execution.save()
 
             # Check if Temporal test execution is enabled
             if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
@@ -1480,7 +1754,9 @@ class TestExecutionCancelView(APIView):
                     HostedHarnessGateway,
                 )
 
-                HostedHarnessGateway().cancel(hosted_job, reason=reason)
+                HostedHarnessGateway(require_provider=False).cancel(
+                    hosted_job, reason=reason
+                )
             return {
                 "success": True,
                 "message": "Cancellation signal sent to hosted simulation",
@@ -1622,6 +1898,12 @@ class RunTestAPIView(APIView):
         - search: search string to filter run tests by name
         - limit: number of items per page (default: 10)
         - page: page number (default: 1)
+        - simulation_type: filter by source type (RunTest.SourceTypes values:
+            'agent_definition' or 'prompt')
+        - prompt_template_id: filter by prompt template ID (used when
+            simulation_type is 'prompt')
+        - agent_type: filter by agent type ('voice' or 'text'); 'text' also
+            matches prompt simulations
         - summary: return the bounded list-card representation
         """
         try:
@@ -1634,28 +1916,16 @@ class RunTestAPIView(APIView):
                 return _gm.not_found("Organization not found for the user.")
 
             query_data = request.validated_query_data
-            search_query = query_data.get("search", "").strip()
             summary = query_data.get("summary", False)
-
-            # Filter run tests by organization (only non-deleted)
-            run_tests = RunTest.objects.filter(
-                organization=user_organization,
-                deleted=False,
+            run_tests = _filter_run_test_list(
+                RunTest.objects.filter(organization=user_organization, deleted=False),
+                query_data,
             )
             run_tests = (
                 _run_test_summary_queryset(run_tests)
                 if summary
                 else _run_test_read_queryset(run_tests)
             )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                # Create case-insensitive regex pattern for search
-                pattern = rf"(?i){re.escape(search_query)}"
-                run_tests = run_tests.filter(
-                    models.Q(name__regex=pattern)
-                    | models.Q(agent_definition__agent_name__regex=pattern)
-                )
 
             if summary:
                 run_tests = run_tests.annotate(
@@ -1759,14 +2029,24 @@ class TestExecutionAPIView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(test_executions, request)
 
-            # Serialize the data
-            serializer = TestExecutionSerializer(result_page, many=True)
+            # Serialize the data. Whether each run keeps recordings is asked
+            # for the page at once; the nested calls read the shared answer.
+            # Where that cannot be answered, the page is not served.
+            serializer = TestExecutionSerializer(
+                result_page,
+                many=True,
+                context=_recording_verdict(
+                    recordings_kept_context_for_test_executions, result_page
+                ),
+            )
 
             # Return paginated response
             return paginator.get_paginated_response(serializer.data)
 
         except NotFound:
             raise
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve test executions: {str(e)}"
@@ -1850,18 +2130,71 @@ class CallExecutionAPIView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(call_executions, request)
 
-            # Serialize the data
-            serializer = CallExecutionSerializer(result_page, many=True)
+            # Serialize the data. The page's rows can belong to several run
+            # tests: whether each keeps recordings is asked for all at once.
+            # Where that cannot be answered, the page is not served.
+            serializer = CallExecutionSerializer(
+                result_page,
+                many=True,
+                context=_recording_verdict(recordings_kept_context, result_page),
+            )
 
             # Return paginated response
             return paginator.get_paginated_response(serializer.data)
 
         except NotFound:
             raise
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve call executions: {str(e)}"
             )
+
+
+def _flat_kpi_evals(
+    values: dict[tuple[str, str, str], object], system_keys: set[str]
+) -> dict[str, object]:
+    """Keep each binding's preferred key unless a system KPI or another eval owns it."""
+
+    def project(key: str) -> str:
+        # Run detail's canonicalKeys hides the underscore-to-camel projection of each key.
+        return re.sub(r"_([a-z0-9])", lambda match: match[1].upper(), key)
+
+    natural = {name for name, _, _ in values}
+    # A name equal to another name's projection (tier1 for tier_1) would be hidden.
+    hidden = {project(key) for key in natural if project(key) != key} & natural
+    if len(natural) == len(values) and natural.isdisjoint(system_keys) and not hidden:
+        return {name: value for (name, _, _), value in values.items()}
+
+    reserved = natural | system_keys
+    reserved_projections = {project(key) for key in reserved}
+    used = system_keys.copy()
+    priority = {"score": 0, "numeric": 1, "distribution": 2}
+    keys = {}
+    for metric in sorted(values, key=lambda m: (priority[m[2]], m[1], m[0])):
+        name, binding_id, _ = metric
+        key = name
+        if key in used or key in hidden:
+            key = f"{name}__{binding_id}"
+            while (
+                key in reserved
+                or key in reserved_projections
+                or project(key) in reserved
+            ):
+                key += "_"
+            reserved.add(key)
+            reserved_projections.add(project(key))
+        keys[metric] = key
+        used.add(key)
+    return {keys[metric]: value for metric, value in values.items()}
+
+
+_FINISHED_EXECUTION_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
 
 
 class RunTestKPIsView(APIView):
@@ -2003,16 +2336,16 @@ class RunTestKPIsView(APIView):
             avg_turn_count = float(metrics.get("avg_turn_count") or 0)
             avg_csat_score = float(metrics.get("avg_csat_score") or 0)
 
-            # --- Eval metrics: aggregated in SQL via jsonb_each ---
-            eval_query, eval_params = get_kpi_eval_metrics_query(test_execution_id)
-            with connection.cursor() as cursor:
-                cursor.execute(eval_query, eval_params)
-                eval_rows = cursor.fetchall()
+            # --- Eval metrics: each cell graded as run results grade it ---
+            # The same calls get_kpi_metrics_query reads above.
+            eval_rows = kpi_eval_rows(
+                test_executor,
+                CallExecution.objects.filter(test_execution=test_executor),
+            )
 
-            # Assemble eval averages from SQL results
-            eval_averages = {}
-            choice_metric_ids = set()
-            choice_counts = {}  # {metric_name: {choice_value: count}}
+            # Assemble eval averages from the graded rows
+            eval_metrics: dict[tuple[str, str, str], object] = {}
+            choice_counts: dict[tuple[str, str], dict[str, int]] = {}
 
             for (
                 metric_id,
@@ -2022,34 +2355,27 @@ class RunTestKPIsView(APIView):
                 choice_value,
                 choice_count,
             ) in eval_rows:
+                name = metric_name.lower().replace(" ", "_")
                 if output_type in ("Pass/Fail", "score"):
-                    field_name = f"avg_{metric_name.lower().replace(' ', '_')}"
-                    eval_averages[field_name] = float(avg_value) if avg_value else 0
+                    eval_metrics[f"avg_{name}", metric_id, "score"] = (
+                        float(avg_value) if avg_value is not None else None
+                    )
                 elif output_type == "choices":
-                    if choice_value is not None:
-                        # String/array choice: accumulate counts
-                        choice_metric_ids.add(metric_id)
-                        base_name = metric_name.lower().replace(" ", "_")
-                        if base_name not in choice_counts:
-                            choice_counts[base_name] = {"_metric_id": metric_id}
-                        choice_counts[base_name][choice_value.lower()] = choice_count
-                    elif avg_value is not None:
-                        # Numeric choice: already averaged
-                        field_name = f"avg_{metric_name.lower().replace(' ', '_')}"
-                        eval_averages[field_name] = float(avg_value)
+                    if choice_value is None and avg_value is not None:
+                        eval_metrics[f"avg_{name}", metric_id, "numeric"] = float(
+                            avg_value
+                        )
                     else:
-                        # Fully-errored choices metric: register it so the UI
-                        # renders a zeroed chart card instead of dropping the
-                        # whole eval bar.
-                        choice_metric_ids.add(metric_id)
-                        base_name = metric_name.lower().replace(" ", "_")
-                        if base_name not in choice_counts:
-                            choice_counts[base_name] = {"_metric_id": metric_id}
+                        # Even a fully errored binding gets a zeroed chart with its labels.
+                        counts = choice_counts.setdefault((metric_id, name), {})
+                        if choice_value is not None:
+                            counts[choice_value.lower()] = choice_count
 
-            # Fetch choices config for choice-type eval metrics
-            if choice_metric_ids:
+            # Label lists come from this run test's live configs, by id; any
+            # other key shows the labels its cells hold.
+            if choice_counts:
                 simulate_eval_configs = SimulateEvalConfig.objects.filter(
-                    id__in=list(choice_metric_ids)
+                    run_test_id=test_executor.run_test_id, deleted=False
                 ).select_related("eval_template")
                 config_choices_map = {}
                 for sec in simulate_eval_configs:
@@ -2065,19 +2391,19 @@ class RunTestKPIsView(APIView):
                     if choices:
                         config_choices_map[str(sec.id)] = choices
 
-                for base_name, data in choice_counts.items():
-                    mid = data.pop("_metric_id")
-                    choices_list = config_choices_map.get(str(mid), [])
-                    if not choices_list:
-                        choices_list = list(data)
+                for (metric_id, name), counts in choice_counts.items():
+                    choices_list = config_choices_map.get(metric_id) or list(counts)
+                    field = (name, metric_id, "distribution")
                     if choices_list:
-                        eval_averages[base_name] = {
-                            str(choice): data.get(str(choice).lower(), 0)
-                            for choice in choices_list
+                        eval_metrics[field] = {
+                            **{
+                                str(c): counts.get(str(c).lower(), 0)
+                                for c in choices_list
+                            },
+                            "choices": choices_list,
                         }
-                        eval_averages[base_name]["choices"] = choices_list
                     else:
-                        eval_averages[base_name] = data
+                        eval_metrics[field] = counts
 
             # --- Scenario graphs ---
             scenario_graphs = {}
@@ -2108,23 +2434,34 @@ class RunTestKPIsView(APIView):
                     if str(scenario_id) not in scenario_graphs:
                         scenario_graphs[str(scenario_id)] = {}
 
+            # How many scenarios the run covered. A hosted environment's run holds one suite
+            # scenario whose cases are its scenarios, each call recording its case key; a native
+            # run's scenarios are the run's own, so it reports none here and keeps that count.
+            harness_keys = {
+                key
+                for key in CallExecution.objects.filter(
+                    test_execution_id=test_execution_id
+                ).values_list("call_metadata__harness_scenario_key", flat=True)
+                if key
+            }
+            scenario_count = len(harness_keys) or None
+            if scenario_count is None:
+                # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
+                scenario_count = planned_scenario_count(test_execution_id)
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
+                "scenario_count": scenario_count,
+                # When this run started: the run header's "Run Start". The run test's own creation
+                # is when the test was made, the same for every run of it.
+                "started_at": test_executor.started_at,
                 # The run's COMPLETED-status call count, for both modalities.
                 # `connected_calls` above is not a stand-in: on a chat run it is
                 # this same column, but on a voice run it is
                 # `connected_voice_calls` (`duration_seconds > 0`) -- a
                 # different filter. `total_calls` counts every status and is a
                 # different number too.
-                #
-                # Known limit: this query has no `deleted = false` clause, so
-                # this count, unlike every other KPI here, counts a
-                # soft-deleted call -- while the run-level add's own 202
-                # (`harness_run_evals.py::queue_eval_for_finished_calls`)
-                # selects through `CallExecution.objects`, which is filtered to
-                # live rows, so the two can disagree by exactly a run's
-                # soft-deleted calls.
                 "completed_calls": metrics.get("completed_calls", 0) or 0,
                 "avg_score": avg_score,
                 "avg_response": avg_response,
@@ -2155,21 +2492,40 @@ class RunTestKPIsView(APIView):
                 "avg_turn_count": avg_turn_count,
                 "avg_csat_score": avg_csat_score,
                 "failed_calls": failed_calls if failed_calls else 0,
+                # Debug failures' own counts, read once the run finishes; a live
+                # run's would change, so they are not counted on every poll. The
+                # connected count is the rule's: per call and live calls only,
+                # which `connected_calls` above is not.
+                "debug_failures_connected_calls": (
+                    connected_call_count(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
+                "failing_calls": (
+                    failing_call_count(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
+                # Debug failures opens a run's earlier analysis even when the rule
+                # would refuse a new one.
+                "has_debug_failures_analysis": (
+                    has_debug_failures_analysis(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
                 "total_duration": total_duration,
             }
 
             # Add evaluation averages to response
-            kpi_data.update(eval_averages)
+            kpi_data.update(_flat_kpi_evals(eval_metrics, set(kpi_data)))
 
             return Response(kpi_data, status=status.HTTP_200_OK)
 
         except Http404:
             return _gm.not_found("Test execution not found.")
         except Exception as e:
-            traceback.print_exc()
-            return _gm.internal_server_error_response(
-                f"Failed to retrieve KPI data: {str(e)}"
-            )
+            logger.error("run_test_kpis_failed", error_type=type(e).__name__)
+            return _gm.internal_server_error_response("Failed to retrieve KPI data.")
 
 
 class RunTestCallExecutionsView(APIView):
@@ -2299,6 +2655,7 @@ class RunTestCallExecutionsView(APIView):
             if call_exec_ids:
                 call_execs = (
                     CallExecution.objects.filter(id__in=call_exec_ids)
+                    .annotate(result_provider=call_agent_provider_expression())
                     .select_related(
                         "scenario",
                         "test_execution",
@@ -2322,6 +2679,8 @@ class RunTestCallExecutionsView(APIView):
                     "call_execution__test_execution",
                     "call_execution__test_execution__simulator_agent",
                     "call_execution__test_execution__agent_definition",
+                    "call_execution__test_execution__agent_version",
+                    "call_execution__agent_version",
                 )
 
                 for snapshot in snapshots:
@@ -2340,6 +2699,16 @@ class RunTestCallExecutionsView(APIView):
                 merged_eval_outputs.update(snapshot.eval_outputs or {})
             page_eval_configs_map = build_eval_configs_map(
                 SimpleNamespace(eval_outputs=merged_eval_outputs)
+            )
+            # Whether each row's run keeps recordings, asked for the whole
+            # page at once and shared by every serializer below. Where that
+            # cannot be answered, the page is not served.
+            recordings_memo = _recording_verdict(
+                prime_recordings_kept,
+                [
+                    *call_executions_dict.values(),
+                    *(snapshot.call_execution for snapshot in snapshots_dict.values()),
+                ],
             )
 
             # Process items in original order
@@ -2366,6 +2735,7 @@ class RunTestCallExecutionsView(APIView):
                             context={
                                 "eval_configs": page_eval_configs_map,
                                 "mark_removed_only": True,
+                                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                             },
                         )
                         call_data = serializer.data
@@ -2373,6 +2743,11 @@ class RunTestCallExecutionsView(APIView):
                         # Remove rerun_snapshots since we're flattening
                         if "rerun_snapshots" in call_data:
                             del call_data["rerun_snapshots"]
+                        if not call_recordings_kept(call_exec, recordings_memo):
+                            # The call's own recordings, those of its provider
+                            # data and metadata included, are left out of the
+                            # row under any key too.
+                            _withhold_row_recordings(call_data, call_exec)
                         results.append(call_data)
 
                 else:  # snapshot
@@ -2386,15 +2761,33 @@ class RunTestCallExecutionsView(APIView):
                         # the snapshot's own eval_outputs is marked
                         # separately, from the page-level map above.
                         original_call_exec = snapshot.call_execution
-                        serializer = CallExecutionDetailSerializer(original_call_exec)
+                        serializer = CallExecutionDetailSerializer(
+                            original_call_exec,
+                            context={RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo},
+                        )
                         original_data = serializer.data
 
                         # Convert snapshot to call execution format
                         snapshot_data = self._convert_snapshot_to_call_execution(
-                            CallExecutionSnapshotSerializer(snapshot).data,
+                            CallExecutionSnapshotSerializer(
+                                snapshot,
+                                context={RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo},
+                            ).data,
                             original_data,
                             page_eval_configs_map,
                         )
+                        if not call_recordings_kept(
+                            original_call_exec, recordings_memo
+                        ):
+                            # A snapshot is a copy of its call: the call's own
+                            # recordings and the snapshot's are left out of
+                            # the row under any key too. ``recordings`` keeps
+                            # its shape, with no URL in it.
+                            recordings = snapshot_data["recordings"]
+                            _withhold_row_recordings(
+                                snapshot_data, original_call_exec, snapshot
+                            )
+                            snapshot_data["recordings"] = without_urls(recordings)
                         results.append(snapshot_data)
 
             # Create paginated response
@@ -2441,6 +2834,8 @@ class RunTestCallExecutionsView(APIView):
 
         except Http404:
             return _gm.not_found("Run test not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve call executions: {str(e)}"
@@ -2537,6 +2932,33 @@ class RunTestCallExecutionsView(APIView):
         return marked
 
 
+class ExecutionStatusOnlyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={200: ExecutionStatusOnlySerializer, 404: ErrorResponseSerializer}
+    )
+    def get(self, request, test_execution_id):
+        """Read this execution's grading status without loading call results."""
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        if not organization:
+            return _gm.not_found("Organization not found for the user.")
+
+        try:
+            execution = get_object_or_404(
+                user_executions().only("status"),
+                run_test_workspace_filter(request, "run_test"),
+                pk=test_execution_id,
+                run_test__organization=organization,
+                run_test__deleted=False,
+            )
+        except Http404:
+            return _gm.not_found("Test execution not found")
+        return Response({"status": execution.status})
+
+
 class TestExecutionDetailView(APIView):
     """
     API View to retrieve a specific test execution with all its details and paginated call executions
@@ -2594,6 +3016,7 @@ class TestExecutionDetailView(APIView):
             # Get call executions for this test execution
             call_executions = (
                 CallExecution.objects.filter(test_execution=test_execution)
+                .annotate(result_provider=call_agent_provider_expression())
                 .select_related(
                     "scenario",
                     "test_execution",
@@ -2889,15 +3312,28 @@ class TestExecutionDetailView(APIView):
                 start = (page - 1) * page_size
                 end = start + page_size
                 paginated_calls = call_executions[start:end]
+                # Mirrors the dispatch in _apply_grouping. Basic groups keep the
+                # request in their links; scenario dataset groups keep bare links.
+                basic_grouping = not any(
+                    field.startswith("scenario_") and "dataset" in field
+                    for field in row_groups
+                )
+
+                def page_link(number):
+                    if not basic_grouping:
+                        return f"?page={number}"
+                    params = request.query_params.copy()
+                    params["page"] = str(number)
+                    return f"?{params.urlencode()}"
 
                 # Create a custom paginated response for grouped results
                 return Response(
                     {
                         "count": len(call_executions),
                         "next": (
-                            f"?page={page + 1}" if end < len(call_executions) else None
+                            page_link(page + 1) if end < len(call_executions) else None
                         ),
-                        "previous": f"?page={page - 1}" if page > 1 else None,
+                        "previous": page_link(page - 1) if page > 1 else None,
                         "results": paginated_calls,
                         "total_pages": (len(call_executions) + page_size - 1)
                         // page_size,
@@ -3030,6 +3466,11 @@ class TestExecutionDetailView(APIView):
                         snapshots_by_call[ce_id] = []
                     snapshots_by_call[ce_id].append(snapshot)
 
+            # Whether each row's run keeps recordings, asked once for the
+            # page, not once per row. Where that cannot be answered, the page
+            # is not served.
+            recordings_memo = _recording_verdict(prime_recordings_kept, paginated_calls)
+
             # Serialize the paginated call executions with new structure
             # Pass eval_configs and scenarios as context for the serializer
             call_executions_serializer = CallExecutionDetailSerializer(
@@ -3049,13 +3490,19 @@ class TestExecutionDetailView(APIView):
                     "cells_by_row": cells_by_row,
                     "snapshots_by_call": snapshots_by_call,
                     "detail_mode": False,
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                 },
             )
+            call_rows = call_executions_serializer.data
+            for call, call_row in zip(paginated_calls or [], call_rows, strict=True):
+                if not call_recordings_kept(call, recordings_memo):
+                    # The call's own recordings, those of its provider data
+                    # and metadata included, are left out of the row under
+                    # any key too.
+                    _withhold_row_recordings(call_row, call)
 
             # Get paginated response with proper structure
-            paginated_response = paginator.get_paginated_response(
-                call_executions_serializer.data
-            )
+            paginated_response = paginator.get_paginated_response(call_rows)
 
             # Add column order and metadata to response. An evaluation column
             # survives while its config still exists, removed or not, or while
@@ -3072,14 +3519,16 @@ class TestExecutionDetailView(APIView):
             response_data["error_messages"] = error_messages
             response_data["status"] = test_execution.status
             response_data["provider"] = (
-                test_execution.agent_definition.provider
-                if test_execution.agent_definition
+                execution_agent_provider(test_execution)
+                if test_execution.agent_definition_id or test_execution.agent_version_id
                 else "prompt"
             )
             response_data["agent_type"] = agent_type
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             traceback.print_exc()
             return _gm.internal_server_error_response(
@@ -3791,6 +4240,13 @@ class CallExecutionDetailView(APIView):
                 if baseline_id:
                     row_session_id_map[str(row_id)] = baseline_id
 
+            # Whether the call's run keeps recordings, asked before anything is
+            # served. Where that cannot be answered, the call is not served.
+            recordings_memo: dict = {}
+            keeps_recordings = _recording_verdict(
+                call_recordings_kept, call_execution, recordings_memo
+            )
+
             # Serialize with the same serializer as the list view, but with full detail
             serializer = CallExecutionDetailSerializer(
                 call_execution,
@@ -3804,6 +4260,7 @@ class CallExecutionDetailView(APIView):
                     "cells_by_row": {},
                     "snapshots_by_call": {},
                     "detail_mode": True,
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                 },
             )
 
@@ -3879,10 +4336,29 @@ class CallExecutionDetailView(APIView):
                     )
                     response_data["attributes"] = attrs or {"raw_log": provider_data}
 
+            # The serializer already withheld the call's own recordings; the
+            # provider attributes and spans added above are held to the same
+            # rule where the run keeps no recordings, the call's own recording
+            # URLs under any other key included.
+            if not keeps_recordings:
+                withhold_call_recordings(
+                    response_data, call_recording_source(call_execution)
+                )
+                # The provider attributes serve no URL at all, whichever
+                # normalizer built them and in the raw provider payload
+                # alike, so a recording under a key that names none, in any
+                # spelling, is left out with the rest.
+                if "attributes" in response_data:
+                    response_data["attributes"] = without_urls(
+                        response_data["attributes"]
+                    )
+
             return Response(response_data, status=status.HTTP_200_OK)
 
         except Http404:
             return self.gm.not_found("Call execution not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             logger.exception(
                 "error_retrieving_call_execution",
@@ -3992,9 +4468,18 @@ class CallExecutionDetailView(APIView):
                     ended_reason=ended_reason,
                 )
 
-            # Serialize and return the updated call execution
+            # Serialize and return the updated call execution. Only the
+            # response reads whether the call's run keeps recordings; where
+            # that cannot be answered, the call is not served.
+            recordings_memo = _recording_verdict(
+                prime_recordings_kept, [call_execution_locked]
+            )
             serializer = CallExecutionSerializer(
-                call_execution_locked, context={"request": request}
+                call_execution_locked,
+                context={
+                    "request": request,
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
+                },
             )
 
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -4003,6 +4488,8 @@ class CallExecutionDetailView(APIView):
             return self.gm.not_found("Call execution not found")
         except CallExecution.DoesNotExist:
             return self.gm.not_found("Call execution not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             logger.exception(
                 "error_updating_call_execution_status",
@@ -4138,30 +4625,11 @@ class CallExecutionLogsView(APIView):
                             call_execution_id=str(call_execution.id),
                         )
                     else:
-                        # Resolve the customer api_key so the ingest task can
-                        # hit the authenticated call-log endpoint. Absent, the
-                        # task falls back to the legacy unauthenticated URL.
-                        provider_call_id = None
-                        provider_api_key = None
-                        try:
-                            test_exec = getattr(call_execution, "test_execution", None)
-                            version = (
-                                getattr(test_exec, "agent_version", None)
-                                if test_exec
-                                else None
-                            )
-                            if version is not None:
-                                from simulate.services.agent_definition import (
-                                    resolve_api_key_for_version,
-                                )
-
-                                provider_api_key = resolve_api_key_for_version(version)
-                            provider_call_id = (
-                                vapi.get("id") if isinstance(vapi, dict) else None
-                            )
-                        except Exception:
-                            provider_api_key = None
-                            provider_call_id = None
+                        # The task resolves the call-log key for the execution's
+                        # version itself.
+                        provider_call_id = (
+                            vapi.get("id") if isinstance(vapi, dict) else None
+                        )
 
                         try:
                             ingest_call_logs_task.apply_async(
@@ -4170,7 +4638,6 @@ class CallExecutionLogsView(APIView):
                                     "verify_ssl": False,
                                     "source": CallLogEntry.LogSource.CUSTOMER,
                                     "call_id": provider_call_id,
-                                    "api_key": provider_api_key,
                                 },
                             )
                         except Exception:
@@ -4443,13 +4910,41 @@ class TestExecutionBulkDeleteView(APIView):
                     f"Active IDs: {[str(id) for id in active_ids]}"
                 )
 
+            from simulate.models import HostedHarnessJob
+
+            finished = (
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            )
+            # An environment's run can still be winding down after its calls ended.
+            # Deleted now, it would read as a run not begun yet once it finished.
+            unfinished = test_executions.filter(
+                hosted_harness_job__environment__isnull=False
+            ).exclude(hosted_harness_job__state__in=finished)
+            if unfinished.exists():
+                unfinished_ids = list(unfinished.values_list("id", flat=True))
+                return self._gm.bad_request(
+                    f"Cannot delete test executions whose run is still finishing. "
+                    f"Try again once it ends. "
+                    f"Unfinished IDs: {[str(id) for id in unfinished_ids]}"
+                )
+
             deleted_ids = [
                 str(id) for id in test_executions.values_list("id", flat=True)
             ]
             count = len(deleted_ids)
 
-            # Hard delete (cascades to call executions)
-            test_executions.delete()
+            with transaction.atomic():
+                # The delete leaves an environment's run without its execution, like
+                # a run not begun yet; hide each finished one with it.
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id__in=deleted_ids,
+                    environment__isnull=False,
+                    state__in=finished,
+                ).update(deleted=True, deleted_at=timezone.now())
+                # Hard delete (cascades to call executions)
+                test_executions.delete()
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
@@ -5058,9 +5553,14 @@ class AddEvalConfigView(APIView):
                     simulate_eval = SimulateEvalConfig.objects.create(
                         eval_template=eval_template,
                         name=eval_name,
-                        config=normalize_eval_runtime_config(
-                            eval_template.config,
-                            eval_config_data.get("config", {}),
+                        config=with_hosted_call_context(
+                            run_test.id,
+                            normalize_eval_runtime_config(
+                                eval_template.config,
+                                eval_config_data.get("config", {}),
+                            ),
+                            eval_template,
+                            eval_config_data.get("model", None),
                         ),
                         mapping=eval_config_data.get("mapping", {}),
                         run_test=run_test,
@@ -5373,6 +5873,22 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
+            # The config as it stands before this edit, kept beside a verdict
+            # the rerun replaces. It need not be what graded that verdict: an
+            # earlier edit saved without run changed the config and kept the
+            # old verdicts. The stored definition says so (not_the_grader).
+            definition_before_edit = question_definition(eval_config)
+            # On a harness run test that keeps no recordings, an eval reading
+            # one is neither saved nor graded, as the environments API refuses
+            # it. Asked before the save, so a refusal writes nothing.
+            artifact_level = harness_artifact_level(run_test.id)
+            eval_name = eval_config.name or "This evaluation"
+
+            def keeps_what_it_reads(edited):
+                if run or "mapping" in validated:
+                    require_recording_if_mapped(
+                        eval_name, edited.mapping, artifact_level
+                    )
 
             try:
                 update_eval_config(
@@ -5380,8 +5896,9 @@ class UpdateEvalConfigView(APIView):
                     validated,
                     organization=user_organization,
                     workspace=getattr(request, "workspace", None),
+                    before_save=keeps_what_it_reads,
                 )
-            except EvalConfigEditRefused as refused:
+            except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
                 return self._gm.bad_request(str(refused))
 
             # If run is True, trigger rerun on the specified test execution
@@ -5406,9 +5923,11 @@ class UpdateEvalConfigView(APIView):
                         "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun"
                     )
 
-                # Get all call executions from this test execution
+                # Only finished calls are graded; failed or cancelled ones have
+                # nothing to evaluate.
                 call_executions = CallExecution.objects.filter(
-                    test_execution=test_execution
+                    test_execution=test_execution,
+                    status=CallExecution.CallStatus.COMPLETED,
                 )
 
                 if not call_executions.exists():
@@ -5427,44 +5946,21 @@ class UpdateEvalConfigView(APIView):
                 call_execution_ids = [str(ce.id) for ce in call_executions]
                 eval_config_ids_str = [str(eval_config.id)]
 
-                # Bulk update eval_started flag and initialize eval_outputs for all call executions
-                call_executions_to_update = CallExecution.objects.filter(
-                    id__in=call_execution_ids
+                # Every call's slot for this eval goes pending, each verdict it
+                # replaces kept with the definition from before the edit.
+                with transaction.atomic():
+                    pended = pend_evals(
+                        call_execution_ids,
+                        [eval_config],
+                        organization_id=run_test.organization_id,
+                        workspace_id=run_test.workspace_id,
+                        replaced_by=request.user,
+                        definitions={str(eval_config.id): definition_before_edit},
+                    )
+                logger.info(
+                    f"Bulk updated eval_started flag and initialized eval_outputs for "
+                    f"{len(pended.calls)} call executions with eval config {eval_config.id}"
                 )
-                call_executions_list = []
-                stamped_at = timezone.now()
-                for call_execution in call_executions_to_update:
-                    # Provider-agnostic eval flags live in call_metadata
-                    call_execution.call_metadata = call_execution.call_metadata or {}
-                    call_execution.call_metadata["eval_started"] = True
-                    call_execution.call_metadata["eval_completed"] = False
-                    # The placeholder's scoring clock starts at this dispatch,
-                    # not at the call's own, possibly old, completion.
-                    stamp_eval_queued(
-                        call_execution.call_metadata,
-                        eval_config_ids_str,
-                        now=stamped_at,
-                    )
-
-                    # Initialize eval_outputs for the updated eval config
-                    if not call_execution.eval_outputs:
-                        call_execution.eval_outputs = {}
-
-                    # Set placeholder values for the eval config that will be rerun
-                    call_execution.eval_outputs[str(eval_config.id)] = {
-                        "status": "pending"
-                    }
-
-                    call_executions_list.append(call_execution)
-
-                if call_executions_list:
-                    CallExecution.objects.bulk_update(
-                        call_executions_list, ["call_metadata", "eval_outputs"]
-                    )
-                    logger.info(
-                        f"Bulk updated eval_started flag and initialized eval_outputs for "
-                        f"{len(call_executions_list)} call executions with eval config {eval_config.id}"
-                    )
 
                 # Update test execution status to EVALUATING
                 test_execution.status = TestExecution.ExecutionStatus.EVALUATING
@@ -5541,30 +6037,54 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
         "suite_version": held.get("suite_version"),
         "pinned_agent_version": held.get("agent_version"),
         "agent_differs": bool(held.get("agent_differs")),
+        "split": held.get("split"),
+        "locked_version": held.get("locked_version"),
     }
 
 
+MAX_EXECUTION_IDS = 100
+
+
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
-    """A page of the run test's executions, newest first, as id, status and pins."""
+    """A page of the run test's executions, newest first, as id, status, agent version, stop, status reason and pins."""
     executions = (
         user_executions()
         .filter(run_test=run_test)
-        .only("id", "status", "created_at")
+        .select_related("agent_version")
+        .only(
+            "id",
+            "status",
+            "created_at",
+            "execution_metadata",
+            "agent_version__version_name",
+        )
         .order_by("-created_at")
     )
     if status_filter:
         executions = executions.filter(status=status_filter)
     paginator = ExtendedPageNumberPagination()
     page = paginator.paginate_queryset(executions, request)
-    labels = run_version_labels([execution.id for execution in page])
+    page_list = list(page or [])
+    labels = run_version_labels([e.id for e in page_list])
+    stops = stop_summaries(e.id for e in page_list)
+    reasons = status_reasons(page_list)
     return paginator.get_paginated_response(
         [
             {
-                "id": str(execution.id),
-                "status": execution.status.title(),
-                **_version_labels(labels, execution.id),
+                "id": str(e.id),
+                "status": e.status.title(),
+                "agent_version": (
+                    e.agent_version.version_name
+                    if e.agent_version_id and e.agent_version is not None
+                    else None
+                ),
+                "stop": stops.get(str(e.id)),
+                "status_reason": (
+                    reason.value if (reason := reasons.get(e.id)) is not None else None
+                ),
+                **_version_labels(labels, e.id),
             }
-            for execution in page
+            for e in page_list
         ]
     )
 
@@ -5589,10 +6109,12 @@ class RunTestExecutionsView(APIView):
         Query Parameters:
         - search: search string to filter test executions by status or scenario name
         - status: filter by execution status
+        - ids: optional comma-separated list of up to 100 run ids to include
         - limit: number of items per page (default: 10)
         - page: page number (default: 1)
-        - summary: when true, each item carries only id, status and the pinned
-          versions, without reading the calls; search does not apply
+        - summary: when true, each item carries id, status, agent version, stop,
+          status reason and the pinned versions, without reading the calls; search
+          does not apply
         """
         try:
             # Get the organization of the logged-in user
@@ -5690,12 +6212,14 @@ class RunTestExecutionsView(APIView):
                 scenario_filtered_ids = []
                 if matching_scenario_ids:
                     # Only iterate over executions if we have matching scenarios
-                    for execution in test_executions.only("id", "scenario_ids"):
-                        if execution.scenario_ids and any(
+                    for execution_id, scenario_ids in test_executions.values_list(
+                        "id", "scenario_ids"
+                    ):
+                        if scenario_ids and any(
                             str(scenario_id) in matching_scenario_ids
-                            for scenario_id in execution.scenario_ids
+                            for scenario_id in scenario_ids
                         ):
-                            scenario_filtered_ids.append(execution.id)
+                            scenario_filtered_ids.append(execution_id)
 
                 # Combine both filter results
                 combined_ids = list(
@@ -5707,16 +6231,35 @@ class RunTestExecutionsView(APIView):
             if status_filter:
                 test_executions = test_executions.filter(status=status_filter)
 
+            raw_ids = request.query_params.get("ids", "").strip()
+            if raw_ids:
+                try:
+                    wanted = [
+                        uuid.UUID(one.strip())
+                        for one in raw_ids.split(",")
+                        if one.strip()
+                    ]
+                except ValueError:
+                    return _gm.bad_request(
+                        "ids must be a comma-separated list of run ids."
+                    )
+                if len(wanted) > MAX_EXECUTION_IDS:
+                    return _gm.bad_request(
+                        f"ids takes at most {MAX_EXECUTION_IDS} runs."
+                    )
+                test_executions = test_executions.filter(id__in=wanted)
+
             # Order by creation date (newest first)
             test_executions = test_executions.order_by("-created_at")
 
             # Apply pagination
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(test_executions, request)
+            page_list = list(result_page or [])
 
             # Batch fetch scenario names for all executions in one query
             all_scenario_ids = set()
-            for te in result_page:
+            for te in page_list:
                 if te.scenario_ids:
                     all_scenario_ids.update(te.scenario_ids)
 
@@ -5728,14 +6271,25 @@ class RunTestExecutionsView(APIView):
                 scenario_names_map = {str(s["id"]): s["name"] for s in scenarios_qs}
 
             # Batch fetch agent turn counts for all executions in one query
-            execution_ids = [te.id for te in result_page]
-            hosted_jobs = {
-                job.test_execution_id: job.id
-                for job in HostedHarnessJob.no_workspace_objects.filter(
-                    test_execution_id__in=execution_ids
-                ).only("id", "test_execution_id")
-            }
-            outcome_counts = receipt_outcome_counts(hosted_jobs.values())
+            execution_ids = [te.id for te in page_list]
+            receipt_outcomes = hosted_receipt_outcomes(
+                execution_ids, organization_id=user_organization.id
+            )
+            version_labels = run_version_labels(execution_ids)
+            candidates = default_baseline_candidates(run_test.id, version_labels)
+            listed = {te.id for te in page_list}
+            extra = [
+                one
+                for group in candidates.values()
+                for one in group
+                if one.id not in listed
+            ]
+            trials, scenario_rollups, graded, run_numbers = run_verdict_summaries(
+                [*page_list, *extra], include_run_numbers=True
+            )
+            baselines = default_baselines(
+                version_labels, candidates, scenario_rollups, graded, run_numbers
+            )
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
@@ -5778,11 +6332,10 @@ class RunTestExecutionsView(APIView):
 
             # Prepare response data using annotated values
             execution_data = []
-            version_labels = run_version_labels(
-                [test_execution.id for test_execution in result_page]
-            )
+            stops = stop_summaries(test_execution.id for test_execution in page_list)
+            unfinished, reasons = unfinished_and_status_reasons(page_list)
 
-            for test_execution in result_page:
+            for test_execution in page_list:
                 # Use annotated values instead of querying
                 # For prompt-based sims, use chat message timestamps (covers old data without duration_seconds)
                 if run_test.source_type == RunTest.SourceTypes.PROMPT:
@@ -5792,13 +6345,15 @@ class RunTestExecutionsView(APIView):
                     )
                 else:
                     duration = test_execution.duration_seconds or 0
-                total_calls = test_execution._total_calls or 0
-                completed_calls = test_execution._completed_calls or 0
-                pending_calls = test_execution._pending_calls or 0
-                failed_calls = test_execution._failed_calls or 0
-                queued_calls = test_execution._queued_calls or 0
-                connected_calls = test_execution._connected_calls or 0
-                avg_response_time_ms = test_execution._avg_response_time_ms
+                total_calls = getattr(test_execution, "_total_calls", None) or 0
+                completed_calls = getattr(test_execution, "_completed_calls", None) or 0
+                pending_calls = getattr(test_execution, "_pending_calls", None) or 0
+                failed_calls = getattr(test_execution, "_failed_calls", None) or 0
+                queued_calls = getattr(test_execution, "_queued_calls", None) or 0
+                connected_calls = getattr(test_execution, "_connected_calls", None) or 0
+                avg_response_time_ms = getattr(
+                    test_execution, "_avg_response_time_ms", None
+                )
 
                 # Calculate derived metrics
                 success_rate = (
@@ -5871,12 +6426,8 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        agent_version_name = (
-                            agent_definition.latest_version.version_name
-                            if hasattr(agent_definition, "latest_version")
-                            and agent_definition.latest_version
-                            else "N/A"
-                        )
+                        named = run_agent_version(test_execution)
+                        agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type
                     else:
@@ -5952,31 +6503,23 @@ class RunTestExecutionsView(APIView):
                             if test_execution.completed_at
                             else None
                         ),
-                        "outcome_passed": (
-                            outcome_counts.get(hosted_jobs[test_execution.id], {}).get(
-                                "passed", 0
-                            )
-                            if test_execution.id in hosted_jobs
-                            else None
+                        **outcome_fields(
+                            status=test_execution.status,
+                            receipts=receipt_outcomes.get(test_execution.id),
+                            calls={
+                                "completed": completed_calls,
+                                "failed": failed_calls,
+                            },
                         ),
-                        "outcome_failed": (
-                            sum(
-                                outcome_counts.get(
-                                    hosted_jobs[test_execution.id], {}
-                                ).get(status, 0)
-                                for status in ("failed", "errored")
-                            )
-                            if test_execution.id in hosted_jobs
-                            else None
-                        ),
-                        "outcome_skipped": (
-                            outcome_counts.get(hosted_jobs[test_execution.id], {}).get(
-                                "skipped", 0
-                            )
-                            if test_execution.id in hosted_jobs
-                            else None
-                        ),
+                        **trials[test_execution.id],
+                        **scenario_rollups[test_execution.id],
+                        **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
+                        "stop": stops.get(str(test_execution.id)),
+                        "unfinished": unfinished.get(test_execution.id),
+                        "status_reason": reasons.get(test_execution.id),
+                        "run_number": run_numbers.get(test_execution.id),
+                        "default_baseline": baselines.get(str(test_execution.id)),
                     }
                 )
 
@@ -6129,6 +6672,9 @@ class CSVExportView(APIView):
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
             )
+            # Every exported call belongs to this run test: asked once. Where
+            # that cannot be answered, every row is exported withheld.
+            export_keeps_recordings = _run_keeps_recordings(run_test_for_evals.id)
             live_eval_config_ids = {
                 str(eid)
                 for eid in SimulateEvalConfig.objects.filter(
@@ -6225,7 +6771,11 @@ class CSVExportView(APIView):
                     "Scenario": call_execution.scenario.name,
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
-                    "Audio URL": call_execution.recording_url or "",
+                    "Audio URL": (
+                        (call_execution.recording_url or "")
+                        if export_keeps_recordings
+                        else ""
+                    ),
                     "Provider call ID": call_execution.customer_call_id or "",
                     # 'Customer Name': call_execution.customer_number or ''
                 }
@@ -6261,6 +6811,16 @@ class CSVExportView(APIView):
                         tool_reason = tool_data.get("reason", "")
                         row_data[tool_name] = str(tool_value)
                         row_data[f"{tool_name}_reason"] = str(tool_reason)
+
+                if not export_keeps_recordings:
+                    # Every column, not only the audio URL: an eval or tool
+                    # output or reason may quote one of the call's own
+                    # recordings, and is served without it.
+                    call_urls = recording_urls_in(call_recording_source(call_execution))
+                    row_data = {
+                        column: text_without_recordings(value, call_urls)
+                        for column, value in row_data.items()
+                    }
 
                 writer.writerow(row_data)
 
@@ -6397,11 +6957,24 @@ class RunTestEvalSummaryComparisonView(APIView):
             )
 
 
+def _summary_status_for_pane(test_execution):
+    """The summary status the pane is told. Stored "pending" (nobody has
+    asked since the verdicts last changed; any summary shown is from before
+    them) is told "not_requested": no job is coming, and the old pane polled
+    on pending. A summary left running by a job that is gone is told
+    failed."""
+    read = summary_status_as_read(test_execution)
+    if read == EvalExplanationSummaryStatus.PENDING:
+        return "not_requested"
+    return read
+
+
 class RunTestEvalExplanationSummaryView(APIView):
     """
     API View to get evaluation explanation summary statistics for a single test execution.
 
-    GET: Fetches stored summary from DB, triggers async calculation if not present
+    GET: Returns the stored summary and its status. A read starts nothing:
+    the summary is made only by the refresh below, which a person presses.
     """
 
     permission_classes = [IsAuthenticated]
@@ -6415,10 +6988,7 @@ class RunTestEvalExplanationSummaryView(APIView):
         },
     )
     def get(self, request, test_execution_id, *args, **kwargs):
-        """
-        Fetch the evaluation explanation summary from the database.
-        If not present, trigger async calculation and return empty response.
-        """
+        """Return the stored summary and its status; write and queue nothing."""
         try:
             organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -6432,25 +7002,11 @@ class RunTestEvalExplanationSummaryView(APIView):
                 run_test__deleted=False,
             )
 
-            if test_execution.eval_explanation_summary is None:
-                test_execution.eval_explanation_summary_status = (
-                    EvalExplanationSummaryStatus.PENDING
-                )
-                test_execution.save(update_fields=["eval_explanation_summary_status"])
-                try:
-                    run_eval_summary_task.apply_async(args=(str(test_execution.id),))
-                except Exception as dispatch_error:
-                    logger.exception(
-                        "eval_summary_fetch_dispatch_failed",
-                        test_execution_id=str(test_execution.id),
-                        error=str(dispatch_error),
-                    )
-
             return self._gm.success_response(
                 {
                     "response": test_execution.eval_explanation_summary,
                     "last_updated": test_execution.eval_explanation_summary_last_updated,
-                    "status": test_execution.eval_explanation_summary_status,
+                    "status": _summary_status_for_pane(test_execution),
                 }
             )
 
@@ -6460,6 +7016,19 @@ class RunTestEvalExplanationSummaryView(APIView):
             return self._gm.internal_server_error_response(
                 get_error_message("UNABLE_TO_FETCH_EVAL_REASON_SUMMARY")
             )
+
+
+# A run still being graded: verdicts may still arrive, so an analysis made
+# now would miss them, and a Refresh is refused until grading ends.
+_STILL_GRADED = (
+    TestExecution.ExecutionStatus.PENDING,
+    TestExecution.ExecutionStatus.RUNNING,
+    TestExecution.ExecutionStatus.EVALUATING,
+    TestExecution.ExecutionStatus.CANCELLING,
+)
+_STILL_GRADED_MESSAGE = (
+    "This run is still being graded. Refresh once grading has finished."
+)
 
 
 class RunTestEvalExplanationSummaryRefreshView(APIView):
@@ -6477,7 +7046,9 @@ class RunTestEvalExplanationSummaryRefreshView(APIView):
         responses={
             200: EvalExplanationSummaryRefreshResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -6498,25 +7069,60 @@ class RunTestEvalExplanationSummaryRefreshView(APIView):
                 run_test__organization=organization,
                 run_test__deleted=False,
             )
-            test_execution.eval_explanation_summary_status = (
-                EvalExplanationSummaryStatus.PENDING
+            if test_execution.status in _STILL_GRADED:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, _STILL_GRADED_MESSAGE
+                )
+            # The summary's model calls start here, when a person presses
+            # Refresh, and nowhere else (the Fix My Agent job makes one as a
+            # step of the analysis a person started). The pane waits while
+            # the status says running. The claim is one conditional write:
+            # while a summary job is alive, a second press (or two at once)
+            # claims nothing and queues nothing.
+            before_status = test_execution.eval_explanation_summary_status
+            before_stamp = test_execution.eval_explanation_summary_last_updated
+            asked_at = timezone.now()
+            claimed = (
+                TestExecution.objects.filter(id=test_execution.id)
+                .exclude(summary_job_alive(asked_at))
+                .update(
+                    eval_explanation_summary_status=EvalExplanationSummaryStatus.RUNNING,
+                    eval_explanation_summary_last_updated=asked_at,
+                )
             )
-            test_execution.save(update_fields=["eval_explanation_summary_status"])
+            if not claimed:
+                return self._gm.success_response(
+                    {"message": "A summary is already on its way"}
+                )
             try:
-                run_eval_summary_task.apply_async(args=(str(test_execution.id),))
-                message = "Summary refresh initiated successfully"
+                run_eval_summary_task.apply_async(
+                    args=(str(test_execution.id), asked_at.isoformat())
+                )
             except Exception as dispatch_error:
                 logger.exception(
                     "eval_summary_refresh_dispatch_failed",
                     test_execution_id=str(test_execution.id),
                     error=str(dispatch_error),
                 )
-                message = (
-                    "Summary refresh marked pending; async dispatch failed "
-                    "and can be retried"
+                # No job is coming: the summary goes back to what it was, so
+                # the pane stops waiting and a current one stays current.
+                # Only this press's own claim is undone.
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    eval_explanation_summary_status=EvalExplanationSummaryStatus.RUNNING,
+                    eval_explanation_summary_last_updated=asked_at,
+                ).update(
+                    eval_explanation_summary_status=before_status,
+                    eval_explanation_summary_last_updated=before_stamp,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "The summary could not be started. Please try again.",
                 )
 
-            return self._gm.success_response({"message": message})
+            return self._gm.success_response(
+                {"message": "Summary refresh initiated successfully"}
+            )
 
         except (TestExecution.DoesNotExist, Http404):
             return self._gm.not_found(get_error_message("TEST_EXECUTION_NOT_FOUND"))
@@ -6530,7 +7136,8 @@ class TestExecutionOptimiserAnalysisView(APIView):
     """
     API View to get agent optimiser analysis for a test execution.
 
-    GET: Fetches the latest optimiser analysis result
+    GET: Returns the latest optimiser analysis. A read creates nothing: an
+    analysis starts only from the refresh below, which a person presses.
     """
 
     permission_classes = [IsAuthenticated]
@@ -6540,6 +7147,7 @@ class TestExecutionOptimiserAnalysisView(APIView):
         responses={
             200: OptimiserAnalysisResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: TestExecutionDebugAnalysisErrorSerializer,
             500: ApiTextErrorResponseSerializer,
         },
     )
@@ -6561,12 +7169,31 @@ class TestExecutionOptimiserAnalysisView(APIView):
                 run_test__deleted=False,
             )
 
-            optimiser = get_or_create_optimiser_for_test_execution(test_execution)
+            optimiser = test_execution.agent_optimiser
+            if optimiser is None or optimiser.latest_run is None:
+                # A run Debug failures' rule refuses says why on opening, so no
+                # refresh is offered that would be refused. Counting its calls
+                # starts nothing.
+                refusal = debug_failures_refusal(test_execution)
+                if refusal is not None:
+                    raise refusal
 
-            result_data = get_latest_optimiser_result(optimiser, test_execution)
+            result_data = get_latest_optimiser_result(optimiser)
+            # The analysis is read from the run's calls. Where the run keeps
+            # no recordings, or that cannot be answered, it is served with no
+            # URL at all, whichever way the result was read (finished or
+            # told failed), so no recording it quotes is served.
+            analysis = result_data.get("response")
+            run_test_id = test_execution.run_test_id
+            if analysis is not None and not _run_keeps_recordings(run_test_id):
+                result_data["response"] = without_urls(without_recordings(analysis))
 
             return self._gm.success_response(result_data)
 
+        except SimulationInvestigationConflict as refusal:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(refusal), code=refusal.code
+            )
         except (TestExecution.DoesNotExist, Http404):
             return self._gm.not_found(get_error_message("TEST_EXECUTION_NOT_FOUND"))
         except Exception:
@@ -6591,6 +7218,7 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
             200: OptimiserAnalysisRefreshResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: TestExecutionDebugAnalysisErrorSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -6612,11 +7240,34 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
                 run_test__deleted=False,
             )
 
-            optimiser = get_or_create_optimiser_for_test_execution(test_execution)
+            # A run still being graded is refused by Debug failures' rule in
+            # the create below (409, execution_not_completed), as is any run
+            # it would find nothing in.
+            # Two presses at once: the run's row is locked around the check
+            # and the create, so the second waits, then finds the first's
+            # analysis on its way. The job is handed over after the commit.
+            with transaction.atomic():
+                # Found and checked above; re-read under the lock.
+                test_execution = TestExecution.all_objects.select_for_update().get(
+                    pk=test_execution.pk
+                )
+                waiting = analysis_on_its_way(test_execution.agent_optimiser)
+                if waiting is not None:
+                    # Each analysis is a chain of paid model calls: a second
+                    # press starts nothing and says how the first one stands.
+                    return self._gm.success_response(
+                        {
+                            "message": "An analysis is already on its way",
+                            "status": waiting.status,
+                        }
+                    )
 
-            run = create_optimiser_run_for_test_execution(test_execution, optimiser)
+                optimiser = get_or_create_optimiser_for_test_execution(test_execution)
+
+                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
 
             if run:
+                dispatch_optimiser_run(run, test_execution.id)
                 logger.info(
                     f"Created optimiser analysis run {run.id} for test execution {test_execution_id}"
                 )
@@ -6632,6 +7283,10 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
                     "Unable to prepare input data. Ensure test execution has completed calls."
                 )
 
+        except SimulationInvestigationConflict as refusal:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(refusal), code=refusal.code
+            )
         except (TestExecution.DoesNotExist, Http404):
             return self._gm.not_found(get_error_message("TEST_EXECUTION_NOT_FOUND"))
         except Exception:
@@ -6640,51 +7295,25 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
             )
 
 
-def _save_eval_snapshot(call_execution):
-    """Save a snapshot of evaluation data only (for eval_only reruns)"""
-
-    # Create snapshot with only evaluation data
-    CallExecutionSnapshot.objects.create(
-        call_execution=call_execution,
-        rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-        eval_outputs=call_execution.eval_outputs,
-        provider_call_data=call_execution.provider_call_data,
-        overall_score=call_execution.overall_score,
-        tool_outputs=call_execution.tool_outputs,
+def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
+    """Reset one call for a hosted rerun and hand that call alone to the hosted
+    runner. One transaction under the execution's row lock, the lock ALK /batch
+    allocation takes first, then the call's: no batch sees the call reset and
+    claimable before it is the hosted runner's. The execution's other calls,
+    and who records them, are left as they are."""
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_RUNNER_RESULT_SINK,
+        with_result_sink,
     )
 
-
-def _restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
-    """Restore eval outputs after eval-only rerun dispatch fails before work starts."""
-    for call_execution in CallExecution.objects.filter(id__in=call_execution_ids):
-        snapshot = (
-            CallExecutionSnapshot.objects.filter(
-                call_execution=call_execution,
-                rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-            )
-            .order_by("-created_at")
-            .first()
+    with transaction.atomic():
+        TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
+        clear_call_for_rerun(call_execution)
+        call_execution.call_metadata = with_result_sink(
+            call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
         )
-        if snapshot:
-            call_execution.eval_outputs = snapshot.eval_outputs or {}
-            call_execution.provider_call_data = snapshot.provider_call_data
-            call_execution.overall_score = snapshot.overall_score
-            call_execution.tool_outputs = snapshot.tool_outputs
-
-        call_execution.call_metadata = call_execution.call_metadata or {}
-        has_eval_outputs = bool(call_execution.eval_outputs)
-        call_execution.call_metadata["eval_started"] = has_eval_outputs
-        call_execution.call_metadata["eval_completed"] = has_eval_outputs
-        call_execution.call_metadata["rerun_dispatch_failed"] = dispatch_error_message
-        call_execution.save(
-            update_fields=[
-                "eval_outputs",
-                "provider_call_data",
-                "overall_score",
-                "tool_outputs",
-                "call_metadata",
-            ]
-        )
+        call_execution.status = CallExecution.CallStatus.PENDING
+        call_execution.save(update_fields=["call_metadata", "status", "updated_at"])
 
 
 def _create_rerun_call_execution(call_execution):
@@ -6738,58 +7367,6 @@ def _create_rerun_call_execution(call_execution):
         metadata=metadata,
         voice_settings=voice_settings,
     )
-
-
-def _rerun_call_executions(call_executions, rerun_type):
-    """
-    Process rerun for a list of call executions.
-    Returns (successful_reruns, failed_reruns, has_pending_calls, has_pending_evals)
-    """
-    successful_reruns = []
-    failed_reruns = []
-    has_pending_calls = False
-    has_pending_evals = False
-
-    for call_execution in call_executions:
-        try:
-            if rerun_type == "eval_only":
-                _save_eval_snapshot(call_execution)
-
-                call_execution.eval_outputs = {}
-                call_execution.call_metadata = call_execution.call_metadata or {}
-                call_execution.call_metadata["eval_started"] = False
-                call_execution.call_metadata["eval_completed"] = False
-                call_execution.save()
-
-                _run_simulate_evaluations_task.apply_async(
-                    args=(str(call_execution.id),)
-                )
-
-                has_pending_evals = True
-                logger.info(
-                    f"Rerunning evaluations for call execution {call_execution.id}"
-                )
-
-            else:  # call_and_eval
-                clear_call_for_rerun(call_execution)
-                _create_rerun_call_execution(call_execution)
-
-                has_pending_calls = True
-                logger.info(
-                    f"Rerunning call and evaluations for call execution {call_execution.id}"
-                )
-
-            successful_reruns.append(str(call_execution.id))
-
-        except Exception as e:
-            logger.error(
-                f"Error rerunning call execution {call_execution.id}: {str(e)}"
-            )
-            failed_reruns.append(
-                {"call_execution_id": str(call_execution.id), "error": str(e)}
-            )
-
-    return successful_reruns, failed_reruns, has_pending_calls, has_pending_evals
 
 
 def _hosted_execution_eligible(
@@ -6879,10 +7456,31 @@ def _latest_repository_harness_execution(run_test):
     return None
 
 
-# Refusals of a rerun with changed credentials, answered as the harness states them.
+# Refusals of a saved-environment rerun answered as the harness states them: those of
+# changed credentials, and a pause of the platform telephony its calls need.
 _CREDENTIALS_RERUN_REFUSALS = frozenset(
-    {"agent_preflight_failed", "credential_blob_too_large", "version_not_runnable"}
+    {
+        "agent_preflight_failed",
+        "credential_blob_too_large",
+        "platform_telephony_paused",
+        "version_not_runnable",
+        "run_limit_unpriced",
+        "run_limit_unavailable",
+    }
 )
+
+
+_RERUN_DISPATCH_FAILED = "Saved harness environment could not be restarted"
+
+
+def _rerun_dispatch_failure_message(dispatch_error: Exception) -> str:
+    """The 400 text for a failed rerun dispatch: a harness error's own message,
+    never the text of any other exception, which stays in the server log."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if isinstance(dispatch_error, HostedHarnessError):
+        return f"{_RERUN_DISPATCH_FAILED}: {dispatch_error.message}"
+    return _RERUN_DISPATCH_FAILED
 
 
 def _dispatch_repository_harness_rerun(
@@ -6922,6 +7520,9 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     )
     from simulate.temporal.client import start_simulation_runner_workflow
 
+    # The calls it reruns were handed to the hosted runner when they were reset
+    # (``_reset_for_hosted_rerun``); who records the execution's other calls is
+    # left as it is.
     run_test = test_execution.run_test
     scenario_ids = [str(sid) for sid in (test_execution.scenario_ids or [])]
     agent_version = resolve_run_agent_version(run_test, test_execution)
@@ -6951,6 +7552,7 @@ class CallExecutionRerunView(APIView):
         super().__init__(**kwargs)
         self._gm = GeneralMethods()
 
+    @viewer_denied("rerun calls")
     @validated_request(
         request_serializer=CallExecutionRerunSerializer,
         responses={
@@ -6958,7 +7560,8 @@ class CallExecutionRerunView(APIView):
             202: RerunCallsResponseSerializer,
             400: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
-            409: ErrorResponseSerializer,
+            409: RunLimitRefusalSerializer,
+            422: RunLimitRefusalSerializer,
             500: ErrorResponseSerializer,
             503: ErrorResponseSerializer,
         },
@@ -7001,15 +7604,55 @@ class CallExecutionRerunView(APIView):
                 )
 
             rerun_type = request.validated_data["rerun_type"]
+            requested_max_credits = request.validated_data.get("max_credits")
             if request.validated_data.get("unfinished_only"):
                 # Resume: the calls an interrupted run did not finish, in that same run.
+                from simulate.selectors.run_resume import (
+                    native_has_usage_refusal,
+                    resumable_job,
+                )
                 from simulate.services.hosted_harness import (
                     HostedHarnessError,
                     resume_run,
                 )
+                from simulate.services.native_run_budget import (
+                    resume_native_voice_run,
+                )
+
+                if resumable_job(test_execution) is None and native_has_usage_refusal(
+                    test_execution
+                ):
+                    try:
+                        resumed = resume_native_voice_run(
+                            test_execution,
+                            user=request.user,
+                            organization=user_organization,
+                            max_credits=requested_max_credits,
+                            create_rerun_call_execution=_create_rerun_call_execution,
+                        )
+                    except HostedHarnessError as exc:
+                        return Response(exc.as_dict(), status=exc.status_code)
+                    return Response(
+                        {
+                            "message": "The calls that did not finish are running again in this run",
+                            "test_execution_id": str(test_execution.id),
+                            "rerun_type": rerun_type,
+                            "total_processed": len(resumed),
+                            "successful_reruns": [str(call_id) for call_id in resumed],
+                            "failed_reruns": [],
+                            "success_count": len(resumed),
+                            "failure_count": 0,
+                            "dispatch_error": None,
+                        },
+                        status=status.HTTP_202_ACCEPTED,
+                    )
 
                 try:
-                    resumed = resume_run(test_execution, user=request.user)
+                    resumed = resume_run(
+                        test_execution,
+                        user=request.user,
+                        max_credits=requested_max_credits,
+                    )
                 except HostedHarnessError as exc:
                     return Response(exc.as_dict(), status=exc.status_code)
                 return Response(
@@ -7146,7 +7789,10 @@ class CallExecutionRerunView(APIView):
                         ),
                     )
                 except Exception as dispatch_error:
-                    from simulate.services.hosted_harness import HostedHarnessError
+                    from simulate.services.hosted_harness import (
+                        HostedHarnessError,
+                        is_harness_refusal,
+                    )
 
                     if (
                         isinstance(dispatch_error, HostedHarnessError)
@@ -7156,13 +7802,22 @@ class CallExecutionRerunView(APIView):
                             dispatch_error.as_dict(),
                             status=dispatch_error.status_code,
                         )
-                    logger.exception(
-                        "repository_harness_rerun_dispatch_failed",
-                        test_execution_id=str(test_execution.id),
-                        harness_job_id=repository_job_id,
-                    )
+                    if is_harness_refusal(dispatch_error):
+                        # A refusal of the request, not a fault: no error event.
+                        logger.warning(
+                            "repository_harness_rerun_dispatch_failed",
+                            test_execution_id=str(test_execution.id),
+                            harness_job_id=repository_job_id,
+                            code=dispatch_error.code,
+                        )
+                    else:
+                        logger.exception(
+                            "repository_harness_rerun_dispatch_failed",
+                            test_execution_id=str(test_execution.id),
+                            harness_job_id=repository_job_id,
+                        )
                     return self._gm.bad_request(
-                        f"Saved harness environment could not be restarted: {dispatch_error}"
+                        _rerun_dispatch_failure_message(dispatch_error)
                     )
                 return Response(
                     {
@@ -7183,6 +7838,18 @@ class CallExecutionRerunView(APIView):
                     status=status.HTTP_202_ACCEPTED,
                 )
 
+            if rerun_type == "call_and_eval":
+                from simulate.services.hosted_harness import HostedHarnessError
+                from simulate.services.native_run_budget import (
+                    prepare_native_chosen_call_rerun,
+                )
+
+                try:
+                    prepare_native_chosen_call_rerun(test_execution.id)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
+                test_execution.refresh_from_db(fields=["execution_metadata"])
+
             # Process each call execution
             successful_reruns = []
             failed_reruns = []
@@ -7196,28 +7863,42 @@ class CallExecutionRerunView(APIView):
                 else []
             )
 
+            # Each verdict cleared here is kept as the run's own score, replaced.
+            cleared = ClearedVerdicts(replaced_by=request.user)
             for call_execution in call_executions:
                 try:
                     if rerun_type == "eval_only":
-                        # Save eval-only snapshot before clearing
-                        self._save_eval_snapshot(call_execution)
+                        with transaction.atomic():
+                            # Under the lock, so a verdict a grader stored since
+                            # the call was loaded is snapshotted and kept.
+                            reread_under_lock([call_execution])
+                            # Save eval-only snapshot before clearing
+                            self._save_eval_snapshot(call_execution)
 
-                        # Rerun evaluations only - clear eval data and reset status
-                        call_execution.eval_outputs = {}
+                            # Rerun evaluations only - clear the platform evals' data
+                            # (never the harness's own results) and reset status
+                            cleared_slots = cleared_on_eval_rerun(
+                                call_execution.eval_outputs
+                            )
+                            call_execution.eval_outputs = kept_on_eval_rerun(
+                                call_execution.eval_outputs
+                            )
 
-                        call_execution.call_metadata = (
-                            call_execution.call_metadata or {}
-                        )
-                        call_execution.call_metadata["eval_started"] = False
-                        call_execution.call_metadata["eval_completed"] = False
-                        # Its scoring clock starts here, not at the call's old
-                        # completion, so the coordinator's wait is not a timeout.
-                        stamp_eval_queued(
-                            call_execution.call_metadata,
-                            rerun_eval_ids,
-                            now=timezone.now(),
-                        )
-                        call_execution.save()
+                            call_execution.call_metadata = (
+                                call_execution.call_metadata or {}
+                            )
+                            call_execution.call_metadata["eval_started"] = False
+                            call_execution.call_metadata["eval_completed"] = False
+                            # Its scoring clock starts here, not at the call's old
+                            # completion, so the coordinator's wait is not a timeout.
+                            stamp_eval_queued(
+                                call_execution.call_metadata,
+                                rerun_eval_ids,
+                                now=timezone.now(),
+                            )
+                            cleared.add(call_execution, slots=cleared_slots)
+                            cleared.keep()
+                            call_execution.save()
 
                         # Evals will be handled by RerunCoordinatorWorkflow below
                         has_pending_evals = True
@@ -7235,14 +7916,17 @@ class CallExecutionRerunView(APIView):
                         # would find nothing to adopt (400 → "failed, no
                         # transcript"). That reset is fine for the native path.
                         if is_hosted:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                         else:
-                            self._clear_call_execution_data(call_execution)
-                            # Native path only: prepare_call reads
-                            # CreateCallExecution for system_prompt / voice_settings
-                            # / phone. The hosted runner ignores it and drives the
-                            # released SDK instead.
-                            _create_rerun_call_execution(call_execution)
+                            # The reset and the queue record land together, so
+                            # the call is never reset without its queue record.
+                            with transaction.atomic():
+                                self._clear_call_execution_data(call_execution)
+                                # Native path only: prepare_call reads
+                                # CreateCallExecution for system_prompt /
+                                # voice_settings / phone. The hosted runner ignores
+                                # it and drives the released SDK instead.
+                                _create_rerun_call_execution(call_execution)
 
                         # Mark as pending - will be launched via Temporal below
                         call_execution.status = CallExecution.CallStatus.PENDING
@@ -7306,7 +7990,7 @@ class CallExecutionRerunView(APIView):
                         test_execution.execution_metadata = {}
 
                     if dispatch_error_message:
-                        _restore_eval_only_rerun_state(
+                        restore_eval_only_rerun_state(
                             successful_reruns, dispatch_error_message
                         )
                         test_execution.status = pre_rerun_status
@@ -7459,78 +8143,12 @@ class CallExecutionRerunView(APIView):
             )
 
     def _clear_call_execution_data(self, call_execution: CallExecution):
-        """Clear all call execution data for rerun"""
-
-        # Create snapshot of current state before clearing
-        CallExecutionSnapshot.objects.create(
-            call_execution=call_execution,
-            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-            service_provider_call_id=call_execution.service_provider_call_id,
-            status=call_execution.status,
-            started_at=call_execution.started_at,
-            completed_at=call_execution.completed_at,
-            ended_at=call_execution.ended_at,
-            duration_seconds=call_execution.duration_seconds,
-            recording_url=call_execution.recording_url,
-            cost_cents=call_execution.cost_cents,
-            stt_cost_cents=call_execution.stt_cost_cents,
-            llm_cost_cents=call_execution.llm_cost_cents,
-            tts_cost_cents=call_execution.tts_cost_cents,
-            vapi_cost_cents=call_execution.vapi_cost_cents,
-            call_summary=call_execution.call_summary,
-            ended_reason=call_execution.ended_reason,
-            overall_score=call_execution.overall_score,
-            response_time_ms=call_execution.response_time_ms,
-            assistant_id=call_execution.assistant_id,
-            customer_number=call_execution.customer_number,
-            call_type=call_execution.call_type,
-            analysis_data=call_execution.analysis_data,
-            evaluation_data=call_execution.evaluation_data,
-            message_count=call_execution.message_count,
-            transcript_available=call_execution.transcript_available,
-            recording_available=call_execution.recording_available,
-            eval_outputs=call_execution.eval_outputs,
-            tool_outputs=call_execution.tool_outputs,
-            provider_call_data=call_execution.provider_call_data,
-            avg_agent_latency_ms=call_execution.avg_agent_latency_ms,
-            user_interruption_count=call_execution.user_interruption_count,
-            user_interruption_rate=call_execution.user_interruption_rate,
-            user_wpm=call_execution.user_wpm,
-            bot_wpm=call_execution.bot_wpm,
-            talk_ratio=call_execution.talk_ratio,
-            ai_interruption_count=call_execution.ai_interruption_count,
-            ai_interruption_rate=call_execution.ai_interruption_rate,
-            avg_stop_time_after_interruption_ms=call_execution.avg_stop_time_after_interruption_ms,
-            conversation_metrics_data=call_execution.conversation_metrics_data,
-            transcripts=list(
-                call_execution.transcripts.values(
-                    "speaker_role",
-                    "content",
-                    "start_time_ms",
-                    "end_time_ms",
-                    "confidence_score",
-                )
-            ),
-        )
-
-        # Clear existing transcripts
-        call_execution.transcripts.all().delete()
-        call_execution.reset_to_default()
-        call_execution.save()
+        """Clear all call execution data for rerun, keeping the call's metadata."""
+        clear_call_for_rerun(call_execution, clear_metadata=False)
 
     def _save_eval_snapshot(self, call_execution):
         """Save a snapshot of evaluation data only (for eval_only reruns)"""
-        from simulate.models.test_execution import CallExecutionSnapshot
-
-        # Create snapshot with only evaluation data
-        CallExecutionSnapshot.objects.create(
-            call_execution=call_execution,
-            rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-            eval_outputs=call_execution.eval_outputs,
-            provider_call_data=call_execution.provider_call_data,
-            overall_score=call_execution.overall_score,
-            tool_outputs=call_execution.tool_outputs,
-        )
+        eval_snapshot(call_execution).save()
 
 
 class TestExecutionRerunView(APIView):
@@ -7546,7 +8164,7 @@ class TestExecutionRerunView(APIView):
         self._gm = GeneralMethods()
 
     def _prepare_call_executions_for_rerun_bulk(
-        self, call_executions, rerun_type: str
+        self, call_executions, rerun_type: str, replacement: Replacement | None = None
     ) -> tuple[list[str], list[dict]]:
         """
         Prepare call executions for rerun using bulk operations.
@@ -7570,101 +8188,39 @@ class TestExecutionRerunView(APIView):
         snapshots_to_create = []
         call_executions_to_update = []
         call_ids_to_delete_transcripts = []
+        # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
+        closing: dict[Any, tuple[Any, Any]] = {}
 
         # First pass: prepare all objects in memory
         rerun_eval_ids = {}
         stamped_at = timezone.now()
+        # Each verdict cleared here is kept as the run's own score, replaced:
+        # a fresh collector per run, one replacement per request.
+        replacement = replacement or Replacement.new()
+        cleared = ClearedVerdicts(
+            replaced_by=replacement.by,
+            replacement_id=replacement.id,
+            replaced_at=replacement.at,
+        )
         for call_execution in call_executions:
             try:
                 if rerun_type == "eval_only":
-                    # Prepare eval-only snapshot
-                    snapshots_to_create.append(
-                        CallExecutionSnapshot(
-                            call_execution=call_execution,
-                            rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-                            eval_outputs=call_execution.eval_outputs,
-                            provider_call_data=call_execution.provider_call_data,
-                            overall_score=call_execution.overall_score,
-                            tool_outputs=call_execution.tool_outputs,
-                        )
-                    )
-                    # Prepare call execution updates
+                    # Snapshotted and cleared in the transaction below, once
+                    # the rows are locked and read again.
                     if call_execution.test_execution_id not in rerun_eval_ids:
                         rerun_eval_ids[call_execution.test_execution_id] = (
                             runnable_eval_config_ids(
                                 call_execution.test_execution.run_test_id
                             )
                         )
-                    call_execution.eval_outputs = {}
-                    call_execution.call_metadata = call_execution.call_metadata or {}
-                    call_execution.call_metadata["eval_started"] = False
-                    call_execution.call_metadata["eval_completed"] = False
-                    # The rerun child grades every runnable config; its scoring
-                    # clock starts here, not at the call's old completion.
-                    stamp_eval_queued(
-                        call_execution.call_metadata,
-                        rerun_eval_ids[call_execution.test_execution_id],
-                        now=stamped_at,
-                    )
                     call_executions_to_update.append(call_execution)
                 else:
-                    # call_and_eval: Capture transcript data before we delete them
-                    transcript_data = list(
-                        call_execution.transcripts.values(
-                            "speaker_role",
-                            "content",
-                            "start_time_ms",
-                            "end_time_ms",
-                            "confidence_score",
-                        )
-                    )
-
-                    # Prepare full snapshot with all fields
-                    snapshots_to_create.append(
-                        CallExecutionSnapshot(
-                            call_execution=call_execution,
-                            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-                            service_provider_call_id=call_execution.service_provider_call_id,
-                            status=call_execution.status,
-                            started_at=call_execution.started_at,
-                            completed_at=call_execution.completed_at,
-                            ended_at=call_execution.ended_at,
-                            duration_seconds=call_execution.duration_seconds,
-                            recording_url=call_execution.recording_url,
-                            stereo_recording_url=call_execution.stereo_recording_url,
-                            cost_cents=call_execution.cost_cents,
-                            stt_cost_cents=call_execution.stt_cost_cents,
-                            llm_cost_cents=call_execution.llm_cost_cents,
-                            tts_cost_cents=call_execution.tts_cost_cents,
-                            vapi_cost_cents=call_execution.vapi_cost_cents,
-                            call_summary=call_execution.call_summary,
-                            ended_reason=call_execution.ended_reason,
-                            overall_score=call_execution.overall_score,
-                            response_time_ms=call_execution.response_time_ms,
-                            assistant_id=call_execution.assistant_id,
-                            customer_number=call_execution.customer_number,
-                            call_type=call_execution.call_type,
-                            analysis_data=call_execution.analysis_data,
-                            evaluation_data=call_execution.evaluation_data,
-                            message_count=call_execution.message_count,
-                            transcript_available=call_execution.transcript_available,
-                            recording_available=call_execution.recording_available,
-                            eval_outputs=call_execution.eval_outputs,
-                            tool_outputs=call_execution.tool_outputs,
-                            provider_call_data=call_execution.provider_call_data,
-                            monitor_call_data=call_execution.monitor_call_data,
-                            avg_agent_latency_ms=call_execution.avg_agent_latency_ms,
-                            user_interruption_count=call_execution.user_interruption_count,
-                            user_interruption_rate=call_execution.user_interruption_rate,
-                            user_wpm=call_execution.user_wpm,
-                            bot_wpm=call_execution.bot_wpm,
-                            talk_ratio=call_execution.talk_ratio,
-                            ai_interruption_count=call_execution.ai_interruption_count,
-                            ai_interruption_rate=call_execution.ai_interruption_rate,
-                            avg_stop_time_after_interruption_ms=call_execution.avg_stop_time_after_interruption_ms,
-                            conversation_metrics_data=call_execution.conversation_metrics_data,
-                            transcripts=transcript_data,
-                        )
+                    # call_and_eval: the same snapshot every rerun keeps, before the transcripts go
+                    snapshot = call_snapshot(call_execution)
+                    snapshots_to_create.append(snapshot)
+                    closing[call_execution.id] = (
+                        snapshot.id,
+                        attempt_end(call_execution),
                     )
 
                     # Mark for transcript deletion
@@ -7690,6 +8246,56 @@ class TestExecutionRerunView(APIView):
         # Second pass: bulk database operations in a single transaction
         if snapshots_to_create or call_executions_to_update:
             with transaction.atomic():
+                if rerun_type == "eval_only":
+                    # Under the lock, so a verdict a grader stored since the
+                    # calls were loaded is snapshotted and kept, never lost.
+                    reread_under_lock(call_executions_to_update)
+                    rerun = []
+                    for call_execution in call_executions_to_update:
+                        # A call that cannot be snapshotted or kept is left as
+                        # it was, and the others are still rerun. A database
+                        # error ends the whole transaction instead.
+                        try:
+                            snapshot = eval_snapshot(call_execution)
+                            # The harness's own results stay; only the platform
+                            # evals' data is cleared, and only that is kept as replaced.
+                            cleared_slots = cleared_on_eval_rerun(
+                                call_execution.eval_outputs
+                            )
+                            metadata = copy.deepcopy(call_execution.call_metadata or {})
+                            metadata["eval_started"] = False
+                            metadata["eval_completed"] = False
+                            # The rerun child grades every runnable config; its
+                            # scoring clock starts here, not at the call's old
+                            # completion.
+                            stamp_eval_queued(
+                                metadata,
+                                rerun_eval_ids[call_execution.test_execution_id],
+                                now=stamped_at,
+                            )
+                            # Last, so no verdict is kept for a call left as it was.
+                            cleared.add(call_execution, slots=cleared_slots)
+                        except DatabaseError:
+                            raise
+                        except Exception as e:
+                            logger.error(
+                                f"Error preparing call execution {call_execution.id} for rerun: {str(e)}"
+                            )
+                            successful_reruns.remove(str(call_execution.id))
+                            failed_reruns.append(
+                                {
+                                    "call_execution_id": str(call_execution.id),
+                                    "error": str(e),
+                                }
+                            )
+                            continue
+                        snapshots_to_create.append(snapshot)
+                        call_execution.eval_outputs = kept_on_eval_rerun(
+                            call_execution.eval_outputs
+                        )
+                        call_execution.call_metadata = metadata
+                        rerun.append(call_execution)
+                    call_executions_to_update = rerun
                 # Bulk delete transcripts for call_and_eval mode
                 if call_ids_to_delete_transcripts:
                     CallTranscript.objects.filter(
@@ -7701,9 +8307,29 @@ class TestExecutionRerunView(APIView):
                     CallExecutionSnapshot.objects.bulk_create(
                         snapshots_to_create, batch_size=BATCH_SIZE
                     )
+                cleared.keep()
 
                 # Bulk update all call executions
                 if call_executions_to_update:
+                    if rerun_type != "eval_only":
+                        # A worker read or a receipt may have written a call's metadata since it was loaded: lock the
+                        # rows and close each attempt from what they hold now, as a single rerun does.
+                        current = dict(
+                            CallExecution.objects.select_for_update()
+                            .filter(
+                                id__in=[one.id for one in call_executions_to_update]
+                            )
+                            .order_by("id")
+                            .values_list("id", "call_metadata")
+                        )
+                        for one in call_executions_to_update:
+                            snapshot_id, ending = closing[one.id]
+                            one.call_metadata = closed_attempt_metadata(
+                                current.get(one.id),
+                                call_id=one.id,
+                                snapshot_id=snapshot_id,
+                                ending=ending,
+                            )
                     if rerun_type == "eval_only":
                         CallExecution.objects.bulk_update(
                             call_executions_to_update,
@@ -7713,7 +8339,8 @@ class TestExecutionRerunView(APIView):
                     else:
                         CallExecution.objects.bulk_update(
                             call_executions_to_update,
-                            CallExecution.RESET_FIELDS,
+                            # With each closed attempt kept and its record gone (`closed_attempt_metadata`).
+                            [*CallExecution.RESET_FIELDS, "call_metadata"],
                             batch_size=BATCH_SIZE,
                         )
 
@@ -7737,6 +8364,8 @@ class TestExecutionRerunView(APIView):
         Args:
             run_test_id: UUID of the RunTest containing the test executions to rerun
         """
+        # One replacement for every verdict this request clears.
+        replacement = Replacement.new(request.user)
         try:
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -7829,14 +8458,39 @@ class TestExecutionRerunView(APIView):
                             source_execution, environment_values={}
                         )
                     except Exception as dispatch_error:
-                        logger.exception(
-                            "repository_harness_bulk_rerun_dispatch_failed",
-                            test_execution_id=str(source_execution.id),
-                            harness_job_id=_repository_harness_job_id(source_execution),
+                        from simulate.services.hosted_harness import (
+                            HostedHarnessError,
+                            is_harness_refusal,
                         )
+
+                        if (
+                            isinstance(dispatch_error, HostedHarnessError)
+                            and dispatch_error.code in _CREDENTIALS_RERUN_REFUSALS
+                        ):
+                            return Response(
+                                dispatch_error.as_dict(),
+                                status=dispatch_error.status_code,
+                            )
+                        if is_harness_refusal(dispatch_error):
+                            # A refusal of the request, not a fault: no error event.
+                            logger.warning(
+                                "repository_harness_bulk_rerun_dispatch_failed",
+                                test_execution_id=str(source_execution.id),
+                                harness_job_id=_repository_harness_job_id(
+                                    source_execution
+                                ),
+                                code=dispatch_error.code,
+                            )
+                        else:
+                            logger.exception(
+                                "repository_harness_bulk_rerun_dispatch_failed",
+                                test_execution_id=str(source_execution.id),
+                                harness_job_id=_repository_harness_job_id(
+                                    source_execution
+                                ),
+                            )
                         return self._gm.bad_request(
-                            "Saved harness environment could not be restarted: "
-                            f"{dispatch_error}"
+                            _rerun_dispatch_failure_message(dispatch_error)
                         )
                     execution_ids = [
                         str(execution.id) for execution in repository_executions
@@ -7913,7 +8567,7 @@ class TestExecutionRerunView(APIView):
                     successful_reruns, failed_reruns = [], []
                     for call_execution in call_executions:
                         try:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                             successful_reruns.append(str(call_execution.id))
                         except Exception as e:
                             failed_reruns.append(
@@ -7926,7 +8580,7 @@ class TestExecutionRerunView(APIView):
                     # Prepare call executions (DB snapshot + reset) using bulk operations
                     successful_reruns, failed_reruns = (
                         self._prepare_call_executions_for_rerun_bulk(
-                            call_executions, rerun_type
+                            call_executions, rerun_type, replacement=replacement
                         )
                     )
                 dispatch_error_message = None
@@ -7976,7 +8630,7 @@ class TestExecutionRerunView(APIView):
 
                     if dispatch_error_message:
                         if eval_only:
-                            _restore_eval_only_rerun_state(
+                            restore_eval_only_rerun_state(
                                 successful_reruns, dispatch_error_message
                             )
                             test_execution.status = pre_rerun_status
@@ -8225,10 +8879,18 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     eval_config_ids,
                     harness_run=harness_run,
                     enable_tool_evaluation=enable_tool_evaluation,
+                    replaced_by=request.user,
+                    artifact_level=(
+                        harness_artifact_level(run_test.id) if harness_run else None
+                    ),
                 )
             except RegradeEvalNotFound:
                 return self._gm.bad_request(eval_config_not_found)
-            except (RegradeRefused, RegradeNoCompletedCall) as refused:
+            except (
+                RegradeRefused,
+                RegradeNoCompletedCall,
+                EvalSelectionRefused,
+            ) as refused:
                 return self._gm.bad_request(str(refused))
             except RegradeNoCalls:
                 return self._gm.bad_request(

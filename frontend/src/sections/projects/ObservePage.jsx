@@ -1,11 +1,6 @@
 import React, { useMemo, useCallback, useEffect, useRef } from "react";
-import PropTypes from "prop-types";
-import { LoadingScreen } from "src/components/loading-screen";
-import { Box, Paper, useTheme, Alert, Button } from "@mui/material";
+import { Box, Paper, useTheme, Alert } from "@mui/material";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
-import { ErrorBoundary } from "react-error-boundary";
-import { logger } from "src/utils/logger";
-import { isChunkError } from "src/utils/lazyWithRetry";
 
 import { useObserveHeader } from "../project/context/ObserveHeaderContext";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -28,67 +23,10 @@ import {
 import { resetTraceGridStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
-
-// Loading component for tab content
-const TabContentLoader = () => (
-  <LoadingScreen
-    variant="orbit"
-    sx={{ minHeight: "60vh", backgroundColor: "background.paper" }}
-  />
-);
-
-const TAB_ERROR_MESSAGE = "Could not load this tab";
-
-const TabContentError = ({ error, resetErrorBoundary }) => {
-  // Chunk load errors bubble to the app-level boundary's silent reload.
-  if (isChunkError(error)) throw error;
-
-  // A full reload actually changes state, unlike resetErrorBoundary() alone.
-  const handleRetry = () => {
-    resetErrorBoundary();
-    window.location.reload();
-  };
-
-  return (
-    <Box sx={{ p: 2, backgroundColor: "background.paper" }}>
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" size="small" onClick={handleRetry}>
-            Retry
-          </Button>
-        }
-      >
-        {TAB_ERROR_MESSAGE}
-      </Alert>
-    </Box>
-  );
-};
-
-TabContentError.propTypes = {
-  error: PropTypes.instanceOf(Error),
-  resetErrorBoundary: PropTypes.func.isRequired,
-};
-
-// Contains a tab's render errors to the tab, so one bad cell cannot blank the page.
-const TabErrorBoundary = ({ children, resetKey }) => {
-  return (
-    <ErrorBoundary
-      FallbackComponent={TabContentError}
-      resetKeys={[resetKey]}
-      onError={(error) => logger.error("Observe tab render failed", error)}
-    >
-      <React.Suspense fallback={<TabContentLoader />}>
-        {children}
-      </React.Suspense>
-    </ErrorBoundary>
-  );
-};
-
-TabErrorBoundary.propTypes = {
-  children: PropTypes.node.isRequired,
-  resetKey: PropTypes.string,
-};
+import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
+import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
+import { paths } from "src/routes/paths";
+import TabErrorBoundary from "src/components/tab-error-boundary";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
@@ -105,7 +43,8 @@ const ObservePage = React.memo(() => {
   const location = useLocation();
   const navigate = useNavigate();
   const { observeId } = useParams();
-  const { data: projectDetail } = useGetProjectDetails(observeId);
+  const { data: projectDetail, error: projectDetailError } =
+    useGetProjectDetails(observeId);
   const { data: savedViewsData } = useGetSavedViews(observeId);
   const queryClient = useQueryClient();
 
@@ -365,6 +304,24 @@ const ObservePage = React.memo(() => {
         <Alert severity="error">
           Invalid observe ID. Please check the URL and try again.
         </Alert>
+      </Box>
+    );
+  }
+
+  // The legacy 400 can also mean a transient failure. Keep cached content in
+  // that case, but honor a definitive refusal even after a successful load.
+  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
+    acceptLegacy400: !projectDetail,
+  });
+  if (projectUnavailableKind) {
+    return (
+      <Box sx={containerStyles}>
+        <ResourceUnavailable
+          kind={projectUnavailableKind}
+          resourceLabel="project"
+          backTo={paths.dashboard.observe}
+          backLabel="Back to Observe"
+        />
       </Box>
     );
   }

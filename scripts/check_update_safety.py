@@ -10,6 +10,7 @@ import argparse
 import ast
 import contextlib
 import fnmatch
+import functools
 import hashlib
 import inspect
 import json
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
@@ -29,6 +31,11 @@ SAFE_PATTERNS = "add a nullable column, backfill in batches, add the index in it
 RISK_CLASSES = {"type_change", "not_null", "volatile_default", "index", "constraint",
                 "data_migration", "table_rewrite", "clickhouse_rewrite", "clickhouse_mutation", "clickhouse_change"}
 DOMAINS = {"postgres_app", "clickhouse", "object_store", "temporal", "shared_files"}
+# Sentinel names that stand in for a reviewer instead of naming one (any case;
+# anything starting with PENDING is one too).
+PLACEHOLDER_REVIEWERS = {"TBD", "TODO", "OWNER", "REVIEWER", "NONE", "NA", "N-A",
+                         "UNKNOWN", "PLACEHOLDER", "XXX", "SOMEONE",
+                         "REVIEWER-LOGIN", "GITHUB-LOGIN"}  # the docs' examples
 
 
 class GateError(ValueError):
@@ -434,7 +441,7 @@ def check_env(compose_text, reference_text, generators):
                     "docker-compose.yml or deploy/update/env-generators.json, and deploy/env-reference.toml")
 
 
-def check_migration_layout(apps, loader, settings, mapping):
+def check_migration_layout(apps, loader, settings, mapping, inventory="oss"):
     update = "deploy/update/migration-apps.json and the fixed host observer together"
     require(mapping.get("schema_version") == 1, "unsupported migration app mapping", update)
     require(not getattr(settings, "MIGRATION_MODULES", {}), "custom MIGRATION_MODULES is unsupported", "tfc/settings/settings.py; use default app migrations")
@@ -445,7 +452,7 @@ def check_migration_layout(apps, loader, settings, mapping):
         require(label in expected and expected[label]["module"] == config.name,
                 f"INSTALLED_APPS: unknown label/module {label} ({config.name})", update)
         row = expected[label]
-        require(row["condition"] != "unsupported_ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
+        require(row["condition"] != "unsupported_ee" or inventory == "ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
         require(Path(config.path).as_posix().endswith("/" + row["source_root"]),
                 f"{label}: source root differs from mapping", update)
         require((label in loader.migrated_apps) == row["migrations"], f"{label}: migration package presence changed", update)
@@ -460,6 +467,12 @@ def check_migration_layout(apps, loader, settings, mapping):
             # Repo-shipped conditional apps must not silently disappear.
             root = backend_root / row["source_root"]
             require((label in actual) == root.is_dir(), f"conditional app {label}: presence differs from registry", update)
+        elif row["condition"] == "unsupported_ee" and inventory == "ee":
+            # An EE pass that silently fell back to OSS settings would lint nothing.
+            require((label in actual) == (backend_root / row["source_root"]).is_dir(),
+                    f"EE pass: {label} presence differs from source", "scripts/check_update_safety.py gate_env and tfc/settings/settings.py")
+    require(inventory != "ee" or getattr(settings, "EE_LICENSE_KEY", ""), "EE pass: settings carry no EE license key",
+            "scripts/check_update_safety.py gate_env")
     for (label, name), migration in loader.disk_migrations.items():
         require(label in actual and label in expected, f"MigrationLoader: unknown active label {label}", update)
         require(not migration.replaces, f"{label}.{name}: squashed/replaces migrations are unsupported", "that migration; retain the unsquashed migration chain")
@@ -492,6 +505,41 @@ def declaration_only_addition(root, baseline, path):
     return ast.dump(new, include_attributes=False) == ast.dump(old, include_attributes=False)
 
 
+def latest_release_tag(root, head="HEAD"):
+    """The highest plain vX.Y.Z tag reachable from head, by version; None if none.
+
+    Fails closed: a tree git cannot read (no repository, no HEAD) has no release.
+    """
+    try:
+        listed = git(root, "tag", "--merged", head, "--list", "v*")
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    tags = [t for t in listed.split() if RELEASE_TAG.fullmatch(t)]
+    # RELEASE_TAG (module-level, shared with release_span_history) has no groups;
+    # order by numeric version, never lexically (v1.10.0 > v1.9.0).
+    return max(tags, key=lambda t: tuple(int(n) for n in t[1:].split(".")), default=None)
+
+
+def shipped_release_restore(root, path):
+    """Release-tag restoration: name the latest release whose exact blob this
+    migration file now carries.
+
+    The file equals the latest vX.Y.Z tag reachable from HEAD, so it is that
+    release's text, not a new edit. This does not prove what any environment
+    runs; the deploy baseline is verified separately in the release rehearsal
+    and promotion packet. An older release's text is refused, as is any file
+    when no release tag is reachable. Exact bytes, no normalisation.
+    """
+    tag = latest_release_tag(root)
+    current = root / path
+    if tag is None or not current.is_file():
+        return None
+    released = base_bytes(root, tag, path)
+    if released is None or released != current.read_bytes():
+        return None
+    return tag, git(root, "rev-parse", f"{tag}:{path}").strip()
+
+
 def declaration(source, path):
     tree = ast.parse(source)
     values = [n.value for n in tree.body if declaration_assignment(n)]
@@ -521,8 +569,11 @@ def validate_declaration(value, risks, registry, path):
     tables = sorted({r["table"] for r in risks if "table" in r})
     classes = sorted({r["risk_class"] for r in risks})
     update = f"{path} UPDATE_SAFETY (see deploy/update/UPDATE_SAFETY.md)"
+    # Name the parent-table locks so the mitigation can plan for them.
+    locks = sorted({f"{r['table']} {r['lock']} (FK from {r['via']})" for r in risks if "lock" in r})
+    locks = f"; locks taken: {locks}" if locks else ""
     if value is None:
-        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}", update)
+        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}{locks}", update)
         return
     fields = {"schema_version", "risk_classes", "tables", "mitigation", "review", "reviewer", "large_volume_rehearsal"}
     closed(value, fields, update)
@@ -537,7 +588,7 @@ def validate_declaration(value, risks, registry, path):
     require(all(re.fullmatch(r"(?:postgres|clickhouse):[A-Za-z_][A-Za-z_0-9]*", table)
                 for table in value["tables"]), f"{path}: invalid tables", update)
     require(set(classes) <= set(value["risk_classes"]) and set(tables) <= set(value["tables"]),
-            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}", update)
+            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}{locks}", update)
     require(isinstance(value["mitigation"], str) and 30 <= len(value["mitigation"].strip()) <= 2000 and
             isinstance(value["review"], str) and
             re.fullmatch(r"https://github\.com/future-agi/future-agi/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*", value["review"]) and
@@ -545,12 +596,54 @@ def validate_declaration(value, risks, registry, path):
             re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", value["reviewer"]) and
             value["large_volume_rehearsal"] is True,
             f"{path}: mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: {SAFE_PATTERNS}", update)
+    reviewer = value["reviewer"].upper()
+    placeholder = reviewer.startswith("PENDING") or reviewer in PLACEHOLDER_REVIEWERS
+    require(not placeholder,
+            f"{path}: reviewer {value['reviewer']!r} is a placeholder; "
+            "name the GitHub login of the person who reviewed it", update)
 
 
 def model_table(state, app, model):
     key = (app, model.lower())
     require(key in state.models, f"cannot resolve historical model {app}.{model}", "the new migration and deploy/update/high-volume-tables.json")
     return state.models[key].options.get("db_table", f"{app}_{model.lower()}")
+
+
+# PostgreSQL takes this on the referenced table to add an FK and holds it until
+# the (atomic) migration commits; a new or empty child table does not shorten it.
+FK_PARENT_LOCK = "SHARE ROW EXCLUSIVE"
+
+
+def fk_parents(state, app, model, table, name, field):
+    """(parent table, constraint table) pairs for the FK constraints a new field adds.
+
+    Reads the unrendered ModelState: rendering per CreateModel would slow calibration.
+    """
+    from django.db import connection
+    from django.db.backends.utils import strip_quotes, truncate_name
+    from django.db.migrations.utils import resolve_relation
+    remote = getattr(field, "remote_field", None)
+    if remote is None:
+        return []
+
+    def target(reference):
+        to_app, to_model = resolve_relation(reference, app, model)
+        found = model_table(state, to_app, to_model)  # unresolvable targets fail closed
+        # model_table would name the proxy's own (nonexistent) table, not its concrete one.
+        require(not state.models[(to_app, to_model.lower())].options.get("proxy", False),
+                f"{app}.{model}.{name}: foreign key to proxy model {to_app}.{to_model}",
+                "the migration (target the concrete model) or scripts/check_update_safety.py")
+        return found
+    if getattr(field, "many_to_many", False):
+        # M2M keeps db_constraint on remote_field. An explicit through model's own
+        # CreateModel reports its FKs; an auto-created one references both ends.
+        if remote.through is not None or not getattr(remote, "db_constraint", True):
+            return []
+        through = field.db_table or truncate_name(f"{strip_quotes(table)}_{name}", connection.ops.max_name_length())
+        return [(table, through), (target(remote.model), through)]
+    if not getattr(field, "db_constraint", False):
+        return []
+    return [(target(remote.model), table)]
 
 
 def operation_risks(operation, app, state, registry, fresh=None):
@@ -566,8 +659,8 @@ def operation_risks(operation, app, state, registry, fresh=None):
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
     risks = []
 
-    def add(table, risk):
-        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind}
+    def add(table, risk, **detail):
+        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind, **detail}
         if table in pg and table not in fresh and row not in risks:
             risks.append(row)
 
@@ -587,7 +680,17 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (operation.options.get("managed", True) and not operation.options.get("proxy", False)
                 and table not in historical):
             fresh.add(table)
-        return []
+        if operation.options.get("managed", True) and not operation.options.get("proxy", False):
+            # Shallow state plus the new model resolves self/forward references
+            # without cloning (and re-rendering) the historical apps.
+            from django.db.migrations.state import ProjectState
+            after = ProjectState(dict(state.models), state.real_apps)
+            operation.state_forwards(app, after)
+            for name, field in operation.fields:
+                for parent, via in fk_parents(after, app, operation.name, table, name, field):
+                    # A self-FK or a parent created earlier in this migration is fresh; add() skips it.
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+        return risks
     if isinstance(operation, (migrations.RunPython, migrations.RunSQL)):
         # Both directions must be positively identified as Django's own no-op.
         # Subclasses can override behavior/equality, so are not exempt.
@@ -689,6 +792,12 @@ def operation_risks(operation, app, state, registry, fresh=None):
                             "update the migration/field implementation and scripts/check_update_safety.py") from exc
         if check or getattr(field, "db_constraint", False) or field.primary_key:
             add(table, "constraint")
+        # Outside the try above, so a proxy target keeps its own message. An
+        # unmanaged or proxy model gets no DDL, so its new FK takes no lock.
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            for parent, via in fk_parents(after, app, model, table, operation.name, field):
+                add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(field, "generated", False):
             add(table, "table_rewrite")
         if not field.null and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED:
@@ -709,19 +818,26 @@ def operation_risks(operation, app, state, registry, fresh=None):
     return risks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None):
+    """`deferred` collects EE-only paths the OSS loader cannot see, for the EE pass.
+
+    Without a list they fail here rather than go unlinted.
+    """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
-            inactive = [r for r in mapping["apps"] if r["condition"] in ("unsupported_ee", "if_present") and
-                        Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"]
-            if inactive:
-                # This source is not part of an OSS image's active inventory.
-                # Never infer migration labels from path basenames.
+            # Never infer migration labels from path basenames.
+            conditions = {r["condition"] for r in mapping["apps"]
+                          if Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"}
+            if "if_present" in conditions:
+                continue  # Not part of this image's active inventory.
+            if "unsupported_ee" in conditions and inventory == "oss" and deferred is not None:
+                deferred.append(relative)
                 continue
-        require(path in by_path, f"{relative}: added migration is not in the active OSS MigrationLoader", "that migration or deploy/update/migration-apps.json (unsupported apps stay notify-only)")
+        require(path in by_path, f"{relative}: added migration is not in the active {inventory.upper()} MigrationLoader",
+                "that migration or deploy/update/migration-apps.json (EE-only apps are linted by the separate EE loader pass)")
         (app, name), migration = by_path[path]
         parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
         state = loader.project_state(parents) if parents else __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
@@ -900,10 +1016,8 @@ def clickhouse_review_candidates(root, changes, baseline, sources, head=None):
     return result
 
 
-def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry):
-    """Require human declarations only for keyword-discovered statement sources."""
-    path = DATA / "clickhouse-change-reviews.json"
-    source_registry(sources)
+def review_rows(reviews, registry, path):
+    """The validated rows of one version of the ClickHouse change-review registry, by path."""
     closed(reviews, {"schema_version", "changes"}, path)
     require(type(reviews["schema_version"]) is int and reviews["schema_version"] == 1 and isinstance(reviews["changes"], list),
             "invalid ClickHouse change-review registry", path)
@@ -920,6 +1034,109 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
         require(any(t.startswith("clickhouse:") for t in row["declaration"]["tables"]),
                 "ClickHouse review must name ClickHouse tables", path)
         entries[row["path"]] = row
+    return entries
+
+
+def review_history(root, baseline, registry):
+    """Every reviewed transition the registry recorded after `baseline`, by path.
+
+    The registry keeps one row per path: the review of the latest change. A
+    pull request compares with its own base, so that row is the whole change.
+    A scheduled run compares two releases, and between them a path can change
+    several times, each under its own review that the next one replaced. Each
+    version of the registry committed since `baseline` is read and validated
+    as the current one is; an invalid past version fails the gate.
+    """
+    relative = "deploy/update/clickhouse-change-reviews.json"
+    commits = git(root, "log", "--format=%H", f"{baseline}..HEAD", "--", relative).split()
+    edges = {}
+    # Newest first: a pair reviewed twice keeps its latest declaration.
+    for commit in commits:
+        blob = base_bytes(root, commit, relative)
+        if blob is None:
+            continue
+        rows = review_rows(json.loads(blob), registry, f"{relative}@{commit[:12]}")
+        for path, row in rows.items():
+            edges.setdefault(path, {}).setdefault((row["before_sha256"], row["after_sha256"]), row["declaration"])
+    return edges
+
+
+RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def release_span_history(root, base, baseline, registry):
+    """The register history for a comparison of two releases, else None.
+
+    Only scripts/update-safety-base.sh's release-span path (a scheduled or
+    dispatched run on main) passes an exact release tag as --base; a pull
+    request, a push or a merge group passes a commit. A pull request's own
+    commits are not reviewed one by one, so there its change must match one
+    row exactly. The history is read only if a row does not match.
+    """
+    if not RELEASE_TAG.fullmatch(base or ""):
+        return None
+    return functools.cache(lambda: review_history(root, baseline, registry))
+
+
+def path_revisions(root, baseline, relative):
+    """The contents `relative` had at `baseline`, then after each commit since that changed it.
+
+    Oldest first, consecutive duplicates removed. Merge commits are included
+    (--full-history), so a pull request's merge is one revision.
+    """
+    commits = git(root, "log", "--full-history", "--reverse", "--format=%H", f"{baseline}..HEAD", "--", relative).split()
+    states = [base_bytes(root, baseline, relative)]
+    for commit in commits:
+        blob = base_bytes(root, commit, relative)
+        if blob != states[-1]:
+            states.append(blob)
+    return states
+
+
+def needs_review(relative, before, after, sources):
+    """Whether a pull request making exactly this change would need a review row."""
+    if before == after or excluded_source(relative, sources["exclusions"], after if after is not None else before):
+        return False
+    return bool((schema_statements(before) if source_blob(relative, before) else [])
+                or (schema_statements(after) if source_blob(relative, after) else []))
+
+
+def reviewed_chain(states, edges, relative, sources):
+    """The reviewed declarations along a chain through the actual revisions, or None.
+
+    A chain runs from the first revision to the last, only forward through
+    revisions the file actually had in this span. Each link is a transition a
+    review row records (from the registry's history), or one a pull request
+    could make without a review: the same rule the gate applies per pull
+    request. A row for contents the file never had in this span links nothing.
+    """
+    shas = [content_sha(state) for state in states]
+    reached = {0: []}
+    for later in range(1, len(states)):
+        for earlier in range(later):
+            if earlier not in reached:
+                continue
+            declaration = edges.get((shas[earlier], shas[later]))
+            if declaration is not None:
+                reached[later] = reached[earlier] + [declaration]
+                break
+            if not needs_review(relative, states[earlier], states[later], sources):
+                reached[later] = reached[earlier]
+                break
+    return reached.get(len(states) - 1)
+
+
+def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry, history=None):
+    """Require human declarations only for keyword-discovered statement sources.
+
+    `history`, a callable returning review_history(), lets a change that
+    spans several reviewed commits pass as a chain of those reviews. It is
+    called only when a review does not match the change exactly. Every link must be a validated
+    row; a gap, a changed hash or an unreviewed step fails as before.
+    """
+    path = DATA / "clickhouse-change-reviews.json"
+    source_registry(sources)
+    entries = review_rows(reviews, registry, path)
     candidates = clickhouse_review_candidates(root, changes, baseline, sources)
     missing = [row for row in candidates if row["path"] not in entries]
     require(not missing,
@@ -932,29 +1149,153 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
     for candidate in candidates:
         relative = candidate["path"]
         row = entries[relative]
-        require(all(row[key] == candidate[key] for key in ("before_sha256", "after_sha256")),
-                f"{relative}: review hashes do not match this exact base-to-head change", path)
-        value = row["declaration"]
-        required.append({"path": relative, "tables": value["tables"], "risk_classes": value["risk_classes"], "large_volume_rehearsal": True})
+        declarations = [row["declaration"]]
+        # An exact review is the whole change: no history is read for it.
+        if not all(row[key] == candidate[key] for key in ("before_sha256", "after_sha256")):
+            chain = None
+            # The current review must end at the head blob; earlier links come
+            # from the registry's own history, bound to the file's revisions.
+            if history is not None and row["after_sha256"] == candidate["after_sha256"]:
+                states = path_revisions(root, baseline, relative)
+                edges = {**history().get(relative, {}), (row["before_sha256"], row["after_sha256"]): row["declaration"]}
+                if content_sha(states[-1]) == candidate["after_sha256"]:
+                    chain = reviewed_chain(states, edges, relative, sources)
+            require(chain is not None,
+                    f"{relative}: review hashes do not match this exact base-to-head change, and no chain of reviewed "
+                    "changes through the file's revisions since the base leads from the base blob to the head blob", path)
+            declarations = chain
+        # Every reviewed link's tables are retained, not only the latest one's,
+        # in first-declared order (one declaration: exactly as declared).
+        tables = list(dict.fromkeys(table for value in declarations for table in value["tables"]))
+        classes = list(dict.fromkeys(risk for value in declarations for risk in value["risk_classes"]))
+        required.append({"path": relative, "tables": tables, "risk_classes": classes, "large_volume_rehearsal": True})
     return required
 
 
-def check_registry_models(apps, registry, mapping):
+def check_registry_models(apps, registry, mapping, inventory="oss"):
+    # EE-only apps are absent from the OSS inventory; the EE pass checks their rows.
+    optional = ("if_present", "unsupported_ee") if inventory == "oss" else ("if_present",)
     for row in registry["tables"]:
         if row["database"] != "postgres" or "model" not in row:
             continue
         try:
             model = apps.get_model(row["app_label"], row["model"])
         except LookupError as exc:
-            # Absent optional EE apps are not in the active OSS inventory.
+            # Absent optional EE apps are not in the active inventory.
             if row["app_label"] not in {a.label for a in apps.get_app_configs()} and any(
-                    app["label"] == row["app_label"] and app["condition"] == "if_present" for app in mapping["apps"]):
+                    app["label"] == row["app_label"] and app["condition"] in optional for app in mapping["apps"]):
                 continue
             raise GateError(f"{row['source']}: registered model {row['model']} no longer exists; "
                             "update deploy/update/high-volume-tables.json, retaining historical table coverage") from exc
         require(model._meta.db_table == row["table"],
                 f"{row['source']}: {row['app_label']}.{row['model']} table differs from registry",
                 "deploy/update/high-volume-tables.json, retaining historical table coverage")
+
+
+# Production OSS settings for loader children (tfc.settings.test deliberately enables EE).
+# License, telemetry, cloud-gateway and gateway URLs point at a closed loopback
+# port, so none of them can be reached from a child.
+GATE_ENV = {"DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
+            "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
+            "FUTURE_AGI_TELEMETRY_DISABLED": "true", "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
+            "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9", "FUTUREAGI_CLOUD_GATEWAY_URL": "http://127.0.0.1:9",
+            "AGENTCC_GATEWAY_INTERNAL_URL": "http://127.0.0.1:9", "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9",
+            "AGENTCC_GATEWAY_URL": "http://127.0.0.1:9"}
+# A fixed literal that only switches EE apps on (ee_loader.ee_feature_enabled). It is
+# never read from the environment or a secret, and validates as no license.
+EE_GATE_LICENSE = "update-safety-gate-not-a-license"
+# Parent license, cloud, activation and gateway (AGENTCC_*) settings, URLs and
+# keys alike, never reach a child, in either inventory.
+LICENSE_OR_CLOUD = re.compile(r"LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", re.I)
+CHILD_KEYS = {"real_django_loader", "installed", "linted", "migrations", "requirements", "deferred_ee"}
+EE_CALIBRATION_BUDGET = 180  # seconds, all tags together: the EE report must fit the 15-minute job.
+
+
+def gate_env(inventory):
+    require(inventory in ("oss", "ee"), f"unknown loader inventory {inventory!r}", "scripts/check_update_safety.py")
+    env = {key: value for key, value in os.environ.items() if not LICENSE_OR_CLOUD.search(key)}
+    env.update(GATE_ENV)
+    if inventory == "ee":
+        env["EE_LICENSE_KEY"] = EE_GATE_LICENSE
+    return env
+
+
+# argv: script source_root inputs inventory mode. "strict" (the PR gate) refuses on
+# the first GateError; "report" (calibration) records per-path findings instead.
+LOADER_CHILD = '''import contextlib, importlib.util, inspect, json, sys
+from pathlib import Path
+script, source_root, inputs_path = map(Path, sys.argv[1:4])
+inventory, mode = sys.argv[4:6]
+spec = importlib.util.spec_from_file_location("gate", script)
+gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+data = gate.document(inputs_path)
+try:
+    with contextlib.redirect_stdout(sys.stderr):
+        sys.path.insert(0, str(source_root / "futureagi"))
+        import django; django.setup()
+        from django.apps import apps
+        from django.conf import settings
+        from django.db.migrations.loader import MigrationLoader
+        loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
+        gate.check_migration_layout(apps, loader, settings, data["mapping"], inventory=inventory)
+        if mode == "strict":
+            # Today's registry matches today's models only, never a historical tag's.
+            gate.check_registry_models(apps, data["registry"], data["mapping"], inventory=inventory)
+        findings, requirements, deferred = [], [], []
+        for path in data["paths"]:
+            skipped = []
+            try:
+                required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"],
+                                                inventory=inventory, deferred=skipped)
+            except gate.GateError as exc:
+                if mode == "strict":
+                    raise
+                findings.append({"path": path, "status": "flagged", "message": str(exc)})
+                continue
+            deferred += skipped
+            requirements += required
+            findings.append({"path": path, "status": "deferred_ee" if skipped else "declared" if required else "passed",
+                             "requirements": required})
+        loaded = {Path(inspect.getfile(type(m))).resolve() for m in loader.disk_migrations.values()}
+        linted = [path for path in data["paths"] if (source_root / path).resolve() in loaded]
+except gate.GateError as exc:
+    if mode != "strict":
+        raise
+    print(json.dumps({"error": str(exc)}))
+    sys.exit(1)
+print(json.dumps({"real_django_loader": True, "installed": sorted(a.label for a in apps.get_app_configs()),
+                  "linted": linted, "migrations": findings, "requirements": requirements, "deferred_ee": deferred}))
+'''
+
+
+def loader_child(source_root, inventory, paths, mapping, registry, *, strict, timeout=180):
+    """One inventory's real loader in a fresh interpreter, so EE settings never enter the OSS process.
+
+    strict: a crash, nonzero exit, timeout or unreadable result is a GateError.
+    Otherwise it is returned as a not-loaded result and nothing is raised.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix="update-safety-gate-loader-") as temporary:
+            inputs = Path(temporary) / "inputs.json"
+            inputs.write_text(json.dumps({"mapping": mapping, "registry": registry, "paths": list(paths)}))
+            process = subprocess.run([sys.executable, "-I", "-B", "-c", LOADER_CHILD, str(Path(__file__).resolve()),
+                                      str(source_root), str(inputs), inventory, "strict" if strict else "report"],
+                                     env=gate_env(inventory), text=True, capture_output=True, timeout=timeout)
+        result = json.loads(process.stdout or "null")
+        if (not process.returncode and isinstance(result, dict) and result.get("real_django_loader") is True and
+                CHILD_KEYS <= set(result)):
+            return result
+        error = result.get("error") if isinstance(result, dict) else None
+        message = error or (process.stderr or "")[-4000:] or f"exit {process.returncode} without a result"
+    except subprocess.TimeoutExpired:
+        # Not str(exc): that repeats the whole child source.
+        message = f"timed out after {timeout} s"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        message = f"{type(exc).__name__}: {exc}"[-4000:]
+    message = f"{inventory.upper()} loader child: {message}"
+    if strict:
+        raise GateError(f"{message}; update the affected migration/settings (deploy/update/UPDATE_SAFETY.md)")
+    return {"real_django_loader": False, "loader_error": message}
 
 
 def django_gate(root, paths, mapping, registry):
@@ -968,7 +1309,15 @@ def django_gate(root, paths, mapping, registry):
     loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
     check_migration_layout(apps, loader, settings, mapping)
     check_registry_models(apps, registry, mapping)
-    return lint_migrations(loader, paths, root, registry, mapping)
+    deferred = []
+    result = lint_migrations(loader, paths, root, registry, mapping, deferred=deferred)
+    if deferred:
+        # EE-only apps (falcon_ai) load only in EE mode, which must not mix into this process.
+        ee = loader_child(root, "ee", deferred, mapping, registry, strict=True, timeout=180)
+        require(sorted(ee["linted"]) == sorted(deferred),
+                f"EE loader pass linted {sorted(ee['linted'])}, not the deferred {sorted(deferred)}", "scripts/check_update_safety.py")
+        result += ee["requirements"]
+    return result
 
 
 def calibrate_releases(root):
@@ -977,33 +1326,12 @@ def calibrate_releases(root):
     This is a developer calibration report, never product qualification. Source
     is isolated in a new empty directory; no checkout/reset/worktree mutation.
     No historical code is used as the driver or installed into the interpreter.
+    EE-only paths are recorded as deferred_ee; their EE loader result is report-only.
     """
-    child = '''import contextlib, importlib.util, json, sys
-from pathlib import Path
-script, source_root, inputs_path = map(Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location("gate", script)
-gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
-data = gate.document(inputs_path)
-with contextlib.redirect_stdout(sys.stderr):
-    sys.path.insert(0, str(source_root / "futureagi"))
-    import django; django.setup()
-    from django.apps import apps
-    from django.conf import settings
-    from django.db.migrations.loader import MigrationLoader
-    loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
-    gate.check_migration_layout(apps, loader, settings, data["mapping"])
-    findings = []
-    for path in data["paths"]:
-        try:
-            required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"])
-            findings.append({"path": path, "status": "declared" if required else "passed", "requirements": required})
-        except gate.GateError as exc:
-            findings.append({"path": path, "status": "flagged", "message": str(exc)})
-print(json.dumps({"real_django_loader": True, "migrations": findings}))
-'''
     mapping = document(root / DATA / "migration-apps.json")
+    registry = document(root / DATA / "high-volume-tables.json")
     sources = source_registry(document(root / DATA / "clickhouse-sources.json"))
-    reports, previous = [], "v1.47.1"
+    reports, previous, ee_spent = [], "v1.47.1", 0.0
     for minor in range(48, 56):
         tag = f"v1.{minor}.0"
         paths = [p for status, p in changed_paths(root, previous, tag) if status == "A" and migration_path(p)]
@@ -1025,14 +1353,18 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with target.open("xb") as output, stream.extractfile(member) as content:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
-            inputs = directory / "inputs.json"
-            inputs.write_text(json.dumps({"mapping": mapping,
-                                          "registry": document(root / DATA / "high-volume-tables.json"), "paths": paths}))
-            env = {**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
-                   "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
-                   "FUTURE_AGI_TELEMETRY_DISABLED": "true"}
-            process = subprocess.run([sys.executable, "-I", "-B", "-c", child, str(Path(__file__).resolve()), str(source), str(inputs)],
-                                     env=env, text=True, capture_output=True, timeout=180)
+            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=180)
+            deferred = oss.get("deferred_ee", [])
+            ee = None
+            if deferred:
+                # Report-only: no old tag was qualified in EE mode, so this never sets status.
+                remaining = EE_CALIBRATION_BUDGET - ee_spent
+                if remaining <= 0:
+                    ee = {"skipped": "budget"}
+                else:
+                    started = time.monotonic()
+                    ee = loader_child(source, "ee", deferred, mapping, registry, strict=False, timeout=min(90, remaining))
+                    ee_spent += time.monotonic() - started
             literal_requirements = []
             for relative in paths:
                 tree = ast.parse((source / relative).read_text())
@@ -1049,10 +1381,9 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                       "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
                       "clickhouse_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
-            if process.returncode:
-                report.update(real_django_loader=False, loader_error=process.stderr[-4000:])
-            else:
-                report.update(json.loads(process.stdout))
+            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "migrations", "deferred_ee") if key in oss})
+            if ee is not None:
+                report["ee"] = ee
             findings = report.get("migrations", [])
             declarations = [row["path"] for row in findings if row["status"] == "declared" or
                             (row["status"] == "flagged" and "reviewed declaration required" in row.get("message", ""))]
@@ -1097,6 +1428,12 @@ def main(argv=None):
         for status, path in changes:
             if not migration_path(path):
                 continue
+            restored = shipped_release_restore(root, path) if status == "M" else None
+            if restored:
+                # Release-tag restoration: the latest release's exact text, nothing new to declare.
+                print(f"update-safety: {path} is a release-tag restoration of {restored[0]} (blob {restored[1]}); "
+                      "the deploy baseline is verified separately", file=sys.stderr)
+                continue
             require(status == "A" or status == "M" and declaration_only_addition(root, baseline, path),
                     "existing migration changed/deleted: deployed histories are immutable", "add a new migration instead of editing the existing migration")
             migrations.append(path)
@@ -1112,7 +1449,8 @@ def main(argv=None):
             sources = document(root / DATA / "clickhouse-sources.json")
             check_source_coverage(root, sources)
             rehearsals += check_clickhouse_changes(root, changes, baseline, sources,
-                                                  document(root / DATA / "clickhouse-change-reviews.json"), registry)
+                                                  document(root / DATA / "clickhouse-change-reviews.json"), registry,
+                                                  history=release_span_history(root, args.base, baseline, registry))
         if args.django:
             # AppConfig.ready() diagnostics must not corrupt the JSON API.
             with contextlib.redirect_stdout(sys.stderr):

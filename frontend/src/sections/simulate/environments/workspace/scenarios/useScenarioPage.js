@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
 import { selectableRowIds } from "./scenarios.constants";
+import { ageGroupLabel } from "./personaLabels";
 
 /**
  * The server-pagination seam.
@@ -24,6 +25,7 @@ import { selectableRowIds } from "./scenarios.constants";
  */
 export const PAGE_SIZE = 25;
 const EMPTY_LABELS = {};
+const EMPTY_FIELDS = [];
 
 export default function useScenarioPage({
   jobId,
@@ -34,7 +36,15 @@ export default function useScenarioPage({
   page = 0,
   pageSize = PAGE_SIZE,
 } = {}) {
-  const query = useHarnessScenarios({ jobId, page, pageSize, search, groupBy, ordering, filters });
+  const query = useHarnessScenarios({
+    jobId,
+    page,
+    pageSize,
+    search,
+    groupBy,
+    ordering,
+    filters,
+  });
   const data = query.data;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -50,7 +60,22 @@ export default function useScenarioPage({
   // Whole-suite total per section name, so a header reads "240 scenarios" even
   // when the page holds only a slice of that group.
   const groupCounts = useMemo(
-    () => Object.fromEntries(groups.map((g) => [g.name, g.total])),
+    () => Object.fromEntries(groups.map((group) => [group.name, group.total])),
+    [groups],
+  );
+
+  const groupCountsByKey = useMemo(
+    () =>
+      Object.fromEntries(
+        groups
+          .filter(
+            (group) =>
+              typeof group.key === "string" &&
+              group.key.length > 0 &&
+              typeof group.total === "number",
+          )
+          .map((group) => [group.key, group.total]),
+      ),
     [groups],
   );
 
@@ -64,9 +89,18 @@ export default function useScenarioPage({
       const name = row.group ?? "";
       const last = out[out.length - 1];
       if (last && last.name === name) last.rows.push(row);
-      else out.push({ id: `${appliedGroupBy}:${name}`, name, label: levelLabels[name] ?? name, rows: [row] });
+      else {
+        const label =
+          appliedGroupBy === "age"
+            ? ageGroupLabel(name)
+            : levelLabels[name] ?? name;
+        out.push({ id: `${appliedGroupBy}:${name}`, name, label, rows: [row] });
+      }
     }
-    return out.map((g) => ({ ...g, totalInGroup: groupCounts[g.name] ?? g.rows.length }));
+    return out.map((g) => ({
+      ...g,
+      totalInGroup: groupCounts[g.name] ?? g.rows.length,
+    }));
   }, [rows, appliedGroupBy, groupCounts, levelLabels]);
 
   // Rows only the unsaved changes add can't be selected, so the page's
@@ -83,6 +117,7 @@ export default function useScenarioPage({
     refetch: query.refetch,
     error: query.error,
     groupCounts,
+    groupCountsByKey,
     pageGroups,
     pageIds,
     fields,
@@ -90,5 +125,10 @@ export default function useScenarioPage({
     groupBy: appliedGroupBy,
     scenarioEditing,
     levelLabels,
+    // Lifecycle counts over the whole suite; null on an environment that is not versioned.
+    proofCounts: data?.proofCounts ?? null,
+    mustPassSummary: data?.mustPassSummary ?? null,
+    qualityReviewCounts: data?.qualityReviewCounts ?? null,
+    privateFields: data?.privateFields ?? EMPTY_FIELDS,
   };
 }

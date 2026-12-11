@@ -159,6 +159,29 @@ def test_rerun_attempt_keeps_its_full_infrastructure_retry_budget(
 
 
 @pytest.mark.django_db
+def test_a_rerun_records_that_the_hosted_harness_records_the_run(
+    auth_client, finished_run, calls, workflow
+):
+    # A run started before runs recorded who records their results, so the
+    # rerun's own write is what records it.
+    chosen, _ = calls
+    execution_id = finished_run.test_execution_id
+    metadata = dict(
+        TestExecution.no_workspace_objects.get(id=execution_id).execution_metadata
+    )
+    metadata.pop("result_sink", None)
+    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+        execution_metadata=metadata
+    )
+
+    response = _rerun(auth_client, finished_run, chosen)
+
+    assert response.status_code == 202, response.content
+    execution = TestExecution.no_workspace_objects.get(id=execution_id)
+    assert execution.execution_metadata["result_sink"] == "hosted_harness"
+
+
+@pytest.mark.django_db
 def test_rerun_is_refused_while_the_previous_workflow_is_still_exiting(
     auth_client, finished_run, calls, workflow
 ):
@@ -228,7 +251,17 @@ def test_launch_failure_before_a_new_attempt_fails_the_chosen_call_with_its_reas
     assert finished_run.failure["code"] == "hosted_launch_failed"
     chosen.refresh_from_db()
     assert chosen.status == CallExecution.CallStatus.FAILED
-    assert chosen.ended_reason == finished_run.failure["message"]
+    assert (
+        chosen.error_message
+        == finished_run.failure["message"]
+        == (
+            "The hosted run could not launch after its bounded retries; no call was attempted."
+        )
+    )
+    assert chosen.ended_reason == (
+        "Stopped — an issue occurred while running this. Run it again; "
+        "it doesn't count against the agent."
+    )
     assert _status(CallExecution, other) == CallExecution.CallStatus.COMPLETED
     assert (
         _status(TestExecution, finished_run.test_execution)

@@ -53,6 +53,17 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "created_at", "updated_at")
 
+    def to_internal_value(self, data):
+        # A misspelled top-level field would otherwise be dropped and the run
+        # started without it; name it instead, as `configuration` does.
+        if hasattr(data, "keys"):
+            unknown = sorted(set(data.keys()) - set(self.fields))
+            if unknown:
+                raise serializers.ValidationError(
+                    {key: ["Unknown field."] for key in unknown}
+                )
+        return super().to_internal_value(data)
+
     def _test_execution_queryset(self):
         request = self.context.get("request")
         queryset = TestExecution.objects.select_related(
@@ -158,6 +169,13 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "result",
             "configuration",
         ]
+        read_only_fields = (
+            "agent_optimiser",
+            "agent_optimiser_run",
+            "test_execution",
+            "status",
+            "result",
+        )
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):
@@ -182,6 +200,9 @@ class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):
         ]
 
     def get_no_of_trials(self, obj):
+        trial_count = getattr(obj, "trial_count", None)
+        if trial_count is not None:
+            return trial_count
         return obj.trials.count()
 
 
@@ -458,6 +479,18 @@ class AgentPromptOptimiserTrialScenarioRowSerializer(serializers.Serializer):
     )
 
 
+class AgentPromptOptimiserNotMeasuredSerializer(serializers.Serializer):
+    """An eval a trial ran on a call but could not grade (refused unsent)."""
+
+    id = serializers.CharField(
+        required=False,
+        help_text="The listed row's id; absent when no eval of the call was graded.",
+    )
+    row_id = serializers.CharField(help_text="The call execution's id.")
+    eval = serializers.CharField()
+    reason = serializers.CharField()
+
+
 class AgentPromptOptimiserTrialScenariosResultSerializer(
     AgentPromptOptimiserTrialHeaderSerializer
 ):
@@ -465,6 +498,7 @@ class AgentPromptOptimiserTrialScenariosResultSerializer(
     column_config = AgentPromptOptimiserColumnConfigSerializer(
         many=True, read_only=True
     )
+    not_measured = AgentPromptOptimiserNotMeasuredSerializer(many=True, read_only=True)
 
 
 class AgentPromptOptimiserTrialScenariosResponseSerializer(serializers.Serializer):

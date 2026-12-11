@@ -15,6 +15,8 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from functools import wraps
+
 from django.apps import apps
 from django.conf import settings
 from django.conf.urls.static import static
@@ -25,15 +27,18 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
+from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
-from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.health import (
     AuthenticatedHealthView,
+    AuthStackHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
+from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
 from tracer.views.clickhouse_health import ClickHouseHealthView
@@ -56,7 +61,35 @@ info_api = openapi.Info(
     ),
 )
 SWAGGER_URL = "http://localhost:8000"
-schema_view = get_schema_view(info_api, public=True, url=SWAGGER_URL)
+schema_view = get_schema_view(
+    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+)
+
+
+def _cache_public_schema(view_factory, *args):
+    view = view_factory(*args)
+    cached = view_factory(
+        *args, cache_timeout=24 * 60 * 60, cache_kwargs={"cache": "openapi"}
+    )
+
+    @wraps(view)
+    def serve_schema(request, *args, **kwargs):
+        # A page-cache hit runs before DRF authentication. Requests supplying
+        # credentials must still have them checked on every call.
+        if "Authorization" in request.headers or "X-Api-Key" in request.headers:
+            return view(request, *args, **kwargs)
+        # Settings without the schema cache (e.g. tests) serve uncached.
+        if "openapi" not in settings.CACHES:
+            return view(request, *args, **kwargs)
+        return cached(request, *args, **kwargs)
+
+    return serve_schema
+
+
+# TfcConfig.ready() has made admin.site a TfcAdminSite already; repeating it
+# here (then a no-op) builds the admin URLs below from that site even if this
+# module is imported before that ready() runs.
+install_default_site()
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
@@ -70,17 +103,23 @@ urlpatterns = [
     # ===========================================
     # Application Routes
     # ===========================================
-    path("admin/", admin.site.urls),
+    # ADMIN_ENABLED=false leaves the admin unregistered: admin/ answers 404.
+    *(
+        [path("admin/", admin.site.urls)]
+        if getattr(settings, "ADMIN_ENABLED", True)
+        else []
+    ),
     path("accounts/", include("accounts.urls")),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
+    path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
-        schema_view.without_ui(cache_timeout=0),
+        _cache_public_schema(schema_view.without_ui),
         name="schema-json",
     ),
-    path("docs/", schema_view.with_ui("swagger", cache_timeout=0), name="swagger"),
+    path("docs/", _cache_public_schema(schema_view.with_ui, "swagger"), name="swagger"),
     path("sdk/", include("sdk.urls")),
     path("tracer/", include("tracer.urls")),
     # Langfuse SDK compat: the SDK defaults to /api/public/otel/v1/traces
@@ -119,6 +158,7 @@ urlpatterns = [
     path("saml2_auth/", include("saml2_auth.urls")),
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),

@@ -18,6 +18,11 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_ONLY,
+    marked_row_sql,
+)
 
 
 def usage_column(item):
@@ -114,6 +119,21 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         params.update(exclusion_params)
         time_condition = """start_time >= fromUnixTimestamp64Micro(%(usage_start_us)s)
             AND start_time < fromUnixTimestamp64Micro(%(usage_end_us)s)"""
+        sim_select = ""
+        sim_having = ""
+        if self.simulation_filter in (
+            SIMULATION_FILTER_EXCLUDE,
+            SIMULATION_FILTER_ONLY,
+        ):
+            sim_select = (
+                f",\n                        toUInt8({marked_row_sql(map_column='attrs_string')}) "
+                "AS is_sim_marked"
+            )
+            sim_having = (
+                " AND countIf(live.is_sim_marked = 1) = 0"
+                if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+                else " AND countIf(live.is_sim_marked = 1) > 0"
+            )
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""
         fields = [
@@ -156,7 +176,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     {usage_aggregate_sql(prefix="live.", coverage="live.usage_coverage")}
                 FROM (
                     SELECT {source_columns},
-                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage
+                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}
                     FROM spans FINAL
                     PREWHERE {self.project_filter_sql()}
                         AND trace_id IN (
@@ -168,7 +188,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     WHERE is_deleted = 0
                 ) AS live
                 GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0
+                HAVING countIf({root_condition}) > 0{sim_having}
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """

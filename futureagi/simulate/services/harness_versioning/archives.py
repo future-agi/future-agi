@@ -34,9 +34,21 @@ MAX_ARCHIVE_ENTRIES = 1_000_000
 MAX_ARCHIVE_INFLATED_BYTES = 512 * 1024 * 1024
 
 SUITE_ROOTS = ("scenarios/", "scenario/")
-SUITE_FILES = frozenset({"scenarios.json", "coverage.json", "proofs.json"})
+# dropped.json: scenarios a rebuild dropped for a removed capability, kept to restore them. scenario-proofs.json: the
+# build's own proofs of each case on its sealed runtime (live), kept with the suite they prove.
+SUITE_FILES = frozenset(
+    {
+        "scenarios.json",
+        "coverage.json",
+        "proofs.json",
+        "dropped.json",
+        "scenario-proofs.json",
+    }
+)
 
 SEALED_ROOTS = ("environment-bundle/", "generic-harness/certified-bundle/")
+# The contract a bundle was sealed and certified with: a build can amend the authored one while it builds.
+SEALED_CONTRACT = "environment-bundle/contract.json"
 SEALED_FILES = frozenset(
     {
         "runtime-validation.json",
@@ -46,6 +58,7 @@ SEALED_FILES = frozenset(
         "generic-harness/action-certification.json",
         "generic-harness/repair-history.json",
         "generic-harness/setup-checks-passed.json",
+        "rl-serve.json",
     }
 )
 SEALED_PREFIXES = (
@@ -111,19 +124,30 @@ def _member_path(name: str) -> str:
     return "/".join(parts)
 
 
-def read_archive(body: bytes) -> dict[str, bytes]:
+def read_archive(
+    body: bytes,
+    *,
+    max_inflated_bytes: int | None = None,
+    forbidden_roots: tuple[str, ...] = (),
+) -> dict[str, bytes]:
     """Every regular file in a tar.gz, after the workspace member rules and size caps."""
+    # Read the cap at call time so settings and tests that change it apply.
+    cap = (
+        MAX_ARCHIVE_INFLATED_BYTES if max_inflated_bytes is None else max_inflated_bytes
+    )
     files: dict[str, bytes] = {}
     inflated = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            for path, member in _regular_members(archive):
+            for path, member in _regular_members(
+                archive, forbidden_roots=forbidden_roots
+            ):
                 if not path or path in files:
                     raise _invalid(member.name)
                 if len(files) >= MAX_ARCHIVE_FILES:
                     raise _too_large()
                 inflated += member.size
-                if inflated > MAX_ARCHIVE_INFLATED_BYTES:
+                if inflated > cap:
                     raise _too_large()
                 source = archive.extractfile(member)
                 files[path] = source.read() if source is not None else b""
@@ -157,20 +181,20 @@ def archive_stats(body: bytes) -> dict[str, int | bool]:
 
 def pack_archive(files: Files) -> bytes:
     """A deterministic tar.gz: sorted members, fixed modes, owners and timestamps."""
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for path in sorted(files, key=PurePosixPath):
-            data = files[path]
-            info = tarfile.TarInfo(path)
-            info.size = len(data)
-            info.mode = 0o644
-            info.mtime = 0
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            archive.addfile(info, io.BytesIO(data))
     out = io.BytesIO()
     with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as zipped:
-        zipped.write(raw.getvalue())
+        with tarfile.open(
+            fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT
+        ) as archive:
+            for path in sorted(files, key=PurePosixPath):
+                data = files[path]
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                info.mode = 0o644
+                info.mtime = 0
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                archive.addfile(info, io.BytesIO(data))
     return out.getvalue()
 
 
@@ -240,13 +264,61 @@ def suite_key(organization_id: object, job_id: object, body: bytes) -> str:
     return f"harness-suites/{organization_id}/{job_id}/{sha256_hex(body)}.tar.gz"
 
 
+# Where a build's sealed bundle is kept; a READY cache row a run filled points elsewhere.
+SEALED_PREFIX = "harness-sealed/"
+
+
 def sealed_key(organization_id: object, job_id: object, body: bytes) -> str:
     # Content-addressed copy of a build's sealed bundle; READY cache rows point at it.
-    return f"harness-sealed/{organization_id}/{job_id}/{sha256_hex(body)}.tar.gz"
+    return f"{SEALED_PREFIX}{organization_id}/{job_id}/{sha256_hex(body)}.tar.gz"
 
 
 def pair_key(organization_id: object, job_id: object, body: bytes) -> str:
     return f"harness-authoring/{organization_id}/{job_id}/{sha256_hex(body)}.tar.gz"
+
+
+# Where the platform writes the archive a job's ``authoring_object_key`` names: its
+# own pairs and authoring output, and a run's assembled archive.
+AUTHORING_KEY_ROOTS = ("harness-authoring", "harness-assembled")
+# Where the platform writes the sealed bundle ``sealed_bundle_object_key`` names: a
+# build's kept copy, or a READY cache row's bundle.
+SEALED_KEY_ROOTS = (SEALED_PREFIX.rstrip("/"), "harness-bundles")
+
+
+def own_key(job: object, key: object, roots: tuple[str, ...]) -> str:
+    """``key`` when it is under one of ``roots`` for the job's organization and the
+    job or its environment, else "". A run carries its environment's keys."""
+    key = str(key or "").strip()
+    organization_id = str(getattr(job, "organization_id", None) or "")
+    if not key or not organization_id:
+        return ""
+    owners = {
+        str(one)
+        for one in (getattr(job, "id", None), getattr(job, "environment_id", None))
+        if one
+    }
+    parts = key.split("/")
+    if len(parts) < 3 or parts[0] not in roots or parts[1] != organization_id:
+        return ""
+    if len(parts) == 3:
+        # An older archive is named after its job alone.
+        own = parts[2] in {f"{owner}.tar.gz" for owner in owners}
+    else:
+        own = parts[2] in owners and all(
+            part not in ("", ".", "..") for part in parts[3:]
+        )
+    return key if own else ""
+
+
+def own_authoring_key(job: object) -> str:
+    """The job's ``authoring_object_key`` when the platform wrote it for this job."""
+    metadata = (getattr(job, "payload", None) or {}).get("metadata") or {}
+    return own_key(job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS)
+
+
+def own_sealed_key(job: object, metadata: Mapping[str, object]) -> str:
+    """``metadata``'s ``sealed_bundle_object_key`` when written for this job."""
+    return own_key(job, metadata.get("sealed_bundle_object_key"), SEALED_KEY_ROOTS)
 
 
 def put_archive(key: str, body: bytes) -> None:
@@ -277,13 +349,21 @@ def archive_size(key: str) -> int | None:
     return int(getattr(stat, "size", 0) or 0)
 
 
-def _regular_members(archive: tarfile.TarFile):
+def _regular_members(
+    archive: tarfile.TarFile, *, forbidden_roots: tuple[str, ...] = ()
+):
     for count, member in enumerate(archive, start=1):
         if count > MAX_ARCHIVE_ENTRIES:
             raise _too_large()
         if member.issym() or member.islnk() or member.isdev():
             raise _invalid(member.name)
         path = _member_path(member.name)
+        if path.split("/", 1)[0] in forbidden_roots:
+            raise HostedHarnessError(
+                "archive_unexpected_path",
+                "the archive holds a runtime directory",
+                status_code=422,
+            )
         if member.isfile():
             yield path, member
 
@@ -311,6 +391,35 @@ def read_members(body: bytes, paths: set[str], max_size: int) -> dict[str, bytes
             if path in paths and member.size <= max_size:
                 source = archive.extractfile(member)
                 found[path] = source.read() if source is not None else b""
+    return found
+
+
+def stream_members(key: str, paths: set[str], max_size: int) -> dict[str, bytes]:
+    """The named regular members of at most ``max_size`` bytes, read off the stored
+    archive as it streams: reading stops once every named member has been passed, and
+    nothing but those members is held in memory. Stored archives are packed with sorted
+    members (``pack_archive``), so reading also stops at the first member that sorts
+    after every named one: an archive missing one of them is not read to its end."""
+    found: dict[str, bytes] = {}
+    passed: set[str] = set()
+    last = max((PurePosixPath(path) for path in paths), default=None)
+    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+    try:
+        with tarfile.open(fileobj=response, mode="r|gz") as archive:
+            for path, member in _regular_members(archive):
+                if last is None or PurePosixPath(path) > last:
+                    break
+                if path not in paths:
+                    continue
+                if member.size <= max_size:
+                    source = archive.extractfile(member)
+                    found[path] = source.read() if source is not None else b""
+                passed.add(path)
+                if passed >= paths:
+                    break
+    finally:
+        response.close()
+        response.release_conn()
     return found
 
 

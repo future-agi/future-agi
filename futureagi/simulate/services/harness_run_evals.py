@@ -25,6 +25,7 @@ dispatch with nothing to do.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -37,10 +38,14 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.harness_evals import regrade_mapping
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    merge_grading_snapshot,
+)
 
 # The one predicate for "this call already holds a sealed verdict for this
 # config" (``simulate/utils/verdicts.py::has_stored_verdict``).
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -246,6 +251,16 @@ def _clear_queued_stamps(
     previous = previous or {}
     try:
         with transaction.atomic():
+            run_id = reopened_run_id or test_execution_id
+            if run_id is not None:
+                # The run row before its calls, as on the batch and rerun
+                # paths. It may be gone, so no `get`.
+                (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=run_id)
+                    .values_list("id", flat=True)
+                    .first()
+                )
             # No `of=` needed: CallExecution has no workspace or organization
             # FK, so the manager adds no join to lock.
             calls = list(
@@ -335,6 +350,7 @@ def _dispatch_batch_after_commit(
     test_execution_id: str,
     previous: dict[str, dict[str, dict[str, Any]]] | None = None,
     run_reopened: bool = False,
+    previous_grading_snapshot: Any = _ABSENT,
 ) -> None:
     """The ``transaction.on_commit`` callback: dispatch the whole batch in
     order, stopping at the first hand-off failure.
@@ -410,11 +426,36 @@ def _dispatch_batch_after_commit(
                     ),
                     test_execution_id=test_execution_id,
                 )
+            if index == 0 and previous_grading_snapshot is not _ABSENT:
+                try:
+                    with transaction.atomic():
+                        locked_exec = (
+                            TestExecution.objects.select_for_update()
+                            .only("id", "execution_metadata")
+                            .get(id=test_execution_id)
+                        )
+                        exec_meta = (
+                            dict(locked_exec.execution_metadata)
+                            if isinstance(locked_exec.execution_metadata, dict)
+                            else {}
+                        )
+                        exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
+                        locked_exec.execution_metadata = exec_meta
+                        locked_exec.save(update_fields=["execution_metadata"])
+                except Exception:  # noqa: BLE001 - best-effort snapshot restore
+                    logger.exception(
+                        "harness_run_eval_snapshot_restore_failed",
+                        test_execution_id=test_execution_id,
+                    )
             return
 
 
 def queue_eval_for_finished_calls(
-    test_execution: TestExecution, eval_config: SimulateEvalConfig
+    test_execution: TestExecution,
+    eval_config: SimulateEvalConfig,
+    *,
+    keep_replaced: bool,
+    replaced_by=None,
 ) -> dict[str, int]:
     """Queue one grading job per finished call of this run that is eligible.
 
@@ -422,13 +463,20 @@ def queue_eval_for_finished_calls(
     completed_calls}``; the four skip/queue counts partition ``completed_calls``.
     One config of ``queue_evals_for_finished_calls``, which holds the rules.
     """
-    return queue_evals_for_finished_calls(test_execution, [eval_config])[
-        str(eval_config.id)
-    ]
+    return queue_evals_for_finished_calls(
+        test_execution,
+        [eval_config],
+        keep_replaced=keep_replaced,
+        replaced_by=replaced_by,
+    )[str(eval_config.id)]
 
 
 def queue_evals_for_finished_calls(
-    test_execution: TestExecution, eval_configs: list[SimulateEvalConfig]
+    test_execution: TestExecution,
+    eval_configs: list[SimulateEvalConfig],
+    *,
+    keep_replaced: bool,
+    replaced_by=None,
 ) -> dict[str, dict[str, int]]:
     """Queue the eligible finished calls of this run for each of ``eval_configs``
     in one pass, one grading job per call carrying every config queued for it,
@@ -452,6 +500,13 @@ def queue_evals_for_finished_calls(
     - ``queued`` means stamped and scheduled, not delivered to the broker; a
       dispatch that fails afterwards puts its call (and the rest of the
       batch) back as it was, but the returned count is not corrected.
+
+    It never replaces an answer: a stored verdict is never queued. It does
+    set a failed, denied, skipped or timed-out slot pending. With
+    ``keep_replaced`` that slot is kept first as the run's own score,
+    replaced (``replaced_by`` names the user, when there is one). Every
+    caller states the choice; if this function ever replaces an answer, the
+    callers that pass ``False`` must be looked at again.
 
     Backstops for any other caller: each ``eval_config`` must be this run's own
     and have something to grade (``regrade_mapping``), and the run must not be
@@ -508,7 +563,24 @@ def queue_evals_for_finished_calls(
         config_id: {} for config_id in config_ids
     }
     run_reopened = False
+    # Local import: the store imports `scoring_status`, which imports this module.
+    from simulate.services.eval_result_store import (
+        keep_replaced_verdicts,
+        replaced_verdict_rows,
+    )
+
+    replacement_id = uuid.uuid4()
+    replaced_at = timezone.now()
+    configs_by_key = {str(eval_config.id): eval_config for eval_config in eval_configs}
+    replaced_rows = []
     with transaction.atomic():
+        # The run row first, then its calls: the batch and rerun paths lock
+        # execution -> call, so taking them the other way round can deadlock.
+        locked_exec = (
+            TestExecution.objects.select_for_update()
+            .only("id", "execution_metadata")
+            .get(id=test_execution.id)
+        )
         finished_calls = list(
             CallExecution.objects.select_for_update(of=("self",))
             .filter(
@@ -592,8 +664,24 @@ def queue_evals_for_finished_calls(
                     continue
                 # What the call holds now, so a dispatch that fails can put it
                 # back instead of leaving a placeholder nothing will ever fill.
+                entry = outputs.get(config_id, _ABSENT)
+                kept = (
+                    replaced_verdict_rows(
+                        call_execution=call_execution,
+                        slots={config_id: entry},
+                        eval_configs=configs_by_key,
+                        organization_id=test_execution.run_test.organization_id,
+                        workspace_id=test_execution.run_test.workspace_id,
+                        replacement_id=replacement_id,
+                        replaced_at=replaced_at,
+                        replaced_by=replaced_by,
+                    )
+                    if keep_replaced and entry is not _ABSENT
+                    else []
+                )
+                replaced_rows.extend(kept)
                 previous[config_id][str(call_execution.id)] = {
-                    "entry": outputs.get(config_id, _ABSENT),
+                    "entry": entry,
                     **before,
                     "stamp": (metadata.get(EVAL_QUEUED_KEY) or {}).get(
                         config_id, _ABSENT
@@ -605,7 +693,7 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = {"status": "pending"}
+                outputs[config_id] = pending_placeholder(outputs.get(config_id))
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True
@@ -626,6 +714,7 @@ def queue_evals_for_finished_calls(
             CallExecution.objects.bulk_update(
                 to_stamp, ["call_metadata", "eval_outputs", "updated_at"]
             )
+            keep_replaced_verdicts(replaced_rows)
 
         for config_id in config_ids:
             counts[config_id]["queued"] = len(stamped[config_id])
@@ -639,6 +728,28 @@ def queue_evals_for_finished_calls(
                 status=TestExecution.ExecutionStatus.COMPLETED,
             ).update(status=TestExecution.ExecutionStatus.EVALUATING)
         )
+        # If this run already carries a grading snapshot, record the newly
+        # queued configs' hashes so later edits to them surface as drift.
+        previous_grading_snapshot: Any = _ABSENT
+        if to_stamp:
+            exec_meta = (
+                dict(locked_exec.execution_metadata)
+                if isinstance(locked_exec.execution_metadata, dict)
+                else None
+            )
+            if exec_meta is not None and GRADING_SNAPSHOT_KEY in exec_meta:
+                queued_configs = [
+                    cfg
+                    for cfg, cid in zip(eval_configs, config_ids, strict=True)
+                    if stamped[cid]
+                ]
+                if queued_configs:
+                    previous_grading_snapshot = exec_meta[GRADING_SNAPSHOT_KEY]
+                    exec_meta[GRADING_SNAPSHOT_KEY] = merge_grading_snapshot(
+                        previous_grading_snapshot, queued_configs
+                    )
+                    locked_exec.execution_metadata = exec_meta
+                    locked_exec.save(update_fields=["execution_metadata"])
 
         # Scheduled here, while the stamp is still inside this transaction,
         # but not RUN here: `transaction.on_commit` defers this until the
@@ -658,7 +769,11 @@ def queue_evals_for_finished_calls(
             # line with `func.__qualname__`, which a partial does not have.
             def _dispatch_this_batch():
                 _dispatch_batch_after_commit(
-                    batch, execution_id, previous, run_reopened
+                    batch,
+                    execution_id,
+                    previous,
+                    run_reopened,
+                    previous_grading_snapshot,
                 )
 
             transaction.on_commit(_dispatch_this_batch, robust=True)

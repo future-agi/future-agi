@@ -14,13 +14,14 @@ import {
   Box,
   Button,
   Link,
-  Stack,
   ToggleButton,
   ToggleButtonGroup,
-  Typography,
   useMediaQuery,
 } from "@mui/material";
+import EmptyState from "src/components/empty-state";
+import InsightsReplayScope from "src/components/insights-replay-scope";
 import { paths } from "src/routes/paths";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
@@ -134,6 +135,7 @@ function RunPane({
       unit={run.unit || unit}
       scope={launch ? { label: launch.label, filters: launch.filters } : null}
       creating={!taskId}
+      launched={Boolean(launch)}
       onRunAgain={
         RERUNNABLE_STATES.has(run.status) &&
         run.questions.every((q) => q.configId)
@@ -167,25 +169,30 @@ RunPane.propTypes = {
 
 function Welcome({ onNew }) {
   return (
-    <Box sx={{ px: 3, pt: 6, maxWidth: 640, mx: "auto" }}>
-      <Typography variant="m1" component="h1" sx={{ fontWeight: 600 }}>
-        Ask Jev a question about each row
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-        Open Traces, Sessions or Users, narrow the view to the rows you care
-        about, then choose Evaluate → Ask a question. Jev answers for each row
-        it reads, a sample of the view or every row. The first answers come in
-        seconds and land on a timeline where the patterns show.
-      </Typography>
-      <Stack direction="row" spacing={1} sx={{ mt: 2.5 }}>
-        <Button variant="contained" onClick={() => onNew("sessions")}>
+    <EmptyState
+      icon="solar:chat-round-line-linear"
+      title="Ask Jev a question about each row"
+      description="Jev answers your question for each row it reads, from a sample of a view or every row."
+      // Asking from a view (Evaluate → Ask a question) and the timeline are
+      // explained in the docs, not here.
+      docsHref="https://docs.futureagi.com/docs/observe/features/instant-eval"
+      docsLabel="How Ask Jev works"
+      action={
+        <Button
+          variant="contained"
+          color="primary"
+          size="small"
+          onClick={() => onNew("sessions")}
+        >
           Ask about recent sessions
         </Button>
-        <Button variant="outlined" onClick={() => onNew("traces")}>
+      }
+      secondaryAction={
+        <Button variant="outlined" size="small" onClick={() => onNew("traces")}>
           Ask about recent traces
         </Button>
-      </Stack>
-    </Box>
+      }
+    />
   );
 }
 
@@ -527,14 +534,18 @@ export default function AskPage() {
   // The composer stays mounted while its run starts, so a failed start
   // keeps the question as typed.
   const composer = isNew && (
+    // Fills the pane, so the composer's action row sits at its bottom from
+    // the start and the questions growing above it never move it.
     <Box
       sx={{
         px: 3,
         pt: 2.5,
-        pb: 4,
         maxWidth: 1180,
+        width: "100%",
         mx: "auto",
-        display: pending ? "none" : "block",
+        flexGrow: 1,
+        display: pending ? "none" : "flex",
+        flexDirection: "column",
       }}
     >
       {seedKey && !handedOff && (
@@ -550,7 +561,7 @@ export default function AskPage() {
           value={unit}
           onChange={(_, next) => next && switchUnit(next)}
           aria-label="What to ask about"
-          sx={{ mb: 2.5 }}
+          sx={{ mb: 2.5, alignSelf: "flex-start" }}
         >
           {UNIT_CHOICES.map((choice) => (
             <ToggleButton key={choice} value={choice}>
@@ -641,37 +652,59 @@ export default function AskPage() {
     content = null;
   }
 
+  // Session Replay records the page as an empty box, portals included.
   return (
-    <Box sx={{ display: "flex", height: "100%", minHeight: 0 }}>
-      <AskRail
-        projectId={observeId}
-        configsById={configsById}
-        selectedId={isNew ? null : runId}
-        openProgress={openProgress}
-        collapsed={collapsed}
-        onToggle={toggleRail}
-        onNew={() => startOver()}
-        onRecreate={(runItem) => recreateQuestions(runItem.items, runItem.unit)}
-        onOpen={(runItem) =>
-          go({
-            [ASK_RUN_PARAM]: runItem.taskId,
-            [ASK_UNIT_PARAM]: runItem.unit,
-          })
-        }
-      />
-      <Box sx={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-        {startError && !isNew && (
-          <Alert
-            severity="error"
-            onClose={() => setStartError(null)}
-            sx={{ mx: 3, mt: 2.5 }}
-          >
-            {startError}
-          </Alert>
-        )}
-        {composer}
-        {content}
+    <InsightsReplayScope>
+      <Box
+        {...INSIGHTS_REPLAY_BLOCK_PROPS}
+        sx={{ display: "flex", height: "100%", minHeight: 0 }}
+      >
+        <AskRail
+          projectId={observeId}
+          configsById={configsById}
+          selectedId={isNew ? null : runId}
+          openProgress={openProgress}
+          collapsed={collapsed}
+          onToggle={toggleRail}
+          onNew={() => startOver()}
+          onRecreate={(runItem) =>
+            recreateQuestions(runItem.items, runItem.unit)
+          }
+          onOpen={(runItem) =>
+            go({
+              [ASK_RUN_PARAM]: runItem.taskId,
+              [ASK_UNIT_PARAM]: runItem.unit,
+            })
+          }
+        />
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            overflowY: "auto",
+            ...(composer &&
+              !pending && {
+                display: "flex",
+                flexDirection: "column",
+                // A question box focused as it is added scrolls clear of the
+                // composer's pinned action row.
+                scrollPaddingBottom: 160,
+              }),
+          }}
+        >
+          {startError && !isNew && (
+            <Alert
+              severity="error"
+              onClose={() => setStartError(null)}
+              sx={{ mx: 3, mt: 2.5 }}
+            >
+              {startError}
+            </Alert>
+          )}
+          {composer}
+          {content}
+        </Box>
       </Box>
-    </Box>
+    </InsightsReplayScope>
   );
 }

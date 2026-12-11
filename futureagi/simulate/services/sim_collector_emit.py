@@ -126,20 +126,24 @@ def export_sim_spans(
     secret_key: str,
     eval_tags: list[dict[str, Any]] | None = None,
     service_name: str = "fi-simulation",
+    resource_attributes: dict[str, Any] | None = None,
 ) -> int:
     """Export sim spans to the fi-collector over OTLP/gRPC; returns spans accepted.
     Best-effort: a collector failure logs and returns 0 rather than failing the sim."""
     if not spans:
         return 0
 
-    resource = Resource.create(
-        {
-            RES_PROJECT_NAME: project_name,
-            RES_PROJECT_TYPE: project_type,
-            RES_EVAL_TAGS: json.dumps(eval_tags or []),
-            "service.name": service_name,
-        }
-    )
+    resource_attrs: dict[str, Any] = {
+        RES_PROJECT_NAME: project_name,
+        RES_PROJECT_TYPE: project_type,
+        RES_EVAL_TAGS: json.dumps(eval_tags or []),
+        "service.name": service_name,
+    }
+    if resource_attributes:
+        for key, value in resource_attributes.items():
+            if key not in resource_attrs and value is not None:
+                resource_attrs[key] = value
+    resource = Resource.create(resource_attrs)
     exporter = OTLPSpanExporter(
         endpoint=_collector_endpoint(),
         insecure=True,

@@ -22,6 +22,30 @@ class EvaluationResult(BaseModel):
     metadata: Dict[str, Any] = Field(
         default_factory=dict, description="Any other metadata from the evaluator."
     )
+    measured: bool = Field(
+        default=True,
+        description=(
+            "False when nothing was graded for this input: every eval was "
+            "refused before anything was sent. The score is then only a "
+            "placeholder, never averaged or ranked."
+        ),
+    )
+
+
+def measured_results(results: list[EvaluationResult]) -> list[EvaluationResult]:
+    """The results that were graded, in their order."""
+    return [result for result in results if result.measured]
+
+
+def average_score(results: list[EvaluationResult]) -> float:
+    """The mean score of the measured results; 0.0 when none was measured.
+
+    0.0 is what every optimiser already gives a pass with no results.
+    """
+    measured = measured_results(results)
+    if not measured:
+        return 0.0
+    return sum(result.score for result in measured) / len(measured)
 
 
 class IterationHistory(BaseModel):

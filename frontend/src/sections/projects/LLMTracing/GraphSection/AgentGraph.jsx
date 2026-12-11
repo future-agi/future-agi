@@ -19,9 +19,11 @@ import {
   useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { visuallyHidden } from "@mui/utils";
 import {
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useNodesState,
   useEdgesState,
   useReactFlow,
@@ -33,8 +35,28 @@ import "@xyflow/react/dist/style.css";
 import Dagre from "@dagrejs/dagre";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { error as errorPalette, success } from "src/theme/palette";
+import {
+  action as actionPalette,
+  error as errorPalette,
+  success,
+} from "src/theme/palette";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
+import ObservedOrderEdge from "./ObservedOrderEdge";
+import {
+  measuredPlacementGeometry,
+  withObservedOrderLabelPlacements,
+} from "./observedOrderLabelLayout";
+import {
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  NODE_ORIGIN,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  boxTopLeft,
+  layoutBoxTopLeft,
+  layoutNodesep,
+  layoutRanksep,
+} from "./agentGraphLayout";
 import {
   AGGREGATION_POLLING_PAUSED_MESSAGE,
   GRAPH_LOADING_MESSAGE,
@@ -129,6 +151,65 @@ const fmtMs = (ms) => {
 };
 
 // ---------------------------------------------------------------------------
+// Collapsed graphs — the producer caps the visible nodes at graph_node_limit
+// and folds the rest into one "Other nodes" node (is_aggregate, member_count).
+// The limit is a cap, not the number of nodes drawn.
+// ---------------------------------------------------------------------------
+const isCount = (value, min) => Number.isInteger(value) && value >= min;
+
+export const collapsedGraphNotice = (data) => {
+  if (data?.graph_collapsed !== true) return null;
+  const limit = data.graph_node_limit;
+  const omitted = data.omitted_node_count;
+  if (!isCount(limit, 1) || !isCount(omitted, 1)) {
+    return 'This graph is incomplete. Some nodes are grouped into "Other nodes".';
+  }
+  // The limit already counts the "Other nodes" node itself.
+  const omittedText =
+    omitted === 1 ? "1 more node" : `${omitted.toLocaleString()} more nodes`;
+  return (
+    `This graph is incomplete. It is limited to ${limit.toLocaleString()} ` +
+    `nodes, including "Other nodes", which groups ${omittedText}.`
+  );
+};
+
+// Count chip on the folded node, kept outside the truncated name label so the
+// number is never cut off. Screen readers get the full description from the
+// hidden text; the visible number is hidden from them.
+export const AggregateMemberCount = ({ data }) => {
+  if (data?.is_aggregate !== true || !isCount(data.member_count, 1)) {
+    return null;
+  }
+  const count = data.member_count;
+  const noun = count === 1 ? "node" : "nodes";
+  const description = `${count.toLocaleString()} ${noun} grouped here`;
+  return (
+    <Box
+      component="span"
+      sx={{
+        position: "relative",
+        flexShrink: 0,
+        px: 0.5,
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: "divider",
+        color: "text.secondary",
+        fontSize: 12,
+        fontWeight: 600,
+        lineHeight: 1.2,
+      }}
+    >
+      <span aria-hidden="true">{count.toLocaleString()}</span>
+      <Box component="span" sx={visuallyHidden}>
+        {description}
+      </Box>
+    </Box>
+  );
+};
+
+AggregateMemberCount.propTypes = { data: PropTypes.object };
+
+// ---------------------------------------------------------------------------
 // Custom node — shows icon + name + span count, rich tooltip on hover
 // ---------------------------------------------------------------------------
 const handleStyle = {
@@ -138,7 +219,7 @@ const handleStyle = {
   height: 1,
 };
 
-const AgentNode = ({ data }) => {
+export const AgentNode = ({ data }) => {
   const color = getColor(data.type);
   const isSentinel = data.type === "start" || data.type === "end";
   const isStart = data.type === "start";
@@ -537,18 +618,21 @@ const AgentNode = ({ data }) => {
             color={color.text}
           />
           <Box sx={{ overflow: "hidden" }}>
-            <Typography
-              noWrap
-              sx={{
-                fontWeight: 600,
-                fontSize: isSentinel ? 10 : 12,
-                color: color.text,
-                lineHeight: 1.2,
-                maxWidth: 100,
-              }}
-            >
-              {data.name}
-            </Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <Typography
+                noWrap
+                sx={{
+                  fontWeight: 600,
+                  fontSize: isSentinel ? 10 : 12,
+                  color: color.text,
+                  lineHeight: 1.2,
+                  maxWidth: 100,
+                }}
+              >
+                {data.name}
+              </Typography>
+              <AggregateMemberCount data={data} />
+            </Box>
             {/* Show span count directly on the node for non-sentinel */}
             {!isSentinel && data.span_count > 0 && (
               <Typography
@@ -568,6 +652,10 @@ AgentNode.propTypes = { data: PropTypes.object };
 
 const nodeTypes = { agentNode: AgentNode };
 
+// "As it ran" layer (TH-11549): observed sibling order drawn above the
+// topology edges. Topology edges keep the built-in "default" type.
+const edgeTypes = { observedOrder: ObservedOrderEdge };
+
 // ---------------------------------------------------------------------------
 // Dagre layout — direction-aware (LR for trace list, TB for trace detail)
 // ---------------------------------------------------------------------------
@@ -578,11 +666,15 @@ const nodeTypes = { agentNode: AgentNode };
 // while siblings with nested work stayed one level below the parent:
 // parallel steps landed on different levels and read as a sequence
 // (TH-4321). Lay out the recorded graph alone, then put Stop one level past
-// its deepest node.
-const SENTINEL_WIDTH = 50;
-const SENTINEL_HEIGHT = 32;
+// its deepest node. Node and sentinel sizes and the rank spacing live in
+// agentGraphLayout.ts, which the observed-order arcs are sized against.
 
 const isStopNode = (node) => node.data?.type === "end";
+
+// layoutGraph returns node centers, so React Flow must center each node on
+// its position: AgentGraph passes NODE_ORIGIN (agentGraphLayout.ts) as
+// nodeOrigin. It is a module-level constant, so React Flow gets a stable
+// reference, and the label pass reads positions with the same origin.
 
 // Read rankdir the way dagre does: case-insensitive, LR/RL lay ranks along
 // x, BT/RL reverse the rank axis, anything else is top-to-bottom.
@@ -633,12 +725,12 @@ const rankAtEarliestLevel = (g) => {
 };
 
 const layoutGraph = (nodes, edges, direction = "LR") => {
-  const ranksep = direction === "LR" ? 80 : 50;
+  const ranksep = layoutRanksep(direction);
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
   g.setGraph({
     rankdir: direction,
     ranksep,
-    nodesep: 25,
+    nodesep: layoutNodesep(direction),
     ranker: rankAtEarliestLevel,
   });
 
@@ -648,8 +740,8 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
     if (stopIds.has(node.id)) return;
     const isSentinel = node.data?.type === "start";
     g.setNode(node.id, {
-      width: isSentinel ? SENTINEL_WIDTH : 140,
-      height: isSentinel ? SENTINEL_HEIGHT : 44,
+      width: isSentinel ? SENTINEL_WIDTH : AGENT_NODE_WIDTH,
+      height: isSentinel ? SENTINEL_HEIGHT : AGENT_NODE_HEIGHT,
     });
     laidOutIds.push(node.id);
   });
@@ -661,9 +753,16 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
   Dagre.layout(g);
   const stop = placeStop(g, laidOutIds, direction, ranksep);
 
+  // Positions are dagre's box centers, used as they are: React Flow centers
+  // each node on its position (NODE_ORIGIN). Nodes render 80-144 px wide
+  // depending on the label, so no fixed size can turn a center into the
+  // top-left corner of every node; Start and Stop would sit off the axis.
   return nodes.map((node) => {
-    const pos = stopIds.has(node.id) ? stop : g.node(node.id);
-    return { ...node, position: { x: pos.x - 70, y: pos.y - 22 } };
+    const center = stopIds.has(node.id) ? stop : g.node(node.id);
+    return {
+      ...node,
+      position: { x: center.x, y: center.y },
+    };
   });
 };
 
@@ -747,7 +846,39 @@ const assertCanonicalGraph = (graphData) => {
   });
 };
 
-export const buildFlowData = (graphData, direction = "LR", theme = null) => {
+// Observed-order edges (TH-11549) carry no latency, token or cost metrics, so
+// they are validated here rather than through assertCanonicalGraph.
+const assertObservedOrderEdges = (observedOrderEdges, nodeIdSet) => {
+  if (!Array.isArray(observedOrderEdges)) {
+    throw new Error("Agent Graph observed-order edges must be an array");
+  }
+  observedOrderEdges.forEach((edge, index) => {
+    if (
+      typeof edge?.source !== "string" ||
+      !edge.source ||
+      typeof edge.target !== "string" ||
+      !edge.target ||
+      typeof edge.is_self_loop !== "boolean" ||
+      edge.is_self_loop !== (edge.source === edge.target) ||
+      !Number.isInteger(edge.transition_count) ||
+      edge.transition_count < 1
+    ) {
+      throw new Error(`Agent Graph observed-order edge #${index} is malformed`);
+    }
+    if (!nodeIdSet.has(edge.source) || !nodeIdSet.has(edge.target)) {
+      throw new Error(
+        `Agent Graph observed-order edge references an unknown node: ${edge.source}->${edge.target}`,
+      );
+    }
+  });
+};
+
+export const buildFlowData = (
+  graphData,
+  direction = "LR",
+  theme = null,
+  observedOrderEdges = undefined,
+) => {
   assertCanonicalGraph(graphData);
   if (!graphData.nodes.length) return { nodes: [], edges: [] };
 
@@ -767,6 +898,13 @@ export const buildFlowData = (graphData, direction = "LR", theme = null) => {
       );
     }
   });
+
+  if (observedOrderEdges !== undefined) {
+    assertObservedOrderEdges(observedOrderEdges, nodeIdSet);
+  }
+  const showObserved = Array.isArray(observedOrderEdges);
+  const dimOpacity =
+    theme?.palette?.action?.disabledOpacity ?? actionPalette.disabledOpacity;
 
   const flowNodes = graphData.nodes.map((node) => ({
     id: node.id,
@@ -845,21 +983,57 @@ export const buildFlowData = (graphData, direction = "LR", theme = null) => {
       style: {
         stroke: strokeColor,
         strokeWidth: Math.round(thickness * 10) / 10,
+        ...(showObserved && { opacity: dimOpacity }),
       },
       // Show transition count on edges with > 1 transition
       ...((count > 1 || isIncompleteCost(edge.cost_coverage)) && {
         label: isIncompleteCost(edge.cost_coverage)
           ? `×${count} · ${monetaryCostLabel(null, edge.cost_coverage)}`
           : `×${count}`,
-        labelStyle: { fontSize: 12, fill: edgeColor, fontWeight: 500 },
-        labelBgStyle: { fill: labelBgColor, fillOpacity: 0.9 },
+        labelStyle: {
+          fontSize: 12,
+          fill: edgeColor,
+          fontWeight: 500,
+          ...(showObserved && { opacity: dimOpacity }),
+        },
+        labelBgStyle: {
+          fill: labelBgColor,
+          fillOpacity: 0.9,
+          ...(showObserved && { opacity: dimOpacity }),
+        },
         labelBgPadding: [3, 2],
       }),
     };
   });
 
+  // dagre lays out the topology edges only; the observed layer is appended
+  // afterwards so node positions are identical in both views.
   const layoutNodes = layoutGraph(flowNodes, flowEdges, direction);
-  return { nodes: layoutNodes, edges: flowEdges };
+
+  const observedColor = theme ? theme.palette.text.primary : undefined;
+  const observedFlowEdges = showObserved
+    ? observedOrderEdges.map((edge, idx) => ({
+        id: `oe-${idx}`,
+        source: edge.source,
+        target: edge.target,
+        type: "observedOrder",
+        animated: false,
+        zIndex: 4,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: observedColor,
+          width: 10,
+          height: 10,
+        },
+        style: { stroke: observedColor, strokeWidth: 1.5 },
+        data: {
+          transition_count: edge.transition_count,
+          is_self_loop: edge.is_self_loop,
+        },
+      }))
+    : [];
+
+  return { nodes: layoutNodes, edges: [...flowEdges, ...observedFlowEdges] };
 };
 
 // ---------------------------------------------------------------------------
@@ -938,6 +1112,50 @@ ZoomControls.propTypes = {
 // ---------------------------------------------------------------------------
 // AgentGraph component
 // ---------------------------------------------------------------------------
+// Optional "As it ran" layer (TH-11549). An array (even an empty one) dims
+// the topology edges and draws these on top; undefined renders as before.
+const observedOrderEdgesPropType = PropTypes.arrayOf(
+  PropTypes.shape({
+    source: PropTypes.string.isRequired,
+    target: PropTypes.string.isRequired,
+    transition_count: PropTypes.number.isRequired,
+    trace_count: PropTypes.number,
+    is_self_loop: PropTypes.bool.isRequired,
+    ordering_basis: PropTypes.string,
+  }),
+);
+
+const EMPTY_FLOW = { nodes: [], edges: [] };
+
+const sameValues = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.is(a[key], b[key]))
+  );
+};
+
+// Whether the nodes state already holds these laid-out nodes: the same ids,
+// types, positions and data, in the same order. Switching the "As it ran"
+// layer rebuilds the flow but moves no node, so the nodes state is kept, and
+// with it the sizes React Flow measured: the chips are then placed once,
+// against the drawn boxes, instead of again against the layout boxes.
+const holdsLaidOutNodes = (current, next) =>
+  current.length === next.length &&
+  current.every((node, index) => {
+    const other = next[index];
+    return (
+      node.id === other.id &&
+      node.type === other.type &&
+      node.connectable === other.connectable &&
+      node.position?.x === other.position?.x &&
+      node.position?.y === other.position?.y &&
+      sameValues(node.data, other.data)
+    );
+  });
+
 const AgentGraphInner = ({
   data,
   isLoading,
@@ -947,24 +1165,89 @@ const AgentGraphInner = ({
   onNodeClick,
   isFullscreen = false,
   onToggleFullscreen,
+  observedOrderEdges,
 }) => {
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
-  const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
+  const flow = useMemo(
     () =>
       isLoading || isError || !data
-        ? { nodes: [], edges: [] }
-        : buildFlowData(data, direction, theme),
-    [data, direction, isError, isLoading, theme],
+        ? EMPTY_FLOW
+        : buildFlowData(data, direction, theme, observedOrderEdges),
+    [data, direction, isError, isLoading, theme, observedOrderEdges],
   );
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(layoutNodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState(flow.nodes);
+  const nodesInitialized = useNodesInitialized();
+  const { getInternalNode } = useReactFlow();
+
+  // Once React Flow has measured every node, the drawn boxes and handle
+  // points: position and size from the nodes state, handle boxes from React
+  // Flow's internal node. Null until then (and in jsdom, which measures
+  // nothing), so the label pass uses the layout boxes. A position is the
+  // center of the drawn box (NODE_ORIGIN), but measuredPlacementGeometry,
+  // like the handle boxes, counts from its top-left corner, so it is given
+  // that corner.
+  const measuredGeometry = useMemo(() => {
+    if (!nodesInitialized) return null;
+    const measuredNodes = nodes.map((node) => {
+      const internal = getInternalNode?.(node.id);
+      return {
+        id: node.id,
+        position:
+          node.position &&
+          boxTopLeft(
+            node.position,
+            node.measured?.width,
+            node.measured?.height,
+          ),
+        measured: node.measured,
+        handleBounds: internal?.internals?.handleBounds,
+      };
+    });
+    return measuredPlacementGeometry(measuredNodes, direction);
+  }, [direction, getInternalNode, nodes, nodesInitialized]);
+
+  // The label pass takes each node's position as the top-left corner of its
+  // AGENT_NODE_WIDTH x AGENT_NODE_HEIGHT layout box, so it is given the flow
+  // with those corners in place of the centers. Only the edges it returns
+  // are used.
+  const placementFlow = useMemo(
+    () => ({
+      nodes: flow.nodes.map((node) => ({
+        id: node.id,
+        position: layoutBoxTopLeft(node.position),
+      })),
+      edges: flow.edges,
+    }),
+    [flow],
+  );
+
+  // The label pass moves any "×N" chip of the "As it ran" layer whose default
+  // spot would cover a node or another label; it returns the edges unchanged
+  // when there is nothing to move.
+  const layoutEdges = useMemo(
+    () =>
+      withObservedOrderLabelPlacements(
+        placementFlow,
+        direction,
+        measuredGeometry,
+      ).edges,
+    [direction, placementFlow, measuredGeometry],
+  );
   const [edges, setEdges, onEdgesChange] = useEdgesState(layoutEdges);
 
+  // Separate effects: placing chips again must not reset the nodes, which
+  // would drop their measured sizes. Nor must a new flow whose nodes are the
+  // ones already held (see holdsLaidOutNodes).
   useEffect(() => {
-    setNodes(layoutNodes);
+    setNodes((current) =>
+      holdsLaidOutNodes(current, flow.nodes) ? current : flow.nodes,
+    );
+  }, [flow.nodes, setNodes]);
+  useEffect(() => {
     setEdges(layoutEdges);
-  }, [layoutNodes, layoutEdges, setNodes, setEdges]);
+  }, [layoutEdges, setEdges]);
 
   if (isLoading) {
     return (
@@ -1044,6 +1327,8 @@ const AgentGraphInner = ({
     );
   }
 
+  const collapsedNotice = collapsedGraphNotice(data);
+
   return (
     <Box
       sx={{
@@ -1076,12 +1361,38 @@ const AgentGraphInner = ({
           {AGGREGATION_POLLING_PAUSED_MESSAGE}
         </Typography>
       )}
+      {collapsedNotice && (
+        <Typography
+          role="note"
+          variant="caption"
+          color="text.secondary"
+          sx={{
+            position: "absolute",
+            zIndex: 2,
+            // Let hovers, clicks and drags reach the nodes underneath.
+            pointerEvents: "none",
+            bottom: 4,
+            left: 8,
+            maxWidth: "calc(100% - 16px)",
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            px: 1,
+            py: 0.25,
+            borderRadius: "4px",
+          }}
+        >
+          {collapsedNotice}
+        </Typography>
+      )}
       <ReactFlow
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        nodeOrigin={NODE_ORIGIN}
         nodesConnectable={false}
         elementsSelectable={false}
         zoomOnScroll={false}
@@ -1120,6 +1431,7 @@ AgentGraphInner.propTypes = {
   onNodeClick: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onToggleFullscreen: PropTypes.func,
+  observedOrderEdges: observedOrderEdgesPropType,
 };
 
 const AgentGraph = (props) => (
@@ -1145,6 +1457,7 @@ AgentGraph.propTypes = {
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,
+  observedOrderEdges: observedOrderEdgesPropType,
 };
 
 export default AgentGraph;

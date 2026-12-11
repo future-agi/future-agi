@@ -193,6 +193,7 @@ class TestAgentDefinitionCreateRequestSerializer:
                 livekit_api_key="APIexamplekey",
                 livekit_api_secret="example-secret",
                 livekit_agent_name="test-agent",
+                system_prompt="Greet callers.",
             )
         )
         assert serializer.is_valid(), serializer.errors
@@ -519,6 +520,7 @@ class TestAgentDefinitionResponseSerializer:
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "epoch_constraints",
         }
         assert set(data.keys()) == expected_fields
 
@@ -604,7 +606,15 @@ class TestAgentVersionResponseSerializer:
             "configuration_snapshot",
             "is_active",
             "is_latest",
+            "library_skills",
             "agent_kind",
+            "source",
+            "origin",
+            "preflight_status",
+            "check_step",
+            "check_failure",
+            "check_started_at",
+            "environments_count",
             "api_key",
             "created_at",
             "updated_at",
@@ -746,3 +756,147 @@ class TestAgentDefinitionSerializerObservability:
         agent = _agent_with_row(organization, workspace, enabled=True, api_key="")
         _delete_project(agent)
         assert "api_key" not in self._errors(_stored_agent(agent))
+
+
+@pytest.mark.unit
+class TestAgentConnectRequestSerializer:
+    def _connect(self, **fields):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        body = {"kind": "github", "repository": "acme/agent", "name": "Support"}
+        return AgentConnectRequestSerializer(data={**body, **fields})
+
+    @pytest.mark.parametrize(
+        "commit_sha", ["a" * 40, "0123456789ABCDEFabcdef0123456789abcdef01"]
+    )
+    def test_a_scanned_commit_is_taken(self, commit_sha):
+        serializer = self._connect(commit_sha=commit_sha)
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["commit_sha"] == commit_sha
+
+    @pytest.mark.parametrize(
+        "commit_sha", ["a" * 39, "a" * 41, "g" * 40, "main", "a" * 7]
+    )
+    def test_anything_but_a_full_commit_is_refused(self, commit_sha):
+        serializer = self._connect(commit_sha=commit_sha)
+
+        assert not serializer.is_valid()
+        assert "commit_sha" in serializer.errors
+
+    def test_an_upload_names_no_commit(self):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        serializer = AgentConnectRequestSerializer(
+            data={
+                "kind": "archive",
+                "archive_artifact_id": str(uuid.uuid4()),
+                "name": "Support",
+                "commit_sha": "a" * 40,
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert serializer.errors["commit_sha"] == [
+            "only a github source names a commit"
+        ]
+
+
+@pytest.mark.integration
+class TestAgentVersionSource:
+    def test_an_upload_version_shows_its_artifact(
+        self, db, settings, organization, workspace
+    ):
+        from simulate.models import AgentDefinition
+        from simulate.serializers.response.agent_version import (
+            AgentVersionResponseSerializer,
+        )
+        from simulate.services.harness_agent_versions import create_agent_version
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        artifact = str(uuid.uuid4())
+        agent = AgentDefinition.objects.create(
+            agent_name="Uploaded agent",
+            agent_type="text",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={"kind": "archive", "archive_artifact_id": artifact},
+            agent_payload={"connector": "auto", "config": {}},
+            trigger="connect",
+        )
+
+        data = AgentVersionResponseSerializer(version).data
+
+        assert data["source"] == {"kind": "archive", "archive_artifact_id": artifact}
+
+
+@pytest.mark.unit
+class TestAgentTracingSetupUnit:
+    def test_instrumentor_packages_for_setup_maps_and_deduplicates(self):
+        from types import SimpleNamespace
+
+        from simulate.services.agent_tracing_pr import instrumentor_packages_for_setup
+
+        setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "langgraph", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(setup) == [
+            "traceAI-langchain",
+            "traceAI-anthropic",
+        ]
+
+        other_setup = SimpleNamespace(
+            model_provider="openai",
+            raw_setup={"framework": {"name": "other", "label": "Agno"}},
+        )
+        assert instrumentor_packages_for_setup(other_setup) == [
+            "traceAI-agno",
+            "traceAI-openai",
+        ]
+
+        dup_setup = SimpleNamespace(
+            model_provider="litellm",
+            raw_setup={"framework": {"name": "other", "label": "litellm"}},
+        )
+        assert instrumentor_packages_for_setup(dup_setup) == ["traceAI-litellm"]
+
+        claude_setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "claude_agent_sdk", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(claude_setup) == [
+            "traceAI-claude-agent-sdk",
+            "traceAI-anthropic",
+        ]
+
+        assert instrumentor_packages_for_setup(None) == []
+
+    def test_entry_language_strips_symbol_suffix(self):
+        from simulate.services.agent_tracing_pr import _entry_language
+
+        assert _entry_language("src/main.py:app") == "python"
+        assert _entry_language("src/server.ts:handler") == "node"
+
+    def test_agent_tracing_setup_serializer_accepts_null_entry(self):
+        from simulate.serializers.response.agent_definition import (
+            AgentTracingSetupSerializer,
+        )
+
+        payload = {
+            "entry": None,
+            "instrumentor_packages": ["traceAI-openai"],
+            "github_write_access": False,
+            "github_app_configured": False,
+        }
+        assert AgentTracingSetupSerializer(payload).data == payload

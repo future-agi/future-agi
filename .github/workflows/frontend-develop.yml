@@ -4,34 +4,293 @@ on:
   push:
     branches: [develop, dev]
     paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-develop.yml'
+      - "frontend/**"
+      - ".github/workflows/frontend-develop.yml"
   pull_request:
     # Every base branch, so stacked PRs into feature branches get CI too.
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-develop.yml'
+    # No paths filter: Frontend Develop Pass is meant to be a required check,
+    # and a path-filtered workflow never reports it on a PR that does not touch
+    # the frontend, which would leave that PR waiting forever. The changes job
+    # applies the push path list to the PR's own diff instead.
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the tests and the build, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  schedule:
+    - cron: "23 4 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  # One active run per pull request: a newer push cancels the older run.
+  # A re-run of a pull request run (attempt 2 or later) gets its own group,
+  # keyed by its run ID, and never cancels: otherwise re-running an older run
+  # would join the pull request's group and cancel the run for the current
+  # head, leaving that head without a passing Frontend Develop Pass. Only one
+  # attempt of a run is active at a time, so a group per run never queues
+  # behind another run, and a newer push does not cancel the re-run either.
+  # Independent push, scheduled and manual runs do not cancel one another.
+  # Merge-group runs, re-runs included, are grouped by the group head SHA and
+  # never cancel one another.
+  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+
 jobs:
-  # Quality checks and unit tests
+  changes:
+    name: Frontend changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      # Only workflow files are checked out, and nothing from the checkout is
+      # executed: the job needs the head commit object to diff against.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - name: Resolve landed base
+        id: landed
+        if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const commitSha = /^[0-9a-f]{40}$/;
+            const { merge_group: group, pull_request: pr } = context.payload;
+            let basehead;
+            if (group) {
+              const { head_sha, base_ref } = group;
+              const branchPrefix = 'refs/heads/';
+              if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+                throw new Error(`Invalid merge group target ref: ${base_ref}`);
+              }
+              // The preceding queue entry may itself contain unlanded frontend changes.
+              const branch = base_ref.slice(branchPrefix.length);
+              basehead = `${branch}...${head_sha}`;
+            } else if (pr) {
+              const base = pr.base?.sha;
+              const head = pr.head?.sha;
+              if (!commitSha.test(base ?? '') || !commitSha.test(head ?? '')) {
+                throw new Error('Invalid pull request base or head SHA');
+              }
+              // The PR's own changes, as GitHub's path filters saw them: from the
+              // merge base, not the base tip, so frontend work that landed on the
+              // base branch after this PR branched does not count as this PR's.
+              basehead = `${base}...${head}`;
+            } else {
+              throw new Error('Expected a merge_group or pull_request event');
+            }
+            // Only merge_base_commit is read. One commit per page keeps the response
+            // small on large PRs such as dev-to-main promotions (as admission.yml does).
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead, per_page: 1,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve merge base');
+            if (!commitSha.test(landedBase)) throw new Error(`Invalid merge base: ${landedBase}`);
+            // A head already on the target has no diff; do not report a passing path-filter skip.
+            if (group && landedBase === group.head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            // An empty PR (head already on its base) has nothing to test either, but
+            // the PR still needs a verdict: the filter reports frontend=false for it.
+            return landedBase;
+      - name: Select frontend checks
+        id: filter
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Push events keep their own path filter; schedule and dispatch run unconditionally.
+          case $GITHUB_EVENT_NAME in
+            merge_group|pull_request) ;;
+            *)
+              echo 'frontend=true' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ && $BASE_SHA =~ ^[0-9a-f]{40}$ ]]
+          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
+            # The group head is the commit this run tests.
+            [[ $HEAD_SHA == "$GITHUB_SHA" ]]
+          else
+            # GITHUB_SHA is the test merge here; the checkout must be the PR head.
+            [[ $(git rev-parse HEAD) == "$HEAD_SHA" ]]
+          fi
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
+          frontend_paths=(
+            'frontend/**'
+            '.github/workflows/frontend-develop.yml'
+          )
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${frontend_paths[@]}"; then
+            frontend=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            frontend=true
+          fi
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+      # Draft pull requests: quality-and-tests and build-check carry the draft
+      # condition and skip. "Frontend Develop Pass" still runs and fails on
+      # every draft's run, never skipped: its check sits on the head commit,
+      # which another pull request can share. Marking the pull request ready
+      # for review starts a full run, which becomes the newest suite for the
+      # head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::Frontend Develop Pass fails and the frontend tests and the build are skipped while this pull request is a draft. Mark it ready for review to start the full run."
+      - name: One latest migration per app
+        # A merge group whose app has two latest migrations cannot merge: the
+        # required Backend and E2E checks say no within minutes. This pipeline
+        # is not a required check on dev today (the note at the top is about
+        # why it has no paths filter), so it went on building and testing for
+        # about 45 minutes per such group (6 Dec 2026), on runners the queue
+        # needed.
+        # A "no" here fails this job, so no frontend job starts and Frontend
+        # Develop Pass fails. The same check as E2E CI's changes job: the
+        # script comes from the landed base and reads the group's migration
+        # files as text out of Git, so nothing of the candidate runs, and a
+        # doubt passes. Merge groups only: a pull request's backend clash is
+        # Backend CI's to report.
+        if: github.event_name == 'merge_group'
+        timeout-minutes: 6
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+        run: |
+          set -euo pipefail
+          script=futureagi/.ci/migration_leaves.py
+          if [[ -z $(git ls-tree "$BASE_SHA" -- "$script") ]]; then
+            echo "::notice title=Migration check::The landed base has no migration check; Backend CI decides."
+            exit 0
+          fi
+          # Blobs come on demand from this blobless checkout, about 830 of
+          # them. A failed or slow read leaves nothing to judge, and a doubt
+          # passes: Backend CI's makemigrations conflict check (in the required
+          # Backend Tests Pass) is the authority on a real double leaf. Each
+          # read is stopped after 150 seconds so a slow read cannot hold the
+          # job, and the time the reads took is logged.
+          # git archive leaves out every path marked export-ignore in
+          # .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          attributes=$(git rev-parse --git-path info/attributes)
+          mkdir "$RUNNER_TEMP/candidate"
+          status=0; started=$SECONDS
+          timeout 150 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            mkdir -p "${attributes%/*}" && echo '* -export-ignore -export-subst' >> "$attributes" &&
+            timeout 150 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
+              > "$RUNNER_TEMP/candidate.tar" &&
+            tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||
+            status=$?
+          echo "Migration files read in $((SECONDS - started)) s (status $status)."
+          if [[ $status == 124 ]]; then
+            echo "::warning title=Migration check::Reading the migration files out of Git took over 150 seconds and was stopped; Backend CI's migration conflict check (required) decides."
+            exit 0
+          elif [[ $status != 0 ]]; then
+            echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/candidate"
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
+
+  # Quality checks. The tests run in the vitest shards below.
   quality-and-tests:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+
+      # The event's base.sha and the test merge's first parent can each lag
+      # the other (scripts/ci-pr-inputs.sh), so the run accepts either order
+      # on one line of history and lints from the base it actually tested.
+      - name: PR inputs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bash scripts/ci-pr-inputs.sh self-test
+          test "$(git rev-parse HEAD^2)" = "$HEAD"
+          parent=$(bash scripts/ci-pr-inputs.sh check "$BASE")
+          git merge-base "$HEAD" "$BASE" >/dev/null
+          echo "DS_LINT_BASE=$parent" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.18'
-          cache: 'yarn'
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install dependencies
+        id: install
         run: yarn install --frozen-lockfile
+
+      # A dependency change that leaves yarn.lock out of date with package.json
+      # gets the lockfile regenerated here, with this job's Node and yarn, as a
+      # patch the author applies instead of running yarn locally. Only after a
+      # failed install, and only for same-repository PRs: fork artifacts would
+      # be public and the queue re-tests merged code. The re-lock runs no
+      # package scripts, and the PR checkout is the test merge commit, so the
+      # patch is cut against that commit.
+      - name: Re-lock the frontend dependencies
+        id: relock
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          yarn install --non-interactive --ignore-scripts
+          changed=$(git diff --name-only -- yarn.lock)
+          if [ -z "$changed" ]; then
+            echo "::notice::Re-locking left frontend/yarn.lock unchanged, so the install failed for a reason other than a stale lockfile; no patch."
+            exit 0
+          fi
+          git diff --binary -- yarn.lock > "$RUNNER_TEMP/frontend-lock.patch"
+          echo "patch=true" >> "$GITHUB_OUTPUT"
+          echo "File that differs after re-locking:"
+          sed 's/^/  /' <<<"$changed"
+          tee -a "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Frontend lockfile patch
+
+          `frontend/yarn.lock` is out of date with `frontend/package.json`. Download the `frontend-lock-patch` artifact and apply it from the repository root:
+
+              git apply frontend-lock.patch
+
+          The patch is cut against this pull request's merge commit. If the base branch has moved, merge it first or use `git apply -3`.
+          EOF
+          echo "::error file=frontend/yarn.lock::frontend/yarn.lock is out of date with frontend/package.json. Apply the frontend-lock-patch artifact with git apply frontend-lock.patch from the repository root."
+      - name: Upload the frontend lockfile patch
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository && steps.relock.outputs.patch == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-lock-patch
+          path: ${{ runner.temp }}/frontend-lock.patch
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Design system lint (changed lines)
+        if: github.event_name == 'pull_request'
+        # DS_LINT_BASE is the test merge's first parent, set by "PR inputs".
+        run: yarn lint:ds:changed
+
+      - name: Design system opt-outs
+        run: yarn ds:optouts
+
+      - name: Test the Vitest shard check
+        run: node scripts/ci-vitest-shards.mjs self-test
 
       - name: Test contract code generation
         run: yarn test:contracts-codegen
@@ -42,78 +301,176 @@ jobs:
         continue-on-error: true
         run: yarn type-check
 
-      - name: Run unit tests
-        run: yarn test:unit --coverage --reporter=verbose
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
+  # The whole Vitest suite, split by file over the shards (`vitest --shard`,
+  # by the recorded file times in frontend/.vitest-durations.json).
+  # One job ran it in 44 to 51 minutes. vitest-count proves that the shards
+  # together ran every discovered test file once.
+  #
+  # Pushes, scheduled and manual runs also collect coverage here: the suite
+  # runs once per event. With coverage on, vitest converts the coverage on its
+  # main thread after the last test; past its 60-second worker RPC limit it
+  # exits 1 with every test passed (seen on the unsharded run). So on those
+  # events the shard tolerates vitest's exit code and requires the coverage
+  # file, and vitest-count takes the verdict from each file's and each test's
+  # recorded state, and fails on any error outside a test except that worker
+  # timeout. On pull requests and merge groups the exit code counts too.
+  vitest:
+    name: vitest-shard-${{ matrix.shard }}
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          persist-credentials: false
 
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-frontend-node
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Run Vitest shard
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          COVERAGE: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+          CI_VITEST_INVENTORY: ci-vitest/inventory.json
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -euo pipefail
+          mkdir -p ci-vitest
+          # Every shard records the unsharded file list; vitest-count checks
+          # the shards against it.
+          yarn --silent vitest list --filesOnly --json=ci-vitest/discovery.json
+          run=(yarn test:run --shard="$SHARD" --reporter=verbose --reporter=./scripts/ci-vitest-shards.mjs)
+          if [[ $COVERAGE == true ]]; then
+            "${run[@]}" --coverage --coverage.reportOnFailure || echo "::warning::vitest exited $? in the coverage run; vitest-count holds the verdict on the tests"
+            test -s coverage/lcov.info
+          else
+            "${run[@]}"
+          fi
+
+      - name: Upload the shard's test inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # No run attempt in the name: a re-run of a failed shard replaces
+          # its own inventory and keeps the passed shards' ones.
+          name: vitest-inventory-${{ matrix.shard }}
+          path: frontend/ci-vitest/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      # Codecov merges the shards' uploads for one commit into one report.
       - name: Upload coverage reports
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         uses: codecov/codecov-action@v3
-        if: always()
         with:
           file: ./frontend/coverage/lcov.info
           flags: develop-branch
-          name: develop-coverage
+          name: develop-coverage-${{ matrix.shard }}
 
-  # Integration and component tests
-  integration-tests:
+  vitest-count:
+    name: Vitest shard count
+    needs: [changes, vitest]
+    if: ${{ !cancelled() && needs.vitest.result != 'skipped' }}
     runs-on: ubuntu-latest
-    needs: quality-and-tests
-    defaults:
-      run:
-        working-directory: frontend
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: '22.18'
-          cache: 'yarn'
-          cache-dependency-path: frontend/yarn.lock
+          ref: ${{ github.event.merge_group.head_sha }}
+          sparse-checkout: frontend/scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: vitest-inventory-*
+          path: ${{ runner.temp }}/vitest
+      # Each report names its shard and the shard count, so a missing or
+      # doubled shard fails here whatever the matrix size.
+      - name: Every discovered test file ran in exactly one shard
+        run: |
+          set -euo pipefail
+          echo "### Vitest shards" >> "$GITHUB_STEP_SUMMARY"
+          node frontend/scripts/ci-vitest-shards.mjs check "$RUNNER_TEMP"/vitest/vitest-inventory-* | tee -a "$GITHUB_STEP_SUMMARY"
+      # The shards split by frontend/.vitest-durations.json. When the file
+      # time per shard above drifts apart, replace that file with this
+      # artifact from a recent merge-group run. Not from a push run: coverage
+      # slows the largest files unevenly, and the split then misses on pull
+      # requests and merge groups, which run without it.
+      - name: Record each test file's time
+        run: node frontend/scripts/ci-vitest-shards.mjs durations "$RUNNER_TEMP/vitest-durations.json" "$RUNNER_TEMP"/vitest/vitest-inventory-*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vitest-durations
+          path: ${{ runner.temp }}/vitest-durations.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Run integration tests
-        run: yarn test:integration --reporter=verbose
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-
-      - name: Run all component tests
-        run: yarn test:run --reporter=verbose
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-
-  # Build validation
+  # Build validation, in parallel with the tests: neither needs the other.
   build-check:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ steps.identity.outputs.attempt }}
     runs-on: ubuntu-latest
-    needs: quality-and-tests
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.18'
-          cache: 'yarn'
-          cache-dependency-path: frontend/yarn.lock
+        id: node
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
+
+      # The one job that saves the yarn cache: on a push to dev, after a miss.
+      # Pull requests into dev restore it from dev; no other ref saves a copy.
+      - name: Save the yarn cache from dev
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.node.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.node.outputs.cache-dir }}
+          key: ${{ steps.node.outputs.cache-key }}
 
       - name: Build application
         run: yarn build
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
+      - name: Record producing attempt
+        id: identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s dist/index.html
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
       - name: Upload build artifacts
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: develop-build
+          name: develop-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          if-no-files-found: error
+          include-hidden-files: true
           path: frontend/dist/
           retention-days: 7
 
@@ -122,55 +479,110 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-check
     if: github.event_name == 'pull_request'
-    defaults:
-      run:
-        working-directory: frontend
+    permissions:
+      actions: read
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.18'
-          cache: 'yarn'
-          cache-dependency-path: frontend/yarn.lock
-
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Build app
-        run: yarn build
+      - name: Fetch exact build from successful producer
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVES: ${{ needs.build-check.outputs.artifact_id }} ${{ needs.build-check.outputs.artifact_digest }} develop-build ${{ needs.build-check.outputs.attempt }} dist
+        # Outputs come from the successful dependency, not a name search. A
+        # failed-only rerun may legitimately use that job's earlier attempt.
+        run: |
+          set -euo pipefail
+          while read -r id digest leg attempt dest; do
+            [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^[0-9a-f]{64}$ && "$attempt" =~ ^[1-9][0-9]*$ ]]
+            (( attempt <= GITHUB_RUN_ATTEMPT ))
+            name="$leg-$GITHUB_RUN_ID-$attempt-$GITHUB_SHA"
+            api="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$api" | jq -e --arg name "$name" --arg digest "sha256:$digest" --argjson run "$GITHUB_RUN_ID" \
+              '.name == $name and .digest == $digest and .workflow_run.id == $run and .expired == false' >/dev/null
+            zip="$RUNNER_TEMP/$id.zip"
+            gh api "$api/zip" > "$zip"
+            printf '%s  %s\n' "$digest" "$zip" | sha256sum --check --status
+            mkdir -p "$dest"
+            unzip -q "$zip" -d "$dest"
+          done <<< "$ARCHIVES"
 
-      - name: Install Lighthouse CI
-        run: npm install -g @lhci/cli@0.12.x
+      - name: Check dist entry point
+        run: test -s dist/index.html
 
-      - name: Start preview server
-        run: yarn start &
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
 
-      - name: Wait for server
-        run: sleep 10
-
-      - name: Run Lighthouse CI
-        run: lhci autorun --upload.target=temporary-public-storage || echo "Lighthouse CI completed"
+      - name: Audit built site with Lighthouse
+        id: lighthouse
         continue-on-error: true
+        env:
+          LHCI_BUILD_CONTEXT__CURRENT_HASH: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npx --yes --package=@lhci/cli@0.12.0 lhci autorun --collect.staticDistDir=dist --upload.target=temporary-public-storage --failOnUploadFailure
+          # LHCI 0.12 groups by finalUrl and can exit zero after individual uploads fail.
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { readdirSync, readFileSync } = require('node:fs');
+          const complete = (urls, links) => urls.length > 0 && urls.every(url =>
+            typeof url === 'string' && typeof links[url] === 'string' && /^https:\/\/[^/]+\/.+/.test(links[url]));
+          const example = { a: 'https://example.org/report.html' };
+          assert(complete(['a', 'a'], example));
+          assert(!complete([], example) && !complete(['a'], {}) && !complete(['a', 'b'], example));
+          const read = name => JSON.parse(readFileSync(`.lighthouseci/${name}`, 'utf8'));
+          const urls = readdirSync('.lighthouseci').filter(name => /^lhr-\d+\.json$/.test(name)).map(name => read(name).finalUrl);
+          assert(complete(urls, read('links.json')), 'Missing Lighthouse report link for an audited URL');
+          NODE
+
+      - name: Report advisory result
+        if: always()
+        env:
+          OUTCOME: ${{ steps.lighthouse.outcome }}
+        run: echo "Lighthouse audit (advisory) — $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
 
   # Summary for develop branch
   develop-summary:
     runs-on: ubuntu-latest
-    needs: [quality-and-tests, integration-tests, build-check]
-    if: always()
+    needs:
+      [quality-and-tests, vitest, vitest-count, build-check, performance-tests]
+    if: always() && github.event_name != 'merge_group'
     steps:
       - name: Develop Branch Summary
+        env:
+          QUALITY: ${{ needs.quality-and-tests.result }}
+          VITEST: ${{ needs.vitest.result }}
+          COUNT: ${{ needs.vitest-count.result }}
+          BUILD: ${{ needs.build-check.result }}
+          PERFORMANCE: ${{ needs.performance-tests.result }}
         run: |
-          echo "## 🔄 Develop Branch Pipeline Summary" >> $GITHUB_STEP_SUMMARY
-          echo "- Quality & Tests: ${{ needs.quality-and-tests.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Integration Tests: ${{ needs.integration-tests.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Build Check: ${{ needs.build-check.result }}" >> $GITHUB_STEP_SUMMARY
+          printf '## Frontend pipeline\n- Quality checks: %s\n- Vitest shards (coverage on pushes, schedule and dispatch): %s\n- Vitest shard count: %s\n- Build: %s\n- Performance job (audit advisory): %s\n' \
+            "$QUALITY" "$VITEST" "$COUNT" "$BUILD" "$PERFORMANCE" >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "${{ needs.quality-and-tests.result }}" == "success" && "${{ needs.integration-tests.result }}" == "success" && "${{ needs.build-check.result }}" == "success" ]]; then
-            echo "✅ All checks passed - Ready for main branch merge!" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "❌ Some checks failed - Please review before merging" >> $GITHUB_STEP_SUMMARY
-          fi
+  frontend-develop-pass:
+    name: Frontend Develop Pass
+    # Never skipped, a draft's run included: a skipped check counts as
+    # passing for every pull request on this head commit. On a draft the
+    # checks skipped, so the last step fails the gate.
+    if: ${{ always() }}
+    needs: [changes, quality-and-tests, vitest, vitest-count, build-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require quality, test and build checks unless the gate skipped them
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          FRONTEND: ${{ needs.changes.outputs.frontend }}
+          QUALITY: ${{ needs.quality-and-tests.result }}
+          VITEST: ${{ needs.vitest.result }}
+          COUNT: ${{ needs.vitest-count.result }}
+          BUILD: ${{ needs.build-check.result }}
+        run: |
+          echo "changes=$CHANGES frontend=$FRONTEND quality=$QUALITY vitest=$VITEST count=$COUNT build=$BUILD"
+          case "$CHANGES:$FRONTEND:$QUALITY:$VITEST:$COUNT:$BUILD" in
+            success:true:success:success:success:success|success:false:skipped:skipped:skipped:skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The checks are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1

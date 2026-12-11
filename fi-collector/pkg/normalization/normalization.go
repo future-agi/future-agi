@@ -19,6 +19,8 @@ type Profile struct {
 	ScopeVersions      []string          `json:"scope_versions"`
 	Operations         map[string]string `json:"operations"`
 	SessionFallback    string            `json:"session_fallback"`
+	SessionPresence    bool              `json:"session_presence"`
+	ContentPresence    bool              `json:"content_presence"`
 	SummaryOperations  []string          `json:"summary_operations"`
 	TimingNames        []string          `json:"timing_names"`
 	TimingPrefixes     []string          `json:"timing_prefixes"`
@@ -85,7 +87,17 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 			attrs.PutStr("fi.span.kind", "INTERNAL")
 			attrs.PutStr("fi.observation.category", "timing")
 		}
-		if session := String(attrs, profile.SessionFallback); String(attrs, "session.id") == "" && len(session) > 0 && len(session) <= 4096 {
+		// By default only a non-empty string session.id blocks the fallback.
+		// With SessionPresence, any explicit session.id blocks it; an empty
+		// (null) value is still absent, matching OTLP ingestion, which drops it.
+		var hasSession bool
+		if profile.SessionPresence {
+			current, ok := attrs.Get("session.id")
+			hasSession = ok && current.Type() != pcommon.ValueTypeEmpty
+		} else {
+			hasSession = String(attrs, "session.id") != ""
+		}
+		if session := String(attrs, profile.SessionFallback); !hasSession && len(session) > 0 && len(session) <= 4096 {
 			attrs.PutStr("session.id", session)
 		}
 		contribution, hasContribution := attrs.Get("fi.usage.contribution")

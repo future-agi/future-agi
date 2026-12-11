@@ -29,9 +29,15 @@ from pathlib import Path
 import yaml
 
 if __package__:
+    from .controller_diagnostics import capture as package_capture
     from .witnesses import PROGRAM
+
+    capture_controller = package_capture
 else:
+    from controller_diagnostics import capture as script_capture
     from witnesses import PROGRAM
+
+    capture_controller = script_capture
 
 ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / "deploy/helm/futureagi"
@@ -138,6 +144,10 @@ def status_projection(status):
 
 
 class Refused(RuntimeError):
+    pass
+
+
+class ControllerReadinessTimeout(Refused):
     pass
 
 
@@ -413,6 +423,48 @@ class Fixture:
         self.artifacts["b"] = self.package("0.0.3", "b")
         self.artifacts["untrusted"] = self.package("0.0.4", "untrusted", key="wrong")
 
+    def wait_argo_ready(self, resource: str, *args: str) -> None:
+        phase = f"Argo CD install: {resource} readiness"
+        timeout_line = re.compile(
+            r"(?:error: )?timed out waiting for the condition(?: on \S+)?"
+        )
+        notice = re.compile(
+            r"Warning: |[IW]\d{4} \d{2}:\d{2}:\d{2}\.\d{6} +\d+ \S+\.go:\d+\] "
+        )
+        errors: list[str] = []
+        for attempt, seconds in enumerate((600, 300)):
+            if attempt:
+                print(f"RETRY {phase} for another {seconds} seconds", flush=True)
+            try:
+                result = self.kubectl(
+                    "-n",
+                    "argocd",
+                    *args,
+                    resource,
+                    f"--timeout={seconds}s",
+                    timeout=seconds + 30,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ControllerReadinessTimeout(f"{phase} command timed out") from exc
+            if result.returncode == 0:
+                return
+            # kubectl wait can report a separate condition timeout for each deployment.
+            errors = [
+                line
+                for line in result.stderr.splitlines()
+                if line and not notice.match(line)
+            ]
+            timed_out = bool(errors) and all(map(timeout_line.fullmatch, errors))
+            if result.returncode != 1 or not timed_out:
+                raise Refused(
+                    f"{phase} check failed (exit {result.returncode}): "
+                    f"{result.stderr[-3000:]}"
+                )
+        # Each kept line is a condition timeout; kubectl wait names the resource.
+        detail = "\n".join(errors)[-3000:]
+        raise ControllerReadinessTimeout(f"{phase} timed out: {detail}")
+
     def install_controller(self):
         pin = PINS[self.controller]
         with urllib.request.urlopen(pin["url"], timeout=120) as response:
@@ -428,25 +480,12 @@ class Fixture:
         self.kubectl(
             "apply", "--server-side", "-n", namespace, "-f", manifest, timeout=300
         )
-        self.kubectl(
-            "-n",
-            namespace,
-            "wait",
-            "deployment",
-            "--all",
-            "--for=condition=Available",
-            "--timeout=600s",
-            timeout=630,
-        )
         if self.controller == "argo":
-            self.kubectl(
-                "-n",
-                namespace,
-                "rollout",
-                "status",
-                "statefulset/argocd-application-controller",
-                "--timeout=600s",
-                timeout=630,
+            self.wait_argo_ready(
+                "deployments", "wait", "--all", "--for=condition=Available"
+            )
+            self.wait_argo_ready(
+                "statefulset/argocd-application-controller", "rollout", "status"
             )
             self.apply(
                 {
@@ -470,6 +509,16 @@ class Fixture:
             project["spec"]["sourceRepos"] = ["oci://" + self.controller_ref]
             self.apply(project)
         else:
+            self.kubectl(
+                "-n",
+                namespace,
+                "wait",
+                "deployment",
+                "--all",
+                "--for=condition=Available",
+                "--timeout=600s",
+                timeout=630,
+            )
             self.apply(
                 list(
                     yaml.safe_load_all(
@@ -535,7 +584,7 @@ class Fixture:
                     "api": f"http://127.0.0.1:{self.api_port}",
                 },
                 "secrets": {"existingSecret": "gitops-app"},
-                "config": {"telemetry": False},
+                **yaml.safe_load((CHART / "ci/telemetry-loopback.yaml").read_text()),
                 "image": {"registry": self.registry_host},
                 "bootstrap": {
                     "admin": {"existingSecret": "gitops-admin"},
@@ -1214,6 +1263,7 @@ class Fixture:
 
     def exercise(self):
         error = None
+        failure_category = None
         try:
             self.start()
             self.select(self.artifacts["a"])
@@ -1228,7 +1278,18 @@ class Fixture:
             self.image_only_rollback()
         except Exception as exc:
             error = str(exc)
+            if isinstance(exc, ControllerReadinessTimeout):
+                failure_category = "infra_timeout"
+                error = f"{failure_category}: {error}"
             print("FAIL " + error, flush=True)
+            if self.cluster_attempted:
+                try:
+                    capture_controller(self)
+                except Exception as diagnostic_error:  # noqa: BLE001
+                    # Evidence collection must not mask the failure or prevent teardown.
+                    self.save(
+                        "controller-capture-error.json", type(diagnostic_error).__name__
+                    )
         finally:
             try:
                 self.cleanup()
@@ -1238,6 +1299,7 @@ class Fixture:
                 "summary.json",
                 {
                     "status": "failed" if error is not None else "passed",
+                    "failure_category": failure_category,
                     "error": error,
                     "controller": self.controller,
                     "checkpoints": self.checkpoints,

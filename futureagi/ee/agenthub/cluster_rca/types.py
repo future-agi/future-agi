@@ -64,10 +64,29 @@ class ClusterAnalysisResult:
     findings: list[ClusterFinding] = field(default_factory=list)
     turn_count: int = 0
     terminated_reason: str = (
-        ""  # "synthesis_submitted" | "max_turns" | "error" | "stop"
+        ""
+        # What the result carries, by exit: "synthesis_submitted" (the model
+        # concluded), "stopped" (an explicit user Stop, no synthesis),
+        # "synthesis_forced" (a loop exit it was salvaged from, by far the
+        # most common being a plain "stop"), "error", "workspace_unavailable"
+        # (the caller's workspace check refused a tool call or the forced
+        # synthesis; nothing is written and the bridge persists nothing). The
+        # exits "stop", "max_turns", "cost_ceiling" and "converged" become
+        # "synthesis_forced" when a synthesis was salvaged, and stay as they
+        # are when it was not; "error" stays "error" either way.
     )
     error: Optional[str] = None
     cost_usd: float = 0.0
+    # True only when the investigation itself ended on the model's own
+    # submit_synthesis. A synthesis salvaged after a resource exit leaves
+    # this False, because the run did not get to finish on its own terms.
+    investigation_complete: bool = False
+    # True only when the synthesis is the deterministic last-resort text from
+    # ``_fallback_synthesis`` — the text that restates the evidence without
+    # concluding it. This, not ``investigation_complete``, is what the
+    # persist gate refuses: a model-authored synthesis is a conclusion even
+    # when a budget pushed the model to write it.
+    synthesis_is_last_resort: bool = False
 
 
 # --- WebSocket event contract --------------------------------------------------

@@ -9,6 +9,9 @@ import { changeCount } from "../../workspace/drafts/changeCount";
 import VersionDiff from "../../workspace/versions/VersionDiff";
 import { isEmptyDiff } from "../../workspace/versions/isEmptyDiff";
 import { NUDGE_COPY as COPY } from "../build.constants";
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 
 const MONO = "ui-monospace, Menlo, monospace";
 const FILES_SHOWN = 8;
@@ -55,6 +58,7 @@ function stateText(nudge) {
   if (nudge.error?.code === "stopped_by_newer") {
     return COPY.failures.stopped_by_newer;
   }
+  if (nudge.error?.code === "values_changed") return COPY.valuesChanged;
   const by = nudge.replacedBy;
   if (!by?.triggerLabel) return COPY.replaced;
   if (nudge.target === "suite")
@@ -175,55 +179,68 @@ export function NudgeActions({
   onStopNudge,
 }) {
   const reasonId = useId();
+  const { canEdit } = useSimulationAccess();
+  const viewerTitle = WORKSPACE_COPY.viewer.rebuild;
   const state = nudge?.state || "pending";
   const pending = state === "pending";
   const again = Boolean(nudge) && canRebuildAgain(nudge);
   const blocked = (pending || again) && !nudgesEnabled ? COPY.rebuildOff : null;
+  const missing = pending || again ? nudge?.missingValues || [] : [];
   let rebuildText = again ? COPY.rebuildAgain : COPY.rebuild;
+  if (missing.length) rebuildText = COPY.rebuildAnyway;
   if (answering && rebuilding) rebuildText = COPY.rebuilding;
   let errorFallback = COPY.skipError;
   if (rebuilding) errorFallback = COPY.rebuildError;
   if (NUDGE_ACTIVE_STATES.has(state)) errorFallback = COPY.stopError;
   return (
     <Stack spacing={0.75}>
+      {missing.length > 0 && (
+        <Line color="status.warning.fg">{COPY.missingValues(missing)}</Line>
+      )}
       <Stack direction="row" spacing={1}>
         {(pending || again) && (
-          <Button
-            size="small"
-            variant="contained"
-            disabled={Boolean(blocked) || answering || !onRebuild}
-            onClick={onRebuild}
-            aria-label={
-              answering ? undefined : COPY.rebuildFor(rebuildText, subject)
-            }
-            aria-describedby={blocked ? reasonId : undefined}
-          >
-            {rebuildText}
-          </Button>
+          <ViewerLock locked={!canEdit} title={viewerTitle}>
+            <Button
+              size="small"
+              variant="contained"
+              disabled={!canEdit || Boolean(blocked) || answering || !onRebuild}
+              onClick={onRebuild}
+              aria-label={
+                answering ? undefined : COPY.rebuildFor(rebuildText, subject)
+              }
+              aria-describedby={blocked ? reasonId : undefined}
+            >
+              {rebuildText}
+            </Button>
+          </ViewerLock>
         )}
         {pending && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={answering || !onSkipNudge}
-            onClick={onSkipNudge}
-            aria-label={answering ? undefined : COPY.skipFor(subject)}
-          >
-            {answering && !rebuilding ? COPY.skipping : COPY.skip}
-          </Button>
+          <ViewerLock locked={!canEdit} title={viewerTitle}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canEdit || answering || !onSkipNudge}
+              onClick={onSkipNudge}
+              aria-label={answering ? undefined : COPY.skipFor(subject)}
+            >
+              {answering && !rebuilding ? COPY.skipping : COPY.skip}
+            </Button>
+          </ViewerLock>
         )}
         {NUDGE_ACTIVE_STATES.has(state) && nudge?.canStop !== false && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={stopping || !onStopNudge}
-            onClick={onStopNudge}
-            aria-label={stopping ? undefined : COPY.stopFor(subject)}
-          >
-            {stopping ? COPY.stopping : COPY.stop}
-          </Button>
+          <ViewerLock locked={!canEdit} title={viewerTitle}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canEdit || stopping || !onStopNudge}
+              onClick={onStopNudge}
+              aria-label={stopping ? undefined : COPY.stopFor(subject)}
+            >
+              {stopping ? COPY.stopping : COPY.stop}
+            </Button>
+          </ViewerLock>
         )}
       </Stack>
       {blocked && (
@@ -247,6 +264,8 @@ NudgeActions.propTypes = {
     state: PropTypes.string,
     canStop: PropTypes.bool,
     error: PropTypes.object,
+    // Required names the version a rebuild would use has no value for.
+    missingValues: PropTypes.arrayOf(PropTypes.string),
   }),
   subject: PropTypes.string.isRequired,
   nudgesEnabled: PropTypes.bool,

@@ -16,6 +16,7 @@ import aiohttp
 
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
+from tracer.services.simulation_mark import simulation_provider_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class VapiConnector(ProviderConnector):
     def __init__(self, config: "ConnectorConfig"):
         self._api_key = config.api_key
         self._assistant_id = config.assistant_id
+        self._call_id = getattr(config, "call_id", "") or ""
         self._session: aiohttp.ClientSession | None = None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._connected = False
@@ -48,6 +50,11 @@ class VapiConnector(ProviderConnector):
             },
             json={
                 "assistantId": self._assistant_id,
+                "assistantOverrides": {
+                    "metadata": simulation_provider_metadata(
+                        call_execution_id=self._call_id or None
+                    )
+                },
                 "transport": {
                     "provider": "vapi.websocket",
                     "audioFormat": {

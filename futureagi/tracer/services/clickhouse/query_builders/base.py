@@ -6,7 +6,7 @@ query builders inherit from.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -26,6 +26,81 @@ def _unix_microseconds(value: datetime) -> int:
     )
     delta = utc_value - datetime(1970, 1, 1, tzinfo=UTC)
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+def _utc_isoformat(value: datetime) -> str:
+    """Serialize a ClickHouse timestamp with an explicit UTC offset."""
+
+    utc_value = (
+        value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    )
+    return utc_value.isoformat()
+
+
+def exact_datetime_bound_sql(params: dict[str, Any], name: str) -> str:
+    """Render one bound request-window datetime param at DateTime64(6) precision.
+
+    clickhouse-driver substitutes a Python ``datetime`` as
+    ``'YYYY-MM-DD HH:MM:SS'`` and drops its microseconds. A whole-second bound
+    keeps its historical ``%(name)s`` text, so its SQL and params stay
+    byte-identical. Only a sub-second bound is also bound as integer epoch
+    microseconds in ``<name>_exact_us`` and rendered through
+    ``fromUnixTimestamp64Micro``.
+
+    The rendered shape therefore depends on the value: a rolling default
+    ``now`` window is almost always sub-second. The check is duck-typed (a
+    datetime has ``year``, ``hour`` and ``microsecond``) because tests replace
+    this module's ``datetime`` name with a subclass whose ``utcnow`` returns
+    plain ``datetime`` instances; ``date`` and ``time`` values keep the
+    historical text.
+    """
+
+    value = params[name]
+    if (
+        getattr(value, "microsecond", 0)
+        and hasattr(value, "year")
+        and hasattr(value, "hour")
+    ):
+        exact_name = f"{name}_exact_us"
+        params[exact_name] = _unix_microseconds(value)
+        return f"fromUnixTimestamp64Micro(%({exact_name})s, 'UTC')"
+    return f"%({name})s"
+
+
+def exact_datetime_bounds_in_sql(
+    query: str, params: dict[str, Any], names: Iterable[str]
+) -> str:
+    """Render every ``%(name)s`` request bound already in ``query`` exactly.
+
+    Some statements are assembled from parameterless SQL templates (shared
+    membership sources, candidate subqueries) whose bound values only the
+    executing reader knows. Each named bound that appears in ``query`` and in
+    ``params`` goes through :func:`exact_datetime_bound_sql`, so a whole-second
+    bound keeps its historical text and params byte-identical, and a bound the
+    statement never references adds no ``_exact_us`` param.
+    """
+
+    for name in names:
+        placeholder = f"%({name})s"
+        if placeholder in query and name in params:
+            query = query.replace(placeholder, exact_datetime_bound_sql(params, name))
+    return query
+
+
+def filtered_window_statement(
+    query: str,
+    params: dict[str, Any],
+    filters: Iterable[dict[str, Any]],
+    bounds: tuple[str, ...] = ("start_date", "end_date"),
+) -> tuple[str, dict[str, Any]]:
+    """Keep filtered results and embedded candidate windows on the same bounds.
+
+    A declared system metric can resolve to an attribute comparison. Don't
+    duplicate the compiler's family dispatch to decide timestamp precision.
+    """
+    if any(not BaseQueryBuilder.is_datetime_filter(item) for item in filters):
+        query = exact_datetime_bounds_in_sql(query, params, bounds)
+    return query, params
 
 
 @dataclass(frozen=True)
@@ -581,13 +656,14 @@ class BaseQueryBuilder(ABC):
     def _normalize_timestamp(ts: date | datetime, interval: str) -> datetime:
         """Normalize *ts* to the start of its time bucket.
 
-        Strips timezone info and truncates to the start of the given
-        interval bucket.
+        Converts aware values to UTC before truncation. Bucket keys stay
+        timezone-naive to match ClickHouse's UTC-naive ``DateTime`` values;
+        ``format_time_series`` reattaches the UTC offset when serializing.
         """
         if isinstance(ts, date) and not isinstance(ts, datetime):
             ts = datetime(ts.year, ts.month, ts.day)
         if ts.tzinfo:
-            ts = ts.replace(tzinfo=None)
+            ts = ts.astimezone(UTC).replace(tzinfo=None)
 
         interval = interval.lower()
         if interval == "minute":
@@ -617,7 +693,7 @@ class BaseQueryBuilder(ABC):
         interval = interval.lower()
         current = BaseQueryBuilder._normalize_timestamp(start_date, interval)
         if end_date.tzinfo:
-            end_date = end_date.replace(tzinfo=None)
+            end_date = end_date.astimezone(UTC).replace(tzinfo=None)
 
         while current <= end_date:
             yield current
@@ -683,7 +759,7 @@ class BaseQueryBuilder(ABC):
             if ts is None:
                 continue
             normalized = self._normalize_timestamp(ts, interval)
-            point = {"timestamp": normalized.isoformat()}
+            point = {"timestamp": _utc_isoformat(normalized)}
             for i, col in enumerate(columns[1:], start=1):
                 if isinstance(row, dict):
                     val = row.get(col, 0)
@@ -698,7 +774,7 @@ class BaseQueryBuilder(ABC):
             if ts in existing:
                 result.append(existing[ts])
             else:
-                zero_point: dict[str, Any] = {"timestamp": ts.isoformat()}
+                zero_point: dict[str, Any] = {"timestamp": _utc_isoformat(ts)}
                 for key in value_keys:
                     zero_point[key] = 0
                 result.append(zero_point)

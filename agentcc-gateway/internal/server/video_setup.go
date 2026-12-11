@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	provider "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/providers/video/byteplus"
@@ -37,6 +38,9 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	if err := secrets.ResolveVideoSecrets(s.cfg); err != nil {
 		return fmt.Errorf("video secrets unavailable")
 	}
+	// The resolved video credentials are removed from every error text the
+	// gateway records, as the provider credentials are at startup.
+	models.AddConfigSecrets(s.cfg.VideoCredentials()...)
 	cfg = s.cfg.Video
 	var blobs artifacts.Store
 	var err error
@@ -102,7 +106,7 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	}
 	if s.cfg.OTel.Enabled {
 		if s.cfg.OTel.Exporter == "otlp" {
-			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers})
+			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers, FlushInterval: s.cfg.OTel.FlushInterval})
 			if err != nil {
 				return fmt.Errorf("video trace exporter unavailable")
 			}

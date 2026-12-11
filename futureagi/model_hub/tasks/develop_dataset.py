@@ -346,6 +346,36 @@ def generate_new_columns(
             cell.save()
 
 
+def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
+    """Return ``kb_id`` as a string if the dataset's workspace can use it.
+
+    Checks against the dataset's stored organization and workspace, since the
+    knowledge base may have been deleted or moved after the job was queued.
+    Returns ``None`` when no knowledge base was selected and raises
+    ``KnowledgeBaseUnavailable`` when the selected one cannot be used.
+    """
+    if not kb_id:
+        return None
+
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        resolve_scoped_knowledge_base,
+    )
+
+    dataset = Dataset.no_workspace_objects.filter(
+        id=dataset_id,
+        organization_id=organization_id,
+    ).first()
+    if dataset is None:
+        raise KnowledgeBaseUnavailable()
+    kb = resolve_scoped_knowledge_base(
+        kb_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
+    )
+    return str(kb.pk)
+
+
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
@@ -356,6 +386,10 @@ def create_synthetic_dataset(
 ):
     try:
         organization = Organization.objects.get(id=organization_id)
+        # Check the knowledge base before any task state, agent or retrieval.
+        kb_id = _dataset_knowledge_base_id(
+            validated_data.get("kb_id"), dataset_id, organization.id
+        )
 
         # If no request_uuid provided, try to get it from the task manager
         task_manager = SyntheticTaskManager()
@@ -417,7 +451,6 @@ def create_synthetic_dataset(
             },
             "batch_size": validated_data["num_rows"],
         }
-        kb_id = validated_data.get("kb_id", None)
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(

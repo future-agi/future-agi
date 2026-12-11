@@ -35,6 +35,13 @@ def test_a_minimum_is_enforced():
             env_int("N", 7, env={"N": raw}, minimum=1)
 
 
+def test_a_maximum_is_enforced():
+    assert env_int("N", 7, env={"N": "10"}, minimum=1, maximum=10) == 10
+    for raw in ("11", str(sys.maxsize)):
+        with pytest.raises(ImproperlyConfigured, match=r"^N must be between 1 and 10$"):
+            env_int("N", 7, env={"N": raw}, minimum=1, maximum=10)
+
+
 def test_a_minimum_of_zero_is_enforced():
     assert env_int("N", 7, env={"N": "0"}, minimum=0) == 0
     with pytest.raises(ImproperlyConfigured, match=r"^N must be between 0 and "):
@@ -62,6 +69,13 @@ def test_reads_the_process_environment_by_default(monkeypatch):
 @pytest.mark.parametrize("env", [{}, {"T": ""}, {"T": "  "}])
 def test_unset_or_blank_date_time_is_none(env):
     assert env_datetime("T", env=env) is None
+
+
+def test_unset_date_time_is_the_default_and_blank_is_none():
+    assert env_datetime("T", "2026-10-14T12:30:00Z", env={}) == datetime(
+        2026, 10, 14, 12, 30, tzinfo=UTC
+    )
+    assert env_datetime("T", "2026-10-14T12:30:00Z", env={"T": ""}) is None
 
 
 @pytest.mark.parametrize(

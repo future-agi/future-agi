@@ -14,7 +14,6 @@ The agent can:
 """
 
 import json
-from typing import Optional
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -22,6 +21,7 @@ from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+from common.utils.data_injection import is_hosted_call_context
 
 logger = structlog.get_logger(__name__)
 
@@ -60,6 +60,15 @@ def clear_trace_data(eval_id: str) -> None:
     clear_context_data(eval_id)
 
 
+# One `get` returns at most this many characters; a hosted call's long values are read in slices.
+GET_MAX_CHARS = 4000
+
+
+def _hosted_call(root: str, data) -> bool:
+    """A hosted harness call's context: the only data the slice, quoted-key and read-on features apply to."""
+    return root == "call" and is_hosted_call_context(data)
+
+
 class TraceExploreInput(PydanticBaseModel):
     eval_id: str = Field(
         description="The evaluation run ID (provided in the eval context)"
@@ -86,7 +95,7 @@ class TraceExploreInput(PydanticBaseModel):
             "'list_trace_spans' (query=trace_id, fetches spans for a trace)."
         )
     )
-    query: Optional[str] = Field(
+    query: str | None = Field(
         default=None,
         description=(
             "For 'get': a dot/bracket path like `transcript[0].content` or "
@@ -139,10 +148,17 @@ class TraceExplorerTool(BaseTool):
         spans = _extract_spans(data) if isinstance(data, (dict, list)) else []
 
         # Generic actions — work on any data shape
+        hosted = _hosted_call(params.root, data)
         if params.action == "keys":
-            return self._keys(data)
+            if hosted and params.query:
+                found = self._resolve(data, params.query, hosted=True)
+                if isinstance(found, ToolResult):
+                    return found
+                listed: ToolResult = self._keys(found[0], params.query)
+                return listed
+            return self._keys(data, "" if hosted else None)
         elif params.action == "get":
-            return self._get_path(data, params.query)
+            return self._get_path(data, params.query, hosted=hosted)
         elif params.action == "search":
             # If we have spans, use the structured span search; otherwise
             # fall back to generic substring search across the full blob.
@@ -177,7 +193,9 @@ class TraceExplorerTool(BaseTool):
                     return ToolResult.error(
                         "Cannot fetch span detail without an authenticated organization context."
                     )
-                full_span = _fetch_full_span(params.query)
+                # A read that fails raises (answered below as unavailable);
+                # ``None`` is a span that is not there.
+                full_span = _fetch_full_span(params.query, raise_unavailable=True)
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
                 # Render using the same format as _span_detail's tail.
@@ -199,9 +217,11 @@ class TraceExplorerTool(BaseTool):
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
-            except Exception as e:
-                logger.warning(f"Failed to fetch span detail for {params.query}: {e}")
-                return ToolResult.error(f"Failed to fetch span detail: {e}")
+            except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+                logger.warning(
+                    "explorer_span_detail_unavailable", error_type=type(exc).__name__
+                )
+                return ToolResult.error("Failed to fetch span detail.")
 
         # Filter action — works on loaded spans
         if params.action == "filter_spans":
@@ -238,48 +258,71 @@ class TraceExplorerTool(BaseTool):
     # Generic actions (work on any dict/list payload)
     # ------------------------------------------------------------------
 
-    def _keys(self, data):
-        """List top-level keys with type + size hints."""
+    def _keys(self, data, path: str | None = None):
+        """List top-level keys with type + size hints; with ``path`` (hosted calls), each key's full path."""
         if isinstance(data, dict):
             lines = ["## Keys", ""]
-            for k in sorted(data.keys()):
+            for k in sorted(data.keys()) if path is None else sorted(data, key=str):
                 v = data[k]
+                name = k if path is None else _key_path(path, str(k))
                 if isinstance(v, list):
-                    lines.append(f"- `{k}`: list[{len(v)} items]")
+                    lines.append(f"- `{name}`: list[{len(v)} items]")
                 elif isinstance(v, dict):
-                    lines.append(f"- `{k}`: dict[{len(v)} keys]")
+                    lines.append(f"- `{name}`: dict[{len(v)} keys]")
                 elif isinstance(v, str):
-                    lines.append(f"- `{k}`: str[{len(v)} chars]")
+                    lines.append(f"- `{name}`: str[{len(v)} chars]")
                 elif v is None:
-                    lines.append(f"- `{k}`: null")
+                    lines.append(f"- `{name}`: null")
                 else:
-                    lines.append(f"- `{k}`: {type(v).__name__} = {v}")
+                    lines.append(f"- `{name}`: {type(v).__name__} = {v}")
             return ToolResult(content="\n".join(lines), data={"key_count": len(data)})
         if isinstance(data, list):
             return ToolResult(
-                content=f"Top-level is a list of {len(data)} items. "
-                f"Use action='get' query='[0]' to read the first entry.",
+                content=f"{f'`{path}`' if path else 'Top-level'} is a list of {len(data)} items. "
+                f"Use action='get' query='{path or ''}[0]' to read the first entry.",
                 data={"length": len(data)},
             )
         return ToolResult(
             content=f"Top-level value: {type(data).__name__} = {str(data)[:500]}"
         )
 
-    def _get_path(self, data, path: Optional[str]):
+    def _get_path(self, data, path: str | None, hosted: bool = False):
         """Walk a dot / bracket path into the payload and return that value.
 
-        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`.
+        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`; on a hosted call also `a["x.y"]` and slices `a[10:20]`.
         """
         if not path:
             return ToolResult.error(
                 "Provide a path in `query`, e.g. `transcript[0].content` or "
                 "`metrics.user_wpm`."
             )
+        found = self._resolve(data, path, hosted=hosted)
+        if isinstance(found, ToolResult):
+            return found
+        current, sliced = found
+        rendered = _render(current)
+        if len(rendered) > GET_MAX_CHARS:
+            more = _read_on(path, sliced, current) if hosted else ""
+            rendered = rendered[:GET_MAX_CHARS] + (
+                f"\n... [truncated, {len(rendered)} chars total.{more}]"
+                if hosted
+                else f"\n... [truncated, {len(rendered)} chars total]"
+            )
+        return ToolResult(
+            content=f"## Path: `{path}`\n\n{rendered}",
+            data={"path": path, "type": type(current).__name__},
+        )
+
+    def _resolve(self, data, path: str, hosted: bool = False):
+        """The value at ``path`` and, after a trailing slice, its list's path and kept indexes; or a ToolResult
+        error."""
         try:
             current = data
             i = 0
             segment = ""
             path_len = len(path)
+            # The list a trailing slice was taken from (its path) and the indexes it kept.
+            sliced: tuple[str, range] | None = None
             while i < path_len:
                 ch = path[i]
                 if ch == ".":
@@ -291,10 +334,44 @@ class TraceExplorerTool(BaseTool):
                     if segment:
                         current = _dict_get(current, segment)
                         segment = ""
+                    quote = path[i + 1 : i + 2]
+                    if hosted and quote in {'"', "'"}:
+                        # A key in quotes, for a key holding "." or "[".
+                        end = path.find(quote + "]", i + 2)
+                        if end == -1:
+                            return ToolResult.error(
+                                f"Unclosed quoted key in path: {path}"
+                            )
+                        current = _dict_get(current, path[i + 2 : end])
+                        i = end + 2
+                        continue
                     end = path.find("]", i)
                     if end == -1:
                         return ToolResult.error(f"Unclosed bracket in path: {path}")
                     idx = path[i + 1 : end]
+                    if hosted and ":" in idx:
+                        # A list is sliced by items, a text by characters.
+                        if not isinstance(current, (list, str)):
+                            return ToolResult.error(
+                                f"Cannot slice [{idx}] a value that is not a list or a text at '{path[:i]}'"
+                            )
+                        bounds = idx.split(":")
+                        try:
+                            start, stop = (
+                                int(b) if b.strip() else None for b in bounds
+                            )
+                        except ValueError:
+                            return ToolResult.error(
+                                f"Slice '{idx}' must be two integers, like [10:20], in path: {path}"
+                            )
+                        sliced = (
+                            (path[:i], range(len(current))[start:stop])
+                            if end == path_len - 1
+                            else None
+                        )
+                        current = current[start:stop]
+                        i = end + 1
+                        continue
                     try:
                         idx_int = int(idx)
                     except ValueError:
@@ -321,20 +398,7 @@ class TraceExplorerTool(BaseTool):
             return ToolResult.error(
                 f"Path not found: {mk}. Use action='keys' to see what's available."
             )
-
-        # Render the value (JSON for dict/list, truncate huge payloads)
-        if isinstance(current, (dict, list)):
-            rendered = json.dumps(current, default=str, indent=2, ensure_ascii=False)
-        else:
-            rendered = str(current)
-        if len(rendered) > 4000:
-            rendered = (
-                rendered[:4000] + f"\n... [truncated, {len(rendered)} chars total]"
-            )
-        return ToolResult(
-            content=f"## Path: `{path}`\n\n{rendered}",
-            data={"path": path, "type": type(current).__name__},
-        )
+        return current, sliced
 
     def _generic_search(self, data, query, limit):
         """Substring search across the entire blob's serialized form.
@@ -429,7 +493,7 @@ class TraceExplorerTool(BaseTool):
 
         _status = "error" if error_count > 0 else "ok"
         lines = [
-            f"## Trace Summary",
+            "## Trace Summary",
             f"**Name:** {data.get('trace_name', data.get('name', 'unnamed'))}",
             f"**Status:** {_status}",
             f"**Total spans:** {total_spans}",
@@ -519,8 +583,10 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
-            except Exception as e:
-                logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+            except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
+                logger.warning(
+                    "explorer_span_summary_used", error_type=type(exc).__name__
+                )
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -627,9 +693,7 @@ class TraceExplorerTool(BaseTool):
 
         if not matches:
             # Show available values for that field to help the agent
-            available = sorted(
-                set(str(s.get(field, "")) for s in spans if s.get(field))
-            )
+            available = sorted({str(s.get(field, "")) for s in spans if s.get(field)})
             return ToolResult(
                 content=f"No spans match `{field}={value}`. "
                 f"Available values for `{field}`: {', '.join(available[:15])}",
@@ -648,8 +712,8 @@ class TraceExplorerTool(BaseTool):
             )
 
         lines.append(
-            f"\nUse action='span_detail' query='<span_id>' to see "
-            f"full input/output of a specific span."
+            "\nUse action='span_detail' query='<span_id>' to see "
+            "full input/output of a specific span."
         )
 
         return ToolResult(
@@ -668,9 +732,9 @@ class TraceExplorerTool(BaseTool):
         if not trace_id:
             return ToolResult.error("Provide a trace_id in `query` to list its spans.")
         try:
+            from tfc.middleware.workspace_context import get_current_organization
             from tracer.models.project import Project
             from tracer.services.clickhouse.v2 import get_reader
-            from tfc.middleware.workspace_context import get_current_organization
 
             # Org scoping is the only authorization check between an
             # agent-supplied trace_id and the DB. If we don't have an org
@@ -690,20 +754,28 @@ class TraceExplorerTool(BaseTool):
             # CHSpanReader.list_by_trace already filters is_deleted=0 and
             # orders by start_time, id; we hydrate to dicts in the same
             # shape Django's .values() produced so the tree-building
-            # downstream is unchanged. Org-tenant scope: each span carries
-            # project_id, so verify against Project at the project level
-            # (one query) rather than per-span.
+            # downstream is unchanged. Org-tenant scope: the read is pinned to
+            # the org's projects (the same trace id can exist in another
+            # organization), and each span's project is checked again below.
+            org_project_id_list = [
+                str(p)
+                for p in Project.objects.filter(organization=org).values_list(
+                    "id", flat=True
+                )
+            ]
             with get_reader() as reader:
-                ch_spans_raw = reader.list_by_trace(str(trace_id))
+                ch_spans_raw = reader.list_by_trace(
+                    str(trace_id), project_ids=org_project_id_list
+                )
             if ch_spans_raw:
                 project_ids = {s.project_id for s in ch_spans_raw if s.project_id}
                 if project_ids:
-                    org_project_ids = set(
+                    org_project_ids = {
                         str(p)
                         for p in Project.objects.filter(
                             id__in=list(project_ids), organization=org
                         ).values_list("id", flat=True)
-                    )
+                    }
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
                     ]
@@ -763,17 +835,19 @@ class TraceExplorerTool(BaseTool):
                 _render(root)
 
             lines.append(
-                f"\nUse action='span_detail' query='<span_id>' to see "
-                f"full input/output of a specific span."
+                "\nUse action='span_detail' query='<span_id>' to see "
+                "full input/output of a specific span."
             )
 
             return ToolResult(
                 content="\n".join(lines),
                 data={"span_count": len(spans), "trace_id": trace_id},
             )
-        except Exception as e:
-            logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
-            return ToolResult.error(f"Failed to fetch spans for trace: {e}")
+        except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+            logger.warning(
+                "explorer_trace_spans_unavailable", error_type=type(exc).__name__
+            )
+            return ToolResult.error("Failed to fetch spans for this trace.")
 
     def _format_span_summary(self, s):
         """Format a single span as a summary line with ID for drill-down."""
@@ -787,6 +861,80 @@ class TraceExplorerTool(BaseTool):
             parts.append(f"status={s['status']}")
         parts.append(f"id=`{s.get('id', '?')}`")
         return " | ".join(parts)
+
+
+# An object with more keys than this names the first ones and points to action='keys' for the rest.
+_KEYS_NAMED = 20
+
+
+def _render(value) -> str:
+    """A value as `get` shows it: JSON for an object or a list, the text itself otherwise."""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, default=str, indent=2, ensure_ascii=False)
+    return str(value)
+
+
+def _key_path(path: str, key: str) -> str:
+    """The path that reads ``key`` under ``path`` (the top level when empty): dotted, or in quotes when the key
+    holds ".", "[", "]" or a quote."""
+    if key and not any(mark in key for mark in (".", "[", "]", '"', "'")):
+        return f"{path}.{key}" if path else key
+    quote = "'" if '"' in key else '"'
+    return f"{path}[{quote}{key}{quote}]"
+
+
+def _window(value: list, low: int) -> int:
+    """The end of the longest run of whole items from ``low`` whose read, rendered as `get` renders it, fits in
+    one read; ``low`` + 1 when even one item does not."""
+    # Every item takes at least one character of a read, so no read holds more than GET_MAX_CHARS items.
+    fits, high = low + 1, min(len(value), low + GET_MAX_CHARS)
+    while fits < high:
+        mid = (fits + high + 1) // 2
+        if len(_render(value[low:mid])) <= GET_MAX_CHARS:
+            fits = mid
+        else:
+            high = mid - 1
+    return fits
+
+
+def _read_on(path: str, sliced: tuple[str, range] | None, value) -> str:
+    """The reads that cover the rest of a cut value (list slices, object keys or text ranges), within any slice."""
+    base, kept = sliced if sliced is not None else (path, None)
+    first = kept.start if kept is not None else 0
+    if isinstance(value, dict):
+        keys = [str(key) for key in value]
+        named = ", ".join(f"`{_key_path(path, key)}`" for key in keys[:_KEYS_NAMED])
+        more = (
+            f", and {len(keys) - _KEYS_NAMED} more: list them all with action='keys' query=`{path}`"
+            if len(keys) > _KEYS_NAMED
+            else ""
+        )
+        return f" This object is too long for one read: read one key at a time: {named}{more}."
+    if isinstance(value, str):
+        stop = first + len(value)
+        reads = [
+            f"`{base}[{first + GET_MAX_CHARS}:{min(first + 2 * GET_MAX_CHARS, stop)}]`"
+        ]
+        if first + 2 * GET_MAX_CHARS < stop:
+            reads.append(f"`{base}[{first + 2 * GET_MAX_CHARS}:{stop}]` for the rest")
+        return f" This text has {len(value)} characters; the first {GET_MAX_CHARS} are above: read on with {', then '.join(reads)}."
+    if not isinstance(value, list):
+        return ""
+    reads, low = [], 0
+    while low < len(value) and len(reads) < 2:
+        high = _window(value, low)
+        # One item too long for a read is read by its index, then by its keys or its text ranges.
+        reads.append(
+            f"`{base}[{first + low}]`"
+            if high - low == 1
+            else f"`{base}[{first + low}:{first + high}]`"
+        )
+        low = high
+    if low < len(value):
+        reads.append(f"`{base}[{first + low}:{first + len(value)}]` for the rest")
+    return (
+        f" This list has {len(value)} items: read it in parts: {', then '.join(reads)}."
+    )
 
 
 def _extract_spans(data):
@@ -834,6 +982,11 @@ class _MissingKey(Exception):
     """Raised when a dotted path segment is missing from a dict."""
 
 
+class SpanReadUnavailable(RuntimeError):
+    """The full span could not be read (a read or lookup failed), which is
+    not the same as a span that is not there."""
+
+
 def _dict_get(obj, key: str):
     """Read `key` from a dict, raising _MissingKey with a helpful message."""
     if isinstance(obj, dict):
@@ -874,7 +1027,7 @@ def _snippet_around(blob: str, needle: str, width: int = 120) -> str:
     return blob[start:end]
 
 
-def _fetch_full_span(span_id: str) -> dict | None:
+def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict | None:
     """Fetch full span details from DB for on-demand drill-down.
 
     Called when the agent requests span_detail on a lightweight summary
@@ -885,10 +1038,23 @@ def _fetch_full_span(span_id: str) -> dict | None:
     Org scoping is mandatory — if no org is in context (e.g. background worker
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
+
+    The span is served as its whole trace is: the trace is decided by every
+    physical row of it, with one evidence read of its key, where the span
+    names a call or a simulation mark or the organization has any
+    simulation call; a withheld trace serves the span with no URL at all. A
+    read or lookup that fails serves no span: ``None``, or, with
+    ``raise_unavailable``, ``SpanReadUnavailable``, so that a caller can tell
+    it from a span that is not there.
     """
     try:
+        from model_hub.utils.eval_playground_span_context import (
+            TRACE_SPAN_EVIDENCE_WALL_MS,
+        )
         from tfc.middleware.workspace_context import get_current_organization
         from tracer.models.project import Project
+        from tracer.services import simulation_recordings as recordings
+        from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2 import get_reader
 
         org = get_current_organization()
@@ -899,13 +1065,19 @@ def _fetch_full_span(span_id: str) -> dict | None:
             return None
 
         # CH read replaces ObservationSpan.objects.filter(id=, deleted=False,
-        # project__organization=org).first(). Org-tenant scope is verified
-        # via a Project.filter() lookup on the span's project_id since
-        # FK-join across stores is not possible.
+        # project__organization=org).first(). The read is pinned to the org's
+        # projects (the same span id can exist in another organization), and
+        # the span's project is checked again below.
         from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
+        org_project_ids = [
+            str(p)
+            for p in Project.objects.filter(organization=org).values_list(
+                "id", flat=True
+            )
+        ]
         with get_reader() as reader:
-            span = reader.get(str(span_id))
+            span = reader.get(str(span_id), project_ids=org_project_ids)
         if not span:
             return None
         if not Project.objects.filter(id=span.project_id, organization=org).exists():
@@ -917,6 +1089,30 @@ def _fetch_full_span(span_id: str) -> dict | None:
         # to_django_dict() already does that mapping; we read out the
         # subset this function exposes.
         full = CHSpanReader.to_django_dict(span)
+        # The recording gate of the span's trace, before any field is read
+        # out: the span's own links, and every physical row of its trace.
+        key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+        attributes = full["span_attributes"]
+        metadata = full["metadata"]
+        memo: dict = {}
+        evidence: recordings.TraceEvidence | None = None
+        if recordings.spans_may_link_a_call(org, [(attributes, metadata)], memo):
+            evidence = recordings.read_trace_evidence(
+                [key],
+                execute=recordings.evidence_execute,
+                deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+                memo=memo,
+            )
+        gate = recordings.TracePageRecordingGate(
+            org,
+            [attributes],
+            [key],
+            span_metadata=[metadata],
+            span_resources=[span.resource_attrs],
+            evidence=evidence,
+            memo=memo,
+        )
+        full = gate.payload(full, attributes, key)
         result = {
             "id": full["id"],
             "trace_id": full["trace"],
@@ -941,6 +1137,10 @@ def _fetch_full_span(span_id: str) -> dict | None:
             "span_attributes": full["span_attributes"] or {},
         }
         return result
-    except Exception as e:
-        logger.warning(f"_fetch_full_span failed for {span_id}: {e}")
+    except Exception as exc:  # noqa: BLE001 - no span is served on any failure
+        logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
+        if raise_unavailable:
+            # A read that fails is not a span that is missing: the caller
+            # answers unavailable, not "not found".
+            raise SpanReadUnavailable("span read failed") from exc
         return None

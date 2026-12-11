@@ -1,3 +1,4 @@
+import { AxiosHeaders } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
 import { fetchHostUpdateStatus } from "../host-update-status";
@@ -8,7 +9,10 @@ const auth = vi.hoisted(() => ({
   session: vi.fn(),
   clear: vi.fn(),
 }));
-vi.mock("src/utils/Mixpanel", () => ({ resetUser: vi.fn() }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: vi.fn(),
+}));
 vi.mock("src/auth/context/jwt/utils", () => ({
   addToQueue: vi.fn(),
   clearTokens: auth.clear,
@@ -57,7 +61,9 @@ describe("host reporting through the real shared Axios transport", () => {
     const data = await fetchHostUpdateStatus({ organizationId: "org-a" });
     expect(data.availability).toBe("available");
     expect(auth.refresh).toHaveBeenCalledTimes(1);
-    expect(auth.session).toHaveBeenCalledWith("synthetic-new-token", "org-a");
+    // The new token is saved without the request's organization: the tab's
+    // default organization comes from its own pin, not from this request.
+    expect(auth.session).toHaveBeenCalledWith("synthetic-new-token");
     expect(auth.clear).not.toHaveBeenCalled();
     expect(adapter).toHaveBeenCalledTimes(2);
     for (const [config] of adapter.mock.calls) {
@@ -65,6 +71,11 @@ describe("host reporting through the real shared Axios transport", () => {
       expect(config.url).toBe("/api/host-update-status/");
       expect(config.timeout).toBe(5000);
     }
+    // The retried read still asks under the organization it named.
+    const [retried] = adapter.mock.calls[1];
+    expect(AxiosHeaders.from(retried.headers).get("X-Organization-Id")).toBe(
+      "org-a",
+    );
   });
   it("preserves the existing 2FA enforcement event while removing report data", async () => {
     const event = vi.fn();

@@ -94,6 +94,7 @@ class TestAuthorizedEmptyScope:
             "escalating": 0,
             "acknowledged": 0,
             "for_review": 0,
+            "reopened": 0,
             "resolved": 0,
             "affected_users": 0,
         }

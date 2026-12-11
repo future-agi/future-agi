@@ -88,6 +88,9 @@ class _TraceQuery:
     def count(self):
         return len(self.traces)
 
+    def values_list(self, *_args, **_kwargs):
+        return [t.id for t in self.traces]
+
 
 def _context(monkeypatch, spans):
     trace_ids = list(dict.fromkeys(span.trace_id for span in spans))
@@ -539,6 +542,7 @@ def eval_cost_client():
             client.command(_REMAP_DDL)
             # The existing reduced DDL lacks fields projected by list_by_session.
             # Add actual column types, not a patched SELECT/row decoder.
+            # resource_attrs is not listed: the shared reduced DDL already has it.
             columns = {
                 "created_at": "DateTime64(6, 'UTC') DEFAULT now64(6, 'UTC')",
                 "operation_name": "String",
@@ -549,7 +553,6 @@ def eval_cost_client():
                 "custom_eval_config_id": "Nullable(UUID)",
                 "tags": "String",
                 "span_events": "String",
-                "resource_attrs": "JSON",
                 "llm_request_model": "String",
                 "llm_response_model": "String",
                 "embedding_model": "String",

@@ -1,10 +1,13 @@
 """Tests for MCP OAuth utilities and models."""
 
+import hashlib
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
+from django.conf import global_settings
+from django.contrib.auth.hashers import check_password, get_hasher
 
 from mcp_server.oauth_utils import (
     decrypt_oauth_token,
@@ -65,15 +68,17 @@ class TestOAuthTokenRoundTrip:
             user_id="user-123",
             org_id="org-456",
             client_id="client-abc",
+            scope=["datasets"],
         )
         assert isinstance(token, str)
 
         payload = decrypt_oauth_token(token)
         assert payload is not None
-        assert payload["type"] == "mcp_refresh"
+        assert payload["type"] == "mcp_refresh_scoped"
         assert payload["user_id"] == "user-123"
         assert payload["org_id"] == "org-456"
         assert payload["client_id"] == "client-abc"
+        assert payload["scope"] == ["datasets"]
 
 
 class TestExpiredToken:
@@ -104,12 +109,13 @@ class TestExpiredToken:
                 user_id="u1",
                 org_id="o1",
                 client_id="c1",
+                scope=[],
             )
 
         # Refresh tokens have no expiry check
         payload = decrypt_oauth_token(token)
         assert payload is not None
-        assert payload["type"] == "mcp_refresh"
+        assert payload["type"] == "mcp_refresh_scoped"
 
 
 class TestInvalidToken:
@@ -132,10 +138,127 @@ class TestClientSecretHashing:
         hashed = hash_client_secret("correct-secret")
         assert not verify_client_secret("wrong-secret", hashed)
 
-    def test_deterministic_hash(self):
+    def test_hash_is_salted(self):
+        # Same secret twice must produce different hashes (per-hash salt) and
+        # each stored hash must still verify against the original secret.
         h1 = hash_client_secret("same")
         h2 = hash_client_secret("same")
-        assert h1 == h2
+        assert h1 != h2
+        assert verify_client_secret("same", h1)
+        assert verify_client_secret("same", h2)
+
+    def test_hash_uses_versioned_hasher_format(self):
+        # Django hasher format (<algorithm>$[params]$<salt>$<digest>) rather
+        # than a bare digest, so the algorithm can evolve without a migration.
+        hashed = hash_client_secret("same")
+        assert hashed.split("$", 1)[0]  # names the algorithm, e.g. md5/argon2id
+        assert "$" in hashed
+
+    def test_legacy_unsalted_hash_still_verifies(self):
+        # Rows provisioned before salting was introduced store a bare SHA-256
+        # hex digest; those must keep verifying (now via a constant-time
+        # compare) so existing clients are not locked out.
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        assert verify_client_secret("legacy-secret", legacy)
+        assert not verify_client_secret("other-secret", legacy)
+
+    def test_verify_rejects_malformed_stored_hash(self):
+        assert not verify_client_secret("same", "")
+        assert not verify_client_secret("same", "not-a-valid-hash")
+
+    def test_verify_rejects_non_ascii_stored_hash_of_legacy_length(self):
+        # A 64-character value that is not a hex digest must be rejected, not
+        # raise: hmac.compare_digest() refuses non-ASCII str, which would turn
+        # the token endpoint's bad-client answer (401) into a 500.
+        assert not verify_client_secret("same", "\u00e9" * 64)
+
+    @pytest.mark.parametrize("secret", [12345, ["a"], {"a": 1}, None, b"x"])
+    def test_verify_rejects_non_string_secret_for_legacy_hash(self, secret):
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        assert verify_client_secret(secret, legacy) is False
+
+    @pytest.mark.parametrize("secret", [12345, ["a"], {"a": 1}, None, b"x"])
+    def test_verify_rejects_non_string_secret_for_salted_hash(self, secret):
+        # Stubbed because the real check_password() returns False for a None
+        # secret by itself; the stub shows the secret never reaches it.
+        stored = hash_client_secret("same")
+        with patch("mcp_server.oauth_utils.check_password") as check:
+            result = verify_client_secret(secret, stored)
+        assert result is False
+        check.assert_not_called()
+
+    # In the malformed-hash tests below, each stored value names a loaded
+    # hasher but has too few "$" fields (or a non-integer field) for that
+    # hasher's decode(), so check_password() raises ValueError. A prefix
+    # naming a hasher that is not loaded would prove nothing: check_password()
+    # returns False for it without raising. Each test first asserts the bare
+    # check_password() raises, so a case that stops reaching the try/except
+    # fails here instead of passing quietly.
+    @pytest.mark.parametrize("stored", ["md5$", "md5$x"])
+    def test_verify_rejects_malformed_md5_stored_hash(self, settings, stored):
+        settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+        with pytest.raises(ValueError):
+            check_password("same", stored)
+        assert verify_client_secret("same", stored) is False
+
+    @pytest.mark.parametrize(
+        "stored",
+        ["pbkdf2_sha256$", "pbkdf2_sha256$x", "pbkdf2_sha256$many$salt$hash"],
+    )
+    def test_verify_rejects_malformed_pbkdf2_stored_hash(self, settings, stored):
+        # Django's default hasher list (the one production runs), so PBKDF2 is
+        # both loaded and preferred.
+        settings.PASSWORD_HASHERS = global_settings.PASSWORD_HASHERS
+        with pytest.raises(ValueError):
+            check_password("same", stored)
+        assert verify_client_secret("same", stored) is False
+
+    def test_verify_rejects_malformed_stored_hash_for_default_hasher(self):
+        # The first PASSWORD_HASHERS entry is always loaded, whatever the list
+        # holds, so "<its algorithm>$" always reaches its decode().
+        stored = f"{get_hasher().algorithm}$"
+        with pytest.raises(ValueError):
+            check_password("same", stored)
+        assert verify_client_secret("same", stored) is False
+
+    @pytest.mark.parametrize("stored", [None, b"md5$x"])
+    def test_verify_rejects_non_string_stored_hash(self, stored):
+        # check_password() raises TypeError for these before any hasher is
+        # looked up: None reaches len() in identify_hasher(), and bytes fail
+        # the str startswith() in is_password_usable().
+        with pytest.raises(TypeError):
+            check_password("same", stored)
+        assert verify_client_secret("same", stored) is False
+
+    def test_verify_returns_false_when_check_password_raises_index_error(self):
+        # No stored value is known to make Django's check_password() raise
+        # IndexError, so a stub pins that arm of the guard.
+        stored = hash_client_secret("same")
+        with patch(
+            "mcp_server.oauth_utils.check_password", side_effect=IndexError
+        ) as check:
+            result = verify_client_secret("same", stored)
+        assert result is False
+        check.assert_called_once_with("same", stored)
+
+    def test_verify_rejects_unencodable_secret_for_legacy_hash(self):
+        # A lone surrogate is a str that cannot be encoded as UTF-8, so the
+        # legacy compare's secret.encode() raises UnicodeEncodeError.
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        with pytest.raises(UnicodeEncodeError):
+            "\ud800".encode()
+        assert verify_client_secret("\ud800", legacy) is False
+
+    def test_verify_returns_false_when_check_password_raises_overflow_error(self):
+        # A corrupt stored work factor beyond the C int range makes a hasher
+        # raise OverflowError; a stub pins that arm of the guard.
+        stored = hash_client_secret("same")
+        with patch(
+            "mcp_server.oauth_utils.check_password", side_effect=OverflowError
+        ) as check:
+            result = verify_client_secret("same", stored)
+        assert result is False
+        check.assert_called_once_with("same", stored)
 
 
 @pytest.mark.django_db
@@ -611,6 +734,66 @@ class TestSDKTokenEndpointCodeReplay:
         )
         assert response.status_code == 201, response.text
         return response.json()
+
+    # b"" and b"not json" fail to parse, and the registration middleware answers.
+    # b"[]" is valid JSON; the SDK's own metadata validation rejects it, so it
+    # pins that both layers speak the same OAuth error.
+    @pytest.mark.parametrize("body", [b"", b"not json", b"[]"])
+    @pytest.mark.parametrize("prefix", ["", "/oauth"])
+    async def test_invalid_registration_json_returns_oauth_error(
+        self, monkeypatch, body, prefix
+    ):
+        import httpx
+        from starlette.applications import Starlette
+        from starlette.routing import Mount
+
+        app = self._app(monkeypatch)
+        if prefix:
+            # A mounted app keeps the prefix in scope["path"].
+            app = Starlette(routes=[Mount(prefix, app=app)])
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            response = await http.post(
+                f"{prefix}/register",
+                content=body,
+                headers={"content-type": "application/json"},
+            )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "invalid_client_metadata"
+        assert response.json()["error_description"]
+
+    async def test_trailing_slash_registration_redirects_then_returns_oauth_error(
+        self, monkeypatch
+    ):
+        # tfc.asgi.http_router forwards /register/ to this app unchanged. The
+        # router answers with a 307 before any route runs, so the client sees
+        # the redirect first and the OAuth error after following it.
+        import httpx
+
+        transport = httpx.ASGITransport(app=self._app(monkeypatch))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            redirect = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+            )
+            followed = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+                follow_redirects=True,
+            )
+
+        assert redirect.status_code == 307
+        assert redirect.headers["location"].endswith("/register")
+        assert [r.status_code for r in followed.history] == [307]
+        assert followed.status_code == 400, followed.text
+        assert followed.json()["error"] == "invalid_client_metadata"
 
     def _token_form(self, client, code_value):
         return {

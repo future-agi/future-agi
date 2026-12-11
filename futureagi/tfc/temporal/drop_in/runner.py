@@ -21,6 +21,25 @@ from tfc.logging.temporal import get_logger
 
 logger = get_logger(__name__)
 
+# How much longer than a dispatch timeout the calling thread waits for the
+# bridge before giving up on it too.
+_BRIDGE_WAIT_GRACE_SECONDS = 5.0
+
+
+def is_workflow_already_started(exc: BaseException) -> bool:
+    """True when a start was refused because the workflow id is still running.
+
+    Callers that pass a fixed ``task_id`` with the FAIL conflict policy use
+    this refusal as their "already in progress" signal, so it is logged at
+    info level rather than as a failure. temporalio is imported lazily, as in
+    the rest of this module.
+    """
+    try:
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+    except ImportError:  # pragma: no cover - temporalio is a hard dependency
+        return False
+    return isinstance(exc, WorkflowAlreadyStartedError)
+
 
 def start_activity(
     activity_name: str,
@@ -99,7 +118,16 @@ def start_activity(
                 )
             return await coroutine
 
-        result = _run_async_in_sync_context(dispatch)
+        if dispatch_timeout_seconds is None:
+            result = _run_async_in_sync_context(dispatch)
+        else:
+            # Also bound this thread's own wait, in case the bridge loop
+            # itself is wedged and the wait_for above never gets to fire.
+            result = _run_async_in_sync_context(
+                dispatch,
+                timeout=max(float(dispatch_timeout_seconds), 0.001)
+                + _BRIDGE_WAIT_GRACE_SECONDS,
+            )
         logger.info(
             "start_activity_completed",
             activity_name=activity_name,
@@ -108,9 +136,16 @@ def start_activity(
         )
         return result
     except Exception as e:
-        logger.exception(
-            "start_activity_failed", activity_name=activity_name, error=str(e)
-        )
+        if is_workflow_already_started(e):
+            logger.info(
+                "start_activity_already_started",
+                activity_name=activity_name,
+                task_id=task_id,
+            )
+        else:
+            logger.exception(
+                "start_activity_failed", activity_name=activity_name, error=str(e)
+            )
         raise
 
 
@@ -184,8 +219,14 @@ async def _start_activity_async(
             _extra_start_kwargs["id_conflict_policy"] = id_conflict_policy
         if start_delay is not None:
             _extra_start_kwargs["start_delay"] = start_delay
+        workflow_class = activity_metadata.get("workflow_class") or TaskRunnerWorkflow
+        # A class may say it cannot be started yet (a setting off until its
+        # workers are deployed); the job then starts as it did before it.
+        may_start = getattr(workflow_class, "may_start", None)
+        if may_start is not None and not may_start():
+            workflow_class = TaskRunnerWorkflow
         await client.start_workflow(
-            (activity_metadata.get("workflow_class") or TaskRunnerWorkflow).run,
+            workflow_class.run,
             TaskRunnerInput(
                 activity_name=activity_name,
                 args=safe_args,
@@ -220,11 +261,18 @@ async def _start_activity_async(
         return workflow_id
 
     except Exception as e:
-        logger.exception(
-            "start_activity_async_failed",
-            activity_name=activity_name,
-            error=str(e),
-        )
+        if is_workflow_already_started(e):
+            logger.info(
+                "start_activity_async_already_started",
+                activity_name=activity_name,
+                task_id=task_id,
+            )
+        else:
+            logger.exception(
+                "start_activity_async_failed",
+                activity_name=activity_name,
+                error=str(e),
+            )
         raise
 
 

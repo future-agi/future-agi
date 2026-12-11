@@ -87,7 +87,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 
 		CacheHit:           rc.Flags.CacheHit,
 		FallbackUsed:       rc.Flags.FallbackUsed,
-		GuardrailTriggered: rc.Flags.GuardrailTriggered,
+		GuardrailTriggered: rc.Flags.GuardrailTriggered || rc.Flags.GuardrailMonitored,
 		ShortCircuited:     rc.Flags.ShortCircuited,
 		Timeout:            rc.Flags.Timeout,
 	}
@@ -162,7 +162,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
 			rec.StatusCode = apiErr.Status
-			rec.ErrorMessage = apiErr.Message
+			rec.ErrorMessage = rc.RedactForLog(apiErr.Message)
 			rec.ErrorCode = apiErr.Code
 			if rc.EndpointType == "decision" {
 				// A vendor's error text can quote the decision's content back;
@@ -173,7 +173,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
 			}
-			rec.ErrorMessage = lastErr.Error()
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		}
 	}
 
@@ -214,6 +214,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.RequestBody = rc.Request
 		rec.ResponseBody = rc.Response
 		rec.RequestBodyJSON, rec.ResponseBodyJSON = payloads.ForEndpoint(rc)
+		if rc.EndpointType == "responses" && rec.StatusCode >= http.StatusBadRequest {
+			// A failed Responses call contributes metrics, not a response body.
+			rec.ResponseBody, rec.ResponseBodyJSON = nil, nil
+		}
 		if rc.RequestHeaders != nil {
 			rec.RequestHeaders = sanitizeHeaders(rc.RequestHeaders)
 		}

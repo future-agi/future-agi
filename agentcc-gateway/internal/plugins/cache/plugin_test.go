@@ -2,6 +2,8 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -70,7 +72,7 @@ func TestPlugin_CacheHit(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	cachedResp := makeResp("cached-1")
 	store.Set(key, cachedResp, 5*time.Minute)
 
@@ -92,6 +94,37 @@ func TestPlugin_CacheHit(t *testing.T) {
 	}
 	if rc.Response == nil || rc.Response.ID != "cached-1" {
 		t.Error("response should be the cached response")
+	}
+}
+
+func TestPlugin_StrictRequestMissesPreEnforcementEntry(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	req := makeReq("claude", "hello")
+	strict := true
+	req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{
+		Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`), Strict: &strict,
+	}}}
+	rc.Request, rc.Model = req, req.Model
+
+	// Seed the exact identities older builds stored for this request, not the
+	// current lookup key: v2 (before strict was enforced) and v3-strict
+	// (before keys carried the response-shape settings).
+	messages, err := json.Marshal(req.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := json.Marshal(req.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"v2", "v3-strict"} {
+		old := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|default|%s|%s|tools=%s", version, cache.NoOrgScope, req.Model, messages, tools)))
+		store.Set(hex.EncodeToString(old[:16]), makeResp("pre-enforcement"), time.Minute)
+	}
+	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue || rc.Metadata["cache_status"] != "miss" {
+		t.Fatalf("strict request reused the old entry: action=%v status=%s", res.Action, rc.Metadata["cache_status"])
 	}
 }
 
@@ -118,7 +151,7 @@ func TestPlugin_ForceRefresh(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	store.Set(key, makeResp("old"), 5*time.Minute)
 
 	rc := models.AcquireRequestContext()
@@ -160,7 +193,7 @@ func TestPlugin_CacheControlNoCache(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	store.Set(key, makeResp("old"), 5*time.Minute)
 
 	rc := models.AcquireRequestContext()
@@ -207,6 +240,37 @@ func TestPlugin_PostResponseStores(t *testing.T) {
 	}
 	if got.ID != "provider-1" {
 		t.Errorf("cached ID = %q, want %q", got.ID, "provider-1")
+	}
+}
+
+// A response served by another fallback model than the one bound at lookup
+// is not stored under the bound model's key; one served by it still is.
+func TestPlugin_PostResponseSkipsWhenFallbackModelReplaced(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Request = makeReq("bound-upstream", "hello")
+	rc.Model = "requested"
+	rc.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc)
+
+	rc.FallbackModel = "other"
+	rc.Response = makeResp("served-by-other")
+	p.ProcessResponse(context.Background(), rc)
+	if store.Len() != 0 {
+		t.Fatal("response of another fallback model stored under the bound model's key")
+	}
+
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Request = makeReq("bound-upstream", "hello")
+	rc2.Model = "requested"
+	rc2.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc2)
+	rc2.Response = makeResp("served-by-bound")
+	p.ProcessResponse(context.Background(), rc2)
+	if got, ok := store.Get(rc2.Metadata["cache_key"]); !ok || got.ID != "served-by-bound" {
+		t.Fatalf("bound fallback's own response not stored: ok=%t", ok)
 	}
 }
 
@@ -302,7 +366,7 @@ func TestPlugin_NamespaceIsolation(t *testing.T) {
 	req := makeReq("gpt-4o", "hello")
 
 	// Store in namespace "ns1".
-	key1 := BuildCacheKey("ns1", req)
+	key1 := BuildCacheKey(cache.NoOrgScope, "ns1", req)
 	store.Set(key1, makeResp("ns1-resp"), 5*time.Minute)
 
 	// Request in namespace "ns2" — should miss.
@@ -336,8 +400,8 @@ func TestBuildCacheKey_SameRequestSameKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello world")
 	req2 := makeReq("gpt-4o", "hello world")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 != k2 {
 		t.Errorf("same requests should produce same key:\n  k1=%s\n  k2=%s", k1, k2)
@@ -348,8 +412,8 @@ func TestBuildCacheKey_DifferentMessagesDifferentKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello")
 	req2 := makeReq("gpt-4o", "world")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different messages should produce different keys")
@@ -360,8 +424,8 @@ func TestBuildCacheKey_DifferentModelsDifferentKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello")
 	req2 := makeReq("gpt-4o-mini", "hello")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different models should produce different keys")
@@ -371,8 +435,8 @@ func TestBuildCacheKey_DifferentModelsDifferentKey(t *testing.T) {
 func TestBuildCacheKey_DifferentNamespacesDifferentKey(t *testing.T) {
 	req := makeReq("gpt-4o", "hello")
 
-	k1 := BuildCacheKey("ns1", req)
-	k2 := BuildCacheKey("ns2", req)
+	k1 := BuildCacheKey(cache.NoOrgScope, "ns1", req)
+	k2 := BuildCacheKey(cache.NoOrgScope, "ns2", req)
 
 	if k1 == k2 {
 		t.Error("different namespaces should produce different keys")
@@ -389,11 +453,36 @@ func TestBuildCacheKey_TemperatureAffectsKey(t *testing.T) {
 	req2 := makeReq("gpt-4o", "hello")
 	req2.Temperature = &temp2
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different temperatures should produce different keys")
+	}
+}
+
+// TestBuildCacheKey_ResponseShapeAffectsKey covers the settings that decide the
+// shape of the response body: absent and two different values must all key
+// differently, or an n=1 entry answers an n=3 request.
+func TestBuildCacheKey_ResponseShapeAffectsKey(t *testing.T) {
+	one, three, two, yes, no := 1, 3, 2, true, false
+	for name, values := range map[string][2]func(*models.ChatCompletionRequest){
+		"n":            {func(r *models.ChatCompletionRequest) { r.N = &one }, func(r *models.ChatCompletionRequest) { r.N = &three }},
+		"logprobs":     {func(r *models.ChatCompletionRequest) { r.Logprobs = &no }, func(r *models.ChatCompletionRequest) { r.Logprobs = &yes }},
+		"top_logprobs": {func(r *models.ChatCompletionRequest) { r.TopLogprobs = &one }, func(r *models.ChatCompletionRequest) { r.TopLogprobs = &two }},
+		"modalities":   {func(r *models.ChatCompletionRequest) { r.Modalities = []string{"text"} }, func(r *models.ChatCompletionRequest) { r.Modalities = []string{"text", "audio"} }},
+		"audio":        {func(r *models.ChatCompletionRequest) { r.Audio = &models.AudioConfig{Voice: "alloy", Format: "wav"} }, func(r *models.ChatCompletionRequest) { r.Audio = &models.AudioConfig{Voice: "echo", Format: "wav"} }},
+	} {
+		absent, first, second := makeReq("gpt-4o", "hello"), makeReq("gpt-4o", "hello"), makeReq("gpt-4o", "hello")
+		values[0](first)
+		values[1](second)
+		keys := map[string]bool{}
+		for _, req := range []*models.ChatCompletionRequest{absent, first, second} {
+			keys[BuildCacheKey(cache.NoOrgScope, "default", req)] = true
+		}
+		if len(keys) != 3 {
+			t.Errorf("%s: absent and two different values share a cache key", name)
+		}
 	}
 }
 

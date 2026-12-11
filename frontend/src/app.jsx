@@ -1,5 +1,4 @@
 import React, { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import {
   clearChunkReloadAttempt,
   isChunkError,
@@ -29,7 +28,6 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { REACT_QUERY_DEVTOOLS_ENABLED } from "./config-global";
 import { ErrorBoundary } from "react-error-boundary";
 import ErrorFallback from "./pages/ErrorFallback";
@@ -42,7 +40,7 @@ import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
 import { handleError } from "./utils/queryErrorHandler";
-import { syncMixpanelSessionReplay } from "./utils/Mixpanel";
+import ObserveQueryDevtools from "./components/ObserveQueryDevtools";
 
 // ----------------------------------------------------------------------
 const queryClient = new QueryClient({
@@ -71,7 +69,6 @@ const queryClient = new QueryClient({
 
 export default function App() {
   useScrollToTop();
-  const location = useLocation();
 
   // Register global memory cleanup
   useEffect(() => {
@@ -83,10 +80,6 @@ export default function App() {
   useEffect(() => {
     releaseBootSplash();
   }, []);
-
-  useEffect(() => {
-    syncMixpanelSessionReplay(location.pathname);
-  }, [location.pathname]);
 
   const logError = (error, info) => {
     // Chunk errors after a deploy — silently reload once instead of showing error page
@@ -164,9 +157,7 @@ export default function App() {
           </WorkspaceProvider>
         </OrganizationProvider>
       </AuthProvider>
-      {REACT_QUERY_DEVTOOLS_ENABLED && (
-        <ReactQueryDevtools initialIsOpen={false} />
-      )}
+      {REACT_QUERY_DEVTOOLS_ENABLED && <ObserveQueryDevtools />}
     </QueryClientProvider>
   );
 }

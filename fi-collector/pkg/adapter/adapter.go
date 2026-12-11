@@ -60,6 +60,10 @@ func Split(
 	overflow map[string]any,
 ) {
 	attrs.Range(func(k string, v pcommon.Value) bool {
+		// This namespace is assigned by the collector, never by the sender.
+		if strings.HasPrefix(strings.ReplaceAll(k, "\x00", ""), SkillReadPrefix) {
+			return true
+		}
 		if hasOverflowPrefix(k) {
 			overflow[k] = otelValueToJSON(v)
 			return true
@@ -86,9 +90,9 @@ func Split(
 			}
 		case pcommon.ValueTypeDouble:
 			f := v.Double()
-			// math.IsFinite isn't in the std library — it's a Plan9 builtin.
-			// Reproduce: finite iff neither NaN nor ±Inf.
-			if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			// Finite iff neither NaN nor ±Inf (the std library has no
+			// math.IsFinite).
+			if isFinite(f) {
 				attrsNumber[k] = f
 			} else {
 				// NaN / +Inf / -Inf survive into overflow as their JSON-encoded
@@ -105,6 +109,7 @@ func Split(
 		}
 		return true
 	})
+	deriveMetadataScalars(attrsString, attrsNumber, attrsBool, overflow)
 }
 
 // OverflowToJSON serialises the overflow map as JSON text suitable for the
@@ -244,7 +249,10 @@ func DeriveHotKeys(
 	//
 	// Three precise deviations from Django here, all a consequence of
 	// firstNumber returning ok=false on an unparseable string instead of
-	// Django's int()/float() coercion (which raised and was caught to 0):
+	// Django's int()/float() coercion (which raised and was caught to 0).
+	// A string that parses to NaN/±Inf also counts as unparseable (see
+	// firstNumber), so it takes the same paths, and so does an input + output
+	// sum of finite sides that overflows to ±Inf (see userCost):
 	//
 	//  1. Unparseable cost string on BOTH sides, or on the only side present
 	//     (e.g. cost.total alone is garbage): we fall through to token-based
@@ -281,20 +289,25 @@ func ProviderIs(attrsString map[string]string, provider string) bool {
 	return false
 }
 
-// userCost applies the cost rule to one set of keys: the first total key
-// present wins; else input + output when either side is present.
+// userCost applies the cost rule to one set of keys: the first usable total
+// key wins; else input + output when either side is usable. Each side is
+// finite and nonnegative (firstCost), but their sum can still overflow to +Inf
+// (1e308 + 1e308): a non-finite sum counts as absent too, so the caller falls
+// through to the next set of keys, then to token pricing.
 func userCost(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
 	totalKeys, inputKeys, outputKeys []string,
 ) (float64, bool) {
-	if v, ok := firstNumber(attrsString, attrsNumber, totalKeys); ok {
+	if v, ok := firstCost(attrsString, attrsNumber, totalKeys); ok {
 		return v, true
 	}
-	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
-	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
+	in, okIn := firstCost(attrsString, attrsNumber, inputKeys)
+	out, okOut := firstCost(attrsString, attrsNumber, outputKeys)
 	if okIn || okOut {
-		return in + out, true
+		if sum := in + out; isFinite(sum) {
+			return sum, true
+		}
 	}
 	return 0, false
 }
@@ -371,6 +384,14 @@ func firstString(attrsString map[string]string, keys []string) string {
 // typed-number map first, then falls back to parsing a string-typed value —
 // Django's get_attribute read the raw attribute dict and int()/float()-coerced,
 // so numeric-as-string payloads must not be dropped here.
+//
+// A string that parses to NaN or ±Inf ("nan", "Inf", "-infinity", any case)
+// counts as absent, exactly like a typed non-finite double, which Split keeps
+// out of attrsNumber: the next alias is used, or the caller sees no value
+// (cost then falls through to token pricing; tokens stay 0). Django's float()
+// accepted these strings; here they take the unparseable-string paths that
+// DeriveHotKeys describes, since a non-finite cost or token count cannot be
+// stored, summed or JSON-encoded.
 func firstNumber(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
@@ -381,10 +402,32 @@ func firstNumber(
 			return v, true
 		}
 		if s, ok := attrsString[k]; ok {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && isFinite(v) {
 				return v, true
 			}
 		}
 	}
 	return 0, false
+}
+
+// firstCost is firstNumber for a charge: a negative amount, like an
+// unparseable one, counts as absent, so the next alias is used, or the caller
+// falls through to the next set of keys, then to token pricing (as Django
+// does). An explicit 0 is a charge. Token counts keep firstNumber.
+func firstCost(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	keys []string,
+) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := firstNumber(attrsString, attrsNumber, []string{k}); ok && v >= 0 {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// isFinite reports whether f is neither NaN nor ±Inf.
+func isFinite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }

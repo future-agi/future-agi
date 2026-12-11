@@ -13,10 +13,12 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, ...)
+//     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
+//     FI_PII_SCRUB, ...)
 //
-// Health surfaces:
+// Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
+//   - /metrics (Prometheus text: usage event counters, always HTTP 200)
 //   - Structured logs on stderr (JSON lines)
 package main
 
@@ -44,21 +46,33 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
+	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer   chwriter.Config               `yaml:"writer"`
-	Server   server.Config                 `yaml:"server"`
-	Auth     auth.Config                   `yaml:"auth"`
-	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Catalog  struct {
+	Writer     chwriter.Config               `yaml:"writer"`
+	Server     server.Config                 `yaml:"server"`
+	Auth       auth.Config                   `yaml:"auth"`
+	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Trajectory trajectory.Config             `yaml:"trajectory"`
+	Catalog    struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"property_catalog"`
+	Admin struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"admin"`
+}
+
+func resolveAdminAddr(cfg rootConfig) string {
+	if addr := strings.TrimSpace(cfg.Admin.Addr); addr != "" {
+		return addr
+	}
+	return ":9464"
 }
 
 func main() {
@@ -75,6 +89,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	cfg.Writer.Logger = log
 	writer, err := chwriter.New(cfg.Writer)
 	if err != nil {
 		log.Error("chwriter init failed", "err", err)
@@ -82,14 +97,24 @@ func main() {
 	}
 	defer writer.Close()
 
-	if !cfg.Auth.IsEnabled() {
+	authEnabled := cfg.Auth.IsEnabled()
+	piiOption, err := startupPIIScrubOption(log, authEnabled)
+	if err != nil {
+		log.Error("invalid PII scrub configuration", "err", err)
+		os.Exit(1)
+	}
+	if !authEnabled {
 		log.Error("PostgreSQL auth configuration is required (auth.pg_write, FI_PG_WRITE, or FI_PG_WRITE_{HOST,PORT,DATABASE,USER}) — without it the collector cannot resolve API keys or project IDs")
 		os.Exit(1)
 	}
 
 	var rdb *redis.Client
 	if cfg.Auth.RedisAddr != "" {
-		rdb = redis.NewClient(&redis.Options{Addr: cfg.Auth.RedisAddr, Password: cfg.Auth.RedisPass})
+		rdb, err = newRedisClient(cfg.Auth.RedisAddr, cfg.Auth.RedisPass, os.Getenv)
+		if err != nil {
+			log.Error("invalid Redis configuration", "err", err)
+			os.Exit(1)
+		}
 		defer rdb.Close()
 	} else {
 		log.Warn("FI_AUTH_REDIS_ADDR not set — quota enforcement, usage metering, key-revocation and project-delete cache invalidation are disabled; auth cache entries only expire via TTL")
@@ -102,11 +127,13 @@ func main() {
 	}
 	defer authenticator.Close()
 
+	var bufferedUsage *auth.UsageEmitter
 	var usageEmitter server.UsageEmitter = server.NoopUsageEmitter{}
 	var metering server.Metering = server.NoopMetering{}
 	if rdb != nil {
 		if cfg.Auth.UsageEventsOn() {
-			usageEmitter = auth.NewUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			bufferedUsage = auth.NewBufferedUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			usageEmitter = bufferedUsage
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
@@ -136,10 +163,11 @@ func main() {
 		}
 	}
 
-	opts := []server.Option{server.WithLogger(log)}
+	opts := []server.Option{server.WithLogger(log), piiOption}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -190,13 +218,16 @@ func main() {
 	}
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
-	// Admin HTTP server — internal only, health check endpoint.
-	go runAdmin(":9464", writer, authenticator, srv, log)
+	// Admin HTTP server — internal only: /healthz and /metrics.
+	// A disabled emitter has no worker or counters to report.
+	usageStats, _ := usageEmitter.(usageReporter)
+	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, usageStats, log)
 
 	startAuthWatchers(ctx, authenticator)
 
 	logStarting(log, cfg)
 	runErr := srv.Run(ctx)
+	bufferedUsage.Close()
 	if traceNotifications != nil {
 		drainCtx, stopDrain := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := traceNotifications.Shutdown(drainCtx); err != nil {
@@ -305,7 +336,10 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 	log.Info("starting",
 		"grpc_addr", cfg.Server.GRPCAddr,
 		"http_addr", cfg.Server.HTTPAddr,
+		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
+		"trajectory_mode", cfg.Trajectory.Mode,
+		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -350,11 +384,32 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
 		}
 	}
+	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("5s"), how long shutdown
+	// waits on calls and ClickHouse before the rest is dead-lettered.
+	if v := os.Getenv("FI_SHUTDOWN_DRAIN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.ShutdownDrainTimeout = d
+		} else {
+			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
+		}
+	}
+	// FI_BATCH_MAX_AGE: a Go duration ("200ms", "5s"), how long an unfilled
+	// batch waits before flushing to ClickHouse. Production default stays 5s.
+	if v := os.Getenv("FI_BATCH_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.BatchMaxAge = d
+		} else {
+			log.Warn("ignoring invalid FI_BATCH_MAX_AGE (want a duration such as 5s)", "value", v)
+		}
+	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
 	// every OTLP request, so it is not read: setting it to a gzip-sized value
 	// would otherwise shrink the whole budget.
 	if v := os.Getenv("FI_GZIP_INFLIGHT_MIB"); v != "" {
 		log.Warn("FI_GZIP_INFLIGHT_MIB is no longer read; the ingest budget for every OTLP request is FI_INGEST_BUDGET_MIB", "value", v)
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_ADMIN_ADDR")); v != "" {
+		c.Admin.Addr = v
 	}
 	if v := os.Getenv("FI_GRPC_ADDR"); v != "" {
 		c.Server.GRPCAddr = v
@@ -429,6 +484,13 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEventsMaxLen = n
 	}
+	if v := strings.TrimSpace(os.Getenv("FI_MAX_PROJECT_VERSION_KEYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("FI_MAX_PROJECT_VERSION_KEYS must be an integer")
+		}
+		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
@@ -440,21 +502,64 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	return nil
+	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
+	if err != nil {
+		return err
+	}
+	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
+		// Pointer rows must be confirmed (and refused synchronously when a
+		// column is missing); async_insert without wait gives neither.
+		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
+	}
+	// The store ships dormant: every enable setting stops the collector. The
+	// gate and the rest of the enable path stay wired (trajectoryOptions) for
+	// the release that lifts this.
+	return c.Trajectory.RequireDormant()
+}
+
+// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
+// the default; a mistyped setting is an error and never turns redaction off.
+func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
+	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
+	if err != nil {
+		return server.PIIScrubConfig{}, err
+	}
+	return server.PIIScrubConfig{Mode: mode}, nil
+}
+
+// startupPIIScrubOption logs the effective mode and wires it into the server.
+func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, error) {
+	cfg, err := piiScrubConfig(os.Getenv)
+	if err != nil {
+		return server.Option{}, err
+	}
+	switch {
+	case !authEnabled:
+		cfg.Mode = server.PIIScrubOff
+		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
+	case cfg.Mode == server.PIIScrubOff:
+		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
+			"pii_scrub", cfg.Mode.String())
+	default:
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+	}
+	return server.WithPIIScrub(cfg), nil
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
 type authWatchers interface {
 	WatchRevocations(context.Context)
+	WatchPIISettings(context.Context)
 	WatchRoutingColumns(context.Context)
 }
 
 // startAuthWatchers runs the loops that keep the authenticator current until
-// ctx is cancelled: cache eviction on revocation, and the check for the
-// columns sandbox-key routing needs. Without the second, no sandbox key is
-// ever routed.
+// ctx is cancelled: cache eviction on revocation, the refresh of project PII
+// redaction settings, and the check for the columns sandbox-key routing
+// needs. Without the last, no sandbox key is ever routed.
 func startAuthWatchers(ctx context.Context, a authWatchers) {
 	go a.WatchRevocations(ctx)
+	go a.WatchPIISettings(ctx)
 	go a.WatchRoutingColumns(ctx)
 }
 
@@ -464,13 +569,45 @@ type routingReporter interface {
 }
 
 // healthBody is the /healthz body. The simulation routing counters are in the
-// body only; they never change the status code.
+// body only; they never change the status code. Nor does lost span data: while
+// RowsLost or DeadLetterWriteFailures is non-zero the body adds
+// "degraded": true and "degraded_reasons", and the status code stays what
+// healthStatus decides.
 func healthBody(status string, stats chwriter.Stats, router routingReporter) map[string]any {
 	body := map[string]any{"status": status, "stats": stats}
 	if router != nil {
 		body["simulation_routing"] = router.RoutingSnapshot().Body()
 	}
+	if reasons := degradedReasons(stats); len(reasons) > 0 {
+		body["degraded"] = true
+		body["degraded_reasons"] = reasons
+	}
 	return body
+}
+
+// degradedReasons names the writer loss counters that are non-zero, or is nil
+// when none is. The counters are totals since the process started.
+func degradedReasons(stats chwriter.Stats) []string {
+	var reasons []string
+	if stats.RowsLost > 0 {
+		reasons = append(reasons, "rows_lost")
+	}
+	if stats.DeadLetterWriteFailures > 0 {
+		reasons = append(reasons, "dead_letter_write_failures")
+	}
+	return reasons
+}
+
+// healthStatus is the /healthz status code and status: 503 "unhealthy" once
+// more than 100 span batches finished and more than half of them failed, else
+// 200 "ok". Lost rows do not make it 503: that would take the pod out of
+// service during a ClickHouse outage and refuse more data, not less.
+func healthStatus(s chwriter.Stats) (int, string) {
+	denom := s.BatchesInserted + s.BatchesFailed
+	if denom > 100 && s.BatchesFailed*2 > denom {
+		return 503, "unhealthy"
+	}
+	return 200, "ok"
 }
 
 // ingestReporter is the part of the server /healthz reads.
@@ -529,28 +666,34 @@ func runtimeInfo() map[string]any {
 // admissionReporter is the part of the server /healthz reads: the admission
 // limits in force and the current backlog.
 type admissionReporter interface {
+	piiReporter
 	IngestStats() server.IngestStats
 	Limits() server.Limits
 	Admission() server.Admission
 }
 
+type usageReporter interface {
+	UsageSnapshot() auth.UsageSnapshot
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
-// (buffered rows), which a benchmark samples over time.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter) http.Handler {
+// (buffered rows), which a benchmark samples over time. It also serves
+// /metrics, the span writer's dead-letter loss counters and the usage event
+// counters in Prometheus text format (metrics.go).
+func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
-		denom := s.BatchesInserted + s.BatchesFailed
-		code, status := 200, "ok"
-		if denom > 100 && s.BatchesFailed*2 > denom {
-			code, status = 503, "unhealthy"
-		}
+		code, status := healthStatus(s)
 		body := withIngest(healthBody(status, s, router), admission)
 		body["build"] = buildInfo(os.Getenv)
 		body["runtime"] = runtimeInfo()
 		body["writer"] = w.Policy()
+		if usage != nil {
+			body["usage"] = usage.UsageSnapshot()
+		}
 		if admission != nil {
 			body["limits"] = admission.Limits()
 			body["admission"] = admission.Admission()
@@ -558,12 +701,14 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
+	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
 	return mux
 }
 
-// runAdmin serves /healthz for container health checks.
-func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission)
+// runAdmin serves /healthz for container health checks and /metrics for
+// scrapes.
+func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
+	mux := adminHandler(w, router, admission, usage)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

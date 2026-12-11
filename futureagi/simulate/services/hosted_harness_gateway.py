@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import base64
 import copy
 import gzip
@@ -9,51 +10,118 @@ import ipaddress
 import json
 import logging
 import os
+import posixpath
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import time
+import tokenize
 import uuid
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
+from typing import Any, NamedTuple
+from urllib.parse import quote, unquote, urlparse
+from xml.etree.ElementTree import ParseError
 
-import jwt
-import requests
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.core.cache import cache
+from django.db import DatabaseError, InterfaceError, transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
+from urllib3.exceptions import HTTPError
 
+from agentcc.services.url_safety import ensure_public_http_url
+from integrations.services.github_app import (
+    GitHubAppError,
+    installation_credential,
+)
 from simulate.models import (
+    CallExecution,
     HostedHarnessAttempt,
     HostedHarnessConversation,
     HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessSecret,
+    TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
+from simulate.services import harness_capacity
+from simulate.services import harness_reviewed_builds as reviewed_builds
+from simulate.services.agent_contracts import (
+    approved_design_ignored,
+    store_build_contract,
+)
+from simulate.services.agent_fix_tree_counts import (
+    TreeSize,
+    checkout_size_key,
+    keep_size,
+)
+from simulate.services.browser_sites import browser_sites_at_pin
+from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
+from simulate.services.code_archives import (
+    store_commit_archive,
+    stored_commit_archive,
+)
+from simulate.services.harness_credential_probes import (
+    AGENTCC_BASE_ALIASES,
+    AGENTCC_DEFAULT_HOST,
+    ANTHROPIC_BASE_ALIASES,
+    GEMINI_BASE_ALIASES,
+    OPENAI_BASE_ALIASES,
+    configured_base,
+    number_spelled_host,
+)
+from simulate.services.harness_credentials import (
+    ANY_WORKSPACE,
+    staged_file_in_workspace,
+)
+from simulate.services.harness_environment_evidence import (
+    INTERNAL_TABLES,
+    _secret_safe,
+    has_verified_system_prompt,
+)
+from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
+    APPROVED_DESIGN_NOT_USED,
+    APPROVED_DESIGN_NOT_USED_MESSAGE,
     HostedHarnessError,
+    LaunchStopped,
+    NothingToLaunch,
     activate_attempt_capability,
+    authored_contract_data,
+    build_lost,
+    current_run_receipts,
+    design_ignored,
+    ensure_launch_not_stopped,
     executions_without_result,
+    fail_build_request_not_sent,
+    fail_ignored_design,
+    fail_lost_attempt,
+    fail_seed_not_accepted,
     finish_deferred_delete,
+    hash_secret,
     keep_delivered_attempt,
+    launched_attempt,
+    platform_set_failure,
     record_cleanup,
     register_attempt,
     request_cancellation,
+    scope_dispatch_to_registered,
     scope_dispatch_to_rerun,
-    validate_cancellation_reason,
+    stage_output_data,
 )
 from simulate.services.hosted_harness_conversation import (
     _unacked_commands,
@@ -75,9 +143,12 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
+    SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
@@ -85,10 +156,31 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderUnavailableError,
     get_sandbox_provider,
 )
+from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_gateway")
+
+
+def _postgres_json_safe(value: Any) -> Any:
+    """Remove NUL bytes PostgreSQL cannot store in JSON text values."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_postgres_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_postgres_json_safe(item) for item in value)
+    if isinstance(value, dict):
+        return {
+            (key.replace("\x00", "") if isinstance(key, str) else key): (
+                _postgres_json_safe(item)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
 structlog_logger = structlog.get_logger(__name__)
 
 HOSTED_ENGINE_CATALOG = {
@@ -142,6 +234,18 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The platform model routing a long-lived ALK process in a sandbox runs with.
+MODEL_ROUTING_EXPORTS = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "CLAUDE_CODE_USE_VERTEX",
+    }
+)
 # Where the builder chat keeps its spend ledger (ALK reads ALK_SPEND_JOURNAL); a build runs
 # as a chat turn, so its spend is here. Outside /work/authoring: a chat beside a CLI build
 # would otherwise overwrite that build's cost.json, and checkpoints of that directory would
@@ -154,10 +258,147 @@ _SCENARIO_DIRECTORY_COUNT_COMMAND = (
 _ADJUSTMENTS_PATH = "/run/futureagi/adjustments.jsonl"
 _ADJUSTMENT_STATUS_PATH = "/run/futureagi/adjustment-status.jsonl"
 _SIMULATOR_SECRETS_PATH = "/run/futureagi/simulator-secrets.json"
+# Written by the guest after exit 78: {"cause": <a FAILURE_CAUSES value or null>}.
+_FAILURE_CAUSE_PATH = "/run/futureagi/failure-cause.json"
+_FAILURE_CAUSE_MAX_BYTES = 512
+# The raw contract a version was read into, handed to a build so it starts at the
+# world stage instead of reading the agent again.
+_SEED_CONTRACT_PATH = "/work/seed/contract.json"
+# The build command marks the handed reading accepted only after its cold start and checks,
+# and the builder decides on the reading once, at its first opening: it is asked to build
+# only once the mark is there. Only a build from an approved design waits for it; any
+# other build is asked at once. Bounded so a command that never marks it ends the
+# attempt instead of holding the launch. The bound runs from the command's submission
+# and is strict: it is checked before every provider call, and no call is given longer
+# than what is left of it. A command poll, which E2B answers with two calls, gives each
+# half of what is left.
+_SEED_ACCEPTED_PATH = "/work/authoring/.futureagi-seed-accepted"
+_SEED_ACCEPT_WAIT_SECONDS = 60
+_SEED_ACCEPT_POLL_SECONDS = 0.5
+# Until then chat does not start in the build's sandbox, so no message opens the builder
+# first. The hold is stored with its own end, past the bound by this margin.
+_CHAT_HELD_UNTIL = "chat_held_until"
+_CHAT_HOLD_MARGIN_SECONDS = 30
+# The build's dispatch, kept on the attempt from before the command is submitted until
+# it is decided, with the base URL the build request is sent with. While it waits, chat
+# stays out even past the hold's end; a launch that did not get as far as deciding it,
+# or whose wait could not tell, leaves it to the next poll, which decides it as the
+# launch would have, and times the wait out only once the hold's end has passed, from
+# a pass that found the mark, the refusal and the receipt absent; a pass that could not
+# tell leaves it waiting, until the hold's end and the grace below have passed. A
+# decision to build keeps it as a request still owed, which no longer holds chat, until
+# the request is sent. A request that cannot be sent ends the attempt with its own
+# failure.
+_SEED_DISPATCH = "seed_dispatch"
+# How long past the hold's end a dispatch whose probes still cannot tell keeps waiting;
+# then its poll times the wait out, naming the probes as unknown.
+_SEED_UNKNOWN_GRACE_SECONDS = 600
+_DISPATCH_WAITING = "waiting"
+_DISPATCH_ASK_OWED = "ask_owed"
+# What a seeded build's sandbox held when the wait ended, as booleans and the wait's
+# outcome only: which kind of job the builder would open as, and which of its files
+# were there. Read within this many seconds, inside the hold's margin.
+_BUILD_START = "build_start"
+_BUILD_START_READ_SECONDS = 10
+# The outcome of a receipt a poll read as unreadable while the dispatch waits, kept for
+# the poll that times the wait out.
+_SEED_LAST_RECEIPT = "seed_last_receipt"
+_COMPOSITION_PATH = "/work/authoring/composition.json"
+_WORLD_SAVED_PATH = "/work/authoring/manifest.json"
+_AUTHORING_CONTRACT_PATH = "/work/authoring/contract.json"
+# What the builder did with the handed reading: {"seed": <outcome>, "differs": [<names>]}.
+_SEED_RESULT_PATH = "/work/authoring/generic-harness/seed-result.json"
+_SEED_RESULT_MAX_BYTES = 4096
+# The outcomes the builder writes there, and the only names it can list as differing.
+_SEED_OUTCOMES = frozenset(
+    {
+        "used",
+        "mismatch",
+        "rejected",
+        "unreadable",
+        "setup_failed",
+        "error",
+        "not_accepted",
+    }
+)
+_SEED_DIFFERS = frozenset(
+    {
+        "reading_inputs",
+        "version",
+        "source",
+        "subfolder",
+        "evals_sha256",
+        "generic_harness_v1",
+        "contract_subfolder",
+    }
+)
+# The provider's definition of a Vapi or Retell agent, as the sandbox's
+# agent-learning-kit caches it; a rebuild onto a version reads that version's.
+_PROVIDER_PROFILE_PATH = "/work/provider-import-profile.json"
 _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+
+_ENDED_JOB_STATES = frozenset(
+    {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
+)
+_ENDED_ATTEMPT_STATES = frozenset(
+    {
+        HostedHarnessAttempt.State.COMPLETED,
+        HostedHarnessAttempt.State.FAILED,
+        HostedHarnessAttempt.State.CANCELED,
+    }
+)
+# The attempt fields a poll decides its ending from, read afresh after provider calls.
+_ATTEMPT_ENDING_FIELDS = (
+    "terminal_event_received",
+    "manifest_acked",
+    "terminal_stage",
+    "terminal_reason",
+    "terminal_failure",
+    "state",
+)
+# The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
+# 3 attempts). The activity's bounded steps, in order:
+# - guest signal exec, 10 s; the seal, up to 45 s. For a completed guest the seal
+#   includes the spool recovery, whose lookup, tar and download each get at most
+#   what is left of the window;
+# - the delete: sandbox lookup 15 s; the final diagnostics, only when not already
+#   final (command-id download, command status, command logs and two execs, up to
+#   30 s each: at most 150 s; some failures skip later calls); usage read 5 s;
+#   delete 120 s; a second lookup 15 s when the delete does not confirm absence;
+# - after every delete, the conversation-runtime cleanup when a chat lease is live:
+#   lookup 15 s, delete 120 s, lookup 15 s;
+# - for platform phone telephony, a phone-room cleanup before and after the delete:
+#   each is a room list, one delete per matching room and a second list, 10 s per
+#   request, so at least 20 s each.
+# Provider defaults only: the first sandbox lookup, the cancel-file upload and the
+# two spend-ledger downloads. Not sized here: the diagnostics' secret lookup and
+# storage write. Not bounded: a spool entry whose replay started before the seal
+# ended (an artifact can be up to the job's byte budget) and the reading of the
+# archive's file list.
+# Worst case of the bounded steps: 210 s with neither diagnostics, a chat lease nor
+# phone telephony (30 s spare for everything else); phone telephony alone adds at
+# least 40 s, and diagnostics or a chat lease add 150 s each, so any of them takes
+# the activity past the 4-minute timeout.
+# A timed-out activity is retried; the retry returns at the seal's cache check and
+# skips the spool recovery and the wait: a result kept only in the spool is then
+# lost, and the Run ends canceled.
+_CANCEL_SEAL_CAP_SECONDS = 45
+_CANCEL_SEAL_POLL_SECONDS = 2
+_CANCEL_SIGNAL_TIMEOUT_SECONDS = 10
+
+
+def _cancel_seal_seconds() -> float:
+    """How long a stop waits for the guest to seal the call in flight, as configured and capped."""
+    return max(
+        0.0, min(float(settings.HARNESS_CANCEL_SEAL_SECONDS), _CANCEL_SEAL_CAP_SECONDS)
+    )
 
 
 def _empty_workspace_archive() -> bytes:
@@ -184,16 +425,30 @@ def _current_chat_workspace(job: HostedHarnessJob, checkpoint: bytes) -> bytes |
     that never finished; publishing it later would apply changes nobody confirmed. Only the
     chat's own state (its root dot files: sessions, journal, kept notes) carries over.
     """
+    from simulate.services.harness_releases import composition_of
+
     environment = job.environment or job
-    revision = str(
-        ((environment.payload or {}).get("metadata") or {}).get("authoring_revision")
-        or ""
-    )
-    if not revision:
-        return checkpoint
-    current = _authoring_archive_for(environment)
-    if current is None:
-        return checkpoint
+    current: bytes | None
+    if composition_of(environment) is not None:
+        from simulate.services.harness_composition_edits import (
+            composition_revision,
+            composition_workspace_archive,
+        )
+
+        revision = composition_revision(environment)
+        current = composition_workspace_archive(environment)
+    else:
+        revision = str(
+            ((environment.payload or {}).get("metadata") or {}).get(
+                "authoring_revision"
+            )
+            or ""
+        )
+        if not revision:
+            return checkpoint
+        current = _authoring_archive_for(environment)
+        if current is None:
+            return checkpoint
     return with_authoring_basis(_with_chat_state(current, checkpoint), revision)
 
 
@@ -236,9 +491,20 @@ def chat_workspace_for(
     """The files a chat sandbox starts from: the environment's unsaved changes over its
     defaults where drafts apply, else the environment's current files, with the chat's
     own state from ``chat_state`` (its latest checkpoint)."""
+    from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning import archives, drafts
 
     environment = job.environment or job
+    if composition_of(environment) is not None:
+        from simulate.services.harness_composition_edits import (
+            composition_revision,
+            composition_workspace_archive,
+        )
+
+        return with_authoring_basis(
+            _with_chat_state(composition_workspace_archive(environment), chat_state),
+            composition_revision(environment),
+        )
     revision = str(
         ((environment.payload or {}).get("metadata") or {}).get("authoring_revision")
         or ""
@@ -257,24 +523,977 @@ def chat_workspace_for(
         return with_draft_basis(with_authoring_basis(body, revision), composed.token)
     if chat_state is not None:
         return _current_chat_workspace(job, chat_state)
+    from simulate.services.harness_releases import composition_of
+
+    if composition_of(environment) is not None:
+        # A composition's chat edits its suite on the releases it was composed from.
+        from simulate.services.harness_composition_edits import (
+            composition_revision,
+            composition_workspace_archive,
+        )
+
+        return with_authoring_basis(
+            composition_workspace_archive(environment),
+            composition_revision(environment),
+        )
     body = _authoring_archive_for(environment)
     if body is not None and revision:
         body = with_authoring_basis(body, revision)
     return body
 
 
+def _build_request_id(attempt: HostedHarnessAttempt) -> str:
+    return f"build-{attempt.id}"
+
+
 def _ask_harness_to_build(
-    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    endpoint_base_url: str,
+    *,
+    wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put the build request into the environment's conversation; its harness does the build."""
+    """Put the build request into the environment's conversation; its harness does
+    the build. ``expected_revision`` is the environment revision read before the
+    caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
+    content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
+    if focus := (job.payload.get("metadata") or {}).get("test_focus"):
+        content += f"\nRequested testing focus:\n{focus}"
     send_to_harness(
         job,
-        content=f"Build the test environment for this agent, with {job.scenario_count} scenarios.",
-        client_request_id=f"build-{attempt.id}",
+        content=content,
+        client_request_id=_build_request_id(attempt),
         endpoint_base_url=endpoint_base_url,
+        wake_on_commit=wake_on_commit,
+        expected_revision=expected_revision,
     )
+
+
+_SEED_ACCEPTED = "accepted"
+_SEED_REFUSED = "refused"
+# The command ended, or the sandbox or the command in it is gone.
+_SEED_ENDED = "ended"
+_SEED_TIMED_OUT = "timed_out"
+# An opening already decided on the reading: it used it, or it did not.
+_SEED_DECIDED_USED = "decided_used"
+_SEED_DECIDED_OTHER = "decided_other"
+# The job was asked to stop: its cancel ends the attempt, and nothing is asked.
+_SEED_CANCELED = "canceled"
+# A wait that could not tell whether a file is there: it decides nothing, and the
+# dispatch keeps waiting for the next poll.
+_SEED_UNKNOWN = "unknown"
+# What the existence probe prints for a path that is not there, so that an exit code
+# alone is never taken for absence.
+_PROBE_ABSENT = "futureagi-path-absent"
+# How E2B reports a command that ended without writing its exit code.
+_COMMAND_DISAPPEARED = "disappeared without an exit marker"
+
+
+def _seed_hold_end() -> datetime:
+    return timezone.now() + timedelta(
+        seconds=_SEED_ACCEPT_WAIT_SECONDS + _CHAT_HOLD_MARGIN_SECONDS
+    )
+
+
+def _hold_chat(
+    attempt: HostedHarnessAttempt, until: datetime, *, dispatch_to: str | None = None
+) -> None:
+    """Keep chat out of the attempt's sandbox until ``until``. With ``dispatch_to``, the
+    build's dispatch is kept pending too, in the same write, to be sent there once it is
+    decided; without it, a dispatch already pending is left as it is."""
+    with transaction.atomic():
+        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(current.sandbox_runtime or {})
+        runtime[_CHAT_HELD_UNTIL] = until.isoformat()
+        if dispatch_to is not None:
+            runtime[_SEED_DISPATCH] = {
+                "state": _DISPATCH_WAITING,
+                "endpoint_base_url": dispatch_to,
+            }
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = runtime
+
+
+def chat_held(attempt: HostedHarnessAttempt, *, now: datetime | None = None) -> bool:
+    """Whether a seeded build's hold still keeps chat out of the attempt's sandbox, by
+    its own end. A dispatch still waiting for its decision, or a build request decided
+    on and not yet sent, keeps chat out as well: see seed_decision_pending."""
+    held = (attempt.sandbox_runtime or {}).get(_CHAT_HELD_UNTIL)
+    if not isinstance(held, str):
+        return False
+    try:
+        until = datetime.fromisoformat(held)
+    except ValueError:
+        return False
+    return until > (now or timezone.now())
+
+
+def _pending_dispatch(attempt: HostedHarnessAttempt) -> dict[str, Any] | None:
+    pending = (attempt.sandbox_runtime or {}).get(_SEED_DISPATCH)
+    return pending if isinstance(pending, dict) else None
+
+
+def seed_decision_pending(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a seeded build's dispatch still waits for its decision, or still owes the
+    build request it decided on, which keeps chat out of the attempt's sandbox whatever
+    the hold's end. The request is cleared in the write that sends it, finds it sent
+    before, or drops it (see _send_owed_build); once a write that sends it or finds it
+    sent commits, the harness is woken."""
+    return (_pending_dispatch(attempt) or {}).get("state") in (
+        _DISPATCH_WAITING,
+        _DISPATCH_ASK_OWED,
+    )
+
+
+def _take_seed_dispatch(
+    attempt: HostedHarnessAttempt,
+    *,
+    fail: Callable[[HostedHarnessAttempt], None] | None = None,
+    ask: bool = False,
+    let_chat_in: bool = True,
+    end_attempt: bool = False,
+    build_start: dict[str, Any] | None = None,
+) -> bool:
+    """Take a seeded build's waiting dispatch, so it is decided once: by the launch, or
+    by a poll when the launch did not get that far. False when it was taken already,
+    the platform has already failed the attempt, a later attempt has replaced it, or
+    the job is stopping. ``fail`` records the attempt's failure in the same
+    transaction. With ``ask``, the dispatch is kept as a build request still owed,
+    until _send_owed_build sends it. Without ``let_chat_in``, chat stays out a little
+    longer: see _keep_chat_out_briefly. With ``end_attempt``, for a command seen to
+    refuse the reading or end, the attempt's terminal stage is set to failed in the
+    same write, unless the guest's own ending is in already: chat never starts in it
+    whatever the hold's end, and its next poll records how it ended. ``build_start``
+    is kept on the attempt by the write that takes the dispatch, unless one is there
+    already: the first one written stands."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_WAITING:
+            return False
+        # Read under the attempt's lock and the job's: a cancel committed before this
+        # decision is seen here, and the dispatch is taken with no request and no
+        # failure over it; one requested after it waits for this write.
+        stopping = _job_stopping(current.job_id)
+        taken = (
+            not stopping
+            and not _superseded(current)
+            and platform_set_failure(current) is None
+        )
+        if taken and ask:
+            runtime[_SEED_DISPATCH] = {**pending, "state": _DISPATCH_ASK_OWED}
+        else:
+            runtime.pop(_SEED_DISPATCH)
+        runtime.pop(_SEED_LAST_RECEIPT, None)
+        if build_start is not None and not isinstance(runtime.get(_BUILD_START), dict):
+            runtime[_BUILD_START] = build_start
+        if stopping or not let_chat_in:
+            _keep_chat_out_briefly(runtime)
+        else:
+            runtime.pop(_CHAT_HELD_UNTIL, None)
+        current.sandbox_runtime = runtime
+        fields = ["sandbox_runtime", "updated_at"]
+        if (
+            taken
+            and end_attempt
+            and not current.terminal_stage
+            and not current.terminal_event_received
+        ):
+            current.terminal_stage = "failed"
+            fields.append("terminal_stage")
+        current.save(update_fields=fields)
+        if taken and fail is not None:
+            fail(current)
+    attempt.sandbox_runtime = runtime
+    attempt.terminal_stage = current.terminal_stage
+    attempt.terminal_failure = current.terminal_failure
+    return taken
+
+
+def _keep_chat_out_briefly(runtime: dict[str, Any]) -> None:
+    """Hold chat until at least the margin from now, in a write already under the
+    attempt's lock; a later end already there stands. A job that is stopping is ended
+    by its cancel, and chat is not started into its sandbox before then. A command
+    seen to refuse or end is ended by its next poll; its terminal stage keeps chat out
+    past this hold (see _take_seed_dispatch)."""
+    until = timezone.now() + timedelta(seconds=_CHAT_HOLD_MARGIN_SECONDS)
+    held = runtime.get(_CHAT_HELD_UNTIL)
+    try:
+        current = datetime.fromisoformat(held) if isinstance(held, str) else None
+    except ValueError:
+        current = None
+    if current is None or current < until:
+        runtime[_CHAT_HELD_UNTIL] = until.isoformat()
+
+
+def _lock_job_and_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """The attempt, read under its own lock and then its job's, in the caller's
+    transaction: attempt first, then job, the order record_cleanup takes them in. A
+    cancel requested meanwhile waits for the caller's write, so what the write reads of
+    the job once both are locked holds until it commits; callers read it only then."""
+    current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+        id=attempt.id
+    )
+    HostedHarnessJob.no_workspace_objects.select_for_update().only("id").get(
+        id=current.job_id
+    )
+    return current
+
+
+def _superseded(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a later attempt of the job has replaced ``attempt``: it was marked
+    superseded, or the job's current attempt number has moved past it. Read under the
+    job's lock, under which registration moves the number."""
+    return (
+        attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or HostedHarnessJob.no_workspace_objects.filter(
+            id=attempt.job_id, current_attempt_number__gt=attempt.attempt_number
+        ).exists()
+    )
+
+
+def _mark_running_after_submission(
+    attempt: HostedHarnessAttempt, *, hold: bool
+) -> bool:
+    """The launch's own write once the build command is submitted and its id kept:
+    the attempt is marked running only while it is still provisioning, so a state the
+    guest's own events or a retry wrote meanwhile stands. With ``hold``, the hold is
+    renewed from now in the same write. False when a later attempt has replaced it or
+    it has ended: the launch then asks nothing more of its sandbox."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        live = current.state not in _ENDED_ATTEMPT_STATES and not _superseded(current)
+        if live and current.state == HostedHarnessAttempt.State.PROVISIONING:
+            current.state = HostedHarnessAttempt.State.RUNNING
+            current.heartbeat_at = timezone.now()
+            current.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            if hold:
+                _hold_chat(current, _seed_hold_end())
+    attempt.state = current.state
+    attempt.heartbeat_at = current.heartbeat_at
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return live
+
+
+def _seed_dispatch_left_to_poll(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a seeded build whose launch raised while it settled the dispatch is left
+    to the poll and to the cancel instead of being ended by the launch, read under the
+    attempt's lock and then its job's: its dispatch is still pending (the poll decides
+    or sends it), its request is in the conversation already, the job is stopping, a
+    later attempt has replaced it, or the attempt has its terminal stage already. A
+    launch ends the attempt itself only otherwise."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        left = (
+            seed_decision_pending(current)
+            or bool(current.terminal_stage)
+            or _job_stopping(current.job_id)
+            or _superseded(current)
+            or _build_request_sent(current)
+        )
+    for name in _ATTEMPT_ENDING_FIELDS:
+        setattr(attempt, name, getattr(current, name))
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return left
+
+
+def _keep_unreadable_receipt(
+    attempt: HostedHarnessAttempt, receipt: dict[str, Any]
+) -> None:
+    """Keep on the attempt the outcome of a receipt read as unreadable, while its
+    dispatch still waits, so the poll that times the wait out names it even when that
+    poll could not read it. Only the outcome word is kept."""
+    with transaction.atomic():
+        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_WAITING:
+            return
+        runtime[_SEED_LAST_RECEIPT] = receipt["seed_outcome"]
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = runtime
+
+
+def _mark_running_once_submitted(attempt: HostedHarnessAttempt, *, hold: bool) -> bool:
+    """Mark running an attempt still provisioning whose build command was submitted and
+    its id kept, as the launch does once it has kept the id: the launch stopped before
+    its own write. With ``hold``, the hold is renewed from now in the same write, as
+    the launch's is. An attempt in any other state, one the platform has failed, one a
+    later attempt has replaced, or one whose job was asked to stop is left as it is,
+    for its own end. True when the attempt is running now."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        if (
+            current.state == HostedHarnessAttempt.State.PROVISIONING
+            and platform_set_failure(current) is None
+            and not _job_stopping(current.job_id)
+            and not _superseded(current)
+        ):
+            current.state = HostedHarnessAttempt.State.RUNNING
+            current.heartbeat_at = timezone.now()
+            current.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            if hold:
+                _hold_chat(current, _seed_hold_end())
+    attempt.state = current.state
+    attempt.heartbeat_at = current.heartbeat_at
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return current.state == HostedHarnessAttempt.State.RUNNING
+
+
+def _build_request_sent(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the job's conversation already holds the attempt's build request: a
+    message the platform sent (see send_to_harness) under the attempt's request id. A
+    message under that id that the platform did not send is not the request."""
+    return HostedHarnessConversationMessage.no_workspace_objects.filter(
+        conversation__job_id=attempt.job_id,
+        client_request_id=_build_request_id(attempt),
+        payload__from_platform=True,
+    ).exists()
+
+
+def _send_owed_build(
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    endpoint_base_url: str,
+    *,
+    fail_unsent: bool = False,
+) -> bool:
+    """Send the build request a seeded build owes and clear it, in one transaction
+    under the attempt's lock and the job's: it is never cleared unsent, and never sent
+    and left owed. A request the platform already put into the conversation under the
+    attempt's request id was sent before, whatever its content: it is cleared and not
+    asked again. For a job that is stopping, or an attempt that has ended, that the
+    platform has failed or that a later attempt has replaced, it is dropped and nothing
+    is asked or recorded; chat is held briefly for a job that is stopping. An attempt
+    that is not running yet, or no longer, is sent nothing and the request stays owed,
+    for the poll that marks the attempt running (see _finish_seed_dispatch) or ends it.
+    A request that cannot be put into the conversation raises and stays owed; with
+    ``fail_unsent``, it is dropped and the attempt failed in the same write instead.
+    Once a write that sends the request, or finds it sent before, commits, the harness
+    is woken. False when no request was owed, or when it stays owed for an attempt that
+    is not running. The environment's revision, which may read an archive, is read
+    before the locks are taken, and the request is queued with it."""
+    from simulate.services.hosted_harness_conversation import (
+        environment_authoring_revision,
+    )
+
+    revision = environment_authoring_revision(job)
+    error: HostedHarnessError | None = None
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_ASK_OWED:
+            return False
+        ended = (
+            current.state in _ENDED_ATTEMPT_STATES
+            or platform_set_failure(current) is not None
+            or _superseded(current)
+        )
+        stopping = _job_stopping(current.job_id)
+        if (
+            not stopping
+            and not ended
+            and current.state != HostedHarnessAttempt.State.RUNNING
+        ):
+            # Chat starts only in a running attempt: the request is kept as it is,
+            # for the poll that marks the attempt running or ends it.
+            return False
+        runtime.pop(_SEED_DISPATCH)
+        if stopping:
+            _keep_chat_out_briefly(runtime)
+        elif not ended and _build_request_sent(current):
+            # Sent before: chat was kept out while it was owed, so the harness is
+            # woken for what waits in the conversation once this write commits.
+            _wake_harness_on_commit(current.job_id, endpoint_base_url)
+        elif not ended:
+            try:
+                with transaction.atomic():
+                    _ask_harness_to_build(
+                        job,
+                        current,
+                        endpoint_base_url,
+                        wake_on_commit=True,
+                        expected_revision=revision,
+                    )
+            except HostedHarnessError as exc:
+                if not fail_unsent:
+                    raise
+                error = exc
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+        if error is not None:
+            fail_build_request_not_sent(current, error)
+    attempt.sandbox_runtime = runtime
+    attempt.terminal_stage = current.terminal_stage
+    attempt.terminal_failure = current.terminal_failure
+    if error is not None:
+        structlog_logger.warning(
+            "hosted_build_request_not_sent", job_id=str(job.id), cause=error.code
+        )
+    return True
+
+
+def _wake_harness_on_commit(job_id: Any, endpoint_base_url: str) -> None:
+    """Wake the job's harness once the caller's transaction commits, as a build request
+    sent in it would; a wake that fails leaves what is queued to the conversation
+    recovery."""
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    conversation_id = str(
+        HostedHarnessConversation.no_workspace_objects.only("id").get(job_id=job_id).id
+    )
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued messages wait for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
+
+
+def _job_stopping(job_id: Any) -> bool:
+    """Whether the job was asked to stop or is already cleaning up, read inside the
+    write that decides a dispatch, under the job's lock."""
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(cancel_requested_at__isnull=False)
+        | Q(state=HostedHarnessJob.State.CLEANING_UP),
+        id=job_id,
+    ).exists()
+
+
+def _cancel_requested(job_id: Any) -> bool:
+    """Whether the job was asked to stop, read afresh: a cancel can land while a launch
+    waits for the seed."""
+    return HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, cancel_requested_at__isnull=False
+    ).exists()
+
+
+def _time_left(deadline: float, cap: int) -> int:
+    """Whole seconds left before ``deadline``, at most ``cap``; 0 once less than one is."""
+    return max(0, min(cap, int(deadline - time.monotonic())))
+
+
+def _file_probe(path: str) -> str:
+    """A shell test that passes when ``path`` is a regular file. Otherwise it prints
+    the absence word and exits 1 only when nothing is at ``path``, the nearest
+    directory above it that is there can be searched, and looking the path up fails
+    with "No such file or directory" (ENOENT, in the C locale's words), so nothing can
+    be at the path; anything else at the path, a directory above it that cannot be
+    searched, or a lookup that fails for another reason (an I/O error or a stale
+    handle) exits 2: not known. Nothing of any file is read."""
+    quoted = shlex.quote(path)
+    parent = shlex.quote(posixpath.dirname(path) or ".")
+    return (
+        f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
+        f"d={parent}; "
+        'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
+        'test -d "$d" && test -x "$d" && { '
+        f"e=$(LC_ALL=C ls -d -- {quoted} 2>&1 >/dev/null); "
+        "case \"$e\" in *': No such file or directory') "
+        f"echo {_PROBE_ABSENT}; exit 1;; esac; }}; "
+        "}; exit 2; }"
+    )
+
+
+def _sandbox_file_head(
+    sandbox: Any, path: str, timeout: int, limit: int
+) -> bytes | None:
+    """The first ``limit`` bytes of ``path``, or None when the file is longer, read with
+    head in the sandbox on every provider, so no more than ``limit`` and one byte is
+    taken. The sandbox prints the byte count of that cut on the first line, then the
+    cut in base64: the length is told by the count, and the bytes by the decoded text,
+    whose line breaks a provider may rewrite without changing what it decodes to. Raises
+    FileNotFoundError when the probe reports the file absent, and SandboxProviderError
+    for any other exit (a sandbox without base64 among them), a first line that is not
+    a count, more text than a cut within the cap can be printed as, or text that does
+    not decode to as many bytes as counted, so a read that
+    failed is never taken for a missing file or for what the file holds; raises as exec
+    does otherwise. Only the command's standard output is taken; its result is used
+    only when the provider's answer has no stdout field."""
+    # One cut into a file in the sandbox, counted and printed from that same file, so
+    # a receipt still being written is never counted at one length, printed at another.
+    read = sandbox.process.exec(
+        f"{_file_probe(path)}; t=$(mktemp); "
+        f'head -c {limit + 1} {shlex.quote(path)} >"$t" 2>/dev/null; s=$?; '
+        f'wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; '
+        'test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
+        timeout=timeout,
+    )
+    stdout = getattr(read, "stdout", None)
+    output = str((read.result if stdout is None else stdout) or "")
+    if read.exit_code == 1 and output.split() == [_PROBE_ABSENT]:
+        raise FileNotFoundError(path)
+    if read.exit_code != 0:
+        raise SandboxProviderError(f"reading {path} exited {read.exit_code}")
+    count, _newline, encoded = output.partition("\n")
+    if not re.fullmatch(r"[0-9]+", count.strip()):
+        raise SandboxProviderError(f"reading {path} printed no byte count")
+    if int(count.strip()) > limit:
+        return None
+    # Twice the text base64 makes of the cap, room for any line breaks a provider
+    # writes: longer text is not decoded, or even split.
+    if len(encoded) > 8 * (limit // 3 + 1):
+        raise SandboxProviderError(f"reading {path} printed too much text")
+    try:
+        body = base64.b64decode("".join(encoded.split()), validate=True)
+    except ValueError as exc:
+        raise SandboxProviderError(f"reading {path} printed no base64 cut") from exc
+    if len(body) != int(count.strip()):
+        raise SandboxProviderError(f"reading {path} printed a cut of another length")
+    return body
+
+
+def _sandbox_has_file(sandbox: Any, path: str, timeout: int) -> bool | None:
+    """Whether ``path`` is a file in the sandbox, asked of its metadata only: nothing
+    of the file is read. True when a regular file is there, False when the probe
+    reports nothing there, and None when that is not known: something other than a
+    regular file is there, the probe failed, ran out of time, or did not report
+    absence plainly (see _file_probe). None is never taken for absent. Never raises."""
+    try:
+        probe = sandbox.process.exec(_file_probe(path), timeout=timeout)
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
+        return None
+    if probe.exit_code == 0:
+        return True
+    if probe.exit_code == 1 and _PROBE_ABSENT in str(probe.result or "").split():
+        return False
+    return None
+
+
+def _command_ended(sandbox: Any, command_id: str, timeout: int) -> bool:
+    """Raises SandboxNotFoundError once the sandbox, or the command in it, is gone.
+    Takes at most ``timeout``: E2B asks its provider twice, so each call gets half."""
+    try:
+        command = sandbox.process.get_session_command(
+            _ENTRYPOINT_SESSION,
+            command_id,
+            request_timeout=max(1, timeout // 2),
+        )
+    except SandboxNotFoundError:
+        raise
+    except SandboxProviderError as exc:
+        # Anything else is not known yet: asked again on the next poll.
+        return _COMMAND_DISAPPEARED in str(exc)
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next poll
+        return False
+    return command.exit_code is not None
+
+
+def _seed_receipt_read(
+    sandbox: Any, timeout: int
+) -> tuple[bool | None, dict[str, Any] | None]:
+    """The builder's receipt as read now: an opening that decided on the handed reading
+    wrote it, which consumes the mark. (True, receipt) when it was read, (False, None)
+    when the sandbox reports it not found, and (None, None) when the read failed for any
+    other reason: not known yet, and never taken for absent. A receipt read as
+    unreadable decides nothing either: it may be read while it is being written, or
+    carry an outcome this code does not know, so the wait asks again and keeps it for
+    its timeout's details. It is known, though, so the wait still times out at its
+    bound (see _await_seed_accepted)."""
+    try:
+        body = _sandbox_file_head(
+            sandbox, _SEED_RESULT_PATH, timeout, _SEED_RESULT_MAX_BYTES
+        )
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return False, None
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
+        return None, None
+    return True, _parsed_seed_receipt(body)
+
+
+def _await_seed_accepted(
+    sandbox: Any,
+    command_id: str,
+    *,
+    deadline: float | None = None,
+    job_id: Any = None,
+    once: bool = False,
+) -> tuple[str, dict[str, Any] | None]:
+    """Wait until the build command has accepted the handed reading, refused it, or ended,
+    or until ``deadline`` (by default the bound from now). An opening that already decided
+    on the reading ends the wait too, with the builder's receipt. A sandbox or command
+    that is gone ends it as ended, for the poll to record. With ``job_id``, a cancel of
+    the job ends it as canceled, checked before every pass. With ``once``, it ends after
+    one pass. A wait that ends with nothing decided times out only when its last full
+    pass found the mark and the refusal absent and the receipt absent or unreadable,
+    and no probe or read since came back not known; otherwise it ends as unknown, which
+    decides nothing. Either comes back with the last receipt read as unreadable, if
+    any. Never raises a provider error and never runs past ``deadline``."""
+    if deadline is None:
+        deadline = time.monotonic() + _SEED_ACCEPT_WAIT_SECONDS
+    unreadable: dict[str, Any] | None = None
+    seen_absent = False
+    try:
+        while True:
+            if job_id is not None and _cancel_requested(job_id):
+                return _SEED_CANCELED, None
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            # Only True decides; a probe not known yet is asked again on the next pass.
+            marked = _sandbox_has_file(sandbox, _SEED_ACCEPTED_PATH, timeout)
+            if marked is True:
+                return _SEED_ACCEPTED, None
+            seen_absent = seen_absent and marked is False
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            found, receipt = _seed_receipt_read(sandbox, timeout)
+            if receipt is not None:
+                if receipt["seed_outcome"] == "used":
+                    return _SEED_DECIDED_USED, receipt
+                if receipt["seed_outcome"] != "receipt_unreadable":
+                    return _SEED_DECIDED_OTHER, receipt
+                unreadable = receipt
+            # A receipt read as unreadable on this pass is known, as one not there is:
+            # neither decides, and the wait still times out at its bound.
+            receipt_known = found is False or receipt is not None
+            seen_absent = seen_absent and receipt_known
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            refused = _sandbox_has_file(sandbox, _REFUSAL_FILE, timeout)
+            if refused is True:
+                return _SEED_REFUSED, None
+            seen_absent = seen_absent and refused is False
+            # Under two seconds, half of it is not a whole second for each E2B call.
+            if (timeout := _time_left(deadline, _PROVIDER_POLL_TIMEOUT_SECONDS)) < 2:
+                break
+            if _command_ended(sandbox, command_id, timeout):
+                return _SEED_ENDED, None
+            seen_absent = marked is False and receipt_known and refused is False
+            if once:
+                break
+            pause = min(_SEED_ACCEPT_POLL_SECONDS, deadline - time.monotonic())
+            if pause > 0:
+                time.sleep(pause)
+    except SandboxNotFoundError:
+        # Only the command poll raises it: the sandbox, or the command in it, is gone.
+        return _SEED_ENDED, None
+    if not seen_absent:
+        return _SEED_UNKNOWN, unreadable
+    return _SEED_TIMED_OUT, unreadable
+
+
+def _build_start(
+    sandbox: Any, dispatch_payload: dict[str, Any], wait_outcome: str
+) -> dict[str, Any]:
+    """What a seeded build's sandbox held when the wait ended: the kind of job the builder
+    would open as and which of its files were there, as booleans, never their content.
+    Each file is asked of its metadata only; a probe that failed, was not known or ran
+    out of time counts as absent here, as this only describes. Without a sandbox, no
+    file is asked and each counts as absent. Never raises."""
+    deadline = time.monotonic() + _BUILD_START_READ_SECONDS
+
+    def has(path: str) -> bool:
+        if sandbox is None:
+            return False
+        timeout = _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)
+        return bool(timeout) and _sandbox_has_file(sandbox, path, timeout) is True
+
+    metadata = dispatch_payload.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    return {
+        "job_kinds": {
+            "design": isinstance(metadata.get("design"), dict),
+            "adaptation": isinstance(metadata.get("adaptation"), dict),
+            "composition": has(_COMPOSITION_PATH),
+        },
+        "workspace_had": {
+            "contract": has(_AUTHORING_CONTRACT_PATH),
+            "world": has(_WORLD_SAVED_PATH),
+            "failure": has(_REFUSAL_FILE),
+        },
+        "seed_mark_seen": wait_outcome == _SEED_ACCEPTED,
+        "wait_outcome": wait_outcome,
+    }
+
+
+def _recorded_build_start(attempt: HostedHarnessAttempt) -> dict[str, Any]:
+    """The snapshot taken when a seeded build's wait ended, as failure details; empty
+    for a build that took none."""
+    snapshot = (attempt.sandbox_runtime or {}).get(_BUILD_START)
+    return {_BUILD_START: snapshot} if isinstance(snapshot, dict) else {}
+
+
+def _settle_seed_wait(
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    sandbox: Any,
+    dispatch_payload: dict[str, Any],
+    wait: str,
+    receipt: dict[str, Any] | None,
+    endpoint_base_url: str,
+    *,
+    probe_unknown: bool = False,
+    fail_unsent: bool = False,
+) -> None:
+    """Record how a seeded build's wait ended and act on it: from the launch, or from a
+    poll when the launch did not get that far. The dispatch is taken once, so only one
+    of them records a failure or asks to build. Until it is taken, chat stays out. A
+    wait that could not tell records nothing and leaves the dispatch waiting, for the
+    next poll. ``probe_unknown`` marks a timeout recorded while the probes still could
+    not tell. ``sandbox`` is None for a timeout recorded without asking the sandbox.
+    ``fail_unsent`` is passed to _send_owed_build. What the sandbox held is kept by the
+    write that takes the dispatch, so a wait that loses the dispatch to another writes
+    nothing over it. A timeout with no receipt read names the one an earlier poll read
+    as unreadable, if any (see _keep_unreadable_receipt)."""
+    if wait == _SEED_UNKNOWN:
+        return
+    build_start = _build_start(sandbox, dispatch_payload, wait)
+    # A cancel since the last pass: nothing is asked and no failure is recorded over it.
+    if wait != _SEED_CANCELED and _cancel_requested(job.id):
+        wait = _SEED_CANCELED
+    if wait in (_SEED_ACCEPTED, _SEED_DECIDED_USED):
+        # The hold goes when the request is owed, before it is sent: sending it starts
+        # chat, which a hold would turn away. The owed request keeps chat out until it
+        # is sent. A poll sends it again if this does not.
+        if _take_seed_dispatch(attempt, ask=True, build_start=build_start):
+            _send_owed_build(job, attempt, endpoint_base_url, fail_unsent=fail_unsent)
+    elif wait == _SEED_TIMED_OUT:
+        details: dict[str, Any] = {_BUILD_START: build_start}
+        last_receipt = (
+            receipt["seed_outcome"]
+            if receipt is not None
+            else (attempt.sandbox_runtime or {}).get(_SEED_LAST_RECEIPT)
+        )
+        if isinstance(last_receipt, str):
+            details["last_receipt"] = last_receipt
+        if probe_unknown:
+            details["probe"] = "unknown"
+        # Recorded in the write that lets chat in, so no message reaches an attempt
+        # that is already ending.
+        if _take_seed_dispatch(
+            attempt,
+            fail=lambda current: fail_seed_not_accepted(current, details),
+            build_start=build_start,
+        ):
+            structlog_logger.warning(
+                "hosted_build_seed_not_accepted_in_time",
+                job_id=str(job.id),
+                last_receipt=details.get("last_receipt"),
+                probe=details.get("probe"),
+            )
+    elif wait == _SEED_DECIDED_OTHER and receipt is not None:
+        decided = {**receipt, _BUILD_START: build_start}
+        if _take_seed_dispatch(
+            attempt,
+            fail=lambda current: fail_ignored_design(current, decided),
+            build_start=build_start,
+        ):
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored",
+                job_id=str(job.id),
+                **receipt,
+            )
+    else:
+        # A command that refused, ended or was lost is recorded by the next poll, and a
+        # stopped build by its cancel. Its hold is not let go here: it is kept until at
+        # least the margin from now. A command that refused or ended has its terminal
+        # stage set in the same write, so chat is never started into it, even from a
+        # poll that comes after the hold's own end.
+        _take_seed_dispatch(
+            attempt,
+            let_chat_in=False,
+            end_attempt=wait != _SEED_CANCELED,
+            build_start=build_start,
+        )
+
+
+def _seed_wait_limit_passed(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a dispatch its probes still cannot decide has waited past the hold's own
+    end and the grace after it. A hold with no readable end counts as passed."""
+    grace = timedelta(seconds=_SEED_UNKNOWN_GRACE_SECONDS)
+    return not chat_held(attempt, now=timezone.now() - grace)
+
+
+def _seed_receipt(sandbox: Any) -> dict[str, Any]:
+    """What the builder said it did with the handed reading: its outcome and the names of
+    the fields that differed, never anything of the reading itself. Read capped in the
+    sandbox. Never raises. A missing file reads as missing; a read that fails for
+    another reason reads as unreadable."""
+    try:
+        body = _sandbox_file_head(
+            sandbox,
+            _SEED_RESULT_PATH,
+            _PROGRESS_FILE_TIMEOUT_SECONDS,
+            _SEED_RESULT_MAX_BYTES,
+        )
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return {"seed_outcome": "receipt_missing", "seed_differs": []}
+    except Exception:  # noqa: BLE001 - the failure is recorded without it
+        return {"seed_outcome": "receipt_unreadable", "seed_differs": []}
+    return _parsed_seed_receipt(body)
+
+
+def _parsed_seed_receipt(body: Any) -> dict[str, Any]:
+    """The receipt as read; None is one the sandbox counted past the cap."""
+    try:
+        if body is None or len(body) > _SEED_RESULT_MAX_BYTES:
+            raise ValueError("seed result too large")
+        receipt = json.loads(bytes(body).decode("utf-8"))
+        seed = receipt.get("seed")
+        differs = receipt.get("differs")
+        if not isinstance(seed, str) or seed not in _SEED_OUTCOMES:
+            raise ValueError("unknown seed outcome")
+    except Exception:  # noqa: BLE001 - the failure is recorded without it
+        return {"seed_outcome": "receipt_unreadable", "seed_differs": []}
+    return {
+        "seed_outcome": seed,
+        "seed_differs": [
+            name
+            for name in (differs if isinstance(differs, list) else [])
+            if isinstance(name, str) and name in _SEED_DIFFERS
+        ],
+    }
+
+
+def _ask_harness_to_customize(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+) -> None:
+    """Put the person's change into the job's conversation; its harness designs the copy from
+    the ready world the design's control process laid out."""
+    from simulate.services.hosted_harness_conversation import enqueue_message
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    if (metadata.get("design") or {}).get("resume_from"):
+        # A continued copy: the design picks up from its checkpoint and asks its open
+        # question again. A new message would be answered before it.
+        from simulate.models import HostedHarnessConversation
+
+        conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+        schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+        return
+    customization = metadata.get("customization") or {}
+    source = (customization.get("source") or {}).get("environment_name") or "it"
+    change = (
+        customization.get("change")
+        or (metadata.get("design") or {}).get("requirements")
+        or ""
+    )
+    approved_sources = (
+        " Use the approved source evidence and retain source references on the proposed rules."
+        if metadata.get("design_source_pin")
+        else ""
+    )
+    conversation, _message, _created = enqueue_message(
+        job,
+        content=(
+            f"Make a private copy of the ready environment {source}, with this change: "
+            f"{change}\n\nStart from the ready world's records, "
+            "tools and rules, add the change, show me the design, and seal it once I approve."
+            + approved_sources
+        ),
+        client_request_id=f"customize-{attempt.id}",
+    )
+    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+
+
+def _ask_harness_to_adapt(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+) -> None:
+    """Put the adaptation request into the job's conversation; its harness binds the agent."""
+    from simulate.services.hosted_harness_conversation import enqueue_message
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    pairing = (
+        ((job.payload or {}).get("metadata") or {}).get("adaptation", {}).get("pairing")
+    )
+    reviewed = (
+        " The person paired the tools (environment tool <- agent tool): "
+        + "; ".join(
+            f"{world} <- {agent}" for world, agent in sorted(pairing.items()) if agent
+        )
+        + ". Keep that pairing; an agent tool not in it is unsupported."
+        if pairing
+        else ""
+    )
+    conversation, _message, _created = enqueue_message(
+        job,
+        content=(
+            "Bind this agent to the environment: write the binding, prove it, report where "
+            "the agent's instructions conflict with the policy, then finish." + reviewed
+        ),
+        client_request_id=f"adapt-{attempt.id}",
+    )
+    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+
+
+def _ask_harness_to_design(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+) -> None:
+    """Put the design request into the job's conversation; its harness designs the environment.
+    A continued design is asked to carry on: its builder asks the parked question again."""
+    from simulate.services.harness_designs import design_of
+    from simulate.services.hosted_harness_conversation import enqueue_message
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    design = design_of(job) or {}
+    conversation, _message, _created = enqueue_message(
+        job,
+        content=(
+            "Carry on with this design from where it stopped."
+            if design.get("resume_from")
+            else "Customize the template to my requirements in your brief."
+            if design.get("template")
+            else "Design this environment from my requirements in your brief."
+        ),
+        client_request_id=f"design-{attempt.id}",
+    )
+    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+
+
+# The sealed documents of an adaptation are far smaller: more is not its output.
+_ADAPTATION_MAX_BYTES = 64 * 1024 * 1024
+_ADAPTATION_TOO_LARGE_EXIT = 90
+
+
+def _extract_adaptation(
+    body: bytes, directory: str, *, max_bytes: int | None = None
+) -> bool:
+    """Unpack an adaptation's output, or say that it can't be: the builder's session writes the
+    directory it is packed from."""
+    limit = _ADAPTATION_MAX_BYTES if max_bytes is None else max_bytes
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            total = 0
+            for member in archive:
+                total += member.size
+                if total > limit:
+                    return False
+            archive.extractall(directory, filter="data")
+    except (tarfile.TarError, OSError, EOFError, zlib.error):
+        return False
+    return True
+
+
+def _read_verified(sandbox: Any, path: str) -> dict[str, Any] | None:
+    """The adaptation control process's record at `path`, or None when it left none (a failed
+    adaptation, or an image that does not write one): the platform then accepts no binding from
+    that sandbox. A read the provider failed is raised, to be tried again: it says nothing of
+    what was verified."""
+    try:
+        document = json.loads(
+            sandbox.fs.download_file(path, _PROVIDER_POLL_TIMEOUT_SECONDS)
+        )
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return None
+    except (TypeError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
 
 
 def _alk_source_overlay() -> bytes | None:
@@ -364,8 +1583,13 @@ def _sandbox_collector_url() -> str:
     ).strip()
 
 
-def platform_model_gateway() -> tuple[str, str]:
-    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use."""
+def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
+    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
+
+    ``for_sandbox``: the key is handed to a hosted sandbox. On a hosted deployment
+    (``CLOUD_DEPLOYMENT`` set) only the separately scoped ``AGENTCC_HARNESS_API_KEY`` is
+    used there, never the internal key; without it hosted runs refuse to start.
+    """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
         or os.environ.get("AGENTCC_BASE_URL")
@@ -373,11 +1597,20 @@ def platform_model_gateway() -> tuple[str, str]:
     ).strip()
     # Prefer a separately scoped authoring key, while preserving compatibility
     # with deployments that use the platform-owned internal key for both lanes.
-    key = str(
-        os.environ.get("AGENTCC_HARNESS_API_KEY")
-        or os.environ.get("AGENTCC_INTERNAL_API_KEY")
-        or ""
-    ).strip()
+    harness_key = str(os.environ.get("AGENTCC_HARNESS_API_KEY") or "").strip()
+    hosted = bool(str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "").strip())
+    if for_sandbox and hosted:
+        key = harness_key
+    else:
+        key = (
+            harness_key or str(os.environ.get("AGENTCC_INTERNAL_API_KEY") or "").strip()
+        )
+    if for_sandbox and hosted and url and not key:
+        raise HostedHarnessError(
+            "agentcc_not_configured",
+            "hosted runs need AGENTCC_HARNESS_API_KEY, a key scoped to the harness's models",
+            status_code=503,
+        )
     if not (url and key):
         raise HostedHarnessError(
             "agentcc_not_configured",
@@ -386,6 +1619,57 @@ def platform_model_gateway() -> tuple[str, str]:
             status_code=503,
         )
     return url.rstrip("/"), key
+
+
+def simulator_settings() -> dict[str, str]:
+    """The simulated caller's model and speech settings from deployment configuration, as the
+    sandbox receives them. Release runs freeze exactly this at submission (contract §2.5), so a
+    run dispatched or retried later behaves as it did when submitted."""
+    provider = str(os.environ.get("SIMULATOR_LLM_PROVIDER") or "vertex").strip()
+    # Gateway model names carry the serving provider: a bare Gemini name is the Gemini API.
+    model = str(
+        os.environ.get("SIMULATOR_LLM_MODEL") or "vertex_ai/gemini-3.8-flash"
+    ).strip()
+    values = {"SIMULATOR_LLM_PROVIDER": provider, "SIMULATOR_LLM_MODEL": model}
+    # Models the simulated caller tries in turn when the chosen one fails.
+    fallbacks = [
+        one.strip()
+        for one in str(os.environ.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(",")
+        if one.strip()
+    ]
+    if fallbacks:
+        values["SIMULATOR_LLM_FALLBACK_MODELS"] = ",".join(fallbacks)
+    for name in (
+        # Unset keeps ALK's per-model least deliberation; set it to go lower where a model
+        # allows (e.g. "minimal" on gemini-3.5-flash-lite, which gemini-3.7-flash refuses).
+        "SIMULATOR_LLM_THINKING",
+        "SIMULATOR_STT_MODEL",
+        "SIMULATOR_STT_PROVIDER",
+        "SIMULATOR_TTS_MODEL",
+        "SIMULATOR_TTS_PROVIDER",
+        "SIMULATOR_TTS_VOICE",
+    ):
+        value = str(os.environ.get(name) or "").strip()
+        if value:
+            values[name] = value
+    return values
+
+
+# The harness's own settings, sent from the platform's environment to the guest: in the simulator material, and to every
+# command that builds, certifies or proves in the sandbox.
+ALK_GUEST_SETTINGS = (
+    # Off has to travel: decided here, enforced inside the sandbox.
+    "ALK_VOICEMAIL_SCENARIOS",
+    "ALK_HARNESS_WORKERS_AT_ONCE",
+    # Runtime instances in the one sandbox for validation and proving (a ceiling; its own limits decide), the
+    # offline pass's budget, and the time and rounds a build hands held cases back to the writer.
+    "ALK_VALIDATION_INSTANCES",
+    "ALK_PROVE_SUITE_SECONDS",
+    "ALK_HELD_CASE_REPAIR_SECONDS",
+    "ALK_HELD_CASE_ROUNDS",
+    # The guest waits this long for the build; unset, it falls back to its own default.
+    "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
+)
 
 
 def _platform_simulator_material() -> dict[str, str]:
@@ -399,14 +1683,15 @@ def _platform_simulator_material() -> dict[str, str]:
     Every model and speech call in a hosted run (harness, simulated caller, judge) goes through
     AgentCC on its key, so no vendor's credential is placed in a sandbox. AgentCC relays speech
     for Deepgram and Cartesia only, which is why no other speech provider is accepted.
+
+    The map holds what every hosted sandbox may receive. Platform telephony is per
+    job: a launch adds :func:`sandbox_phone_telephony` for the job it runs only, and
+    only when its steps may place a call.
     """
-    provider = str(os.environ.get("SIMULATOR_LLM_PROVIDER") or "vertex").strip()
-    # Gateway model names carry the serving provider: a bare Gemini name is the Gemini API.
-    model = str(
-        os.environ.get("SIMULATOR_LLM_MODEL") or "vertex_ai/gemini-3.8-flash"
-    ).strip()
+    settings = simulator_settings()
+    model = settings["SIMULATOR_LLM_MODEL"]
     backend = str(os.environ.get("ALK_HARNESS") or "claude").strip()
-    agentcc_url, agentcc_key = platform_model_gateway()
+    agentcc_url, agentcc_key = platform_model_gateway(for_sandbox=True)
     agentcc_model = str(
         os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
     ).strip()
@@ -439,57 +1724,32 @@ def _platform_simulator_material() -> dict[str, str]:
         "ALK_HARNESS_MODEL": authoring_model,
         # Explicit "0": Claude Code treats an empty value as set.
         "CLAUDE_CODE_USE_VERTEX": "0",
-        "SIMULATOR_LLM_PROVIDER": provider,
-        "SIMULATOR_LLM_MODEL": model,
+        **settings,
         "ALK_CLAUDE_GATEWAY_URL": agentcc_url.rstrip("/"),
         "ALK_CLAUDE_GATEWAY_API_KEY": agentcc_key,
         "AGENTCC_BASE_URL": agentcc_url.rstrip("/"),
         "AGENTCC_API_KEY": agentcc_key,
     }
-    # Unset keeps ALK's per-model least deliberation; set it to go lower where a model allows
-    # (e.g. "minimal" on gemini-3.5-flash-lite, which gemini-3.7-flash refuses).
-    thinking = str(os.environ.get("SIMULATOR_LLM_THINKING") or "").strip()
-    if thinking:
-        values["SIMULATOR_LLM_THINKING"] = thinking
-    from simulate.services.phone_telephony import platform_phone_telephony
-
-    values.update(
-        {name: value for name, value in platform_phone_telephony().items() if value}
-    )
+    # Send only the credentials each job needs. The platform's Observe keys are not
+    # among them: a hosted run grades through AgentCC and the platform, so nothing in
+    # it uses them.
     for name in (
-        # Models the simulated caller tries in turn when the chosen one fails.
-        "SIMULATOR_LLM_FALLBACK_MODELS",
-        "SIMULATOR_STT_MODEL",
-        "SIMULATOR_STT_PROVIDER",
-        "SIMULATOR_TTS_MODEL",
-        "SIMULATOR_TTS_PROVIDER",
-        # Observe account of the guest: platform evals and, on opt-in, the harness's own traces.
-        "FI_API_KEY",
-        "FI_SECRET_KEY",
+        # Where the harness's own traces would go; read only when self-tracing is on.
         "FI_HARNESS_PROJECT",
         # The caller's surroundings. Without these a hosted call is always heard in the clear,
         # whatever the scenario asked for, because the simulator reads them from its environment.
         "ALK_BACKGROUND_NOISE",
         "HARNESS_BACKGROUND_NOISE_VOLUME",
         "HARNESS_CALLER_BARGE_IN_RATE",
-        # Off has to travel: decided here, enforced inside the sandbox.
-        "ALK_VOICEMAIL_SCENARIOS",
-        "ALK_HARNESS_WORKERS_AT_ONCE",
-        "ALK_VALIDATION_INSTANCES",
-        # The guest waits this long for the build; unset, it falls back to its own default.
-        "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
+        *ALK_GUEST_SETTINGS,
     ):
         value = str(os.environ.get(name) or "").strip()
         if value:
             values[name] = value
-    # Keys always travel (the evals need them); self-tracing is opt-in, because a
-    # collector of another deployment refuses them on every run.
-    values["HARNESS_OBSERVABILITY"] = (
-        "on"
-        if str(os.environ.get("HARNESS_OBSERVABILITY") or "").strip().lower()
-        in {"1", "on", "true", "yes"}
-        else "off"
-    )
+    # Self-tracing stays off for hosted runs: it would need the Observe keys, which no
+    # sandbox receives. It returns when the collector accepts a credential scoped to one
+    # run. Sent explicitly, so the guest never falls back to a default of its own.
+    values["HARNESS_OBSERVABILITY"] = "off"
     catalogue = _noise_catalogue_setting()
     if catalogue:
         values["ALK_BACKGROUND_NOISE_CATALOG"] = catalogue
@@ -499,25 +1759,6 @@ def _platform_simulator_material() -> dict[str, str]:
     if collector:
         values["FI_BASE_URL"] = collector
     return values
-
-
-def _add_scoped_guest_pin_policy(values: dict[str, str], job: HostedHarnessJob) -> bool:
-    """Release the private POC policy only for its exact phone target."""
-    target = str(os.environ.get("ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER") or "").strip()
-    pin = str(os.environ.get("ALK_CAB_GUEST_POC_PIN") or "").strip()
-    agent = (job.payload or {}).get("agent") or {}
-    config = agent.get("config") or {}
-    submitted_target = str(config.get("phone_number") or "").strip()
-    if (
-        str(agent.get("connector") or "").strip().lower() != "phone"
-        or submitted_target != target
-        or not target
-        or not pin
-    ):
-        return False
-    values["ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER"] = target
-    values["ALK_CAB_GUEST_POC_PIN"] = pin
-    return True
 
 
 def _scenario_delta(instruction: str) -> int | None:
@@ -567,9 +1808,7 @@ def _adjustment_stage(instruction: str, current_stage: str) -> str:
     }.get(current_stage, "scenarios")
 
 
-def _scenarios_cli_command(
-    *, name: str, count: int, guidance: list[str], include_job: bool = False
-) -> str:
+def _scenarios_cli_command(*, name: str, count: int, guidance: list[str]) -> str:
     """A non-interactive invocation of the harness's own scenario CLI against the reused
     ``/work/authoring``: reach exactly ``count`` scenarios, preserving existing ones, steered
     by ``guidance``. Uses the harness's public CLI contract (``alk-harness scenarios``) rather
@@ -582,8 +1821,6 @@ def _scenarios_cli_command(
         f"--count {int(count)}",
         "--once",
     ]
-    if include_job:
-        parts.insert(-1, "--job /work/job.json")
     for item in guidance:
         text = str(item).strip()
         if text:
@@ -591,9 +1828,7 @@ def _scenarios_cli_command(
     return " ".join(parts)
 
 
-def _hosted_scenario_repair_command(
-    *, name: str, expected: int, actual: int, include_job: bool = False
-) -> str:
+def _hosted_scenario_repair_command(*, name: str, expected: int, actual: int) -> str:
     """Non-interactive scenario-only repair: reach the exact ``expected`` count, preserving
     existing coverage, so Bundle V2's exact-cardinality gate is satisfied without a privileged
     in-sandbox updater."""
@@ -612,7 +1847,6 @@ def _hosted_scenario_repair_command(
         name=name,
         count=expected,
         guidance=[instruction],
-        include_job=include_job,
     )
 
 
@@ -620,7 +1854,7 @@ _SCENARIO_EXTEND_REPAIR_PASSES = 2
 
 
 def _hosted_scenario_extend_command(
-    *, name: str, target_count: int, guidance: list[str], include_job: bool = False
+    *, name: str, target_count: int, guidance: list[str]
 ) -> str:
     """Chat-driven 'add N scenarios': re-run scenario generation against the reused world to
     reach ``target_count`` total, preserving existing scenarios, steered by the caller's
@@ -634,9 +1868,7 @@ def _hosted_scenario_extend_command(
     archive) could never do.
     """
     target = int(target_count)
-    extend = _scenarios_cli_command(
-        name=name, count=target, guidance=guidance, include_job=include_job
-    )
+    extend = _scenarios_cli_command(name=name, count=target, guidance=guidance)
     repair = _scenarios_cli_command(
         name=name,
         count=target,
@@ -645,7 +1877,6 @@ def _hosted_scenario_extend_command(
             f"scenario exactly and add only new distinct validated scenarios until exactly "
             f"{target} are saved."
         ],
-        include_job=include_job,
     )
     passes = " ".join(str(i) for i in range(1, _SCENARIO_EXTEND_REPAIR_PASSES + 1))
     return (
@@ -655,9 +1886,7 @@ def _hosted_scenario_extend_command(
     )
 
 
-def _extend_command_for(
-    job: HostedHarnessJob, payload: dict, *, include_job: bool = False
-) -> str | None:
+def _extend_command_for(job: HostedHarnessJob, payload: dict) -> str | None:
     """Return the reused-authoring scenario-extension CLI command when the job carries a
     pending chat-driven 'add scenarios' request (a target count), else None for a normal run.
     Guidance is optional — the count alone drives the add; guidance only steers the new ones.
@@ -680,92 +1909,30 @@ def _extend_command_for(
         name=name,
         target_count=int(target_count),
         guidance=guidance,
-        include_job=include_job,
     )
 
 
 class GitHubAppTokenProvider:
-    def __init__(self, *, app_id: str, private_key: str) -> None:
-        self.app_id = app_id
-        self.private_key = private_key
-
     @classmethod
     def from_settings(cls) -> GitHubAppTokenProvider:
-        app_id = getattr(settings, "GITHUB_APP_ID", "")
-        private_key = getattr(settings, "GITHUB_APP_PRIVATE_KEY", "").replace(
-            "\\n", "\n"
-        )
-        if not app_id or not private_key:
-            raise HostedHarnessError(
-                "github_app_not_configured",
-                "GitHub App credentials are not configured",
-                status_code=503,
-                retryable=True,
-            )
-        return cls(app_id=str(app_id), private_key=private_key)
-
-    def installation_token(self, installation_id: str) -> str:
-        now = int(time.time())
-        app_jwt = jwt.encode(
-            {"iat": now - 30, "exp": now + 540, "iss": self.app_id},
-            self.private_key,
-            algorithm="RS256",
-        )
-        response = requests.post(
-            f"https://api.github.com/app/installations/{installation_id}/access_tokens",
-            headers={
-                "Authorization": f"Bearer {app_jwt}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            timeout=(5, 30),
-        )
-        if response.status_code != 201:
-            raise HostedHarnessError(
-                "github_installation_token_failed",
-                f"GitHub rejected installation {installation_id}",
-                status_code=502,
-                retryable=response.status_code >= 500,
-            )
-        token = response.json().get("token")
-        if not token:
-            raise HostedHarnessError(
-                "github_installation_token_missing",
-                "GitHub returned no installation token",
-                status_code=502,
-                retryable=True,
-            )
-        return str(token)
-
-    def revoke(self, token: str) -> None:
-        response = requests.delete(
-            "https://api.github.com/installation/token",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            timeout=(5, 30),
-        )
-        if response.status_code != 204:
-            raise HostedHarnessError(
-                "github_installation_token_revoke_failed",
-                "GitHub installation token could not be revoked",
-                status_code=502,
-                retryable=response.status_code >= 500,
-            )
+        return cls()
 
     @contextmanager
     def credential(self, installation_id: str):
-        token = self.installation_token(installation_id)
         try:
-            yield token
-        finally:
-            self.revoke(token)
+            with installation_credential(installation_id) as token:
+                yield token
+        except GitHubAppError as exc:
+            raise HostedHarnessError(
+                exc.code,
+                exc.message,
+                status_code=exc.status_code,
+                retryable=exc.retryable,
+            ) from exc
 
 
-# Dependency manifests and code are where a voice framework shows up; prose (README, docs)
-# is skipped so an English "retell" cannot masquerade as the Retell SDK.
+# Manifests, code, config and data files are read; README and docs are not.
+# ``_connectors_in`` decides which signal counts in which kind of file.
 _SOURCE_SCAN_SUFFIXES = (
     ".py",
     ".js",
@@ -787,65 +1954,365 @@ _SOURCE_SCAN_NAMES = {"dockerfile", "pipfile", "package.json", "pyproject.toml"}
 _SOURCE_SCAN_SKIP_DIRS = ("/node_modules/", "/.git/", "/.venv/", "/venv/", "/dist/")
 _SOURCE_SCAN_MAX_FILE_BYTES = 512 * 1024
 _SOURCE_SCAN_MAX_FILES = 4000
+
+
+class _ConnectorSignature(NamedTuple):
+    package: re.Pattern[str]
+    js_import: re.Pattern[str]
+    modules: frozenset[str]
+    runtime: re.Pattern[str]
+
+
+def _connector_signature(
+    *, names: str, prefixes: str = "", modules: set[str], host: str, env: str
+) -> _ConnectorSignature:
+    """A provider's real footprint: an SDK dependency (an exact package name, or a
+    package prefix such as an npm scope), an import of it, its API host or an env name
+    with its prefix. Each pattern is anchored on a literal or a line start, so a long
+    token scans in linear time."""
+    either = f"|{prefixes}" if prefixes else ""
+    return _ConnectorSignature(
+        # A dependency entry starts a line or follows a quote or a lock-file path slash,
+        # and an exact name ends at a version, an extra, a quote, a colon or the line end.
+        package=re.compile(
+            rf"(?:^[ \t-]*|[\"'/])(?:(?:{names})(?=[ \t]*(?:[=<>~!;:,\[@\"']|$)){either})",
+            re.MULTILINE | re.IGNORECASE,
+        ),
+        js_import=re.compile(
+            rf"(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)[\"']"
+            rf"(?:(?:{names})[\"'/]{either})"
+        ),
+        modules=frozenset(modules),
+        runtime=re.compile(rf"{host}|(?<![A-Za-z0-9]){env}_[A-Z]"),
+    )
+
+
 _CONNECTOR_SIGNATURES = {
-    "livekit": re.compile(r"livekit", re.IGNORECASE),
-    # ``vapi_python`` / ``@vapi-ai`` / ``api.vapi.ai`` match; ``vapid`` does not.
-    "vapi": re.compile(r"(?<![a-z0-9])vapi(?![a-z0-9])", re.IGNORECASE),
-    "retell": re.compile(r"retell", re.IGNORECASE),
+    "livekit": _connector_signature(
+        names=r"livekit|livekit[-_.](?:agents|api|protocol)"
+        r"|livekit-server-sdk|livekit-client",
+        prefixes=r"@livekit/|livekit[-_.]plugins[-_.]",
+        modules={"livekit"},
+        host=r"\.livekit\.cloud\b",
+        env="LIVEKIT",
+    ),
+    "vapi": _connector_signature(
+        names=r"vapi[-_.]server[-_.]sdk|vapi[-_.]python",
+        prefixes="@vapi-ai/",
+        modules={"vapi", "vapi_python"},
+        host=r"(?<![\w.-])api\.vapi\.ai\b",
+        env="VAPI",
+    ),
+    "retell": _connector_signature(
+        names=r"retell[-_.]sdk|retell-client-js-sdk",
+        modules={"retell"},
+        host=r"(?<![\w.-])api\.retellai\.com\b",
+        env="RETELL",
+    ),
 }
+# A Vapi assistant config kept as JSON: a ``firstMessage`` key beside a ``voice`` or
+# ``transcriber`` key, as in Vapi's CreateAssistantDTO.
+_VAPI_ASSISTANT_KEYS = (
+    re.compile(r'"firstMessage"\s*:'),
+    re.compile(r'"(?:voice|transcriber)"\s*:'),
+)
+_MANIFEST_NAMES = {"package.json", "pyproject.toml", "pipfile", "pnpm-lock.yaml"}
+
+
+def _is_manifest(name: str) -> bool:
+    return (
+        name in _MANIFEST_NAMES
+        or name.endswith((".lock", "-lock.json"))
+        or (name.startswith("requirements") and name.endswith(".txt"))
+    )
+
+
+def _python_imports(text: str) -> set[str]:
+    """Top-level modules a Python file imports; none when it doesn't parse."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            modules.add(node.module.split(".")[0])
+    return modules
+
+
+def _connectors_in(name: str, text: str) -> set[str]:
+    """Connectors one file shows. Packages count in manifests and lock files, imports
+    in code, the host and env names in code and config, and in any other .json only a
+    Vapi assistant config. Other .txt files are data and never count."""
+    signatures = _CONNECTOR_SIGNATURES.items()
+    if _is_manifest(name):
+        return {connector for connector, sig in signatures if sig.package.search(text)}
+    if name.endswith(".json"):
+        is_assistant = all(key.search(text) for key in _VAPI_ASSISTANT_KEYS)
+        return {"vapi"} if is_assistant else set()
+    if name.endswith(".txt"):
+        return set()
+    code = _code_only(name, text)
+    found = {connector for connector, sig in signatures if sig.runtime.search(code)}
+    if name.endswith(".py"):
+        imported = _python_imports(text)
+        found |= {connector for connector, sig in signatures if sig.modules & imported}
+    elif name.endswith(_SCRIPT_SUFFIXES):
+        found |= {
+            connector for connector, sig in signatures if sig.js_import.search(code)
+        }
+    return found
+
+
+def _hard_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
+    """Env-var reads that raise when unset (Python ``os.environ["X"]``)."""
+    return (re.compile(r"""\benviron\s*\[\s*["']""" + name_pattern + r"""["']"""),)
+
+
+def _nullable_js_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
+    """JS/TS ``process.env`` reads (return ``undefined`` when unset)."""
+    return (
+        re.compile(r"""\bprocess\.env\.""" + name_pattern + r"\b"),
+        re.compile(r"""\bprocess\.env\[\s*["'`]""" + name_pattern + r"""["'`]\s*\]"""),
+    )
+
+
+def _strict_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
+    """Strict env-var read patterns shared by ADC and API-key scans.
+
+    Matches Python ``os.environ["X"]`` (not nullable ``environ.get``/``getenv``) and
+    JS/TS ``process.env.X`` / ``process.env["X"]`` (deliberately treated as required
+    even though JS ``process.env`` returns ``undefined``, matching ``_API_KEY_READS``).
+    """
+    return (*_hard_env_reads(name_pattern), *_nullable_js_env_reads(name_pattern))
+
 
 # Strong signals that the submitted agent expects Google Application Default
-# Credentials inside its own process.  Merely importing a Google SDK is not
-# enough: many agents support both API-key and Vertex modes.  These signatures
-# intentionally match an explicit ADC path/read or an explicit Vertex switch.
+# Credentials inside its own process.  Merely importing a Google SDK or mentioning
+# GOOGLE_APPLICATION_CREDENTIALS in a nullable read / provider catalog is not
+# enough: many agents support multiple providers or both API-key and Vertex modes.
+# These signatures intentionally match a strict code read, an explicit ADC
+# constructor/call, or an explicit Vertex switch.
 _VERTEX_ADC_SIGNATURES = (
-    re.compile(r"GOOGLE_APPLICATION_CREDENTIALS", re.IGNORECASE),
+    *_strict_env_reads("GOOGLE_APPLICATION_CREDENTIALS"),
     re.compile(
         r"GOOGLE_GENAI_USE_VERTEXAI\s*[=:]\s*['\"]?(?:1|true|yes)", re.IGNORECASE
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
+)
+
+# Config-file declarations (.env.example, YAML, Dockerfile, JSON/TOML/cfg) — never
+# matched on Python/JS/TS source files, .txt data, or lockfiles where string literals
+# may be optional provider catalogs. Use [ \t] (not \s) so a bare name in a YAML/JSON
+# list cannot match across a newline, and require a same-line non-null scalar after ":".
+_ADC_DECLARATION = re.compile(
+    r"""(?mi)^[ \t]*(?:"""
+    r"""ENV[ \t]+GOOGLE_APPLICATION_CREDENTIALS(?:[ \t]*=|[ \t]+\S)"""
+    r"""|(?:export[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?[ \t]*(?:=|:[ \t]*(?!null\b|~(?![/\w])|[{\[])\S)"""
+    r""")"""
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
 
 
-def detect_source_credentials(archive: bytes) -> tuple[list[str], list[str], int]:
-    """Return voice connectors, required credential-file aliases, and files read."""
+def _in_agent_reach(member_name: str, subfolder: str | None) -> bool:
+    folder = (subfolder or "").strip("/")
+    if not folder:
+        return True
+    path = member_name.removeprefix("./").removeprefix("source/")
+    if path.startswith(f"{folder}/"):
+        return True
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    parts = folder.split("/")
+    return parent in {"/".join(parts[:depth]) for depth in range(len(parts))}
+
+
+def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, str]]:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        scanned = 0
+        for member in tar:
+            if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if not _in_agent_reach(member.name, subfolder):
+                continue
+            path = "/" + member.name.lower()
+            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if name not in _SOURCE_SCAN_NAMES and not name.endswith(
+                _SOURCE_SCAN_SUFFIXES
+            ):
+                continue
+            handle = tar.extractfile(member)
+            if handle is None:
+                continue
+            scanned += 1
+            yield name, handle.read().decode("utf-8", "ignore")
+            if scanned >= _SOURCE_SCAN_MAX_FILES:
+                return
+
+
+def detect_source_credentials(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str], int]:
+    """Return voice connectors, required credential-file aliases, and files read,
+    from the agent's folder and the files directly above it when ``subfolder`` is set."""
     found: set[str] = set()
     required_files: set[str] = set()
     scanned = 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-            for member in tar:
-                if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
-                    continue
-                path = "/" + member.name.lower()
-                if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
-                    continue
-                name = path.rsplit("/", 1)[-1]
-                if name not in _SOURCE_SCAN_NAMES and not name.endswith(
-                    _SOURCE_SCAN_SUFFIXES
-                ):
-                    continue
-                handle = tar.extractfile(member)
-                if handle is None:
-                    continue
-                text = handle.read().decode("utf-8", "ignore")
-                scanned += 1
-                for connector, signature in _CONNECTOR_SIGNATURES.items():
-                    if connector not in found and signature.search(text):
-                        found.add(connector)
-                if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
-                    required_files.add(TARGET_GOOGLE_ADC_ALIAS)
-                if scanned >= _SOURCE_SCAN_MAX_FILES:
-                    break
+        for name, text in _source_texts(archive, subfolder):
+            scanned += 1
+            found |= _connectors_in(name, text)
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES) or (
+                not name.endswith((".py", *_SCRIPT_SUFFIXES, ".txt", ".lock"))
+                and _ADC_DECLARATION.search(code)
+            ):
+                required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
     return sorted(found), sorted(required_files), scanned
+
+
+_API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# A read that raises when unset (``os.environ["X"]``): always strictly required.
+_HARD_API_KEY_READS = _hard_env_reads(_API_KEY)
+# A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
+# required when alone or for a dedicated service, while multiple model-provider keys
+# read only this way form an OR choice in preflight.
+_NULLABLE_API_KEY_READS = _nullable_js_env_reads(_API_KEY)
+_API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
+# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
+# is listed as optional: asked for, never required.
+_OPTIONAL_API_KEY_READS = (
+    re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
+)
+_SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
+_STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
+_LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
+
+
+def _code_only(name: str, text: str) -> str:
+    if name.endswith(".py"):
+        return _python_code_only(text)
+    if name.endswith(_SCRIPT_SUFFIXES):
+        return _script_code_only(text)
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
+
+
+def _python_code_only(text: str) -> str:
+    lines = io.StringIO(text).readlines()
+    try:
+        tokens = list(tokenize.generate_tokens(iter(lines).__next__))
+    except (tokenize.TokenError, SyntaxError):
+        return text
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    chars = list(text)
+
+    def blank(token: tokenize.TokenInfo) -> None:
+        start = offsets[token.start[0] - 1] + token.start[1]
+        end = offsets[token.end[0] - 1] + token.end[1]
+        for index in range(start, end):
+            if chars[index] != "\n":
+                chars[index] = " "
+
+    significant = [token for token in tokens if token.type not in _LAYOUT_TOKENS]
+    for token in tokens:
+        if token.type == tokenize.COMMENT:
+            blank(token)
+    index = 0
+    while index < len(significant):
+        previous = significant[index - 1].type if index else tokenize.NEWLINE
+        if significant[index].type != tokenize.STRING or (
+            previous not in _STATEMENT_STARTS
+        ):
+            index += 1
+            continue
+        end = index
+        while end < len(significant) and significant[end].type == tokenize.STRING:
+            end += 1
+        if end == len(significant) or significant[end].type in _STATEMENT_ENDS:
+            for token in significant[index:end]:
+                blank(token)
+        index = end
+    return "".join(chars)
+
+
+def _script_code_only(text: str) -> str:
+    kept: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            kept.append(char)
+            if char == "\\" and index + 1 < len(text):
+                kept.append(text[index + 1])
+                index += 2
+                continue
+            if char == quote or (char == "\n" and quote != "`"):
+                quote = ""
+            index += 1
+            continue
+        if text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if text.startswith("/*", index):
+            close = text.find("*/", index + 2)
+            kept.append(" ")
+            index = len(text) if close == -1 else close + 2
+            continue
+        if char in "'\"`":
+            quote = char
+        kept.append(char)
+        index += 1
+    return "".join(kept)
+
+
+def detect_source_api_keys(
+    archive: bytes, *, subfolder: str | None = None
+) -> list[str]:
+    """The API keys the code cannot run without."""
+    return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
+
+
+def detect_source_api_key_reads(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str], list[str]]:
+    """The API keys the code reads: required ones, optional ones read only via
+    Python nullable lookups, and required ones read only via nullable JS/TS
+    ``process.env`` lookups (eligible for a multi-model OR choice)."""
+    hard: set[str] = set()
+    nullable: set[str] = set()
+    optional: set[str] = set()
+    try:
+        for name, text in _source_texts(archive, subfolder):
+            code = _code_only(name, text)
+            for read in _HARD_API_KEY_READS:
+                hard.update(read.findall(code))
+            for read in _NULLABLE_API_KEY_READS:
+                nullable.update(read.findall(code))
+            for read in _OPTIONAL_API_KEY_READS:
+                optional.update(read.findall(code))
+    except (tarfile.TarError, OSError, EOFError):
+        return [], [], []
+    required = hard | nullable
+    return sorted(required), sorted(optional - required), sorted(nullable - hard)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
@@ -859,6 +2326,8 @@ def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
     return connectors, scanned
 
 
+# How much of the guest's entrypoint log a failure keeps, from its end.
+GUEST_LOG_CHARS = 8000
 _GUEST_CAUSE_LINE = re.compile(r"(?:ProcessRuntimeError|RuntimeValidationError): (.+)$")
 _GUEST_INNER_EXCEPTION = re.compile(
     r"(?:^|\\n)([A-Za-z_.]+(?:Error|Exception)): ([^\\\"\n]+)"
@@ -866,10 +2335,33 @@ _GUEST_INNER_EXCEPTION = re.compile(
 
 
 # The labels of a guest's typed failures; the stored message adds the cause it printed.
-RUNTIME_VALIDATION_FAILED = (
-    "Generated environment failed real-runtime validation after bounded repair"
-)
+RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
+
+
+class FailureCause(StrEnum):
+    AGENT_EXITED_BEFORE_READY = "agent_exited_before_ready"
+    AGENT_NOT_READY_IN_TIME = "agent_not_ready_in_time"
+    DEPENDENCY_NOT_READY_IN_TIME = "dependency_not_ready_in_time"
+    CHAT_TARGET_TIMEOUT = "chat_target_timeout"
+    CHAT_TARGET_REFUSED = "chat_target_refused"
+    CHAT_TARGET_FAILED = "chat_target_failed"
+    CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
+
+
+# Why a candidate failed real-runtime validation, as the harness names it. The only failure
+# fact a coding agent's key reads beyond the label: guest text can quote a held-back case.
+FAILURE_CAUSES = frozenset(FailureCause)
+UNKNOWN_FAILURE_CAUSE = "unknown"
+
+
+def closed_failure_cause(value: object) -> str:
+    """A cause as stored or read: a value from ``FAILURE_CAUSES``, else ``unknown``."""
+    return (
+        value
+        if isinstance(value, str) and value in FAILURE_CAUSES
+        else UNKNOWN_FAILURE_CAUSE
+    )
 
 
 def guest_failure_cause(tail: str) -> str:
@@ -910,24 +2402,53 @@ def guest_failure_cause(tail: str) -> str:
 
 # Where git reaches GitHub repositories.
 GITHUB_GIT_URL = "https://github.com"
+GIT_COMMAND_TIMEOUT_SECONDS = 300
+# Credentials a URL in git's output may carry: https://user:secret@host.
+_URL_CREDENTIALS = re.compile(r"(?<=://)[^/@\s]+@")
+# git's words for a source no retry can reach: a missing or unreadable repository,
+# or a ref it does not have.
+_GIT_REPOSITORY_REFUSED = (
+    "repository not found",
+    "could not read username",
+    "authentication failed",
+)
+_GIT_REF_MISSING = (
+    "couldn't find remote ref",
+    "not our ref",
+    "unadvertised object",
+)
+
+
+def _redact_git_output(detail: str, token: str) -> str:
+    if token:
+        detail = detail.replace(token, "[REDACTED]")
+    return _URL_CREDENTIALS.sub("[REDACTED]@", detail)
 
 
 def run_git(
     command: list[str], environment: Mapping[str, str], token: str
 ) -> tuple[int, str]:
-    """Run one git command; on failure its output comes back with the token redacted."""
-    completed = subprocess.run(
-        command,
-        env=dict(environment),
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+    """Run one git command; on failure its output comes back with credentials redacted."""
+    try:
+        completed = subprocess.run(
+            command,
+            env=dict(environment),
+            capture_output=True,
+            text=True,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HostedHarnessError(
+            "github_clone_timed_out",
+            f"git {command[3] if command[1] == '-C' else command[1]} did not finish in "
+            f"{GIT_COMMAND_TIMEOUT_SECONDS // 60} minutes; GitHub may be slow or "
+            "unreachable from the worker",
+            status_code=504,
+            retryable=True,
+        ) from exc
     detail = completed.stderr or completed.stdout or "git failed"
-    if token:
-        detail = detail.replace(token, "[REDACTED]")
-    return completed.returncode, detail
+    return completed.returncode, _redact_git_output(detail, token)
 
 
 def github_checkout(
@@ -950,6 +2471,9 @@ def github_checkout(
     environment = {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
+        # A transfer stalled below 1 KB/s for a minute is dropped, not waited out.
+        "GIT_HTTP_LOW_SPEED_LIMIT": "1000",
+        "GIT_HTTP_LOW_SPEED_TIME": "60",
         "GIT_CONFIG_COUNT": "1" if token else "0",
     }
     if token:
@@ -980,14 +2504,17 @@ def github_checkout(
         returncode, detail = run_git(command, environment, token)
         if returncode:
             lowered = detail.lower()
-            if (
-                "repository not found" in lowered
-                or "could not read username" in lowered
-            ):
+            if any(words in lowered for words in _GIT_REPOSITORY_REFUSED):
                 raise HostedHarnessError(
                     "github_repository_not_found",
                     f"repository {repository} was not found, or it is "
                     "private and the GitHub App is not installed on it",
+                    status_code=422,
+                )
+            if any(words in lowered for words in _GIT_REF_MISSING):
+                raise HostedHarnessError(
+                    "github_ref_not_found",
+                    f"{revision} is not a branch, tag or commit of {repository}",
                     status_code=422,
                 )
             raise HostedHarnessError(
@@ -999,73 +2526,144 @@ def github_checkout(
     return environment
 
 
-class HostedSourceAcquirer:
-    _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-    _REF = re.compile(r"^[A-Za-z0-9._/-]+$")
+_SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SOURCE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
 
-    def acquire(self, job: HostedHarnessJob) -> tuple[bytes, str]:
-        source = job.payload["source"]
-        if source["kind"] in {"remote", "provider"}:
-            return _empty_source_archive(), ""
-        if source["kind"] == "archive":
-            return _load_source_archive(job), ""
-        if source["kind"] != "github":
+
+def acquire_source_archive(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    *,
+    label: str,
+    require_stored: bool = False,
+) -> tuple[bytes, str]:
+    """The ``source/``-rooted tar.gz of a job's or a version's source, and the commit
+    it stands at (empty for an upload). A GitHub commit the workspace already stored
+    is read from its archive; any other is cloned once and stored for it. With
+    ``require_stored`` a clone that could not be stored is refused, to be retried."""
+    kind = source["kind"]
+    if kind in {"remote", "provider"}:
+        return _empty_source_archive(), ""
+    if kind in {"archive", "bundle"}:
+        return (
+            load_source_archive(organization_id, source.get("archive_artifact_id")),
+            "",
+        )
+    if kind != "github":
+        raise HostedHarnessError(
+            "archive_source_not_configured",
+            "archive source acquisition requires a configured archive registry",
+            status_code=422,
+        )
+    repository = str(source.get("repository") or "")
+    ref = str(source.get("ref") or "HEAD")
+    if not _SOURCE_REPOSITORY.fullmatch(repository):
+        raise HostedHarnessError(
+            "github_repository_invalid", "invalid GitHub repository"
+        )
+    if ".." in ref or not _SOURCE_REF.fullmatch(ref):
+        raise HostedHarnessError("github_ref_invalid", "invalid GitHub ref")
+    installation_id = None
+    if source.get("visibility") == "private":
+        from integrations.services.github_app import installation_connected
+
+        installation_id = str(source.get("installation_id") or "")
+        if not installation_connected(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            installation_id=installation_id,
+        ):
             raise HostedHarnessError(
-                "archive_source_not_configured",
-                "archive source acquisition requires a configured archive registry",
+                "github_installation_not_connected",
+                "Connect GitHub in Settings > Integrations before reading a"
+                " private repository",
                 status_code=422,
             )
-        repository = str(source.get("repository") or "")
-        ref = str(source.get("ref") or "HEAD")
-        if not self._REPOSITORY.fullmatch(repository):
+    pinned_commit = str(source.get("commit_sha") or "").lower()
+    if pinned_commit:
+        stored = stored_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=repository,
+            commit_sha=pinned_commit,
+        )
+        if stored is not None:
+            return stored, pinned_commit
+    credential = nullcontext("")
+    if installation_id is not None:
+        credential = GitHubAppTokenProvider.from_settings().credential(installation_id)
+    with (
+        credential as token,
+        tempfile.TemporaryDirectory(prefix=f"harness-source-{label}-") as temp,
+    ):
+        checkout = Path(temp) / "source"
+        github_checkout(
+            repository, str(source.get("commit_sha") or ref), checkout, token
+        )
+        completed = subprocess.run(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        commit_sha = completed.stdout.strip().lower()
+        expected = source.get("commit_sha")
+        if expected and commit_sha != str(expected).lower():
             raise HostedHarnessError(
-                "github_repository_invalid", "invalid GitHub repository"
+                "github_commit_mismatch",
+                "resolved checkout does not match commit_sha",
+                status_code=409,
             )
-        if ".." in ref or not self._REF.fullmatch(ref):
-            raise HostedHarnessError("github_ref_invalid", "invalid GitHub ref")
-        credential = nullcontext("")
-        if source.get("visibility") == "private":
-            installation_id = str(source.get("installation_id") or "")
-            credential = GitHubAppTokenProvider.from_settings().credential(
-                installation_id
+        shutil.rmtree(checkout / ".git", ignore_errors=True)
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            tar.add(checkout, arcname="source", recursive=True)
+            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
+        max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
+        if archive.tell() > max_bytes:
+            raise HostedHarnessError(
+                "source_archive_too_large",
+                "compressed source exceeds the hosted source limit",
+                status_code=413,
             )
-        with (
-            credential as token,
-            tempfile.TemporaryDirectory(prefix=f"harness-source-{job.id}-") as temp,
-        ):
-            checkout = Path(temp) / "source"
-            github_checkout(
-                repository, str(source.get("commit_sha") or ref), checkout, token
+        body = archive.getvalue()
+        keep_size(
+            checkout_size_key(
+                organization_id, workspace_id, installation_id, repository, commit_sha
+            ),
+            counts,
+        )
+        archived = store_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=repository,
+            commit_sha=commit_sha,
+            body=body,
+            counts=counts,
+        )
+        if require_stored and not archived:
+            raise HostedHarnessError(
+                "code_archive_not_stored",
+                "The agent's code could not be stored; it is tried again",
+                status_code=503,
+                retryable=True,
             )
-            completed = subprocess.run(
-                ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=True,
-            )
-            commit_sha = completed.stdout.strip().lower()
-            expected = source.get("commit_sha")
-            if expected and commit_sha != str(expected).lower():
-                raise HostedHarnessError(
-                    "github_commit_mismatch",
-                    "resolved checkout does not match commit_sha",
-                    status_code=409,
-                )
-            shutil.rmtree(checkout / ".git", ignore_errors=True)
-            archive = io.BytesIO()
-            with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-                tar.add(checkout, arcname="source", recursive=True)
-            max_bytes = getattr(
-                settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024
-            )
-            if archive.tell() > max_bytes:
-                raise HostedHarnessError(
-                    "source_archive_too_large",
-                    "compressed source exceeds the hosted source limit",
-                    status_code=413,
-                )
-            return archive.getvalue(), commit_sha
+        return body, commit_sha
+
+
+class HostedSourceAcquirer:
+    _REPOSITORY = _SOURCE_REPOSITORY
+    _REF = _SOURCE_REF
+
+    def acquire(self, job: HostedHarnessJob) -> tuple[bytes, str]:
+        return acquire_source_archive(
+            job.organization_id,
+            job.workspace_id,
+            job.payload["source"],
+            label=str(job.id),
+        )
 
 
 def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
@@ -1084,10 +2682,23 @@ def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
 
 
 def resolve_secret_reference(
-    organization: Any, alias: str, reference: Mapping[str, Any]
+    organization: Any,
+    alias: str,
+    reference: Mapping[str, Any],
+    workspace: Any = ANY_WORKSPACE,
 ) -> str:
-    """One platform-vault reference's value, read from the stored secrets."""
+    """One platform-vault reference's value, read from the stored secrets.
+
+    ``workspace``: where the value is used. A credential file staged in another
+    workspace is not found there.
+    """
     _check_secret_reference(alias, reference)
+    if not staged_file_in_workspace(reference, workspace):
+        raise HostedHarnessError(
+            "secret_not_found",
+            f"platform secret not found for alias {alias}",
+            status_code=422,
+        )
     query = HostedHarnessSecret.no_workspace_objects.filter(
         organization=organization,
         name=reference["key"],
@@ -1105,6 +2716,35 @@ def resolve_secret_reference(
     return secret.get_value()
 
 
+def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
+    """Mount encrypted file envelopes; return only private paths, never file contents."""
+    from simulate.services.harness_credentials import decode_credential_file
+
+    paths = []
+    for alias, secret_value in list(secret_values.items()):
+        secret_file = decode_credential_file(secret_value)
+        if secret_file is None:
+            continue
+        if secret_file[0] != alias:
+            raise HostedHarnessError(
+                "credential_file_invalid",
+                "Credential file alias does not match",
+                status_code=422,
+            )
+        path = f"/run/futureagi/credential-{alias}"
+        sandbox.fs.upload_file(secret_file[1], path)
+        result = sandbox.process.exec(f"chmod 0600 {shlex.quote(path)}", timeout=30)
+        if result.exit_code:
+            raise HostedHarnessError(
+                "credential_file_mount_failed",
+                "Credential file permissions could not be set",
+                status_code=502,
+            )
+        secret_values[alias] = path
+        paths.append(path)
+    return paths
+
+
 class PlatformSecretResolver:
     def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
@@ -1117,7 +2757,7 @@ class PlatformSecretResolver:
         # legacy or unpinned one reads the stored secrets its refs name.
         # Locals holding values are named for the error tracker's scrubber.
         pinned_secrets = pinned_credential_values(job)
-        secret_refs = job.payload["agent"]["secret_refs"]
+        secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
         if pinned_secrets is None and any(
             is_names_only_ref(reference) for reference in secret_refs.values()
@@ -1149,7 +2789,7 @@ class PlatformSecretResolver:
                 resolved_secrets[alias] = environment_secrets[alias]
                 continue
             resolved_secrets[alias] = resolve_secret_reference(
-                job.organization, alias, reference
+                job.organization, alias, reference, workspace=job.workspace
             )
         return resolved_secrets
 
@@ -1286,6 +2926,7 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     from django.core.exceptions import ValidationError
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata")
     agent_id = (
@@ -1299,9 +2940,9 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     try:
         # The id may have come from the request, so it must belong to this job's tenant.
         agent = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(job.workspace, job.organization_id),
             id=agent_id,
             organization=job.organization,
-            workspace=job.workspace,
             deleted=False,
         ).first()
     except (ValueError, ValidationError):
@@ -1487,6 +3128,47 @@ _MODEL_BASE_URL_ALIAS = re.compile(
     r"|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS|XAI|PERPLEXITY)"
     r"_(?:API_)?(?:BASE_URL|BASE|ENDPOINT|URL|HOST)"
 )
+_EXACT_MODEL_SECRET_ALIASES = frozenset(
+    {
+        *AGENTCC_BASE_ALIASES,
+        "AGENTCC_API_KEY",
+        *OPENAI_BASE_ALIASES,
+        "OPENAI_API_KEY",
+        "OPENAI_ORG_ID",
+        "OPENAI_ORGANIZATION",
+        "OPENAI_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_BASE_URL",
+        "AZURE_OPENAI_API_BASE",
+        *ANTHROPIC_BASE_ALIASES,
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_GENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "VERTEX_API_KEY",
+        "VERTEX_PROJECT",
+        "VERTEX_LOCATION",
+        "VERTEXAI_API_KEY",
+        "VERTEXAI_PROJECT",
+        "VERTEXAI_LOCATION",
+        "GOOGLE_CLOUD_LOCATION",
+        "CLOUD_ML_REGION",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "LITELLM_API_KEY",
+        "LITELLM_BASE_URL",
+        "LITELLM_PROXY_API_KEY",
+        "LITELLM_PROXY_URL",
+        "LLM_API_KEY",
+        "LLM_BASE_URL",
+    }
+)
+
+
+def _is_target_model_secret(alias: str) -> bool:
+    """True when ``alias`` is an exact model-provider credential that must not reach
+    the agent on a Path B run."""
+    return str(alias).upper() in _EXACT_MODEL_SECRET_ALIASES
 
 
 def _model_hosts(
@@ -1501,6 +3183,23 @@ def _model_hosts(
         if _MODEL_BASE_URL_ALIAS.fullmatch(str(alias).upper())
     )
     return tuple(sorted(host for host in hosts if host))
+
+
+def _is_model_api_host(host: str) -> bool:
+    """True when ``host`` is a Vertex, Gemini, or default gateway model-API host that
+    must stay closed to the agent on a Path B run even if kept credentials or the
+    customer egress list mention it."""
+    normalized = str(host or "").strip().lower()
+    return (
+        normalized == "aiplatform.googleapis.com"
+        or normalized.endswith("-aiplatform.googleapis.com")
+        or (
+            normalized.startswith("aiplatform.")
+            and normalized.endswith(".rep.googleapis.com")
+        )
+        or normalized == "generativelanguage.googleapis.com"
+        or normalized == AGENTCC_DEFAULT_HOST
+    )
 
 
 def _simulation_mark(
@@ -1547,10 +3246,48 @@ def _simulation_mark(
 def _with_simulation_mark(
     payload: Mapping[str, Any], mark: Mapping[str, str]
 ) -> dict[str, Any]:
-    """A copy of the document that carries the mark, replacing any value already there."""
+    """A copy of the document that carries the mark and the actors switch, replacing any value already there."""
+    from simulate.services.harness_versioning.versions import actors_enabled
+
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
     metadata["customer_code_environment"] = dict(mark)
+    # Every job document says whether the harness may author, play and apply actors and test conditions.
+    on = actors_enabled()
+    metadata["actors"] = {
+        "enabled": on,
+        "share": list(settings.HARNESS_ACTORS_SHARE) if on else [0.0, 0.0],
+    }
+    document["metadata"] = metadata
+    return document
+
+
+def _with_egress_allowed_hosts(
+    payload: Mapping[str, Any], allowed_domains: Iterable[str]
+) -> dict[str, Any]:
+    """A copy of the document naming the hosts the sandbox allows, so the harness points the agent at a proxy that
+    refuses and logs every other host."""
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata["egress_allowed_hosts"] = sorted(allowed_domains)
+    document["metadata"] = metadata
+    return document
+
+
+def _with_browser_allowed_sites(
+    payload: Mapping[str, Any], sites: Iterable[str]
+) -> dict[str, Any]:
+    """A copy of the document naming the sites the kit's browser may open, and only those.
+
+    The key is the platform's to set: without sites it is removed, so a value sent in a request's
+    metadata never reaches the kit.
+    """
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata.pop("browser_allowed_sites", None)
+    sites = list(sites)
+    if sites:
+        metadata["browser_allowed_sites"] = sites
     document["metadata"] = metadata
     return document
 
@@ -1566,13 +3303,22 @@ def _with_used_scenario_keys(
     document = dict(payload)
     if not isinstance(job, HostedHarnessJob):
         return document
+    owner = job.environment or job
+    rows = HostedHarnessScenario.all_objects.filter(job_id=owner.id).exclude(
+        scenario_key=""
+    )
+    if owner.environment_id is None and owner.state != HostedHarnessJob.State.COMPLETED:
+        # A build that never finished: an earlier attempt indexed these as it wrote them, and
+        # nothing ran them. The attempt starting now writes the suite again, so a case it writes
+        # under the same name is that case under its own key, not a copy under a numbered one.
+        rows = rows.exclude(
+            scenario__isnull=True,
+            dataset_row__isnull=True,
+            call_execution__isnull=True,
+        )
     metadata = dict(document.get("metadata") or {})
     metadata["used_scenario_keys"] = sorted(
-        set(
-            HostedHarnessScenario.all_objects.filter(job_id=(job.environment or job).id)
-            .exclude(scenario_key="")
-            .values_list("scenario_key", flat=True)
-        )
+        set(rows.values_list("scenario_key", flat=True))
     )
     document["metadata"] = metadata
     return document
@@ -1596,6 +3342,76 @@ def attach_observability_export_secret_refs(
     return dispatched
 
 
+def _with_policy_endpoint(
+    payload: Mapping[str, Any],
+    base_url: str,
+    url_mode: str = "header",
+    *,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
+    which ALK hands only to the relay in front of the agent (RL path B)."""
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
+
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    endpoint: dict[str, Any] = {"base_url": base_url}
+    if url_mode and url_mode != "header":
+        endpoint["url_mode"] = url_mode
+    if model:
+        endpoint["model"] = model
+    metadata["policy_endpoint"] = endpoint
+    document["metadata"] = metadata
+
+    preserved_purposes = frozenset(
+        {"simulator_provider", _EXPORT_SECRET_PURPOSE, POLICY_SECRET_PURPOSE}
+    )
+
+    def _filtered_refs(refs: Mapping[str, Any] | None) -> dict[str, Any]:
+        return {
+            alias: ref
+            for alias, ref in (refs or {}).items()
+            if (isinstance(ref, Mapping) and ref.get("purpose") in preserved_purposes)
+            or not _is_target_model_secret(alias)
+        }
+
+    agent = dict(document.get("agent") or {})
+    agent["secret_refs"] = {
+        **_filtered_refs(agent.get("secret_refs")),
+        POLICY_SECRET_ALIAS: {
+            "manager": "platform-config",
+            "key": POLICY_SECRET_ALIAS,
+            "purpose": POLICY_SECRET_PURPOSE,
+        },
+    }
+    document["agent"] = agent
+    for container_key in ("agents", "services"):
+        entries = document.get(container_key)
+        if isinstance(entries, list):
+            document[container_key] = [
+                {
+                    **entry,
+                    "secret_refs": _filtered_refs(entry.get("secret_refs")),
+                }
+                if isinstance(entry, Mapping) and "secret_refs" in entry
+                else entry
+                for entry in entries
+            ]
+        elif isinstance(entries, Mapping):
+            document[container_key] = {
+                name: (
+                    {
+                        **entry,
+                        "secret_refs": _filtered_refs(entry.get("secret_refs")),
+                    }
+                    if isinstance(entry, Mapping) and "secret_refs" in entry
+                    else entry
+                )
+                for name, entry in entries.items()
+            }
+    return document
+
+
 def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
     """Every ingest key's two values, switched off, deleted or not; read and never created."""
     from accounts.models.user import OrgApiKey
@@ -1617,6 +3433,8 @@ _PRIVATE_HOST_PATTERNS = re.compile(
     r"host\.containers\.internal$)"
 )
 _GOOGLE_REGION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# Vertex AI multi-region locations are served from their own hosts, not "{location}-aiplatform".
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
 
 
 def _normalize_egress_domains(domains: Iterable[str]) -> set[str]:
@@ -1702,10 +3520,37 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
         domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
+def _runs_hosted_entrypoint(
+    *, own_command: Any, release: Any, validation: bool, reviewed: Any
+) -> bool:
+    """Whether a launch's steps end with the hosted entrypoint: a release run's do, and
+    a build's that is neither a validation nor a reviewed build. An adaptation, a design
+    and a copy (``own_command``) run only their own command."""
+    if own_command is not None:
+        return False
+    return release is not None or (not validation and not reviewed)
+
+
+def _launch_may_place_calls(
+    *, runs_entrypoint: bool, own_command: Any, validation: bool, reads_only: bool
+) -> bool:
+    """Whether a launch's steps may place a call, so its sandbox may need platform
+    telephony. The hosted entrypoint places a run's calls, and a validation that
+    certifies or proves may place some. A validation that only reads its agent, an
+    adaptation, a design, a copy and a reviewed build place none."""
+    return runs_entrypoint or (own_command is None and validation and not reads_only)
+
+
 def _effective_connector(
     payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
 ) -> str:
-    """Resolve ``connector="auto"`` from the credentials present (mirrors the guest)."""
+    """The connector a launch treats the job as: the stored one.
+
+    ``auto`` still resolves to LiveKit from a LiveKit URL, as before. It never
+    resolves to Vapi or Retell from credential names: admission stores those
+    connectors (``resolve_detected_connector``), and a stored ``auto`` job that
+    carries their keys is refused at launch (``_explicit_connector_refusal``).
+    """
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "auto").strip().lower()
     if connector != "auto":
@@ -1716,11 +3561,56 @@ def _effective_connector(
     aliases = {str(name).upper() for name in secrets_map}
     if "LIVEKIT_URL" in aliases or _config_value(config, "livekit_url", "LIVEKIT_URL"):
         return "livekit"
-    if "VAPI_API_KEY" in aliases:
-        return "vapi"
-    if "RETELL_API_KEY" in aliases:
-        return "retell"
     return connector
+
+
+# Voice provider keys a launch once read a connector from, with the provider's name.
+_VOICE_PROVIDER_KEYS = {"VAPI_API_KEY": "Vapi", "RETELL_API_KEY": "Retell"}
+
+
+def _explicit_connector_refusal(
+    payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
+) -> HostedHarnessError | None:
+    """The refusal for a job stored on ``auto`` whose credentials a launch once read
+    as Vapi or Retell; ``None`` for every other job.
+
+    Such a job would get none of the telephony its calls need, so it is refused
+    before any sandbox exists. A LiveKit URL still decides first, as before, and an
+    ``auto`` job without these keys launches as it did.
+    """
+    if _effective_connector(payload, secrets_map) != "auto":
+        return None
+    aliases = {str(name).upper() for name in secrets_map}
+    for alias, provider in _VOICE_PROVIDER_KEYS.items():
+        if alias in aliases:
+            return HostedHarnessError(
+                "explicit_connector_required",
+                f"This agent has {provider} credentials, but its connector is set "
+                f"to automatic, so this run can't place {provider} calls and wasn't "
+                f"started. These agents can't run {provider} calls until an upcoming "
+                "update. Contact support if you need it sooner.",
+                status_code=422,
+                retryable=False,
+            )
+    return None
+
+
+def _provider_egress_inputs(
+    payload: Mapping[str, Any], target_secrets: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """The target credentials provider hosts are derived from.
+
+    A job stored on ``auto`` opens no Vapi or Retell host for a credential's name
+    alone. An explicit connector keeps every host its credentials imply.
+    """
+    agent = payload.get("agent") or {}
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return target_secrets
+    return {
+        name: value
+        for name, value in target_secrets.items()
+        if str(name).upper().removeprefix("SIMULATOR_") not in _VOICE_PROVIDER_KEYS
+    }
 
 
 def _webrtc_egress_cidrs(
@@ -1779,6 +3669,7 @@ def _connector_egress_domains(
                 domains.add(host)
     elif connector in {"retell", "retell_chat"}:
         domains.add("api.retellai.com")
+        domains.add("turn.retellai.com")
         api_url = _config_value(
             config, "api_url", "api_base_url", "retell_api_url", "RETELL_API_URL"
         )
@@ -1799,6 +3690,12 @@ def _connector_egress_domains(
                 "wss://retell-ai-4ihahnq7.livekit.cloud",
             )
         _add_livekit_host(domains, _hostname_from_url(livekit_url))
+    elif connector == "cua_endpoint":
+        source = payload.get("source") or {}
+        if isinstance(source, Mapping):
+            endpoint_host = _hostname_from_url(source.get("endpoint"))
+            if endpoint_host:
+                domains.add(endpoint_host)
     return domains
 
 
@@ -1891,13 +3788,18 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             "SIMULATOR_CLOUD_ML_REGION",
         ):
             region = str(values.get(name) or "").strip().lower()
-            if _GOOGLE_REGION.fullmatch(region):
+            if region in _VERTEX_MULTI_REGION_LOCATIONS:
+                domains.add(f"aiplatform.{region}.rep.googleapis.com")
+            elif _GOOGLE_REGION.fullmatch(region):
                 domains.add(f"{region}-aiplatform.googleapis.com")
     if aliases & {"GEMINI_API_KEY", "GOOGLE_API_KEY"} and (
         not selected_llm_provider
         or selected_llm_provider in {"gemini", "google", "google-ai"}
     ):
-        domains.add("generativelanguage.googleapis.com")
+        domains.add(
+            _base_url_host(values, GEMINI_BASE_ALIASES)
+            or "generativelanguage.googleapis.com"
+        )
     if "VAPI_API_KEY" in aliases:
         # Live control uses provider-selected regional hosts, not only api.vapi.ai.
         domains.add("*.vapi.ai")
@@ -1908,6 +3810,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         domains.update(
             {
                 "api.retellai.com",
+                "turn.retellai.com",
                 "*.livekit.cloud",
                 "*.turn.livekit.cloud",
             }
@@ -1923,12 +3826,66 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     if aliases & {"OPENAI_API_KEY"} and (
         not selected_llm_provider or selected_llm_provider == "openai"
     ):
-        domains.add("api.openai.com")
+        domains.add(_base_url_host(values, OPENAI_BASE_ALIASES) or "api.openai.com")
     if aliases & {"ANTHROPIC_API_KEY"} and (
         not selected_llm_provider or selected_llm_provider == "anthropic"
     ):
-        domains.add("api.anthropic.com")
+        domains.add(
+            _base_url_host(values, ANTHROPIC_BASE_ALIASES) or "api.anthropic.com"
+        )
+    if "AGENTCC_API_KEY" in aliases:
+        base_host = _base_url_host(values, AGENTCC_BASE_ALIASES)
+        if base_host:
+            domains.add(base_host)
+        elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
+            # A configured-but-refused base (e.g. self-hosted private URL) must fail
+            # closed rather than falling back to the cloud gateway.
+            domains.add(AGENTCC_DEFAULT_HOST)
+    # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
+    # public https host named by a domain opens. The names above keep their own rules, and the
+    # collector's host (FI_BASE_URL) stays closed.
+    owned = {
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        *GEMINI_BASE_ALIASES,
+        *AGENTCC_BASE_ALIASES,
+        "FI_BASE_URL",
+    }
+    for name, value in values.items():
+        if (
+            not name.endswith("_BASE_URL")
+            or name.removeprefix("SIMULATOR_") in owned
+            or not str(value or "").strip().lower().startswith("https://")
+        ):
+            continue
+        host = _base_url_host(values, (name,))
+        if not host:
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            domains.add(host)
     return domains
+
+
+def _base_url_host(values: Mapping[str, Any], names: tuple[str, ...]) -> str | None:
+    """The host of the base URL the agent calls its provider at (a gateway or proxy), opened in egress in place
+    of the provider's own host. ``None`` when it sets none, or when its host is private or resolves to a private
+    address: egress never opens one, so the launch keeps the provider's own host as before. A host that does not
+    resolve from here is still the one the agent calls, so it is kept, never swapped for the provider's."""
+    _name, base = configured_base(
+        {name: str(values.get(name) or "") for name in names}, names
+    )
+    host = _hostname_from_url(base) if base else None
+    # The credential check refuses the same hosts, so the two agree.
+    if not host or number_spelled_host(host):
+        return None
+    try:
+        _validate_egress_host(host)
+        ensure_public_http_url(base, "base URL", allow_unresolvable=True)
+    except (HostedHarnessError, ValueError):
+        return None
+    return host
 
 
 def _resolved_egress_domains(
@@ -1936,8 +3893,14 @@ def _resolved_egress_domains(
     target_secrets: Mapping[str, Any] | None = None,
     simulator_env: Mapping[str, Any] | None = None,
     callback_host: str | None = None,
+    *,
+    browser_sites: Iterable[str],
 ) -> set[str]:
-    """Build the authoritative minimized domain union for one managed launch."""
+    """Build the authoritative minimized domain union for one managed launch.
+
+    ``browser_sites`` is the job's sites at its pin (``browser_sites_at_pin``), empty without a
+    browser. It has no default, so a caller can't leave the browser's sites out of the union.
+    """
     target_secrets = target_secrets or {}
     simulator_env = simulator_env or {}
     security = payload.get("security") or {}
@@ -1950,7 +3913,9 @@ def _resolved_egress_domains(
     if callback_host:
         callback_host = _hostname_from_url(callback_host)
     values: list[str] = [domain for domain in base_domains if isinstance(domain, str)]
-    values.extend(_provider_egress_domains(target_secrets))
+    values.extend(
+        _provider_egress_domains(_provider_egress_inputs(payload, target_secrets))
+    )
     values.extend(_provider_egress_domains(simulator_env))
     gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
     if gateway_host:
@@ -1967,12 +3932,9 @@ def _resolved_egress_domains(
             )
             if clip_host:
                 values.append(clip_host)
-    # The guest's Observe host, derived because a customer cannot know their run depends on it.
-    simulator_values = {str(k).upper(): v for k, v in simulator_env.items()}
-    if simulator_values.get("FI_API_KEY") and simulator_values.get("FI_SECRET_KEY"):
-        collector = _hostname_from_url(simulator_values.get("FI_BASE_URL"))
-        if collector:
-            values.append(collector)
+    # No collector host on the harness's account: the simulator material carries no
+    # Observe keys. A customer export adds its own host through its export plan.
+
     # The simulated caller rides the platform LiveKit server whenever the target connector does
     # not supply its own (Vapi/Retell); its signaling and TURN hosts are platform config, never
     # derivable from customer input. LiveKit targets share the customer's server, so skipping
@@ -1988,6 +3950,9 @@ def _resolved_egress_domains(
         values.extend(simulator_livekit)
     values.extend(_connector_egress_domains(payload, target_secrets))
     values.extend(domain for domain in customer_domains if isinstance(domain, str))
+    # The browser's sites (always resolved via browser_sites_at_pin), so a page on one of them
+    # loads through the sandbox's own list too.
+    values.extend(browser_sites)
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -1998,6 +3963,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
     "SIMULATOR_STT_PROVIDER",
     "SIMULATOR_TTS_PROVIDER",
 )
+
+
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
 
 
 def _authoring_egress_domains(
@@ -2041,6 +4011,73 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
+def _package_install_egress_domains() -> list[str]:
+    """The Python package index hosts a code agent's build installs from.
+
+    The defaults apply only when the override setting is unset. A configured override
+    is a list or tuple of plain public DNS hostnames. A value of any other type, an
+    entry that is not a plain hostname, and a private or reserved host are not used;
+    with nothing valid left the list is empty, and a run that installs packages fails
+    with agent_install_egress.
+    """
+    defaults = ["pypi.org", "files.pythonhosted.org"]
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return defaults
+    if not isinstance(configured, (list, tuple)):
+        structlog_logger.warning(
+            "package_egress_override_empty", dropped=1, reason="invalid_type"
+        )
+        return []
+    valid: list[str] = []
+    dropped = 0
+    for entry in configured:
+        host = entry.strip().lower().rstrip(".") if isinstance(entry, str) else ""
+        if not _is_plain_dns_hostname(host):
+            dropped += 1
+            continue
+        try:
+            _validate_egress_host(host)
+        except HostedHarnessError:
+            dropped += 1
+            continue
+        valid.append(host)
+    if not valid:
+        structlog_logger.warning(
+            "package_egress_override_empty", dropped=dropped, reason="no_valid_host"
+        )
+        return []
+    if dropped:
+        structlog_logger.warning(
+            "package_egress_override_entries_dropped", dropped=dropped
+        )
+    return list(dict.fromkeys(valid))
+
+
+_DNS_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_NOT_IN_A_HOSTNAME = frozenset(":/,*@_")
+
+
+def _is_plain_dns_hostname(host: str) -> bool:
+    """A lower-case dotted DNS name of letters, digits and inner hyphens; not an IP."""
+    if not host or len(host) > 253 or "." not in host:
+        return False
+    if any(ch in _NOT_IN_A_HOSTNAME or ch.isspace() for ch in host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return False
+    labels = host.split(".")
+    if not all(_DNS_LABEL.fullmatch(label) for label in labels):
+        return False
+    # A top-level label starts with a letter, which rules out the numeric forms of an
+    # address (hex, octal, zero-padded) that parse as a host elsewhere.
+    return labels[-1][0].isalpha()
+
+
 def _with_certify_egress(
     allowed_domains: Iterable[str],
     simulator_env: Mapping[str, str],
@@ -2064,21 +4101,56 @@ def _with_certify_egress(
     return merged
 
 
-# Launch failures of the bundle cache, recorded against the environment-validation stage.
-_BUNDLE_CACHE_FAILURES = frozenset({"bundle_cache_miss_egress", "assembly_unavailable"})
+def _with_package_install_egress(
+    allowed_domains: Iterable[str], *, max_domains: int | None
+) -> set[str]:
+    """A code agent's build installs its packages, so the run needs the index hosts."""
+    package_hosts = _package_install_egress_domains()
+    if not package_hosts:
+        # A configured override with no valid host leaves the run no index to install
+        # from, so the run fails visibly rather than launching without one.
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, but the configured package "
+            "index setting has no valid host",
+            status_code=422,
+        )
+    merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
+    if max_domains is not None and len(merged) > max_domains:
+        raise HostedHarnessError(
+            "agent_install_egress",
+            "this run installs its agent's packages, which needs "
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            status_code=422,
+        )
+    return merged
+
+
+# Launch failures of the bundle cache and of the agent's package install egress, recorded
+# against the environment-validation stage.
+_BUNDLE_CACHE_FAILURES = frozenset(
+    {
+        "bundle_cache_miss_egress",
+        "assembly_unavailable",
+        "agent_install_egress",
+        "authoring_runtime_validation_failed",
+    }
+)
 
 
 def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | None]:
     """The run's assembly plan, or the typed failure its launch records.
 
     A run pinned to the environment's default pair falls back to today's path when it
-    cannot be assembled; any other pin has no such path. A storage outage is raised, so
-    the launch is retried.
+    cannot be assembled; any other pin has no such path. A storage outage or active
+    sibling certification wait is raised so launch retries or defers without a sandbox.
     """
     from simulate.services.harness_versioning import assembly as bundle_cache
 
     try:
         return bundle_cache.prepare_launch(job), None
+    except bundle_cache.CertifyWaitRequired:
+        raise
     except Exception as exc:
         if bundle_cache.is_transient(exc):
             raise
@@ -2089,7 +4161,7 @@ def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | 
                 exc_info=True,
             )
             return None, None
-        if isinstance(exc, HostedHarnessError) and exc.code == "assembly_unavailable":
+        if isinstance(exc, HostedHarnessError) and exc.code in _BUNDLE_CACHE_FAILURES:
             logger.warning("could not assemble run=%s: %s", job.id, exc.message)
             return None, exc
         logger.exception("could not assemble run=%s", job.id)
@@ -2143,9 +4215,11 @@ def _persist_bundle_stage_outputs(
                 HostedHarnessStageOutput(
                     job=job,
                     title="Contract",
-                    summary=contract_data.get("one_liner", "")
-                    if isinstance(contract_data, dict)
-                    else "",
+                    summary=(
+                        contract_data.get("one_liner", "")
+                        if isinstance(contract_data, dict)
+                        else ""
+                    ),
                     kind="contract",
                     data=contract_data,
                 )
@@ -2217,6 +4291,18 @@ def _persist_bundle_stage_outputs(
                     data=catalogue,
                 )
             )
+    if "call_actors" not in existing:
+        listing = all_actors(_load_bundle_file(manifest, "actors.json", job))
+        if isinstance(listing, dict) and listing.get("call_actors"):
+            outputs.append(
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Actors",
+                    summary=call_actors_summary(listing),
+                    kind="call_actors",
+                    data=listing,
+                )
+            )
     if outputs:
         HostedHarnessStageOutput.no_workspace_objects.bulk_create(outputs)
 
@@ -2257,26 +4343,84 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+# The payload sections launch and authoring may change; they merge key by key.
+_LAUNCH_PAYLOAD_SECTIONS = ("source", "agent", "metadata")
+
+
+def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None:
+    """Merge fields set during launch without writing back the rest of its snapshot."""
+    # Anything outside the merged sections would be silently dropped, so refuse it.
+    other = {
+        key
+        for key in set(job.payload) | set(payload)
+        if key not in _LAUNCH_PAYLOAD_SECTIONS
+        and payload.get(key) != job.payload.get(key)
+    }
+    if other:
+        raise RuntimeError(f"launch changed unmerged payload keys: {sorted(other)}")
+    changes: dict[str, dict[str, Any]] = {}
+    for section in _LAUNCH_PAYLOAD_SECTIONS:
+        before = job.payload.get(section) or {}
+        after = payload.get(section) or {}
+        if after is before:
+            continue
+        removed = set(before) - set(after)
+        if removed:
+            raise RuntimeError(
+                f"launch removed payload {section} keys: {sorted(removed)}"
+            )
+        edits = {
+            key: value
+            for key, value in after.items()
+            if key not in before or value != before[key]
+        }
+        if edits:
+            changes[section] = edits
+    if not changes:
+        return
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        for section, edits in changes.items():
+            locked.payload[section] = {**(locked.payload.get(section) or {}), **edits}
+        locked.save(update_fields=["payload", "updated_at"])
+    # Finish staging from the same inputs used to acquire source and prepare the launch.
+    job.payload = payload
+    job.updated_at = locked.updated_at
+
+
 class HostedHarnessGateway:
-    def __init__(self) -> None:
+    # Set instead of a client when none is configured: raised on first sandbox use.
+    _provider_error: HostedHarnessError | None = None
+
+    def __init__(self, *, require_provider: bool = True) -> None:
         try:
             self.client = get_sandbox_provider()
         except SandboxProviderUnavailableError as exc:
             # The provider SDK is the optional `sandbox` extra. Retrying cannot
             # install it, so this is neither a 503 nor retryable.
-            raise HostedHarnessError(
+            error = HostedHarnessError(
                 "sandbox_sdk_missing",
                 str(exc),
                 status_code=501,
                 retryable=False,
-            ) from exc
+            )
+            if require_provider:
+                raise error from exc
+            self._provider_error = error
         except SandboxProviderConfigurationError as exc:
-            raise HostedHarnessError(
+            error = HostedHarnessError(
                 "sandbox_provider_not_configured",
                 str(exc),
                 status_code=503,
                 retryable=True,
-            ) from exc
+            )
+            if require_provider:
+                raise error from exc
+            # Raised on first sandbox use instead: a run whose sandbox was never created can still be cancelled.
+            self._provider_error = error
 
     # TODO: no caller since the authoring activity was removed; delete with its
     # sandbox helpers.
@@ -2295,9 +4439,7 @@ class HostedHarnessGateway:
         if source["kind"] == "github":
             source["commit_sha"] = commit_sha
             payload["source"] = source
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         stamp_built_commit(job, commit_sha)
@@ -2305,8 +4447,7 @@ class HostedHarnessGateway:
         # An imported provider target is part of the agent source of truth. Give the isolated
         # authoring control process only the one provider credential it needs to fetch a
         # read-only, sanitized behavioral profile. It is uploaded as a one-shot file rather than
-        # put in the model environment, and the guest deletes it before any model/source process
-        # starts.
+        # put in the model environment.
         authoring_target_secrets, connector = _provider_import_authoring_material(
             job, payload
         )
@@ -2320,7 +4461,6 @@ class HostedHarnessGateway:
         # Authoring reaches only the model provider and the source host - never the target
         # (LiveKit/Deepgram) media secrets, which belong to the execution sandbox alone.
         simulator_env = _platform_simulator_material()
-        guest_pin_policy_released = _add_scoped_guest_pin_policy(simulator_env, job)
 
         allowed_domains = _authoring_egress_domains(
             simulator_env, connector, provider_profile=bool(authoring_target_secrets)
@@ -2330,24 +4470,36 @@ class HostedHarnessGateway:
         )
         # Authoring is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
+        from simulate.services.phone_telephony import (
+            PLATFORM_DIALER_NAMES,
+            PLATFORM_LIVEKIT_NAMES,
+        )
+
+        # The shared material carries no telephony; authoring never takes any.
         authoring_env = {
             name: value
             for name, value in simulator_env.items()
-            if name not in {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+            if name not in {*PLATFORM_LIVEKIT_NAMES, *PLATFORM_DIALER_NAMES}
         }
 
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
+        cpu_units, memory_mb, disk_gb = (
+            harness_capacity.resolve_fixed_runtime_resources(payload["runtime"])
+        )
         sandbox = None
         try:
             launch_spec = SandboxLaunchSpec(
-                cpu_units=payload["runtime"]["cpu_units"],
-                memory_mb=payload["runtime"]["memory_mb"],
-                disk_gb=10,
+                cpu_units=cpu_units,
+                memory_mb=memory_mb,
+                disk_gb=disk_gb,
                 ttl_seconds=ttl_seconds,
                 os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.authoring": "1",
+                    **_surface_launch_labels(
+                        payload, contract=authored_contract_data(job)
+                    ),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
             )
@@ -2358,7 +4510,17 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(
                 json.dumps(
-                    _with_simulation_mark(guest_job_document(payload), simulation_mark),
+                    # The build reads the sites only to refuse a browser agent without them; the
+                    # browser starts at a run, so the build's own egress list stays as it is.
+                    _with_browser_allowed_sites(
+                        _with_used_scenario_keys(
+                            _with_simulation_mark(
+                                guest_job_document(payload), simulation_mark
+                            ),
+                            job,
+                        ),
+                        browser_sites_at_pin(payload),
+                    ),
                     sort_keys=True,
                     separators=(",", ":"),
                 ).encode(),
@@ -2456,7 +4618,6 @@ class HostedHarnessGateway:
                             ),
                             expected=job.scenario_count,
                             actual=produced,
-                            include_job=guest_pin_policy_released,
                         )
                         repair = sandbox.process.exec(
                             repair_command,
@@ -2497,9 +4658,9 @@ class HostedHarnessGateway:
             # Preserve the validated environment bundle with the authored inputs.
             # Later simulation Runs restore this exact snapshot instead of
             # regenerating or re-authoring the environment.
+            # umask 077: the archive holds every case, and /tmp is readable by every user.
             packed = sandbox.process.exec(
-                "cd /work/authoring && tar -czf /tmp/authoring.tar.gz "
-                "--exclude=__pycache__ --exclude=./cost.json .",
+                "umask 077; " + _authoring_archive_command("/tmp/authoring.tar.gz"),
                 timeout=180,
             )
             if packed.exit_code:
@@ -2520,39 +4681,174 @@ class HostedHarnessGateway:
     def launch(
         self, job: HostedHarnessJob, *, endpoint_base_url: str
     ) -> HostedHarnessAttempt:
-
         from simulate.services.harness_versioning import assembly as bundle_cache
 
+        try:
+            return self._launch(job, endpoint_base_url=endpoint_base_url)
+        except bundle_cache.CertifyWaitRequired:
+            raise
+        except Exception:
+            bundle_cache.release_certify_claim_best_effort(job)
+            raise
+
+    def _launch(
+        self, job: HostedHarnessJob, *, endpoint_base_url: str
+    ) -> HostedHarnessAttempt:
+        from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import (
+            certify_only,
+            check_deadline,
+            proves_scenarios,
+            proving_only,
+            reading_only,
+            reads_agent,
+        )
+
+        # A launch replayed after its response was lost (or any launch of a job that is
+        # settled or already running its guest) hands back what the first one did, before
+        # it acquires source, stamps a commit or touches the job.
+        launched = launched_attempt(job.id)
+        if launched is not None:
+            return launched
+        provided_bundle = bool(
+            (job.payload.get("metadata") or {}).get("provided_bundle")
+        )
+        from simulate.services.phone_telephony import (
+            refuse_while_platform_telephony_paused,
+        )
+
+        # A run or rerun that would call over the platform LiveKit project stops while
+        # it is paused, before source, attempt or sandbox. Its credential names resolve
+        # `auto` as the egress policy does; resolve_authored_connector below only ever
+        # turns `auto` into LiveKit, which needs no platform telephony.
+        credential_names = (job.payload.get("agent") or {}).get("secret_refs") or {}
+        refuse_while_platform_telephony_paused(
+            job.payload, _effective_connector(job.payload, credential_names)
+        )
+        validation = certify_only(job)
+        # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
+        only_reading = validation and (reading_only(job) or proving_only(job))
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and bundle_cache.assembled_bundle_ready(job)
+        ):
+            # Certified meanwhile, by a run or another validation: nothing to launch.
+            return self._complete_without_sandbox(job, endpoint_base_url)
+        reviewed = reviewed_builds.launch_material(job)
+        if not provided_bundle and not reviewed:
+            certify_wait = bundle_cache.peek_certify_wait(job)
+            if certify_wait is not None:
+                raise certify_wait
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
-        assembled, assembly_error = _prepare_assembly(job)
-        certify = assembled is not None and not assembled.hit
-        authoring_archive = _authoring_archive_for(job)
+        assembled, assembly_error = (
+            (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
+        )
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and assembly_error is None
+            and assembled is not None
+            and assembled.hit
+            and bundle_cache.assembled_bundle_ready(job)
+        ):
+            # Certified while waiting or racing: complete without starting a sandbox.
+            return self._complete_without_sandbox(job, endpoint_base_url)
+        if (
+            validation
+            and not provided_bundle
+            and not only_reading
+            and assembly_error is None
+            and (assembled is None or assembled.hit)
+        ):
+            assembly_error = bundle_cache.assembly_unavailable()
+        certify = provided_bundle or (assembled is not None and not assembled.hit)
+        authoring_archive = None if reviewed else _authoring_archive_for(job)
+        from simulate.services.harness_designs import (
+            design_launch_for,
+            with_design_attempt,
+        )
+        from simulate.services.harness_releases import (
+            CODE_AGENT,
+            adaptation_launch_for,
+            adaptation_of,
+            apply_frozen_simulator,
+            customization_launch_for,
+            release_launch_for,
+        )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_egress_domains,
+            benchmark_launch_for,
+        )
+
+        # A run of a composition receives immutable releases instead of an authoring archive;
+        # an adaptation receives the releases it adapts the agent to and runs nothing else; a
+        # design receives its template, its documents and, continued, its checkpoint; a public
+        # benchmark worker runs parity/sealing inside E2B.
+        release = release_launch_for(job)
+        adaptation = adaptation_launch_for(job)
+        design = design_launch_for(job)
+        # A copy of a ready environment receives the releases its builder starts from.
+        customization = customization_launch_for(job)
+        controller_design = design or customization
+        benchmark_job = benchmark_launch_for(job)
+        # What is staged in the sandbox: a job carries one of these at most.
+        staged = release or adaptation or design or customization or benchmark_job
         payload = dict(job.payload)
         if authoring_archive is not None:
             # Resolve cached authoring created before connector resolution shipped as well as
             # newly-authored jobs. This must happen before network policy and job.json are built.
             payload = resolve_authored_connector(payload, authoring_archive)
         simulator_env = _platform_simulator_material()
-        guest_pin_policy_released = _add_scoped_guest_pin_policy(simulator_env, job)
+        if release is not None:
+            # The manifest froze these at submission; a run never uses later settings.
+            apply_frozen_simulator(simulator_env, release.simulator)
         # A chat-driven "add N scenarios" request replays the frozen world but re-runs
         # scenario-gen (extend) against it. The marker persists across infra retries and
         # is cleared only once the extended authoring is stored
         # (freeze_authoring_archive), so a mid-flight retry re-extends to the same total
         # instead of replaying the old set.
         extend_command = (
-            _extend_command_for(job, payload, include_job=guest_pin_policy_released)
-            if authoring_archive is not None
-            else None
+            _extend_command_for(job, payload) if authoring_archive is not None else None
         )
         source = dict(payload["source"])
         if source["kind"] == "github":
             source["commit_sha"] = commit_sha
         payload["source"] = source
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        # A fresh build from a version already read starts from that reading; only the
+        # conversation's harness takes one.
+        seed_contract: bytes | None = None
+        seed_error: HostedHarnessError | None = None
+        if (
+            authoring_archive is None
+            and customization is None
+            and benchmark_job is None
+            and not (payload.get("metadata") or {}).get("simulation_only")
+            and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
+        ):
+            try:
+                seed_contract = _seed_contract_for(job)
+            except HostedHarnessError as exc:
+                seed_error = exc
+                structlog_logger.warning(
+                    "hosted_build_approved_design_not_seeded",
+                    job_id=str(job.id),
+                    code=exc.code,
+                    exc_info=True,
+                )
+        if seed_contract is not None:
+            payload["metadata"] = {
+                **(payload.get("metadata") or {}),
+                "seeded_contract": True,
+            }
+        if authoring_archive is None:
+            _read_connected_profile(job)
+        seed_profile = _seed_profile_for(job) if seed_contract is not None else None
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         # An environment's build pins the versions naming only its branch to this commit.
@@ -2560,16 +4856,62 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        from simulate.services.rl_runs import (
+            POLICY_SECRET_ALIAS,
+            policy_launch,
+            policy_model,
+        )
+
+        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+        # the relay in front of the agent reads it.
+        policy = policy_launch(job)
+        if policy is not None:
+            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
+        # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
+        # before any sandbox exists: no launch reads a connector from key names.
+        connector_error = _explicit_connector_refusal(payload, secrets_map)
+        from simulate.services.phone_telephony import sandbox_phone_telephony
+
+        # What the step list below runs, decided once here so that the telephony sent
+        # and the steps that may use it cannot disagree.
+        proves_only = validation and proving_only(job)
+        reads_only = only_reading and not certify and not proves_only
+        own_command = adaptation or design or customization
+        runs_entrypoint = _runs_hosted_entrypoint(
+            own_command=own_command,
+            release=release,
+            validation=validation,
+            reviewed=reviewed,
+        )
+        if _launch_may_place_calls(
+            runs_entrypoint=runs_entrypoint,
+            own_command=own_command,
+            validation=validation,
+            reads_only=reads_only,
+        ):
+            # Platform telephony only for a job whose simulated caller uses it, and only
+            # when its steps may place a call. Added before the egress list and the job
+            # document are derived from these values.
+            simulator_env.update(sandbox_phone_telephony(payload))
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None
+            and release is None
+            and adaptation is None
+            and design is None
+            and customization is None
+            and benchmark_job is None
+            and seed_profile is None
             else ({}, "")
         )
         from simulate.services.harness_capacity import configured_capacity
 
-        # The export decision needs the selected snapshot, so capacity comes first.
+        # The export decision needs the selected snapshot, so capacity comes first. A release
+        # run's manifest froze the runtime its whole selection runs on, whatever it runs again.
         try:
-            capacity = configured_capacity(scope_dispatch_to_rerun(payload))
+            capacity = configured_capacity(
+                payload if release is not None else scope_dispatch_to_rerun(payload)
+            )
         except ValueError as exc:
             raise HostedHarnessError(
                 "sandbox_capacity_unavailable",
@@ -2583,7 +4925,112 @@ class HostedHarnessGateway:
             secrets_map,
             simulator_env,
             platform_host,
+            browser_sites=browser_sites_at_pin(payload),
         )
+        code_agent_release = release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        )
+        installs_agent_packages = (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and bool((payload.get("metadata") or {}).get("simulation_only"))
+            and not code_agent_release
+        )
+        if (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and not (payload.get("metadata") or {}).get("simulation_only")
+        ) or code_agent_release:
+            # A build of a code agent's environment installs and starts the agent's own code to
+            # check what it builds, and a code agent's run starts it beside the world, so both
+            # reach the package indexes and source hosts authoring does.
+            # A simulation-only code-source run gains only the package index hosts it installs
+            # from, added at launch with their own domain-limit failure. A cache miss adds
+            # certification's hosts separately, with its own domain-limit failure handling.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
+        if benchmark_job is not None:
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *benchmark_job_egress_domains(job)]
+            )
+        simulator_only_hosts: set[str] = set()
+        all_secrets_map = dict(secrets_map)
+        if policy is not None:
+            # The agent's model is the trainer's: the provider hosts its own keys and model base
+            # URLs would open stay closed, even when the customer lists one, so it cannot answer
+            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+            # host stay open, as do hosts the run itself needs at the sandbox firewall (the
+            # trainer's, the simulator's providers and gateway, Platform).
+            # The agent's own target_provider model keys are left out of secrets.json, and the
+            # agent process's egress allowlist drops simulator-only provider/gateway/Vertex hosts.
+            policy_host = _hostname_from_url(policy[0])
+            simulator_hosts = _provider_egress_domains(simulator_env)
+            gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
+            if gateway_host:
+                simulator_hosts.add(gateway_host)
+            needed = simulator_hosts | {policy_host, platform_host}
+            model_secrets = {
+                name: value
+                for name, value in secrets_map.items()
+                if _is_target_model_secret(name)
+                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+            }
+            allowed_domains -= _provider_egress_domains(model_secrets) - needed
+            if policy_host:
+                allowed_domains.add(policy_host)
+            secrets_map = {
+                name: value
+                for name, value in secrets_map.items()
+                if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
+            }
+            kept_agent_hosts = _provider_egress_domains(
+                {
+                    name: value
+                    for name, value in secrets_map.items()
+                    if not _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                }
+            )
+            customer_egress_input = (payload.get("security") or {}).get(
+                "allowed_egress_domains"
+            ) or []
+            if isinstance(customer_egress_input, str):
+                customer_egress_input = [customer_egress_input]
+            customer_hosts = _normalize_egress_domains(customer_egress_input)
+            sim_model_secrets = {
+                name: value
+                for name, value in simulator_env.items()
+                if _is_target_model_secret(str(name).upper().removeprefix("SIMULATOR_"))
+                or _MODEL_BASE_URL_ALIAS.fullmatch(
+                    str(name).upper().removeprefix("SIMULATOR_")
+                )
+            }
+            protected_model_hosts = (
+                _provider_egress_domains(model_secrets)
+                | _provider_egress_domains(sim_model_secrets)
+                | set(_model_hosts(all_secrets_map, simulator_env))
+                | {
+                    host
+                    for host in (
+                        _hostname_from_url(simulator_env.get("ALK_CLAUDE_GATEWAY_URL")),
+                    )
+                    if host
+                }
+            )
+            protected_model_hosts.update(
+                host
+                for host in simulator_hosts | kept_agent_hosts | customer_hosts
+                if _is_model_api_host(host)
+            )
+            simulator_only_hosts = (
+                {host for host in simulator_hosts if host}
+                - (kept_agent_hosts - protected_model_hosts)
+                - (customer_hosts - protected_model_hosts)
+                - ({policy_host} if policy_host else set())
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -2591,18 +5038,38 @@ class HostedHarnessGateway:
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
+        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
+        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
+        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        # The run's own install needs come before the observability export, which may drop
+        # its collector host past the cap. An unrestricted provider ignores the allow list,
+        # so it takes neither the package hosts nor their cap. A failure is recorded at the
+        # launch stage below.
+        install_egress_error: HostedHarnessError | None = None
+        if installs_agent_packages and not certify and not unrestricted:
+            try:
+                allowed_domains = _with_package_install_egress(
+                    allowed_domains, max_domains=self.client.max_egress_domains
+                )
+            except HostedHarnessError as exc:
+                install_egress_error = exc
         # Decided before the attempt is registered or a sandbox exists, and applied in one
         # step below, so a failure anywhere in it leaves the secrets, the egress list and
         # the document exactly as they were.
-        export_plan = _plan_observability_export(
-            job,
-            payload,
-            selected_snapshot=selected_snapshot,
-            allowed_domains=allowed_domains,
-            max_egress_domains=self.client.max_egress_domains,
-        )
+        # A run that fails at launch plans no export, so no hidden project or key is made
+        # for it.
+        if install_egress_error is not None:
+            export_plan = _ExportPlan()
+        else:
+            export_plan = _plan_observability_export(
+                job,
+                payload,
+                selected_snapshot=selected_snapshot,
+                allowed_domains=allowed_domains,
+                max_egress_domains=self.client.max_egress_domains,
+            )
         simulation_mark, mark_accepted = _simulation_mark(
-            job, export_plan, model_hosts=_model_hosts(secrets_map, simulator_env)
+            job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
         )
         if not mark_accepted:
             # A guest must never get our key without the dictionary that says what to do
@@ -2623,9 +5090,22 @@ class HostedHarnessGateway:
         dispatch_payload = _with_used_scenario_keys(
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
+        if policy is not None:
+            dispatch_payload = _with_policy_endpoint(
+                dispatch_payload, policy[0], policy[2], model=policy_model(job)
+            )
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )
+        if release is not None and (
+            release.runtime["image_name"],
+            release.runtime["image_digest"],
+        ) != (selected_snapshot, registered_snapshot_digest):
+            raise HostedHarnessError(
+                "run_manifest_runtime_changed",
+                "the sandbox runtime changed since this run was submitted; submit it again",
+                status_code=409,
+            )
         if self.client.name != "daytona" and (
             (
                 capacity.snapshot_name
@@ -2641,17 +5121,51 @@ class HostedHarnessGateway:
                 "configured resource profile does not match the selected sandbox runtime",
                 status_code=503,
             )
-        capability = register_attempt(
-            job.id,
-            endpoint_base_url=endpoint_base_url,
-            snapshot_name=selected_snapshot,
-            snapshot_digest=registered_snapshot_digest,
-        )
+        try:
+            capability = register_attempt(
+                job.id,
+                endpoint_base_url=endpoint_base_url,
+                snapshot_name=selected_snapshot,
+                snapshot_digest=registered_snapshot_digest,
+                resume_launched=True,
+            )
+        except NothingToLaunch as settled:
+            # Every call this retry was for delivered its result after cleanup, or an
+            # earlier launch of this step already settled the job or started its guest:
+            # nothing is launched, and the workflow polls the attempt handed back. A
+            # stopped job with no attempt has none to hand back: the launch fails
+            # (non-retryable) and the workflow's recovery finishes the stop.
+            if settled.attempt is None:
+                raise
+            return settled.attempt
         attempt = capability.attempt
+        # The document was built before registration, which may have dropped calls whose
+        # results landed after cleanup: the guest is sent only what is left.
+        dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
+        if policy is not None:
+            rl_attempt = int(attempt.attempt_number or 1)
+            metadata = dict(dispatch_payload.get("metadata") or {})
+            policy_endpoint = dict(metadata.get("policy_endpoint") or {})
+            policy_endpoint["rl_attempt"] = rl_attempt
+            metadata["policy_endpoint"] = policy_endpoint
+            metadata["rl_attempt"] = rl_attempt
+            dispatch_payload["metadata"] = metadata
+        if design is not None:
+            dispatch_payload["metadata"] = design.guest_metadata(
+                dispatch_payload["metadata"], attempt.id
+            )
+        elif customization is not None:
+            # A copy runs the same design control process, which needs its attempt too.
+            dispatch_payload["metadata"] = with_design_attempt(
+                dispatch_payload["metadata"], attempt.id
+            )
+        self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
         dispatch_runtime = dict(dispatch_payload["runtime"])
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
         dispatch_runtime["cpu_units"] = capacity.cpu_units
         dispatch_runtime["memory_mb"] = capacity.memory_mb
+        if "disk_gb" in dispatch_runtime:
+            dispatch_runtime["disk_gb"] = capacity.disk_gb
         dispatch_payload["runtime"] = dispatch_runtime
         cache_attempt_redaction_values(
             attempt.id,
@@ -2666,20 +5180,30 @@ class HostedHarnessGateway:
                 f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
             )
         attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
-        ttl_seconds = _execution_ttl_seconds(payload["runtime"], self.client.name)
-        # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
-        # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
-        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        ttl_seconds = _execution_ttl_seconds(
+            attempt.job.payload["runtime"], self.client.name
+        )
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
+            if connector_error is not None:
+                raise connector_error
             if assembly_error is not None:
                 raise assembly_error
+            if seed_error is not None:
+                raise seed_error
+            if install_egress_error is not None:
+                raise install_egress_error
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,
                     simulator_env,
                     max_domains=self.client.max_egress_domains,
+                )
+            if not unrestricted:
+                agent_allowed_domains = allowed_domains - simulator_only_hosts
+                dispatch_payload = _with_egress_allowed_hosts(
+                    dispatch_payload, agent_allowed_domains
                 )
             launch_spec = SandboxLaunchSpec(
                 cpu_units=capacity.cpu_units,
@@ -2690,6 +5214,9 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.attempt": str(attempt.id),
+                    **_surface_launch_labels(
+                        dispatch_payload, contract=authored_contract_data(job)
+                    ),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
                 allowed_cidrs=allowed_cidrs,
@@ -2699,9 +5226,14 @@ class HostedHarnessGateway:
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
-            attempt.provider_ref = sandbox.id
-            attempt.state = HostedHarnessAttempt.State.PROVISIONING
-            attempt.save(update_fields=["provider_ref", "state", "updated_at"])
+            if not self._record_created_sandbox(attempt, sandbox):
+                # A Stop landed (or the job settled) while the sandbox was created.
+                bundle_cache.release_certify_claim_best_effort(job)
+                return self._end_stopped_launch(attempt, sandbox)
+            if certify and not provided_bundle:
+                # Refresh the certification lease after sandbox creation so a slow create
+                # cannot let the claim expire before uploads and the first poll complete.
+                bundle_cache.renew_certify_claim(job)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -2715,6 +5247,19 @@ class HostedHarnessGateway:
             from simulate.services.harness_usage import record_sandbox_runtime
 
             record_sandbox_runtime(attempt, started=True)
+            if reviewed:
+                reviewed.stage(sandbox, dispatch_payload)
+            if controller_design is not None and controller_design.receipt is not None:
+                from simulate.services.harness_designs import PRIVATE_CONTROLLER_JOB
+
+                sandbox.fs.upload_file(
+                    json.dumps(
+                        controller_design.controller_job(dispatch_payload),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode(),
+                    PRIVATE_CONTROLLER_JOB,
+                )
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(
                 json.dumps(
@@ -2733,6 +5278,9 @@ class HostedHarnessGateway:
                     ).encode(),
                     bundle_cache.CERTIFY_JOB_PATH,
                 )
+            for path, body in staged.uploads if staged is not None else ():
+                sandbox.fs.upload_file(body, path)
+            mount_credential_files(sandbox, secrets_map)
             sandbox.fs.upload_file(
                 json.dumps(secrets_map, sort_keys=True, separators=(",", ":")).encode(),
                 "/run/futureagi/secrets.json",
@@ -2740,9 +5288,9 @@ class HostedHarnessGateway:
             authoring_secrets_path = "/run/futureagi/authoring-target-secrets.json"
             if authoring_target_secrets:
                 # Imported provider configuration is source material for authoring. Give the
-                # control process only the matching provider key in a one-shot file; ALK removes
-                # it before any model or source process starts. The normal target secret remains
-                # separately available to the eventual provider lifecycle process.
+                # control process only the matching provider key in a one-shot file, and only
+                # when no stored profile is handed over in its place. The normal target secret
+                # remains separately available to the eventual provider lifecycle process.
                 sandbox.fs.upload_file(
                     json.dumps(
                         authoring_target_secrets,
@@ -2764,6 +5312,7 @@ class HostedHarnessGateway:
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
+            # A Stop that landed during the uploads refuses it (LaunchStopped).
             capability = activate_attempt_capability(capability)
             sandbox.fs.upload_file(
                 json.dumps(
@@ -2788,6 +5337,18 @@ class HostedHarnessGateway:
                 sandbox.fs.upload_file(adjustment_body, _ADJUSTMENTS_PATH)
             if authoring_archive is not None:
                 sandbox.fs.upload_file(authoring_archive, "/work/authoring.tar.gz")
+            agent_document = (
+                bundle_cache.stored_agent_document(job.agent_version_id)
+                if validation
+                else None
+            )
+            if agent_document is not None:
+                # Proving reads the version's tools from here; a reading in this sandbox replaces it.
+                sandbox.fs.upload_file(agent_document, bundle_cache.AGENT_READING_PATH)
+            if seed_contract is not None:
+                sandbox.fs.upload_file(seed_contract, _SEED_CONTRACT_PATH)
+            if seed_profile is not None:
+                sandbox.fs.upload_file(seed_profile, _PROVIDER_PROFILE_PATH)
             overlay = _alk_source_overlay()
             if overlay is not None:
                 sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
@@ -2802,7 +5363,13 @@ class HostedHarnessGateway:
                 "mkdir -p /work/authoring && "
                 "tar -xzf /work/authoring.tar.gz -C /work/authoring && "
                 "rm /work/authoring.tar.gz; fi && "
-                "tar -xzf /work/source.tar.gz -C /work && "
+                + (
+                    f"{staged.prepare_command} && "
+                    if staged is not None and staged.prepare_command
+                    else ""
+                )
+                + (f"{reviewed_builds.PRIVATE_PERMISSIONS} && " if reviewed else "")
+                + "tar -xzf /work/source.tar.gz -C /work && "
                 "rm /work/source.tar.gz && "
                 "chown -R svc-control:svc-control /work/source && "
                 "chmod -R a-w /work/source && "
@@ -2811,7 +5378,8 @@ class HostedHarnessGateway:
                 f"{_CHAT_POLICY_PATH} "
                 f"{_SIMULATOR_SECRETS_PATH} "
                 + (authoring_secrets_path if authoring_target_secrets else "")
-                + (f" {bundle_cache.CERTIFY_JOB_PATH}" if certify else ""),
+                + (f" {bundle_cache.CERTIFY_JOB_PATH}" if certify else "")
+                + (f" {_SEED_CONTRACT_PATH}" if seed_contract is not None else ""),
                 timeout=120,
             )
             if prepared.exit_code:
@@ -2830,36 +5398,50 @@ class HostedHarnessGateway:
                 for name, value in simulator_env.items()
                 if name
                 in {
+                    *ALK_GUEST_SETTINGS,
                     "ALK_HARNESS",
                     "ALK_SIMULATOR_FUNDING",
                     "ALK_HARNESS_MODEL",
-                    "ALK_HARNESS_WORKERS_AT_ONCE",
-                    "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
                     "AGENTCC_BASE_URL",
                     "AGENTCC_API_KEY",
                     "ALK_CLAUDE_GATEWAY_URL",
                     "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "ALK_VOICEMAIL_SCENARIOS",
-                    "ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER",
-                    "ALK_CAB_GUEST_POC_PIN",
                 }
             }
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
+            # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
+            # default, not the authoring budget this deployment sized the sandbox for.
+            authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
+                int(
+                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
+                )
+            )
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
             provider_profile_args = (
                 f"--target-secrets {authoring_secrets_path} "
                 "--provider-profile-cache /work/provider-import-profile.json "
                 if authoring_target_secrets
-                else ""
+                else (
+                    f"--provider-profile-cache {_PROVIDER_PROFILE_PATH} "
+                    if seed_profile is not None
+                    else ""
+                )
             )
             simulation_only = bool(
                 (dispatch_payload.get("metadata") or {}).get("simulation_only")
             )
             # A fresh build is the conversation's harness's work; this command waits for it.
+            # Release, adaptation, design and copy jobs author nothing, so they never ask it to build.
             harness_builds = (
                 authoring_archive is None
                 and not simulation_only
+                and not provided_bundle
+                and release is None
+                and adaptation is None
+                and design is None
+                and customization is None
+                and benchmark_job is None
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
             bundle_command = (
@@ -2877,48 +5459,282 @@ class HostedHarnessGateway:
                     "cp -a /work/bundle /work/authoring/environment-bundle"
                 )
             )
-            if certify:
-                bundle_command = bundle_cache.certify_command()
-            elif assembled is not None:
+            if provided_bundle:
                 bundle_command = (
-                    bundle_cache.source_check_command(assembled.source_digest)
-                    + bundle_command
+                    "rm -rf /work/bundle && "
+                    "cp -a /work/authoring/environment-bundle /work/bundle"
                 )
-            command = sandbox.process.execute_session_command(
-                _ENTRYPOINT_SESSION,
-                SandboxCommandRequest(
-                    command=(
+            # ALK stops proving before the outer stop and the check's own end, so what it proved is written and read.
+            deadline_at = (
+                check_deadline(job).timestamp()
+                - bundle_cache.ALK_DEADLINE_MARGIN_SECONDS
+                if validation
+                else None
+            )
+            # The two agent-learning-kit entrypoints, certify and proving run the suite's customer
+            # processes: only those steps may run each as its own OS user. Extend, the bundle
+            # author, the agent reading and the copies between them run as the sandbox user, without that means.
+            reading = SandboxCommandStep(
+                bundle_cache.agent_reading_command().removesuffix("; ")
+            )
+            bundle_steps: list[SandboxCommandStep] = []
+            if provided_bundle:
+                bundle_steps.append(
+                    SandboxCommandStep(
+                        "rm -f /work/runtime-validation.json /work/authoring/runtime-validation.json "
+                        "/work/authoring/environment-bundle/runtime-validation.json"
+                    )
+                )
+                bundle_steps.extend(
+                    bundle_cache.certify_steps(prove=False, deadline_at=deadline_at)
+                )
+                expected_digest = (dispatch_payload.get("metadata") or {}).get(
+                    "bundle_digest"
+                )
+                digest_check = (
+                    "import json, sys\n"
+                    "from pathlib import Path\n"
+                    f"expected = {expected_digest!r}\n"
+                    "try:\n"
+                    "    manifest = json.loads(Path('/work/bundle/manifest.json').read_text())\n"
+                    "    actual = manifest.get('digest') if isinstance(manifest, dict) else None\n"
+                    "except (OSError, ValueError):\n"
+                    "    actual = None\n"
+                    "if not expected or actual != expected:\n"
+                    "    failure = {'domain': 'artifact', 'stage': 'validating_runtime', "
+                    "'code': 'bundle_changed_by_certification', "
+                    "'message': 'Certification changed the uploaded bundle digest', "
+                    "'retryable': False, 'details': {}}\n"
+                    "    Path('/work/authoring/failure.json').write_text(json.dumps(failure))\n"
+                    "    sys.stderr.write('bundle_changed_by_certification\\n')\n"
+                    "    sys.exit(78)\n"
+                )
+                bundle_steps.append(
+                    SandboxCommandStep("python -c " + shlex.quote(digest_check))
+                )
+                source_check = bundle_cache.source_check_command(
+                    (dispatch_payload.get("metadata") or {}).get("bundle_source_digest")
+                )
+                if not source_check:
+                    raise HostedHarnessError(
+                        "bundle_source_digest_missing",
+                        "Provided bundle has no source digest",
+                        status_code=422,
+                    )
+                bundle_steps.append(
+                    SandboxCommandStep(source_check.removesuffix(" && "))
+                )
+                bundle_steps.append(SandboxCommandStep(bundle_command))
+            elif certify:
+                if reads_agent(job):
+                    bundle_steps.append(reading)
+                # A run's own certify on a cache miss never proves: its proofs would be discarded.
+                bundle_steps.extend(
+                    bundle_cache.certify_steps(
+                        prove=validation and proves_scenarios(job),
+                        deadline_at=deadline_at,
+                    )
+                )
+            elif proves_only:
+                if reads_agent(job):
+                    bundle_steps.append(reading)
+                bundle_steps.append(
+                    SandboxCommandStep(
+                        bundle_cache.prove_suite_command(
+                            deadline_at=deadline_at,
+                            keys=((job.payload or {}).get("metadata") or {}).get(
+                                "scenario_keys"
+                            ),
+                        ).removesuffix("; "),
+                        harness=True,
+                    )
+                )
+            elif reads_only:
+                bundle_steps.append(reading)
+            else:
+                source_check = (
+                    bundle_cache.source_check_command(assembled.source_digest)
+                    if assembled is not None
+                    else ""
+                )
+                if source_check:
+                    bundle_steps.append(
+                        SandboxCommandStep(source_check.removesuffix(" && "))
+                    )
+                bundle_steps.append(SandboxCommandStep(bundle_command))
+            entrypoint = SandboxCommandStep(
+                "python -m fi.alk.harness.hosted_entrypoint /work/job.json "
+                "--source /work/source --output /work/artifacts",
+                harness=True,
+            )
+            if adaptation is not None:
+                # An adaptation authors and runs nothing: its own process is the whole command.
+                steps = [SandboxCommandStep(adaptation.command)]
+            elif design is not None:
+                steps = [SandboxCommandStep(design.command, harness=True)]
+            elif customization is not None:
+                # A copy is designed by the builder; the design's control process waits for it.
+                steps = [SandboxCommandStep(customization.command)]
+            elif benchmark_job is not None:
+                # Public benchmark parity/seal runs exclusively inside E2B.
+                steps = [SandboxCommandStep(benchmark_job.command)]
+            elif release is not None:
+                # A release run composes its bundle from the staged releases, then runs it.
+                steps = [SandboxCommandStep(release.bundle_command)]
+            elif provided_bundle:
+                # An uploaded bundle is certified as given; nothing is authored here.
+                steps = list(bundle_steps)
+            elif validation:
+                # A validation certifies the pair and runs nothing.
+                steps = list(bundle_steps)
+                if certify and (
+                    solvability := _solvability_step(job, dispatch_payload)
+                ):
+                    steps.append(solvability)
+            else:
+                steps = [
+                    SandboxCommandStep(
                         "if [ ! -f /work/authoring/contract.json ]; then "
                         "python -m fi.alk.harness.hosted_authoring_entrypoint "
-                        "/work/job.json --source /work/source --output /work/authoring "
+                        f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
                         + (
                             "--await-harness "
                             if harness_builds
                             else f"--adjustments {_ADJUSTMENTS_PATH} "
                         )
                         + provider_profile_args
-                        + "; fi && "
-                        + ((extend_command + " && ") if extend_command else "")
-                        + bundle_command
-                        + " && "
-                        "python -m fi.alk.harness.hosted_entrypoint /work/job.json "
-                        "--source /work/source --output /work/artifacts"
-                    ),
-                    env=authoring_exports,
-                    run_async=True,
-                    suppress_input_echo=True,
-                ),
+                        + (
+                            f"--seed-contract {_SEED_CONTRACT_PATH} "
+                            if seed_contract is not None
+                            else ""
+                        )
+                        + "; fi",
+                        harness=True,
+                    )
+                ]
+                if extend_command:
+                    steps.append(SandboxCommandStep(extend_command))
+                steps.extend(bundle_steps)
+                if (
+                    (certify or bool(extend_command) or authoring_archive is None)
+                    and not reads_only
+                    and not proves_only
+                    and (solvability := _solvability_step(job, dispatch_payload))
+                ):
+                    steps.append(solvability)
+            # Decided with the telephony above: a release run and a build that is not
+            # reviewed end with the entrypoint.
+            if runs_entrypoint:
+                steps.append(entrypoint)
+            from simulate.services.harness_design_review import approved_seed_key
+
+            # Only a build from an approved design waits for its seed to be accepted;
+            # any other build, seeded or not, is asked to build at once.
+            seeded_build = (
+                harness_builds
+                and seed_contract is not None
+                and bool(approved_seed_key(job))
             )
+            if seeded_build:
+                # Chat stays out of the sandbox until the build's dispatch is decided: any
+                # message it delivered would open the builder before the mark. Kept on
+                # the attempt before the command exists, so that a poll decides it when
+                # this launch does not.
+                _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
+            # The last point a Stop can keep the guest from starting at all.
+            ensure_launch_not_stopped(attempt)
+            require_isolation = bool(
+                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+            ) and any(step.harness for step in steps)
+            try:
+                command = sandbox.process.execute_session_command(
+                    _ENTRYPOINT_SESSION,
+                    SandboxCommandRequest(
+                        command=" && ".join(step.command for step in steps),
+                        env=authoring_exports,
+                        run_async=True,
+                        suppress_input_echo=True,
+                        # The suite's held-back cases sit in this sandbox; the agent must not read them.
+                        steps=tuple(steps),
+                        require_isolation=require_isolation,
+                    ),
+                )
+            except SandboxIsolationUnavailable as exc:
+                raise HostedHarnessError(
+                    SANDBOX_ISOLATION_UNAVAILABLE,
+                    "Sandbox isolation is unavailable on this runtime.",
+                    retryable=False,
+                ) from exc
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )
-            attempt.state = HostedHarnessAttempt.State.RUNNING
-            attempt.heartbeat_at = timezone.now()
-            attempt.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            # The bound runs from here, once the command is in and its id kept, so a
+            # slow submission does not use it up; the hold ends the margin past it and
+            # is written with RUNNING, so a poll never sees RUNNING with the hold kept
+            # from before the submission.
+            if seeded_build:
+                seed_deadline = time.monotonic() + _SEED_ACCEPT_WAIT_SECONDS
+            if not _mark_running_after_submission(attempt, hold=seeded_build):
+                # A retry replaced this attempt, or it ended, while the command was
+                # submitted: that stands, and nothing more is asked of its sandbox.
+                structlog_logger.warning(
+                    "hosted_launch_attempt_replaced",
+                    job_id=str(job.id),
+                    attempt_id=str(attempt.id),
+                    state=str(attempt.state),
+                )
+                return attempt
+            if seeded_build:
+                seed_wait, seed_receipt = _await_seed_accepted(
+                    sandbox, str(command.cmd_id), deadline=seed_deadline, job_id=job.id
+                )
+                try:
+                    _settle_seed_wait(
+                        job,
+                        attempt,
+                        sandbox,
+                        dispatch_payload,
+                        seed_wait,
+                        seed_receipt,
+                        endpoint_base_url,
+                    )
+                except Exception as exc:
+                    # Read again under the attempt's lock and its job's: a request
+                    # still owed is sent by the poll, one another worker sent stands,
+                    # and a cancel ends the attempt; the launch fails it only when none
+                    # of them can.
+                    if not _seed_dispatch_left_to_poll(attempt):
+                        raise
+                    structlog_logger.warning(
+                        "hosted_build_dispatch_left_to_poll",
+                        job_id=str(job.id),
+                        exception_type=type(exc).__name__,
+                    )
+                    return attempt
             if harness_builds:
-                _ask_harness_to_build(job, attempt, endpoint_base_url)
+                # A build from an approved design was asked for above, once decided.
+                if not seeded_build:
+                    _ask_harness_to_build(job, attempt, endpoint_base_url)
+            elif (
+                adaptation is not None
+                and (adaptation_of(job) or {}).get("mode") != "run"
+            ):
+                # Run mode drafts in the control process; review mode is the builder's.
+                _ask_harness_to_adapt(job, attempt, endpoint_base_url)
+            elif design is not None:
+                _ask_harness_to_design(job, attempt, endpoint_base_url)
+            elif customization is not None:
+                _ask_harness_to_customize(job, attempt, endpoint_base_url)
+            if certify and not provided_bundle:
+                bundle_cache.renew_certify_claim(job)
             return attempt
+        except LaunchStopped:
+            # A Stop landed (or the job settled) during the uploads, before the guest
+            # started: the launch ends as one stopped during creation does.
+            bundle_cache.release_certify_claim_best_effort(job)
+            return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
+            bundle_cache.release_certify_claim_best_effort(job)
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
             provider_message = str(exc).lower()
@@ -3000,6 +5816,82 @@ class HostedHarnessGateway:
             attempt.job = job
             return attempt
 
+    @staticmethod
+    def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
+        """Record a just-created sandbox on its attempt, under the attempt's and job's
+        locks. The reference is always written, so a Stop whose cleanup has not run yet
+        finds the sandbox, but a stopped or settled job is never moved on: the attempt
+        only becomes PROVISIONING when no Stop was requested.
+
+        Returns whether the launch may go on.
+        """
+        with transaction.atomic():
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
+            )
+            job = locked.job
+            proceed = (
+                job.cancel_requested_at is None
+                and job.state not in _ENDED_JOB_STATES
+                and locked.cleanup_verified_at is None
+            )
+            locked.provider_ref = sandbox.id
+            fields = ["provider_ref", "updated_at"]
+            if proceed and locked.state == HostedHarnessAttempt.State.REGISTERED:
+                locked.state = HostedHarnessAttempt.State.PROVISIONING
+                fields.append("state")
+            locked.save(update_fields=fields)
+        attempt.provider_ref = locked.provider_ref
+        attempt.state = locked.state
+        attempt.job = job
+        return proceed
+
+    def _end_stopped_launch(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> HostedHarnessAttempt:
+        """End a launch whose job had a Stop requested (or settled) between creating its
+        sandbox and starting its guest: nothing more starts in the sandbox, and it is
+        deleted here. The attempt is handed back for the workflow's stop to finish.
+
+        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
+        sandbox and deletes it. A Stop whose cleanup already settled the job before the
+        sandbox was recorded (as the direct fallback cancel can) does not run again, and
+        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        """
+        try:
+            self.client.delete(sandbox, timeout=120, wait=True)
+        except Exception:  # noqa: BLE001 - logged with the sandbox to find
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                attempt.id,
+                sandbox.id,
+            )
+        attempt.job.refresh_from_db()
+        return attempt
+
+    def _complete_without_sandbox(
+        self, job: HostedHarnessJob, endpoint_base_url: str
+    ) -> HostedHarnessAttempt:
+        """Register an attempt that completed with nothing to run, and settle the job."""
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url=endpoint_base_url,
+            snapshot_name=self.client.runtime_name,
+            snapshot_digest=self.client.runtime_digest,
+        ).attempt
+        attempt.terminal_stage = "completed"
+        attempt.save(update_fields=["terminal_stage", "updated_at"])
+        attempt.job = record_cleanup(
+            attempt.id,
+            provider_ref="",
+            verified_absent=True,
+            details={"provider": self.client.name, "sandbox_created": False},
+        )
+        return attempt
+
     def _start_chat_in_sandbox(
         self,
         *,
@@ -3008,10 +5900,13 @@ class HostedHarnessGateway:
         attempt: HostedHarnessAttempt,
         sandbox,
         endpoint_base_url: str,
-    ) -> HostedHarnessConversationLease:
+        claim_ref: str,
+        start_fence: str,
+    ) -> HostedHarnessConversationLease | None:
         """Start the conversation process beside the job's existing harness process."""
+        from simulate.services.harness_designs import design_of
+
         simulator_env = _platform_simulator_material()
-        _add_scoped_guest_pin_policy(simulator_env, job)
         capability = issue_conversation_capability(
             conversation,
             endpoint_base_url=endpoint_base_url,
@@ -3020,11 +5915,16 @@ class HostedHarnessGateway:
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
             ),
-            control_only=True,
+            # A design's chat owns its workspace, so it checkpoints it: continuing a parked
+            # design starts from there. Other attempt chats store only their own state.
+            control_only=design_of(job) is None,
             runtime_name=self.client.runtime_name,
             runtime_digest=self.client.runtime_digest,
+            claim_ref=claim_ref,
+            start_fence=start_fence,
         )
-        assert capability is not None  # no claim_ref: never given up
+        if capability is None:
+            return None  # The attempt, not this chat, owns the shared sandbox.
         sandbox.fs.upload_file(
             json.dumps(
                 capability.document, sort_keys=True, separators=(",", ":")
@@ -3059,8 +5959,11 @@ class HostedHarnessGateway:
                 if overlay is not None
                 else ""
             )
+            # The builder writes held-back scenarios here, after the entrypoint's lock-down ran:
+            # only the harness's own user may read them.
             + "mkdir -p /work/authoring && "
             "chown -R svc-control:svc-control /work/authoring && "
+            "chmod -R go-rwx /work/authoring && "
             f"chmod 0600 {_CHAT_CAPABILITIES_PATH} {_CHAT_POLICY_PATH}",
             timeout=60,
         )
@@ -3077,18 +5980,15 @@ class HostedHarnessGateway:
             for name, value in simulator_env.items()
             if name
             in {
+                *ALK_GUEST_SETTINGS,
                 "ALK_HARNESS",
                 "ALK_HARNESS_MODEL",
-                "ALK_HARNESS_WORKERS_AT_ONCE",
                 "ALK_SIMULATOR_FUNDING",
-                "ALK_VOICEMAIL_SCENARIOS",
                 "AGENTCC_BASE_URL",
                 "AGENTCC_API_KEY",
                 "ALK_CLAUDE_GATEWAY_URL",
                 "ALK_CLAUDE_GATEWAY_API_KEY",
                 "CLAUDE_CODE_USE_VERTEX",
-                "ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER",
-                "ALK_CAB_GUEST_POC_PIN",
             }
         }
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
@@ -3101,8 +6001,9 @@ class HostedHarnessGateway:
                 # Settings go in the environment, never on the command line a process listing shows.
                 env=chat_exports,
                 command=(
+                    "umask 077 && "
                     "python -m fi.alk.harness.hosted_chat_entrypoint "
-                    "--job /work/job.json --source /work/source "
+                    f"--job {reviewed_builds.controller_args(job)} --source /work/source "
                     "--workspace /work/authoring "
                     f"--capabilities {_CHAT_CAPABILITIES_PATH} "
                     f"--policy {_CHAT_POLICY_PATH}"
@@ -3133,6 +6034,8 @@ class HostedHarnessGateway:
         Liveness is the process's own command polling, not a provider probe, and no provider
         call is made while the conversation row is locked.
         """
+        from simulate.services.harness_designs import design_of
+
         terminal_states = {
             HostedHarnessJob.State.COMPLETED,
             HostedHarnessJob.State.FAILED,
@@ -3160,16 +6063,31 @@ class HostedHarnessGateway:
             )
             if attempt is None:
                 return None
+            if chat_held(attempt) or seed_decision_pending(attempt):
+                # A seeded build's builder opens only once the build command has accepted
+                # the handed design; messages stay queued until its dispatch is decided,
+                # by the launch or by a later poll.
+                return None
+            if attempt.terminal_stage == "failed":
+                # Already failed and ended by its next poll: chat waits for the attempt
+                # after it, so no message is taken by this one.
+                return None
         now = timezone.now()
         claim_ref = f"pending:{uuid.uuid4()}"
-        claim_hash = hashlib.sha256(claim_ref.encode()).hexdigest()
+        # The provider ref changes when the capability is issued; the fence still
+        # identifies this starter on either side of that handoff.
+        start_fence = secrets.token_urlsafe(32)
+        fence_hash = hash_secret(start_fence)
         retired_ref = ""
         with transaction.atomic():
-            conversation = (
-                HostedHarnessConversation.no_workspace_objects.select_for_update().get(
-                    id=conversation.id
-                )
+            locked_chat = (
+                HostedHarnessConversation.no_workspace_objects.select_for_update()
+                .filter(id=conversation.id)
+                .first()
             )
+            if locked_chat is None:
+                return None  # Cleanup retired the chat while its start was queued.
+            conversation = locked_chat
             lease = (
                 HostedHarnessConversationLease.no_workspace_objects.select_for_update()
                 .filter(conversation=conversation)
@@ -3208,11 +6126,11 @@ class HostedHarnessGateway:
                     conversation=conversation,
                     defaults={
                         "attempt": attempt,
-                        "control_only": attempt is not None,
+                        "control_only": attempt is not None and design_of(job) is None,
                         "provider_ref": claim_ref,
                         "state": HostedHarnessConversationLease.State.STARTING,
-                        "token_hash": claim_hash,
-                        "fence_hash": claim_hash,
+                        "token_hash": hash_secret(claim_ref),
+                        "fence_hash": fence_hash,
                         "expires_at": now + timedelta(minutes=10),
                         "heartbeat_at": now,
                         "command_watermark": conversation.command_acked_through,
@@ -3248,6 +6166,8 @@ class HostedHarnessGateway:
                         request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
                     ),
                     endpoint_base_url=endpoint_base_url,
+                    claim_ref=claim_ref,
+                    start_fence=start_fence,
                 )
             started = self._start_chat_sandbox(
                 job,
@@ -3255,21 +6175,25 @@ class HostedHarnessGateway:
                 endpoint_base_url=endpoint_base_url,
                 agent_version=wanted,
                 claim_ref=claim_ref,
+                start_fence=start_fence,
             )
         except Exception as exc:
-            HostedHarnessConversationLease.no_workspace_objects.filter(
-                conversation=conversation,
-                state=HostedHarnessConversationLease.State.STARTING,
-            ).update(state=HostedHarnessConversationLease.State.EXPIRED)
-            if getattr(exc, "code", None) == "authoring_artifacts_not_found":
-                retire_without_saved_workspace(conversation.id)
-                raise
-            HostedHarnessConversation.no_workspace_objects.filter(
-                id=conversation.id
-            ).update(
-                state=HostedHarnessConversation.State.DEGRADED,
-                updated_at=timezone.now(),
+            code = getattr(exc, "code", None)
+            self._fail_chat_start(
+                conversation.id,
+                fence_hash,
+                missing_workspace=code == "authoring_artifacts_not_found",
             )
+            if attempt is not None and isinstance(exc, SandboxNotFoundError):
+                # The build's sandbox is gone for good: record the loss so the job ends or
+                # retries, instead of recovery restarting this chat on it forever.
+                self.reconcile_completed(attempt)
+                raise HostedHarnessError(
+                    "conversation_attempt_sandbox_gone",
+                    "the build's sandbox no longer exists",
+                    status_code=409,
+                    retryable=False,
+                ) from exc
             if isinstance(exc, HostedHarnessError):
                 raise
             raise HostedHarnessError(
@@ -3288,9 +6212,66 @@ class HostedHarnessGateway:
             )
         return started
 
-    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> None:
+    @staticmethod
+    @transaction.atomic
+    def _fail_chat_start(
+        conversation_id: Any, fence_hash: str, *, missing_workspace: bool
+    ) -> None:
+        # Take the chat lock before its lease, just as a new starter does.
+        chat = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .filter(id=conversation_id)
+            .first()
+        )
+        if chat is None:
+            return
+        failed = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=chat,
+            state=HostedHarnessConversationLease.State.STARTING,
+            fence_hash=fence_hash,
+        ).update(state=HostedHarnessConversationLease.State.EXPIRED)
+        if failed:
+            if missing_workspace:
+                retire_without_saved_workspace(chat.id)
+            else:
+                chat.state = HostedHarnessConversation.State.DEGRADED
+                chat.save(update_fields=["state", "updated_at"])
+
+    def _discard_unclaimed_sandbox(
+        self,
+        conversation: HostedHarnessConversation,
+        claim_ref: str | None,
+        provider_ref: str,
+    ) -> None:
+        """Hand a late sandbox back to cleanup without changing a newer claim."""
+        if claim_ref is not None:
+            retired = HostedHarnessConversationLease._base_manager.filter(
+                conversation_id=conversation.id,
+                conversation__deleted=True,
+                state=HostedHarnessConversationLease.State.EXPIRED,
+            )
+            try:
+                handed_back = retired.filter(provider_ref=claim_ref).update(
+                    provider_ref=provider_ref
+                )
+            except (DatabaseError, InterfaceError):
+                # The lease may be unavailable; cleanup by provider ID needs no DB.
+                logger.exception("Could not return sandbox to its retired lease")
+                handed_back = 0
+            if handed_back:
+                if self._delete_chat_sandbox(provider_ref, conversation.id):
+                    retired.filter(provider_ref=provider_ref).update(provider_ref="")
+                return  # Otherwise the draft sweep still owns this retired lease.
+        stop_detached_sandbox(
+            conversation.id,
+            provider_ref,
+            delete_now=lambda: self._delete_chat_sandbox(provider_ref, conversation.id),
+        )
+
+    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
+        """True if the provider confirmed deletion or the sandbox was already gone."""
         try:
-            self.client.delete(
+            return self.client.delete(
                 self.client.get(
                     provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
                 ),
@@ -3298,12 +6279,29 @@ class HostedHarnessGateway:
                 wait=True,
             )
         except SandboxNotFoundError:
-            pass
+            return True
         except Exception:
             logger.exception(
                 "retired conversation sandbox deletion failed conversation=%s",
                 conversation_id,
             )
+            return False
+
+    def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
+        """Dispose of a sandbox that failed setup after taking the start claim."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+        except SandboxNotFoundError:
+            return
+        except Exception:
+            logger.exception(
+                "Failed chat sandbox cleanup conversation=%s", conversation_id
+            )
+        stop_detached_sandbox(conversation_id, ref)
 
     def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
         """Keep a chat sandbox for the idle window after the user's latest message."""
@@ -3335,6 +6333,7 @@ class HostedHarnessGateway:
         endpoint_base_url: str,
         agent_version: Any = None,
         claim_ref: str | None = None,
+        start_fence: str | None = None,
     ) -> HostedHarnessConversationLease | None:
         """Restore the latest workspace checkpoint into a sandbox of chat's own.
 
@@ -3345,6 +6344,7 @@ class HostedHarnessGateway:
         workspace_archive = chat_workspace_for(
             job, conversation, chat_state=load_workspace_archive(conversation)
         )
+        reviewed = reviewed_builds.chat_launch_material(job, workspace_archive)
         control_only = workspace_archive is None
         if workspace_archive is None:
             workspace_archive = _empty_workspace_archive()
@@ -3369,14 +6369,27 @@ class HostedHarnessGateway:
             job.payload = payload
         source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
         simulator_env = _platform_simulator_material()
-        _add_scoped_guest_pin_policy(simulator_env, job)
         platform_host = _hostname_from_url(endpoint_base_url)
+        browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
             job.payload,
             {},
             simulator_env,
             platform_host,
+            browser_sites=browser_sites,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
@@ -3392,16 +6405,20 @@ class HostedHarnessGateway:
             labels={
                 "futureagi.job": str(job.id),
                 "futureagi.conversation": str(conversation.id),
+                **_surface_launch_labels(
+                    job.payload, contract=authored_contract_data(job)
+                ),
             },
             allowed_domains=tuple(sorted(allowed_domains)),
         )
 
-        sandbox = None
+        sandbox = self.client.create(
+            launch_spec,
+            timeout=self.client.create_timeout_seconds,
+        )
+        capability = None
+        started = False
         try:
-            sandbox = self.client.create(
-                launch_spec,
-                timeout=self.client.create_timeout_seconds,
-            )
             capability = issue_conversation_capability(
                 conversation,
                 endpoint_base_url=endpoint_base_url,
@@ -3413,23 +6430,28 @@ class HostedHarnessGateway:
                 runtime_digest=self.client.runtime_digest,
                 agent_version=agent_version,
                 claim_ref=claim_ref,
+                start_fence=start_fence,
             )
             if capability is None:
-                self._delete_chat_sandbox(str(sandbox.id), conversation.id)
                 return None
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
-            sandbox.fs.upload_file(
-                json.dumps(
-                    _with_used_scenario_keys(
+            shared = _with_used_scenario_keys(
+                _with_browser_allowed_sites(
+                    _with_egress_allowed_hosts(
                         _with_simulation_mark(
                             guest_job_document(job.payload), simulation_mark
                         ),
-                        job,
+                        allowed_domains,
                     ),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode(),
+                    browser_sites,
+                ),
+                job,
+            )
+            if reviewed:
+                reviewed.stage(sandbox, shared)
+            sandbox.fs.upload_file(
+                json.dumps(shared, sort_keys=True, separators=(",", ":")).encode(),
                 "/work/job.json",
             )
             sandbox.fs.upload_file(
@@ -3439,6 +6461,11 @@ class HostedHarnessGateway:
                 _CHAT_CAPABILITIES_PATH,
             )
             sandbox.fs.upload_file(_CHAT_POLICY, _CHAT_POLICY_PATH)
+            # A rebuild onto a provider agent's version sees that version's
+            # definition, not whatever the build fetched.
+            profile = _provider_profile_bytes(agent_version)
+            if profile is not None:
+                sandbox.fs.upload_file(profile, _PROVIDER_PROFILE_PATH)
             from simulate.services import evidence_drafts
 
             # An evidence drafting chat reads its redacted evidence from outside the
@@ -3469,7 +6496,8 @@ class HostedHarnessGateway:
                     else ""
                 )
                 + f"chmod 0600 /work/job.json {_CHAT_CAPABILITIES_PATH} "
-                f"{_CHAT_POLICY_PATH}",
+                f"{_CHAT_POLICY_PATH}"
+                + (f" && {reviewed_builds.PRIVATE_PERMISSIONS}" if reviewed else ""),
                 timeout=120,
             )
             if prepared.exit_code:
@@ -3483,18 +6511,7 @@ class HostedHarnessGateway:
             chat_exports = {
                 name: value
                 for name, value in simulator_env.items()
-                if name
-                in {
-                    "ALK_HARNESS",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "CLAUDE_CODE_USE_VERTEX",
-                    "ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER",
-                    "ALK_CAB_GUEST_POC_PIN",
-                }
+                if name in MODEL_ROUTING_EXPORTS
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
@@ -3507,7 +6524,7 @@ class HostedHarnessGateway:
                     env=chat_exports,
                     command=(
                         "python -m fi.alk.harness.hosted_chat_entrypoint "
-                        "--job /work/job.json --source /work/source "
+                        f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
                         "--workspace /work/authoring "
                         f"--capabilities {_CHAT_CAPABILITIES_PATH} "
                         f"--policy {_CHAT_POLICY_PATH}"
@@ -3518,17 +6535,16 @@ class HostedHarnessGateway:
             )
             sandbox.fs.upload_file(str(command.cmd_id).encode(), _CHAT_COMMAND_ID_FILE)
             record_runtime_started(conversation)
+            started = True
             return capability.lease
-        except Exception:
-            if sandbox is not None:
-                try:
-                    self.client.delete(sandbox, timeout=120, wait=True)
-                except Exception:
-                    logger.exception(
-                        "conversation sandbox cleanup failed conversation=%s",
-                        conversation.id,
+        finally:
+            if not started:
+                if capability is None:
+                    self._discard_unclaimed_sandbox(
+                        conversation, claim_ref, str(sandbox.id)
                     )
-            raise
+                else:
+                    self._discard_failed_chat_sandbox(sandbox, conversation.id)
 
     @staticmethod
     def _capture_diagnostics(
@@ -3549,7 +6565,13 @@ class HostedHarnessGateway:
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                # A path-B run's trainer key is scrubbed from the sandbox's logs too.
+                policy = policy_launch(attempt.job)
+                if policy is not None:
+                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
@@ -3617,8 +6639,12 @@ class HostedHarnessGateway:
             final=command.exit_code is not None,
         )
         if capture is not None:
-            observation["logs"] = capture.entrypoint_log[-8000:]
+            observation["logs"] = capture.entrypoint_log[-GUEST_LOG_CHARS:]
             observation["process_logs"] = capture.process_logs[-16000:]
+        if command.exit_code == 78:
+            observation["failure_cause"] = self._guest_failure_cause(attempt, sandbox)
+        if command.exit_code:
+            observation["refusal_file"] = read_failure_file(sandbox)
         if command.exit_code is not None:
             # Keep the bounded failure tails in the worker log as well as the durable S3
             # snapshot so an operator can diagnose a run from either surface.
@@ -3630,6 +6656,31 @@ class HostedHarnessGateway:
                 observation["process_logs"],
             )
         return observation
+
+    @staticmethod
+    def _guest_failure_cause(attempt: HostedHarnessAttempt, sandbox) -> object:
+        """The cause the guest recorded after exit 78, unchecked; ``None`` when it recorded
+        none, an older image wrote no file, or the read fails. The guest wrote it, so the read
+        is bounded, and a failed read never changes the attempt's outcome."""
+        try:
+            read = sandbox.process.exec(
+                f"head -c {_FAILURE_CAUSE_MAX_BYTES} {_FAILURE_CAUSE_PATH} 2>/dev/null",
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - the cause is optional; the exit code decides
+            logger.exception(
+                "could not read the guest failure cause attempt=%s", attempt.id
+            )
+            return None
+        if read.exit_code:
+            return None
+        try:
+            body = json.loads(str(read.result or ""))
+        except ValueError:
+            # The guest wrote this file; what it holds is the guest's, not a platform fault.
+            logger.warning("unreadable guest failure cause attempt=%s", attempt.id)
+            return None
+        return body.get("cause") if isinstance(body, dict) else None
 
     @staticmethod
     def _sync_offline_control(attempt: HostedHarnessAttempt, sandbox) -> None:
@@ -3857,14 +6908,17 @@ class HostedHarnessGateway:
     @staticmethod
     def _sync_authoring_progress(attempt: HostedHarnessAttempt, sandbox) -> None:
         """Expose safe in-sandbox authoring outputs while the unified command is running."""
+        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+        if reviewed_builds.sourced(job):
+            # Snapshot-backed builds publish the suite only after the complete bundle is verified.
+            return
 
         def _json(path: str):
             try:
-                return json.loads(
-                    sandbox.fs.download_file(
-                        path, _PROGRESS_FILE_TIMEOUT_SECONDS
-                    ).decode("utf-8")
-                )
+                body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+                if len(body) > 8 * 1024 * 1024:
+                    return None
+                return json.loads(body.decode("utf-8"))
             except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
                 return None
 
@@ -3915,6 +6969,18 @@ class HostedHarnessGateway:
             return ""
 
         contract = _json("/work/authoring/contract.json")
+        if (
+            isinstance(contract, dict)
+            and approved_design_ignored(job, contract)
+            and platform_set_failure(attempt) is None
+        ):
+            # Read now: the sandbox, and what the builder left in it, is deleted next.
+            receipt = _seed_receipt(sandbox)
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
+            )
+            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
+            return
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -3926,24 +6992,39 @@ class HostedHarnessGateway:
             )
         authored_bundle = _json("/work/authoring/environment-bundle/manifest.json")
         sub_goals = _json("/work/authoring/sub_goals.json")
+        call_actors = all_actors(_json("/work/authoring/actors.json"))
         bundle = _json("/work/bundle/manifest.json")
         # Written when the world is sealed, so it appears later than the authoring
         # documents above and only once a store has actually been built.
         build_output = _json("/work/artifacts/build.json")
+        source_model = _json("/work/authoring/generic-harness/source-model.json")
+        tool_certification = _json(
+            "/work/authoring/generic-harness/tool-certification.json"
+        )
         # Read on every poll, so a sandbox deleted later still leaves its last known total.
         cli_spend = _json(_AUTHORING_SPEND_PATH)
         builder_spend = _json(_BUILDER_SPEND_PATH)
         coverage = _json("/work/authoring/coverage.json")
+        build_yield = _json("/work/authoring/generic-harness/yield.json")
         invariants = _json("/work/authoring/source-data-invariants.json")
         certified = _json("/work/authoring/generic-harness/certification.json")
+        cua_certification = _json(
+            "/work/authoring/generic-harness/cua-certification.json"
+        )
+        procedural_coverage = _json(
+            "/work/authoring/generic-harness/procedural-coverage.json"
+        )
         _read_harness_usage(attempt, sandbox)
-        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
         metadata = (job.payload or {}).get("metadata") or {}
         if not metadata.get("simulation_only"):
             _record_harness_spend(
                 job, attempt.attempt_number, cli=cli_spend, builder=builder_spend
             )
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.archives import (
+            AUTHORING_KEY_ROOTS,
+            own_key,
+        )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
         scenarios = _json(
@@ -3951,17 +7032,19 @@ class HostedHarnessGateway:
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
-        if (
-            bundle_cache.wants_fill(job, attempt.attempt_number)
-            and isinstance(bundle, dict)
-            and _json("/work/runtime-validation.json") is not None
-        ):
-            bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
-            job.refresh_from_db(fields=["payload"])
+        if bundle_cache.wants_fill(job, attempt.attempt_number):
+            if (
+                isinstance(bundle, dict)
+                and _json("/work/runtime-validation.json") is not None
+            ):
+                bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
+                job.refresh_from_db(fields=["payload"])
+            else:
+                bundle_cache.renew_certify_claim(job)
         authoring_complete = (
             isinstance(bundle, dict)
             and isinstance(scenarios, list)
-            and len(scenarios) == job.scenario_count
+            and len(scenarios) == scenarios_to_build(job, build_yield)
         )
 
         # Unified hosted execution authors the contract/world/scenarios in the same
@@ -3972,21 +7055,52 @@ class HostedHarnessGateway:
         # A chat "add scenarios" extend re-authors the SAME RunTest up to N+delta, so it must
         # re-freeze even though a key already exists — gated on its one-shot marker.
         # freeze_authoring_archive clears that marker in the same save.
+        # A key not written for this job counts as none, so the build freezes its own.
         attempt_number = int(getattr(attempt, "attempt_number", None) or 1)
+        frozen_key = own_key(
+            job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS
+        )
+        # Validation writes the source-data invariant review and the certificate after
+        # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
+        # a later certify-only check refuses it. Freeze again once they change.
+        evidence = _late_evidence_digest(invariants, certified)
+        late_evidence = bool(
+            frozen_key
+            and job.environment_id is None
+            and evidence
+            and metadata.get(_FROZEN_EVIDENCE_KEY) != evidence
+        )
+        # The upload already has an own key, but it is not the certified snapshot.
+        # Consume this marker in the same save that freezes/records the certified archive.
+        certificate = (
+            _json("/work/runtime-validation.json")
+            if metadata.get("provided_bundle")
+            else None
+        )
+        provided_bundle_complete = bool(
+            metadata.get("provided_bundle")
+            and not metadata.get("provided_bundle_recorded")
+            and isinstance(bundle, dict)
+            and bundle.get("digest") == job.bundle_digest
+            and isinstance(certificate, dict)
+            and str(certificate.get("status", "")).lower() in {"certified", "passed"}
+        )
         if (
             authoring_complete
             and (
-                not metadata.get("authoring_object_key")
+                not frozen_key
                 or metadata.get("scenario_extend")
+                or provided_bundle_complete
+                or late_evidence
             )
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
                 packed = sandbox.process.exec(
-                    "cd /work/authoring && "
-                    "[ -f contract.json ] && [ -d scenarios ] && "
-                    "tar -czf /tmp/authoring-rerun.tar.gz "
-                    "--exclude=__pycache__ --exclude=./cost.json .",
+                    "umask 077; "
+                    "[ -f /work/authoring/contract.json ] && "
+                    "[ -d /work/authoring/scenarios ] && "
+                    + _authoring_archive_command("/tmp/authoring-rerun.tar.gz"),
                 )
                 if packed.exit_code:
                     raise RuntimeError(str(packed.result or "authoring pack failed"))
@@ -3997,7 +7111,10 @@ class HostedHarnessGateway:
                     extending=bool(metadata.get("scenario_extend")),
                     proved_since=getattr(attempt, "created_at", None),
                 )
+                if evidence:
+                    _note_frozen_evidence(job, evidence)
                 job.refresh_from_db()
+                store_build_contract(job, archive=body)
             except Exception:  # noqa: BLE001 - retry on the next poll; do not abort calls
                 logger.exception(
                     "could not freeze unified authoring snapshot job=%s attempt=%s",
@@ -4006,18 +7123,6 @@ class HostedHarnessGateway:
                 )
                 _note_freeze_failure(job, attempt_number)
                 job.refresh_from_db()
-        outputs = authoring_stage_outputs(
-            contract,
-            environment,
-            scenarios,
-            bundle if isinstance(bundle, dict) else authored_bundle,
-            sub_goals=sub_goals,
-            build_output=build_output,
-            coverage=coverage,
-        )
-        activities = _activity_events()
-        if activities:
-            outputs.append({"kind": "activity", "events": activities})
         if isinstance(scenarios, list) and scenarios:
             from simulate.services.harness_scenarios import index_scenarios
 
@@ -4031,13 +7136,38 @@ class HostedHarnessGateway:
                 )
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
+        if isinstance(procedural_coverage, Mapping):
+            procedural_coverage = _archive_unsolvable_scenarios(
+                job, scenarios, procedural_coverage
+            )
+        outputs = authoring_stage_outputs(
+            contract,
+            environment,
+            scenarios,
+            bundle if isinstance(bundle, dict) else authored_bundle,
+            sub_goals=sub_goals,
+            build_output=build_output,
+            coverage=coverage,
+            call_actors=call_actors,
+            build_yield=build_yield,
+            source_model=source_model,
+            tool_certification=tool_certification,
+            cua_certification=cua_certification,
+            procedural_coverage=procedural_coverage,
+        )
+        activities = _activity_events()
+        if activities:
+            outputs.append({"kind": "activity", "events": activities})
+        outputs = _postgres_json_safe(outputs)
         stage = "understanding_agent"
         if isinstance(contract, dict):
             stage = "generating_environment"
         if isinstance(environment, dict):
             stage = "generating_scenarios"
         if isinstance(scenarios, list):
-            written = len(scenarios) >= (job.scenario_count or len(scenarios))
+            written = len(scenarios) >= (
+                scenarios_to_build(job, build_yield) or len(scenarios)
+            )
             world_ir = _json("/work/authoring/generic-harness/world-ir.json")
             if certified is not None:
                 stage = "validating_scenarios"
@@ -4124,7 +7254,9 @@ class HostedHarnessGateway:
         job.payload = locked.payload
         job.updated_at = locked.updated_at
 
-    def _recover_offline_delivery(self, attempt: HostedHarnessAttempt) -> bool:
+    def _recover_offline_delivery(
+        self, attempt: HostedHarnessAttempt, *, within: float | None = None
+    ) -> bool:
         """Replay the guest's durable outbound mirror through normal ingestion.
 
         Some Daytona organizations enforce their own outbound allow-list and reject a
@@ -4132,15 +7264,33 @@ class HostedHarnessGateway:
         cannot POST results to the platform.  Because the control plane owns the sandbox, recover
         the signed, redacted wire records before cleanup instead of converting a completed run
         into ``evidence_undeliverable``.
+
+        ``within`` bounds recovery by that many seconds (a Stop's seal window): the
+        sandbox lookup, the tar exec and the download each get a timeout of at most
+        what is left, and a provider call or a downloaded chunk with under a second
+        left raises ``TimeoutError``. Replay then stops before the next spool entry
+        once the window has passed and returns ``False``; an ingestion already
+        started runs to its end.
         """
 
+        stop_at = None if within is None else time.monotonic() + within
+
+        def bounded(cap: int) -> int:
+            if stop_at is None:
+                return cap
+            left = int(stop_at - time.monotonic())
+            if left < 1:
+                raise TimeoutError("offline delivery recovery window ended")
+            return min(cap, left)
+
         sandbox = self.client.get(
-            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+            str(attempt.provider_ref),
+            request_timeout=bounded(_PROVIDER_POLL_TIMEOUT_SECONDS),
         )
         packed = sandbox.process.exec(
-            "test -d /work/outbound-spool && "
+            "umask 077; test -d /work/outbound-spool && "
             "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool",
-            timeout=120,
+            timeout=bounded(120),
         )
         if packed.exit_code:
             return False
@@ -4150,13 +7300,14 @@ class HostedHarnessGateway:
         # seek in a gzip stream would re-inflate it from the first byte.
         with tempfile.TemporaryFile() as tar:
             chunks = sandbox.fs.download_file_stream(
-                "/tmp/offline-outbound.tar.gz", 180
+                "/tmp/offline-outbound.tar.gz", bounded(180)
             )
             inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
             received = 0
             inflated = 0
             try:
                 for chunk in chunks:
+                    bounded(1)  # A stream still running past the window stops here.
                     received += len(chunk)
                     if received > max_bytes:
                         raise HostedHarnessError(
@@ -4191,11 +7342,24 @@ class HostedHarnessGateway:
                 raise EOFError("offline outbound archive is truncated")
             tar.seek(0)
             with tarfile.open(fileobj=tar, mode="r:") as archive:
-                return self._replay_offline_spool(attempt, archive, max_bytes)
+                return self._replay_offline_spool(
+                    attempt, archive, max_bytes, stop_at=stop_at
+                )
 
     def _replay_offline_spool(
-        self, attempt: HostedHarnessAttempt, archive: tarfile.TarFile, max_bytes: int
+        self,
+        attempt: HostedHarnessAttempt,
+        archive: tarfile.TarFile,
+        max_bytes: int,
+        *,
+        stop_at: float | None = None,
     ) -> bool:
+        """Ingest the spool's artifacts, events, receipts and manifest, in that order.
+
+        With ``stop_at`` (a ``time.monotonic()`` deadline) no further entry starts once
+        it has passed: what was replayed stays, the rest (the manifest included) is
+        left out, and this returns ``False``.
+        """
         from simulate.services.hosted_harness_ingestion import (
             ingest_artifact,
             ingest_event_batch,
@@ -4235,11 +7399,27 @@ class HostedHarnessGateway:
                 raise ValueError(f"{name} must contain an object")
             return value
 
+        def window_ended(entry: str) -> bool:
+            if stop_at is None or time.monotonic() < stop_at:
+                return False
+            # The end state is decided from the persisted results: a receipt not
+            # replayed leaves its result missing, and the Run canceled, only if that
+            # result did not already arrive live. Cutting only the manifest leaves no
+            # result missing, so the Run stays completed when every result is in.
+            logger.warning(
+                "hosted offline replay stopped at its window attempt=%s before=%s",
+                attempt.id,
+                entry,
+            )
+            return True
+
         artifact_prefix = "outbound-spool/artifacts/"
         recovered_by_scenario: dict[str, list[str]] = {}
         for name in sorted(members):
             if not name.startswith(artifact_prefix) or not name.endswith(".json"):
                 continue
+            if window_ended(name):
+                return False
             metadata = json_file(name)
             digest = str(metadata["digest"])
             ingest_artifact(
@@ -4256,6 +7436,8 @@ class HostedHarnessGateway:
             )
 
         events_name = "outbound-spool/events.spool.jsonl"
+        if events_name in members and window_ended(events_name):
+            return False
         events_body = read(events_name) if events_name in members else b""
         events = [
             json.loads(line)
@@ -4263,6 +7445,8 @@ class HostedHarnessGateway:
             if line.strip()
         ]
         for offset in range(0, len(events), 100):
+            if window_ended(f"{events_name}@{offset}"):
+                return False
             ingest_event_batch(attempt, events[offset : offset + 100])
 
         receipt_prefix = "outbound-spool/receipts/"
@@ -4272,6 +7456,8 @@ class HostedHarnessGateway:
             if name.startswith(receipt_prefix) and name.endswith(".json")
         ]
         for name in receipts:
+            if window_ended(name):
+                return False
             receipt = json_file(name)
             ingest_result_receipt(
                 attempt,
@@ -4284,7 +7470,7 @@ class HostedHarnessGateway:
             )
 
         manifest_name = "outbound-spool/manifest.json"
-        if manifest_name not in members:
+        if manifest_name not in members or window_ended(manifest_name):
             return False
         manifest = json_file(manifest_name)
         ingest_manifest(attempt, manifest, digest_body=manifest)
@@ -4300,48 +7486,81 @@ class HostedHarnessGateway:
         )
         return True
 
-    def cancel(self, job: HostedHarnessJob, *, reason: str) -> HostedHarnessJob:
+    def cancel(
+        self, job: HostedHarnessJob, *, reason: str, await_seal: bool = False
+    ) -> HostedHarnessJob:
+        """Stop the job and remove its sandbox; `await_seal` (the cancel activity only, never a request) first waits,
+        bounded, for the guest to seal the call in flight."""
+        from simulate.services.harness_cancel import (
+            Confirmation,
+            confirm_cancel,
+            record_confirmation,
+            stop_pending,
+        )
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        bundle_cache.release_certify_claim_best_effort(job)
+        if not hang_up_failed:
+            confirm_cancel(job)
+        elif stop_pending(job):
+            # The phone rooms may still be open: the stop is not confirmed as ended.
+            # A later Stop whose hang-up succeeds confirms it.
+            record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+        return job
+
+    def _cancel(
+        self, job: HostedHarnessJob, *, reason: str, await_seal: bool = False
+    ) -> tuple[HostedHarnessJob, bool]:
+        """Stop the job; also say whether a best-effort phone hang-up failed."""
         from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
-        validate_cancellation_reason(reason)
-        settled = HostedHarnessAttempt.no_workspace_objects.filter(
-            job=job,
-            attempt_number=job.current_attempt_number,
-            cleanup_verified_at__isnull=False,
-        ).exists()
-        if settled:
-            # A prior platform version considered sandbox absence sufficient cleanup.
-            # Re-run the idempotent telephony backstop so cancelling such a job again
-            # also repairs an orphaned SIP call.
-            cleanup_hosted_phone_rooms(job)
-            return job
         job = request_cancellation(job, reason)
         attempt = HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
         ).first()
-        if attempt is None or not attempt.provider_ref:
-            cleanup_hosted_phone_rooms(job)
-            if attempt is not None:
-                attempt.terminal_stage = "canceled"
-                attempt.terminal_reason = reason
-                attempt.terminal_failure = None
-                attempt.save(
-                    update_fields=[
-                        "terminal_stage",
-                        "terminal_reason",
-                        "terminal_failure",
-                        "updated_at",
-                    ]
+
+        # Where no sandbox is left to hold the stop open, the job is settled first and
+        # the phone rooms are closed best effort after, so a failing hangup can never
+        # leave the job stuck in cleaning_up. A failed hangup is reported back, so the
+        # stop is recorded as a failed cleanup, not as ended.
+        def hang_up_best_effort() -> bool:
+            try:
+                cleanup_hosted_phone_rooms(job)
+            except Exception:
+                logger.exception(
+                    "hosted phone cleanup failed after stop job=%s", job.id
                 )
+                return True
+            return False
+
+        if attempt is not None and attempt.cleanup_verified_at is not None:
+            # Sandbox absence does not prove the phone call or the job ended. A Stop
+            # during retry backoff lands here, with the last attempt already cleaned.
+            if job.state not in _ENDED_JOB_STATES:
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref=attempt.provider_ref or "",
+                    verified_absent=True,
+                )
+            return job, hang_up_best_effort()
+        if attempt is None or not attempt.provider_ref:
+            if attempt is None and job.state in _ENDED_JOB_STATES:
+                return job, hang_up_best_effort()
+            if attempt is not None:
+                self._mark_attempt_canceled(attempt, reason, clear_failure=True)
                 forget_attempt_redaction_values(attempt.id)
-                return record_cleanup(
+                settled = record_cleanup(
                     attempt.id,
                     provider_ref="",
                     verified_absent=True,
-                    details={"provider": self.client.name, "sandbox_created": False},
+                    details={
+                        # No `client` when no sandbox provider is configured: a stop needs none here.
+                        "provider": getattr(getattr(self, "client", None), "name", ""),
+                        "sandbox_created": False,
+                    },
                 )
-            from simulate.models import CallExecution, TestExecution
-
+                return settled, hang_up_best_effort()
             job.state = HostedHarnessJob.State.CANCELED
             job.current_stage = HostedHarnessJob.State.CANCELED
             job.terminal_at = timezone.now()
@@ -4372,8 +7591,13 @@ class HostedHarnessGateway:
                     status=CallExecution.CallStatus.CANCELLED,
                     completed_at=job.terminal_at,
                 )
-            return job
+            from simulate.services.harness_versioning.validation import on_terminal
 
+            on_terminal(job)
+            return job, hang_up_best_effort()
+
+        if self._provider_error is not None:
+            raise self._provider_error
         # Hang up the PSTN leg before any provider call. Reconnecting to or
         # deleting a remote sandbox can take tens of seconds, while Stop must
         # disconnect the caller promptly. This pass is best effort because the
@@ -4392,17 +7616,16 @@ class HostedHarnessGateway:
             # Sandbox deletion and SIP hangup are separate provider boundaries.
             # A missing sandbox therefore does not prove that the call ended.
             cleanup_hosted_phone_rooms(job)
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.save(
-                update_fields=["terminal_stage", "terminal_reason", "updated_at"]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=False)
             forget_attempt_redaction_values(attempt.id)
-            return record_cleanup(
-                attempt.id,
-                provider_ref=str(attempt.provider_ref),
-                verified_absent=True,
-                details={"provider": self.client.name, "already_absent": True},
+            return (
+                record_cleanup(
+                    attempt.id,
+                    provider_ref=str(attempt.provider_ref),
+                    verified_absent=True,
+                    details={"provider": self.client.name, "already_absent": True},
+                ),
+                False,
             )
         try:
             try:
@@ -4415,7 +7638,7 @@ class HostedHarnessGateway:
                     # but not this shell's own command line. An unbracketed `pkill -f`
                     # can terminate its invoking shell before cleanup reaches deletion.
                     "pkill -TERM -f '[f]i.alk.harness.hosted_entrypoint' || true",
-                    timeout=30,
+                    timeout=_CANCEL_SIGNAL_TIMEOUT_SECONDS,
                 )
             except Exception:
                 logger.exception(
@@ -4425,25 +7648,121 @@ class HostedHarnessGateway:
         finally:
             # Guest signaling is best effort. Provider deletion is the cleanup
             # contract and must still run when the guest control channel is gone.
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.terminal_failure = None
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_reason",
-                    "terminal_failure",
-                    "updated_at",
-                ]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=True)
 
-        return self._delete_and_record(
+        # The guest seals the call in flight with what it kept before its sandbox goes; off the request path only.
+        if await_seal:
+            self._await_guest_seal(attempt)
+        deleted = self._delete_and_record(
             attempt,
             # Re-run after sandbox termination to close the create/delete race. Do
             # not record cleanup complete until room absence is independently
             # verified. A transient failure is retried through SandboxNotFound.
             after_provider_cleanup=lambda: cleanup_hosted_phone_rooms(job),
         )
+        return deleted, False
+
+    @staticmethod
+    def _mark_attempt_canceled(
+        attempt: HostedHarnessAttempt, reason: str, *, clear_failure: bool
+    ) -> None:
+        """Record a Stop on an unfinished attempt. One that already completed (only its
+        sandbox is being torn down) keeps its ending, so the job stays COMPLETED."""
+        if attempt.terminal_stage == "completed":
+            return
+        attempt.terminal_stage = "canceled"
+        attempt.terminal_reason = reason
+        fields = ["terminal_stage", "terminal_reason", "updated_at"]
+        if clear_failure:
+            attempt.terminal_failure = None
+            fields.append("terminal_failure")
+        attempt.save(update_fields=fields)
+
+    def _await_guest_seal(self, attempt: HostedHarnessAttempt) -> None:
+        """Wait, bounded, until every call of this job still in flight has its receipt or the attempt's terminal
+        event arrived. Never raises; a retried cancel never waits twice.
+
+        A guest that completed is waited on until every result it sent is in, its
+        offline spool replayed first in the same window."""
+
+        def in_flight() -> bool:
+            # Pending too: a call under way may read pending until its "scenario started" event arrives with the receipt.
+            sealed = current_run_receipts(attempt.job).filter(
+                execution_id=OuterRef("pk")
+            )
+            return HostedHarnessExecution.objects.filter(
+                ~Exists(sealed),
+                job_id=attempt.job_id,
+                call_execution__status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).exists()
+
+        # A guest that already reported completed (a Stop during its teardown) is
+        # waited on for the results it sent, not for its ending: the Run then ends
+        # COMPLETED only with every result in (see record_cleanup).
+        completed = attempt.terminal_stage == "completed"
+
+        def results_missing() -> bool:
+            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+
+        try:
+            if not (results_missing() if completed else in_flight()):
+                return
+            key = f"hosted-cancel-seal:{attempt.id}"
+            try:
+                if cache.get(key):
+                    return
+                cache.set(key, True, timeout=3600)
+            except Exception:  # noqa: BLE001 - any cache backend's failure; the seal still gets its wait
+                # Without the cache a retry may wait again.
+                logger.warning(
+                    "hosted_cancel_seal_cache_unavailable attempt=%s", attempt.id
+                )
+            deadline = time.monotonic() + _cancel_seal_seconds()
+            if completed:
+                self._recover_spool_on_stop(attempt, deadline)
+            while time.monotonic() < deadline:
+                if completed:
+                    if not results_missing():
+                        return
+                    time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+                    continue
+                attempt.refresh_from_db(fields=["terminal_event_received"])
+                # Not `terminal_stage`: cancel itself sets it to "canceled" before this wait.
+                if attempt.terminal_event_received or not in_flight():
+                    return
+                time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+            if completed and not results_missing():
+                return  # The spool recovery spent the window but left nothing missing.
+            logger.warning("hosted_cancel_seal_timeout attempt=%s", attempt.id)
+        except Exception:
+            logger.exception("hosted cancel seal wait failed attempt=%s", attempt.id)
+
+    def _recover_spool_on_stop(
+        self, attempt: HostedHarnessAttempt, deadline: float
+    ) -> None:
+        """Replay a completed guest's offline spool before its sandbox is deleted,
+        bounded by the seal window ending at ``deadline`` as
+        ``_recover_offline_delivery`` describes for ``within``. Never raises.
+
+        A Stop signals the guest before this wait, so results it kept only in the
+        spool would otherwise go with the sandbox and the Run would end canceled."""
+        window = deadline - time.monotonic()
+        if window < 1:
+            return
+        try:
+            self._recover_offline_delivery(attempt, within=window)
+        except Exception as error:  # noqa: BLE001 - the live wait below still runs
+            # The error type only, no message or traceback: a provider or ingestion
+            # error can carry a URL, a token or the guest's data.
+            logger.warning(
+                "hosted stop spool recovery failed attempt=%s provider_ref=%s error=%s",
+                attempt.id,
+                attempt.provider_ref,
+                type(error).__name__,
+            )
 
     def _should_retry(self, attempt: HostedHarnessAttempt, domain: str) -> bool:
         # An infrastructure/connectivity failure is worth a fresh attempt while
@@ -4459,51 +7778,39 @@ class HostedHarnessGateway:
             "retryable_domains", []
         ) and attempts_in_cycle < retry.get("max_infrastructure_attempts", 1)
 
-    def _keep_delivered_results(self, attempt: HostedHarnessAttempt) -> bool:
+    def _keep_delivered_results(
+        self,
+        attempt: HostedHarnessAttempt,
+        *,
+        loss: dict[str, Any] | None = None,
+        over_guest_ending: bool = False,
+    ) -> bool:
         """Keep the Run of an attempt whose every call delivered its result, whatever
         ended the guest, and say whether it did (`keep_delivered_attempt`). The results are
-        what the run page and a check run read."""
-        if executions_without_result(attempt.job, attempt.attempt_number) != []:
-            return False
-        return keep_delivered_attempt(attempt)
+        what the run page and a check run read.
 
-    def reconcile_completed(
-        self, attempt: HostedHarnessAttempt
-    ) -> HostedHarnessJob | None:
-
-        # A launch can fail before the provider returns a sandbox id. That path has already
-        # recorded cleanup and projected the job into RETRY_WAIT (or terminal FAILED when the
-        # attempt budget is exhausted). Do not replace that diagnosis with sandbox_disappeared.
-        attempt.refresh_from_db()
-        job = attempt.job
-        job.refresh_from_db()
-        if (
-            not attempt.provider_ref
-            and attempt.state == HostedHarnessAttempt.State.FAILED
-        ):
-            if job.state in {
-                HostedHarnessJob.State.RETRY_WAIT,
-                HostedHarnessJob.State.FAILED,
-                HostedHarnessJob.State.CANCELED,
-            }:
-                return job
-
-        try:
-            observation = self.inspect(attempt)
-        except SandboxNotFoundError:
-            retry_pending = False
-            if not attempt.terminal_event_received and not self._keep_delivered_results(
-                attempt
+        Decided under the attempt's lock from a fresh read, as a guest's ending or a last
+        result can land while the provider is asked about the sandbox. When the Run is
+        not kept, ``loss`` is recorded as the attempt's failure, over an ending the guest
+        sent only with ``over_guest_ending``. ``attempt`` is left holding what was read
+        and written.
+        """
+        with transaction.atomic():
+            current = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
+            )
+            kept = executions_without_result(
+                current.job, current.attempt_number
+            ) == [] and keep_delivered_attempt(current)
+            if (
+                not kept
+                and loss is not None
+                and (over_guest_ending or not current.terminal_event_received)
             ):
-                attempt.terminal_stage = "failed"
-                attempt.terminal_failure = {
-                    "domain": "infrastructure",
-                    "stage": "running",
-                    "code": "sandbox_disappeared",
-                    "message": "provider sandbox disappeared before terminal delivery",
-                }
-                attempt.state = HostedHarnessAttempt.State.FAILED
-                attempt.save(
+                fail_lost_attempt(current, loss)
+                current.save(
                     update_fields=[
                         "terminal_stage",
                         "terminal_failure",
@@ -4511,7 +7818,196 @@ class HostedHarnessGateway:
                         "updated_at",
                     ]
                 )
-                retry_pending = self._should_retry(attempt, "infrastructure")
+        for name in _ATTEMPT_ENDING_FIELDS:
+            setattr(attempt, name, getattr(current, name))
+        return kept
+
+    def _finish_seed_dispatch(
+        self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> None:
+        """Decide the dispatch a seeded build's launch left pending, as the launch would
+        have, from one pass over the sandbox. While nothing decides it, it waits until
+        the hold's end and then times out; a pass that could not tell whether a file is
+        there decides nothing, until the hold's end and the grace after it have passed,
+        when it times out too. A build request still owed is sent again, and taken as
+        sent when the conversation already holds it: see _send_owed_build. A request
+        that cannot be put into the conversation fails the attempt, for the poll to
+        end. A read that fails is asked again on the next poll, until the hold's end
+        and the grace have passed: then the wait times out without the sandbox. An
+        attempt still provisioning is marked running first, as its launch would have
+        been: this poll read the command id the launch kept and found the command
+        running. One that is no longer provisioning by then is left to its own end."""
+        pending = _pending_dispatch(attempt) or {}
+        endpoint_base_url = str(pending.get("endpoint_base_url") or "")
+        if (
+            attempt.state == HostedHarnessAttempt.State.PROVISIONING
+            and not _mark_running_once_submitted(
+                attempt, hold=pending.get("state") == _DISPATCH_WAITING
+            )
+        ):
+            return
+        if pending.get("state") == _DISPATCH_ASK_OWED:
+            _send_owed_build(job, attempt, endpoint_base_url, fail_unsent=True)
+            return
+        if pending.get("state") != _DISPATCH_WAITING:
+            return
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            command_id = (
+                sandbox.fs.download_file(
+                    _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
+                )
+                .decode()
+                .strip()
+            )
+        except Exception:  # noqa: BLE001 - asked again on the next poll until the limit
+            self._end_seed_wait_unseen(attempt, job)
+            return
+        wait, receipt = _await_seed_accepted(
+            sandbox,
+            command_id,
+            deadline=time.monotonic() + _PROVIDER_POLL_TIMEOUT_SECONDS,
+            job_id=job.id,
+            once=True,
+        )
+        unknown = wait == _SEED_UNKNOWN
+        if unknown and _seed_wait_limit_passed(attempt):
+            wait = _SEED_TIMED_OUT
+        elif unknown or (wait == _SEED_TIMED_OUT and chat_held(attempt)):
+            if receipt is not None:
+                # Kept for the poll that times the wait out, which may not read it.
+                _keep_unreadable_receipt(attempt, receipt)
+            return
+        _settle_seed_wait(
+            job,
+            attempt,
+            sandbox,
+            job.payload or {},
+            wait,
+            receipt,
+            endpoint_base_url,
+            # An unreadable receipt is named by itself, not as a probe unknown.
+            probe_unknown=unknown and receipt is None,
+            fail_unsent=True,
+        )
+
+    @staticmethod
+    def _end_seed_wait_unseen(
+        attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> None:
+        """Time out a seeded build's dispatch still waiting once the hold's end and the
+        grace after it have passed, without the sandbox: for a poll that could not look
+        up the sandbox or the build command's id, so that the wait still ends at its
+        limit."""
+        pending = _pending_dispatch(attempt) or {}
+        if pending.get("state") != _DISPATCH_WAITING or not _seed_wait_limit_passed(
+            attempt
+        ):
+            return
+        _settle_seed_wait(
+            job,
+            attempt,
+            None,
+            job.payload or {},
+            _SEED_TIMED_OUT,
+            None,
+            str(pending.get("endpoint_base_url") or ""),
+            probe_unknown=True,
+        )
+
+    def reconcile_completed(
+        self, attempt: HostedHarnessAttempt
+    ) -> HostedHarnessJob | None:
+        from simulate.services.harness_versioning.validation import (
+            CHECK_TIMED_OUT,
+            certify_only,
+            overdue,
+        )
+
+        # A launch can fail before the provider returns a sandbox id. That path has already
+        # recorded cleanup and projected the job into RETRY_WAIT (or terminal FAILED when the
+        # attempt budget is exhausted). Do not replace that diagnosis with sandbox_disappeared.
+        attempt.refresh_from_db()
+        job = attempt.job
+        job.refresh_from_db()
+        if overdue(job):
+            # A check past its deadline is stopped; ending it fails the pairing.
+            logger.warning("hosted pair validation past its deadline job=%s", job.id)
+            job = self.cancel(job, reason=CHECK_TIMED_OUT)
+            ended = job.state in {
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            }
+            return job if ended else None
+        if (
+            attempt.cleanup_verified_at is not None
+            and job.state in _ENDED_JOB_STATES
+            and attempt.state in _ENDED_ATTEMPT_STATES
+        ):
+            # Already ended with its sandbox verified gone, as when a retry found every
+            # result in when it registered: there is nothing left to inspect or record.
+            # A guest ending that landed since puts the attempt back to finalizing, and
+            # that is reconciled below as before.
+            return job
+        # An attempt that completed without a sandbox settled its job the same way.
+        if not attempt.provider_ref and (
+            job.state
+            in {
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            }
+            or (
+                attempt.state == HostedHarnessAttempt.State.FAILED
+                and job.state == HostedHarnessJob.State.RETRY_WAIT
+            )
+        ):
+            return job
+
+        from simulate.services.harness_releases import (
+            adaptation_of,
+            adaptation_settled,
+            complete_adaptation,
+            complete_customization,
+            customization_of,
+            customization_settled,
+        )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_of,
+            benchmark_job_settled,
+            complete_benchmark_job,
+        )
+
+        if adaptation_settled(job):
+            # A worker died after recording it: only its run and its sandbox's end are left.
+            return self._end_adaptation(attempt, complete_adaptation(job, None))
+        if customization_settled(job):
+            return self._end_adaptation(attempt, complete_customization(job, None))
+        if benchmark_job_settled(job):
+            return self._end_adaptation(attempt, complete_benchmark_job(job, None))
+
+        try:
+            observation = self.inspect(attempt)
+        except SandboxNotFoundError:
+            # An ending the guest sent stands; without one, the platform records the loss.
+            kept = self._keep_delivered_results(
+                attempt,
+                loss={
+                    "domain": "infrastructure",
+                    "stage": "running",
+                    "code": "sandbox_disappeared",
+                    "message": "provider sandbox disappeared before terminal delivery",
+                },
+            )
+            retry_pending = (
+                not kept
+                and not attempt.terminal_event_received
+                and self._should_retry(attempt, "infrastructure")
+            )
             forget_attempt_redaction_values(attempt.id)
             return record_cleanup(
                 attempt.id,
@@ -4521,6 +8017,9 @@ class HostedHarnessGateway:
                 details={"provider": self.client.name, "already_absent": True},
             )
         except SandboxProviderError as exc:
+            # A seeded build's wait still ends at its own limit, whatever the
+            # grace below.
+            self._end_seed_wait_unseen(attempt, job)
             # A provider may still report the sandbox as running while its control channel is
             # unavailable. Tolerate a short wobble, then replace it using the infrastructure
             # retry budget.
@@ -4542,10 +8041,11 @@ class HostedHarnessGateway:
                     attempt.provider_ref,
                 )
                 return None
-            kept = self._keep_delivered_results(attempt)
-            if not kept:
-                attempt.terminal_stage = "failed"
-                attempt.terminal_failure = {
+            # A completed ending the guest sent is kept in the failure, so it is the
+            # attempt's again if the missing results land before the sandbox is gone.
+            results_kept = self._keep_delivered_results(
+                attempt,
+                loss={
                     "domain": "infrastructure",
                     "stage": "running",
                     "code": "sandbox_unreachable",
@@ -4558,20 +8058,13 @@ class HostedHarnessGateway:
                         "exception_type": type(exc).__name__,
                         "grace_seconds": grace_seconds,
                     },
-                }
-                attempt.state = HostedHarnessAttempt.State.FAILED
-                attempt.save(
-                    update_fields=[
-                        "terminal_stage",
-                        "terminal_failure",
-                        "state",
-                        "updated_at",
-                    ]
-                )
+                },
+                over_guest_ending=True,
+            )
             try:
                 return self._delete_and_record(
                     attempt,
-                    retry_pending=not kept
+                    retry_pending=not results_kept
                     and self._should_retry(attempt, "infrastructure"),
                 )
             except SandboxConflictError:
@@ -4585,11 +8078,65 @@ class HostedHarnessGateway:
                     attempt.provider_ref,
                 )
                 return None
+        except Exception:
+            # A command id that cannot be read: a seeded build's wait still ends at
+            # its own limit, and the build it failed is ended; anything else raises
+            # as before.
+            self._end_seed_wait_unseen(attempt, job)
+            if design_ignored(attempt):
+                return self._delete_and_record(attempt)
+            raise
         exit_code = observation["exit_code"]
+        if exit_code is None and _pending_dispatch(attempt) is not None:
+            # A seeded build's launch that did not get as far as deciding its dispatch.
+            self._finish_seed_dispatch(attempt, job)
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
+            return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
             attempt.save(update_fields=["heartbeat_at", "updated_at"])
             return None
+        from simulate.services.harness_designs import design_of
+
+        if exit_code in {0, 2} and adaptation_of(job) is not None:
+            return self._finish_adaptation(attempt)
+        if exit_code in {0, 2} and design_of(job) is not None:
+            return self._finish_design(attempt)
+        if exit_code in {0, 2} and customization_of(job) is not None:
+            return self._finish_customization(attempt)
+        if exit_code in {0, 2} and benchmark_job_of(job) is not None:
+            return self._finish_benchmark_job(attempt)
+        if exit_code == 0 and reviewed_builds.sourced(job):
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            packed = sandbox.process.exec(
+                "umask 077 && tar --exclude=./cost.json --exclude=__pycache__ -czf /tmp/reviewed-build.tar.gz -C /work/authoring .",
+                timeout=180,
+            )
+            if packed.exit_code:
+                raise HostedHarnessError(
+                    "source_build_archive_unavailable",
+                    "The reviewed workspace could not be staged.",
+                    status_code=503,
+                    retryable=True,
+                )
+            job = reviewed_builds.complete(
+                attempt, sandbox.fs.download_file("/tmp/reviewed-build.tar.gz", 300)
+            )
+            attempt.terminal_stage = (
+                "completed"
+                if job.state == HostedHarnessJob.State.COMPLETED
+                else "failed"
+            )
+            attempt.terminal_failure = job.failure
+            attempt.save(
+                update_fields=["terminal_stage", "terminal_failure", "updated_at"]
+            )
+            return self._delete_and_record(attempt)
+        if certify_only(job):
+            self._store_agent_reading(attempt)
 
         # Event/manifest ingestion runs independently from the provider poll. The attempt object
         # held by the workflow may predate terminal HTTP requests even though both commits are
@@ -4605,6 +8152,9 @@ class HostedHarnessGateway:
                 "updated_at",
             ]
         )
+        if exit_code == 0 and certify_only(job):
+            # A validation's guest certifies and exits; it never sends a terminal event.
+            return self._finish_certify_only(attempt)
         if exit_code in {0, 4} and (
             not attempt.terminal_event_received or not attempt.manifest_acked
         ):
@@ -4628,7 +8178,35 @@ class HostedHarnessGateway:
                 ]
             )
         retry_pending = False
-        if exit_code == 3:
+        refusal = None
+        # Exit 3 is the chain fenced by a newer attempt: never a failure of its own.
+        if exit_code not in (0, 3) and not attempt.terminal_event_received:
+            refusal = refusal_failure(observation)
+            if refusal is None and observation.get("refusal_file") is not None:
+                logger.warning(
+                    "refusal_file_invalid attempt=%s exit_code=%s",
+                    attempt.id,
+                    exit_code,
+                )
+        if refusal is not None:
+            held_failure = platform_set_failure(attempt)
+            attempt.terminal_stage = "failed"
+            attempt.terminal_failure = held_failure or refusal
+            attempt.state = HostedHarnessAttempt.State.FAILED
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "state",
+                    "updated_at",
+                ]
+            )
+            retry_pending = (
+                held_failure is None
+                and refusal["retryable"]
+                and self._should_retry(attempt, str(refusal["domain"]))
+            )
+        elif exit_code == 3:
             attempt.state = HostedHarnessAttempt.State.SUPERSEDED
             attempt.save(update_fields=["state", "updated_at"])
         elif (
@@ -4645,21 +8223,22 @@ class HostedHarnessGateway:
             # rejected the final drain). Still an infrastructure failure — and
             # retryable once P1 lands — but labelled distinctly so operators
             # don't read an undeliverable-evidence exit as a guest crash.
-            attempt.terminal_stage = "failed"
-            attempt.terminal_failure = {
-                "domain": "infrastructure",
-                "stage": "finalizing",
-                "code": "evidence_undeliverable",
-                "message": (
-                    "guest reached terminal state but could not deliver "
-                    "the terminal event"
-                ),
-                "details": {
-                    "guest_log_tail": observation.get("logs", ""),
-                    "process_logs": observation.get("process_logs", ""),
+            fail_lost_attempt(
+                attempt,
+                {
+                    "domain": "infrastructure",
+                    "stage": "finalizing",
+                    "code": "evidence_undeliverable",
+                    "message": (
+                        "guest reached terminal state but could not deliver "
+                        "the terminal event"
+                    ),
+                    "details": {
+                        "guest_log_tail": observation.get("logs", ""),
+                        "process_logs": observation.get("process_logs", ""),
+                    },
                 },
-            }
-            attempt.state = HostedHarnessAttempt.State.FAILED
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
@@ -4687,30 +8266,46 @@ class HostedHarnessGateway:
             label = (
                 RUNTIME_VALIDATION_FAILED
                 if exit_code == 78
-                else AUTHORING_FAILED
-                if authoring_failed
-                else f"guest entrypoint exited {exit_code}"
+                else (
+                    AUTHORING_FAILED
+                    if authoring_failed
+                    else f"guest entrypoint exited {exit_code}"
+                )
             )
+            # Kept as a diagnostic only: the tested agent runs as the same OS user and can
+            # write the record, so it never becomes the stored cause or decides anything.
+            record = self._failure_record(attempt)
             cause = guest_failure_cause(guest_logs)
+            held_failure = platform_set_failure(attempt)
             attempt.terminal_stage = "failed"
-            attempt.terminal_failure = {
+            attempt.terminal_failure = held_failure or {
                 "domain": "environment" if authoring_invalid else "infrastructure",
-                "stage": "validating_environment"
-                if exit_code == 78
-                else "generating_environment"
-                if authoring_failed
-                else "running",
-                "code": "authoring_runtime_validation_failed"
-                if exit_code == 78
-                else "authoring_failed"
-                if authoring_failed
-                else "guest_crashed",
+                "stage": (
+                    "validating_environment"
+                    if exit_code == 78
+                    else "generating_environment"
+                    if authoring_failed
+                    else "running"
+                ),
+                "code": (
+                    "authoring_runtime_validation_failed"
+                    if exit_code == 78
+                    else "authoring_failed"
+                    if authoring_failed
+                    else "guest_crashed"
+                ),
                 "message": f"{label}: {cause}" if cause else label,
                 "details": {
                     "guest_log_tail": guest_logs,
                     "process_logs": observation.get("process_logs", ""),
+                    **({"harness_failure": record} if record else {}),
                 },
             }
+            if exit_code == 78 and held_failure is None:
+                # The cause belongs to the guest's own failure; one the platform set stays as set.
+                attempt.terminal_failure["cause"] = closed_failure_cause(
+                    observation.get("failure_cause")
+                )
             attempt.state = HostedHarnessAttempt.State.FAILED
             attempt.save(
                 update_fields=[
@@ -4720,14 +8315,26 @@ class HostedHarnessGateway:
                     "updated_at",
                 ]
             )
-            retry_pending = not authoring_invalid and self._should_retry(
-                attempt, "infrastructure"
+            # A failure the platform set is final: the same build would fail again.
+            retry_pending = (
+                held_failure is None
+                and not authoring_invalid
+                and self._should_retry(attempt, "infrastructure")
             )
-            if exit_code == 78:
-                from simulate.services.harness_versioning.assembly import mark_failed
+            if (
+                exit_code == 78
+                and observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
+            ):
+                from simulate.services.harness_versioning import (
+                    assembly as bundle_cache,
+                )
 
                 try:
-                    mark_failed(attempt.job, attempt.terminal_failure["message"])
+                    bundle_cache.mark_failed(
+                        attempt.job,
+                        attempt.terminal_failure,
+                        failed_actions=self._certify_failed_actions(attempt),
+                    )
                 except Exception:  # noqa: BLE001 - the cache never changes the outcome
                     logger.exception(
                         "could not mark the bundle cache failed attempt=%s", attempt.id
@@ -4741,18 +8348,19 @@ class HostedHarnessGateway:
                 not attempt.terminal_event_received
                 or attempt.terminal_stage == "completed"
             ) and self._should_retry(attempt, "infrastructure")
-            attempt.terminal_stage = "failed"
-            attempt.terminal_failure = {
-                "domain": "platform_sync",
-                "stage": "uploading_artifacts",
-                "code": "terminal_delivery_incomplete",
-                "message": "guest exited without an acknowledged terminal stream",
-                "details": {
-                    "guest_log_tail": observation.get("logs", ""),
-                    "process_logs": observation.get("process_logs", ""),
+            fail_lost_attempt(
+                attempt,
+                {
+                    "domain": "platform_sync",
+                    "stage": "uploading_artifacts",
+                    "code": "terminal_delivery_incomplete",
+                    "message": "guest exited without an acknowledged terminal stream",
+                    "details": {
+                        "guest_log_tail": observation.get("logs", ""),
+                        "process_logs": observation.get("process_logs", ""),
+                    },
                 },
-            }
-            attempt.state = HostedHarnessAttempt.State.FAILED
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
@@ -4763,6 +8371,390 @@ class HostedHarnessGateway:
             )
         return self._delete_and_record(attempt, retry_pending=retry_pending)
 
+    def _finish_adaptation(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle an adaptation whose process exited 0 or 2 from what it left in its output
+        directory (contract §7.5), then clean up through the normal attempt protocol."""
+        from simulate.services.harness_releases import (
+            ADAPTATION_OUTPUT,
+            ADAPTATION_VERIFIED,
+            complete_adaptation,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        # Read first and on its own: the control process's record of what it verified, from the
+        # folder the builder session's tools refuse. It is never taken from the output archive.
+        verified = _read_verified(sandbox, ADAPTATION_VERIFIED)
+        packed = sandbox.process.exec(
+            f"mkdir -p {ADAPTATION_OUTPUT} && "
+            f"tar -czf /tmp/adaptation.tar.gz -C {ADAPTATION_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/adaptation.tar.gz)" '
+            f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "adaptation_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/adaptation.tar.gz", 300)
+                if _extract_adaptation(body, directory):
+                    output = Path(directory)
+            job = complete_adaptation(attempt.job, output, verified)
+        return self._end_adaptation(attempt, job)
+
+    def _finish_customization(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a copy whose design process exited 0 or 2 from the releases it sealed in
+        `design-output`, then clean up through the normal attempt protocol."""
+        from simulate.services.harness_releases import (
+            AUTHORING_WORKSPACE,
+            DESIGN_OUTPUT,
+            complete_customization,
+            design_waiting,
+            fail_customization,
+            park_customization,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "design_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+                if _extract_adaptation(body, directory):
+                    output = Path(directory)
+            if design_waiting(output):
+                # Paused on an unanswered question: keep the workspace so Continue resumes it.
+                # Its spend file stays behind, so the next attempt doesn't count it again.
+                checkpoint = sandbox.process.exec(
+                    f"cd {AUTHORING_WORKSPACE} && umask 077 && "
+                    "tar -czf /tmp/design-checkpoint.tar.gz --exclude=__pycache__ "
+                    f"--exclude=./cost.json --exclude=./{DESIGN_OUTPUT.rsplit('/', 1)[-1]} . && "
+                    '{ test "$(stat -c %s /tmp/design-checkpoint.tar.gz)" '
+                    f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+                    timeout=180,
+                )
+                if checkpoint.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
+                    # Packing again would find it as large, and starting over loses the
+                    # pause: the copy ends with the reason.
+                    job = fail_customization(
+                        attempt.job,
+                        "design_checkpoint_too_large",
+                        "the paused design is over "
+                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                    )
+                elif checkpoint.exit_code:
+                    raise HostedHarnessError(
+                        "design_checkpoint_failed",
+                        str(checkpoint.result or "")[-500:],
+                        status_code=502,
+                        retryable=True,
+                    )
+                else:
+                    try:
+                        job = park_customization(
+                            attempt.job,
+                            sandbox.fs.download_file(
+                                "/tmp/design-checkpoint.tar.gz", 300
+                            ),
+                        )
+                    except HostedHarnessError as exc:
+                        if exc.retryable:
+                            raise
+                        # A checkpoint that can't be kept never will be.
+                        job = fail_customization(attempt.job, exc.code, exc.message)
+            else:
+                job = complete_customization(attempt.job, output, attempt.id)
+        return self._end_adaptation(attempt, job)
+
+    def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a public benchmark parity/seal worker job from `/work/benchmark-output`,
+        then clean up through the normal attempt protocol."""
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            BENCHMARK_OUTPUT,
+            BENCHMARK_OUTPUT_MAX_BYTES,
+            complete_benchmark_job,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {BENCHMARK_OUTPUT} && "
+            f"tar -czf /tmp/benchmark-output.tar.gz -C {BENCHMARK_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/benchmark-output.tar.gz)" '
+            f"-le {BENCHMARK_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "benchmark_output_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/benchmark-output.tar.gz", 300)
+                if _extract_adaptation(
+                    body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
+                ):
+                    output = Path(directory)
+            job = complete_benchmark_job(attempt.job, output)
+        return self._end_adaptation(attempt, job)
+
+    def _end_adaptation(
+        self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> HostedHarnessJob:
+        """End the attempt of a settled adaptation as its job ended, and clean up. A parked
+        copy's attempt ended cleanly: the job waits for Continue."""
+        parked = job.state == HostedHarnessJob.State.PARKED
+        attempt.terminal_stage = "completed" if parked else job.state
+        attempt.terminal_failure = None if parked else job.failure
+        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        return self._delete_and_record(attempt)
+
+    def _finish_design(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a design whose process exited 0 or 2 from its `design-output` (contract §7.9),
+        then clean up through the normal attempt protocol, which reads its spend first."""
+        from simulate.services.harness_designs import (
+            DESIGN_OUTPUT,
+            DESIGN_OUTPUT_MAX_BYTES,
+            complete_design,
+            unpack_output,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "design_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        if packed.exit_code:
+            # Packing again would find it as large: the design ends without an output.
+            job = complete_design(attempt, None)
+        else:
+            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            try:
+                scratch = unpack_output(body)
+            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                # Too large, or unreadable: reading it again would end the same way.
+                job = complete_design(attempt, None)
+            else:
+                with scratch:
+                    job = complete_design(attempt, Path(scratch.name))
+        attempt.terminal_stage = (
+            "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
+        )
+        attempt.terminal_failure = job.failure
+        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        return self._delete_and_record(attempt)
+
+    def _certify_failed_actions(
+        self, attempt: HostedHarnessAttempt
+    ) -> list[dict[str, str]] | None:
+        """The actions a rejected certify failed, read before its sandbox is deleted."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        if not bundle_cache.certifies_here(attempt.job):
+            return None
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+        except SandboxProviderError:
+            logger.warning(
+                "certify failed actions unread attempt=%s", attempt.id, exc_info=True
+            )
+            return None
+        return bundle_cache.certify_failed_actions(sandbox)
+
+    def _failure_record(self, attempt: HostedHarnessAttempt) -> dict[str, Any] | None:
+        """ALK's record of why the guest failed, read before its sandbox is deleted."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - the failure is recorded from the log instead
+            logger.warning(
+                "harness failure record unread attempt=%s", attempt.id, exc_info=True
+            )
+            return None
+        return bundle_cache.failure_record(sandbox)
+
+    def _keep_tool_routing(self, attempt: HostedHarnessAttempt) -> None:
+        """Keep on the certified bundle the tools its qualification saw reaching the
+        test world, read before the sandbox is deleted. Never raises."""
+        from simulate.models import HarnessAssembledBundle
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            observed = bundle_cache.tool_routing_observations(sandbox)
+            bundle_id = attempt.job.assembled_bundle_id
+            if observed is None or bundle_id is None:
+                return
+            with transaction.atomic():
+                bundle = (
+                    HarnessAssembledBundle._base_manager.select_for_update()
+                    .filter(id=bundle_id)
+                    .first()
+                )
+                if bundle is None:
+                    return
+                bundle.certificate = {
+                    **(bundle.certificate or {}),
+                    "tool_routing": observed,
+                }
+                bundle.save(update_fields=["certificate", "updated_at"])
+        except Exception:  # noqa: BLE001 - routing stays unobserved
+            logger.warning(
+                "harness tool routing not kept attempt=%s", attempt.id, exc_info=True
+            )
+
+    def _keep_scenario_proofs(self, attempt: HostedHarnessAttempt) -> None:
+        """Record the proofs this validation made of every scenario, read before the sandbox is
+        deleted. Never raises: without a readable file the lifecycle stays as it was."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import proves_scenarios
+        from simulate.services.harness_versioning.versions import record_proofs
+
+        job = attempt.job
+        if not proves_scenarios(job):
+            return
+        recorded = False
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            proofs = bundle_cache.scenario_proofs(sandbox)
+            if (
+                proofs is not None
+                and job.suite_version is not None
+                and job.environment_version is not None
+            ):
+                record_proofs(job.suite_version, job.environment_version, proofs, job)
+                recorded = True
+            else:
+                logger.warning(
+                    "harness_scenario_proofs_unread job=%s reason=no_file", job.id
+                )
+        except Exception:  # noqa: BLE001 - the lifecycle stays as it was
+            logger.warning(
+                "harness_scenario_proofs_unread job=%s", job.id, exc_info=True
+            )
+        try:
+            with transaction.atomic():
+                locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                    id=job.id
+                )
+                payload = dict(locked.payload or {})
+                payload["metadata"] = {
+                    **(payload.get("metadata") or {}),
+                    "scenario_proofs_recorded": recorded,
+                }
+                locked.payload = payload
+                locked.save(update_fields=["payload", "updated_at"])
+        except Exception:  # noqa: BLE001 - the status endpoint then reads "not recorded"
+            logger.warning(
+                "harness_scenario_proofs_flag_unsaved job=%s", job.id, exc_info=True
+            )
+
+    def _store_agent_reading(self, attempt: HostedHarnessAttempt) -> None:
+        """Store the tools a validation read for its agent version, before its sandbox
+        is deleted. Never raises: an unread version stays unread."""
+        from simulate.services.agent_setup import store_agent
+        from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import reads_agent
+
+        job = attempt.job
+        if not reads_agent(job) or job.agent_version_id is None:
+            return
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            document = bundle_cache.agent_reading(sandbox)
+            if document is None:
+                return
+            outcome = store_agent(
+                agent_version_id=job.agent_version_id,
+                agent=document["agent"],
+                sdk_version=document["sdk_version"],
+            )
+            logger.info(
+                "harness_agent_reading_stored job=%s agent_version=%s outcome=%s",
+                job.id,
+                job.agent_version_id,
+                outcome,
+            )
+        except Exception:  # noqa: BLE001 - the check settles whatever the reading did
+            logger.warning(
+                "harness agent reading not stored attempt=%s", attempt.id, exc_info=True
+            )
+
+    def _finish_certify_only(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """A validation's guest exited 0: completed when its bundle was filled."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        if bundle_cache.assembled_bundle_ready(attempt.job):
+            self._keep_tool_routing(attempt)
+            self._keep_scenario_proofs(attempt)
+            attempt.terminal_stage = "completed"
+            attempt.terminal_failure = None
+        else:
+            attempt.terminal_stage = "failed"
+            attempt.terminal_failure = {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "certify_incomplete",
+                "message": "the pairing was certified but its bundle was not kept",
+            }
+        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        return self._delete_and_record(attempt)
+
     def _cleanup_conversation_runtime(self, job: HostedHarnessJob) -> None:
         """Delete the control-only chat sandbox after the execution becomes terminal."""
         conversation = HostedHarnessConversation.no_workspace_objects.filter(
@@ -4771,8 +8763,9 @@ class HostedHarnessGateway:
         if conversation is None:
             return
         lease = HostedHarnessConversationLease.no_workspace_objects.filter(
+            # A design's chat lives in its attempt's sandbox without being control-only.
+            Q(control_only=True) | Q(attempt__isnull=False),
             conversation=conversation,
-            control_only=True,
             state__in=(
                 HostedHarnessConversationLease.State.STARTING,
                 HostedHarnessConversationLease.State.ACTIVE,
@@ -4817,6 +8810,29 @@ class HostedHarnessGateway:
             lease.state = HostedHarnessConversationLease.State.EXPIRED
             lease.save(update_fields=["state", "updated_at"])
 
+    def _delete_superseded_sandboxes(self, job_id: Any, attempt_number: int) -> None:
+        """Delete the sandboxes of earlier attempts a new attempt replaced before their cleanup.
+
+        A launch killed after its sandbox exists (a worker restart) is retried as a new attempt,
+        which supersedes the old one; nothing else would ever delete the old sandbox.
+        """
+        stale = HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id=job_id,
+            attempt_number__lt=attempt_number,
+            state=HostedHarnessAttempt.State.SUPERSEDED,
+            provider_ref__isnull=False,
+            cleanup_verified_at__isnull=True,
+        ).exclude(provider_ref="")
+        for attempt in stale:
+            try:
+                self._delete_and_record(attempt)
+            except Exception:  # noqa: BLE001 - the new attempt still launches; the leak is logged
+                logger.exception(
+                    "superseded sandbox cleanup failed attempt=%s provider_ref=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                )
+
     def _delete_and_record(
         self,
         attempt: HostedHarnessAttempt,
@@ -4824,6 +8840,7 @@ class HostedHarnessGateway:
         retry_pending: bool = False,
         after_provider_cleanup: Callable[[], Any] | None = None,
     ) -> HostedHarnessJob:
+        from simulate.services.harness_versioning import assembly as bundle_cache
 
         try:
             sandbox = self.client.get(
@@ -4862,6 +8879,11 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
+        if (
+            attempt.state != HostedHarnessAttempt.State.SUPERSEDED
+            and attempt.attempt_number >= job.current_attempt_number
+        ):
+            bundle_cache.release_certify_claim_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
 
@@ -4882,14 +8904,85 @@ def _source_object_key(organization_id, source_id: str) -> str:
 
 def _safe_source_member(raw_path: str) -> str:
     """Return a repo-relative POSIX path, rejecting traversal/absolute paths."""
-    candidate = str(raw_path).strip().lstrip("/")
-    if not candidate or ".." in candidate.split("/") or candidate.startswith("/"):
+    candidate = str(raw_path).strip()
+    parts = candidate.split("/")
+    if (
+        candidate.startswith("/")
+        or "\\" in candidate
+        or "\x00" in candidate
+        or ".." in parts
+        or parts[-1] in {"", "."}
+    ):
         raise HostedHarnessError(
             "source_path_invalid",
             f"invalid source path: {raw_path!r}",
             status_code=400,
         )
-    return candidate
+    # Use the same canonical name for duplicate detection and the tar header.
+    return "/".join(part for part in parts if part not in {"", "."})
+
+
+def _seed_contract_for(job: HostedHarnessJob) -> bytes | None:
+    """The raw contract of the version the build is tied to, when the sandbox's
+    agent-learning-kit can start from one; None otherwise."""
+    from simulate.services.agent_contracts import (
+        SEED_MAX_BYTES,
+        contract_bytes,
+        read_contract,
+        stored_version_contract,
+    )
+    from simulate.services.harness_design_review import approved_seed_key
+    from simulate.services.hosted_harness import frozen_build_pin
+
+    approved_key = approved_seed_key(job)
+    if not getattr(settings, "HARNESS_SEED_CONTRACT_ENABLED", False):
+        if approved_key:
+            raise HostedHarnessError(
+                APPROVED_DESIGN_NOT_USED,
+                APPROVED_DESIGN_NOT_USED_MESSAGE,
+                status_code=503,
+                retryable=True,
+            )
+        return None
+    pinned = frozen_build_pin(job)
+    version_id = pinned.id if pinned is not None else job.agent_version_id
+    if approved_key:
+        contract = read_contract(approved_key)
+        if not contract:
+            raise HostedHarnessError(
+                "approved_design_unreadable",
+                "The approved design could not be read; try the build again",
+                status_code=503,
+                retryable=True,
+            )
+    else:
+        if version_id is None:
+            return None
+        contract = stored_version_contract(version_id)
+        if not contract:
+            return None
+    body = contract_bytes(contract)
+    if len(body) > SEED_MAX_BYTES and approved_key:
+        raise HostedHarnessError(
+            "design_too_large",
+            "The approved design is too large to build from",
+            status_code=422,
+        )
+    if len(body) > SEED_MAX_BYTES:
+        structlog_logger.info(
+            "hosted_build_not_seeded",
+            job_id=str(job.id),
+            agent_version_id=str(version_id),
+            reason="contract_too_large",
+            size_bytes=len(body),
+        )
+        return None
+    structlog_logger.info(
+        "hosted_build_seeded",
+        job_id=str(job.id),
+        agent_version_id=str(version_id),
+    )
+    return body
 
 
 def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
@@ -4899,8 +8992,18 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     its schema/scenarios and deterministically derives runtime topology from the newly acquired
     source. It never trusts or forwards an old manifest.
     """
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
+    named = str(metadata.get("authoring_object_key") or "").strip()
+    object_key = own_authoring_key(job) if named else ""
+    if named and not object_key:
+        # Only an archive the platform wrote for this job or its environment is read.
+        raise HostedHarnessError(
+            "authoring_artifacts_not_found",
+            "the frozen ALK authoring artifacts could not be loaded",
+            status_code=422,
+        )
     if object_key:
         response = None
         try:
@@ -5056,6 +9159,15 @@ def _bundle_archive_for(job: HostedHarnessJob) -> tuple[bytes | None, dict | Non
     return archive.getvalue(), manifest
 
 
+def _authoring_archive_command(destination: str) -> str:
+    return (
+        "(if [ -f /work/artifacts/build.json ]; then "
+        "set -- -C /work/artifacts build.json; else set --; fi; "
+        f"tar -czf {shlex.quote(destination)} "
+        '--exclude=__pycache__ --exclude=./cost.json -C /work/authoring . "$@")'
+    )
+
+
 def pack_authoring_archive(authoring_root: Path) -> bytes:
     """Pack only the frozen ALK outputs consumed by ``bundle_author_v2``."""
     files: list[Path] = []
@@ -5067,6 +9179,7 @@ def pack_authoring_archive(authoring_root: Path) -> bytes:
         "contract.json",
         "simulator_prompt.md",
         "runtime-validation.json",
+        "build.json",
     ):
         path = authoring_root / name
         if path.is_file() and not path.is_symlink():
@@ -5107,9 +9220,20 @@ def authored_contract(body: bytes) -> dict[str, Any]:
     """The ``contract.json`` inside a frozen authoring archive, or ``{}`` when unreadable."""
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            member = archive.extractfile("contract.json")
-            contract = json.load(member) if member is not None else {}
-    except (KeyError, tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
+            member = next(
+                (
+                    entry
+                    for entry in archive.getmembers()
+                    if entry.isfile()
+                    and Path(entry.name).name == "contract.json"
+                    and len([part for part in Path(entry.name).parts if part != "."])
+                    == 1
+                ),
+                None,
+            )
+            handle = archive.extractfile(member) if member is not None else None
+            contract = json.load(handle) if handle is not None else {}
+    except (tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
         return {}
     return contract if isinstance(contract, dict) else {}
 
@@ -5135,6 +9259,27 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     return resolved
 
 
+def resolve_detected_connector(
+    payload: dict[str, Any], detected_connectors: Iterable[str]
+) -> dict[str, Any]:
+    """Settle ``auto`` to Vapi or Retell once, at admission, from the source scan.
+
+    Explicit user choices remain authoritative. The connector is stored only when the
+    scan detected that provider and the job carries its complete credential family
+    (``settled_provider_connector``); credential names alone leave ``auto``. Every
+    launch then reads the stored connector and never infers one from names.
+    """
+    from simulate.serializers.harness_job import settled_provider_connector
+
+    resolved = dict(payload)
+    agent = dict(resolved.get("agent") or {})
+    connector = settled_provider_connector(agent, detected_connectors or ())
+    if connector is not None:
+        agent["connector"] = connector
+        resolved["agent"] = agent
+    return resolved
+
+
 def _provider_import_authoring_material(
     job: HostedHarnessJob, payload: dict[str, Any]
 ) -> tuple[dict[str, str], str]:
@@ -5142,8 +9287,12 @@ def _provider_import_authoring_material(
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "").strip().lower()
     mode = str(agent.get("mode") or "")
-    inspect_connect_only_chat = mode == "connect_only" and connector == "retell_chat"
-    if mode != "provider_import" and not inspect_connect_only_chat:
+    inspect_connect_only = mode == "connect_only" and connector in {
+        "vapi",
+        "retell",
+        "retell_chat",
+    }
+    if mode != "provider_import" and not inspect_connect_only:
         return {}, connector
     secret_name = {
         "vapi": "VAPI_API_KEY",
@@ -5158,18 +9307,192 @@ def _provider_import_authoring_material(
 
 
 # Builder-chat state the server keeps on the job; ALK rejects its basis ``token``.
-_SERVER_ONLY_METADATA = ("conversation_checkpoints", "draft_saves", "evidence_adds")
+_SERVER_ONLY_METADATA = (
+    "test_focus",
+    "conversation_checkpoints",
+    "draft_saves",
+    "evidence_adds",
+    "design_source_selection",
+    "build_source_selection",
+    "build_source_pin",
+    "source_review_documents",
+    "design_source_pin",
+    "source_review_id",
+    "source_review_basis",
+    "source_review_receipt",
+    "assigned_source_cases",
+    # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
+    "policy_endpoint",
+)
+
+
+def _surface_launch_labels(
+    payload: Mapping[str, Any] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return sandbox labels (e.g. ``environment_needs="desktop"``) for E2B template routing."""
+    from simulate.services.browser_surface import environment_needs_for_job
+
+    needs = environment_needs_for_job(payload, contract=contract)
+    return {"environment_needs": ",".join(needs)} if needs else {}
+
+
+def _solvability_step(
+    job: HostedHarnessJob,
+    payload: Mapping[str, Any] | None,
+) -> SandboxCommandStep | None:
+    """Post-seal pass@k solvability command for non-live CUA environments.
+
+    Requires the matching ALK image providing ``fi.alk.harness.cli solvability``
+    (deploy ALK before Platform; fails loud if the CLI command is missing).
+    Controlled by ``settings.ALK_CUA_SOLVABILITY_ENABLED`` (enabled by default).
+    """
+    if not getattr(settings, "ALK_CUA_SOLVABILITY_ENABLED", True):
+        return None
+    from simulate.services.browser_surface import (
+        environment_needs_for_job,
+        has_live_sites,
+    )
+
+    contract = authored_contract_data(job)
+    if not environment_needs_for_job(payload, contract=contract):
+        return None
+    if has_live_sites(payload, contract=contract, is_payload=True):
+        return None
+    return SandboxCommandStep(
+        "python -m fi.alk.harness.cli solvability "
+        "--authoring /work/authoring --source /work/source "
+        "--k 4 --per-category 2 --model vertex_ai/gemini-3.7-flash "
+        "--budget-seconds 1800",
+        harness=True,
+    )
+
+
+def _solvability_suite_digest(
+    job: HostedHarnessJob,
+    scenarios: Any,
+    procedural_coverage: Mapping[str, Any],
+) -> str:
+    """Stable digest identifying the suite version evaluated by ``procedural_coverage``."""
+    explicit = str(procedural_coverage.get("suite_digest") or "").strip()
+    if explicit:
+        return explicit
+    suite_version_id = getattr(job, "suite_version_id", None)
+    if suite_version_id:
+        suite_version = getattr(job, "suite_version", None)
+        suite_hash = str(getattr(suite_version, "hash", "") or "").strip()
+        return suite_hash or str(suite_version_id)
+    metadata = (getattr(job, "payload", None) or {}).get("metadata") or {}
+    authoring_key = str(metadata.get("authoring_object_key") or "").strip()
+    if authoring_key:
+        return authoring_key
+    keys: list[str] = []
+    if isinstance(scenarios, list):
+        keys = sorted(
+            str(item.get("scenario_key") or item.get("name") or "").strip()
+            for item in scenarios
+            if isinstance(item, Mapping)
+        )
+    else:
+        keys = sorted(
+            str(k).strip()
+            for k in (procedural_coverage.get("excluded") or [])
+            if str(k).strip()
+        )
+    return (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(keys, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    )
+
+
+def _archive_unsolvable_scenarios(
+    job: HostedHarnessJob,
+    scenarios: Any,
+    procedural_coverage: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Archive 0%-solvable (impossible) scenarios once per suite digest, chunked by ``ARCHIVE_KEYS_MAX``."""
+    from simulate.services.harness_scenario_actions import (
+        ARCHIVE_KEYS_MAX,
+        archive_scenarios,
+    )
+
+    data = dict(procedural_coverage)
+    suite_digest = _solvability_suite_digest(job, scenarios, data)
+    previous = stage_output_data(job, "procedural_coverage") or {}
+    if previous.get("archived_for_digest") == suite_digest:
+        data["archived_for_digest"] = suite_digest
+        return data
+    excluded = list(
+        dict.fromkeys(
+            str(key).strip() for key in (data.get("excluded") or []) if str(key).strip()
+        )
+    )
+    if not excluded:
+        data["archived_for_digest"] = suite_digest
+        return data
+    try:
+        for idx in range(0, len(excluded), ARCHIVE_KEYS_MAX):
+            chunk = excluded[idx : idx + ARCHIVE_KEYS_MAX]
+            archive_scenarios(job, chunk, reason="unsolvable_pass_at_k", user=None)
+    except Exception:  # noqa: BLE001 - retry on next sync; never fail progress poll
+        logger.warning(
+            "could not archive unsolvable pass@k scenarios job=%s",
+            job.id,
+            exc_info=True,
+        )
+        return data
+    data["archived_for_digest"] = suite_digest
+    return data
 
 
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
+    from simulate.services.browser_surface import effective_surface_metadata
+
     document = dict(payload)
-    if isinstance(document.get("metadata"), dict):
+    if (document.get("source") or {}).get("kind") == "bundle":
+        # Bundle provenance stays in the platform; the guest acquires the original archive.
+        document["source"] = {
+            key: value
+            for key, value in document["source"].items()
+            if key != "bundle_artifact_id"
+        }
+        document["source"]["kind"] = "archive"
+    has_overrides = isinstance(document.get("surface_overrides"), Mapping) and bool(
+        document["surface_overrides"]
+    )
+    document.pop("surface_overrides", None)
+    if isinstance(document.get("metadata"), dict) or has_overrides:
+        merged_metadata = (
+            effective_surface_metadata(payload)
+            if has_overrides
+            else dict(document.get("metadata") or {})
+        )
         document["metadata"] = {
             key: value
-            for key, value in document["metadata"].items()
+            for key, value in merged_metadata.items()
             if key not in _SERVER_ONLY_METADATA
         }
+        from simulate.services.harness_designs import is_design
+
+        if is_design(document["metadata"]) or (
+            document["metadata"].get("customization")
+            and payload["metadata"].get("design_source_selection")
+        ):
+            design = dict(document["metadata"]["design"])
+            if (payload.get("metadata") or {}).get("design_source_selection"):
+                design.pop("documents", None)
+            if template := design.get("template"):
+                design["template"] = {
+                    "environment": [
+                        {"digest": item["digest"]} for item in template["environment"]
+                    ],
+                    "suite": {"digest": template["suite"]["digest"]},
+                }
+            document["metadata"]["design"] = design
     return document
 
 
@@ -5188,7 +9511,11 @@ def prepare_dispatch_payload(
     API keys and secret values remain exclusively in ``secrets.json`` and the stored job payload is
     never mutated.
     """
-    dispatched = guest_job_document(payload)
+    # The browser's own bound, kept even where the sandbox's egress is not enforced.
+    dispatched = _with_browser_allowed_sites(
+        guest_job_document(payload),
+        browser_sites_at_pin(payload),
+    )
     agent = dict(dispatched.get("agent") or {})
     # The secret values remain exclusively in the one-shot secrets file, but ALK's
     # bundle preflight still needs to know which environment names were resolved.
@@ -5224,14 +9551,17 @@ def prepare_dispatch_payload(
         # Phone targets read the platform URL from simulator secrets. Mirroring
         # it into target config would violate ALK's platform-owned dialer guard.
         and not (connector in {"vapi", "retell"} and config.get("phone_number"))
-        and not config.get("livekit_url")
+        and (connector == "livekit" or not config.get("livekit_url"))
         and livekit_url
     ):
         config["livekit_url"] = livekit_url
         agent["config"] = config
         dispatched["agent"] = agent
     if job is not None:
-        offered = _offered_eval_catalogue(job)
+        offered = _offered_eval_catalogue(
+            job,
+            seeded=bool((payload.get("metadata") or {}).get("seeded_contract")),
+        )
         if offered:
             # Offered, not required: a guest that ignores it selects nothing.
             metadata = dict(dispatched.get("metadata") or {})
@@ -5240,8 +9570,11 @@ def prepare_dispatch_payload(
     return dispatched
 
 
-def _offered_eval_catalogue(job: Any) -> list[dict[str, Any]]:
+def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str, Any]]:
     """The platform evals this job may select, filtered to its tenant and, once a contract exists, its modality.
+
+    A build seeded from a reading is offered what the reading was, the list for no
+    contract yet, or the seed no longer matches its job and the agent is read again.
 
     The union-and-`any` logic moved into `harness_evals.briefing_evals`, which
     is the one place that knows the list format. What stays here is the job:
@@ -5251,7 +9584,12 @@ def _offered_eval_catalogue(job: Any) -> list[dict[str, Any]]:
     from simulate.services.harness_evals import briefing_evals
 
     try:
-        return briefing_evals(job.organization, job.workspace, _authored_modality(job))
+        return briefing_evals(
+            job.organization,
+            job.workspace,
+            "" if seeded else authored_modality(job),
+            artifact_level=getattr(job, "artifact_level", None),
+        )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(
             "harness_eval_catalogue_failed",
@@ -5260,64 +9598,75 @@ def _offered_eval_catalogue(job: Any) -> list[dict[str, Any]]:
         return []
 
 
-def _authored_modality(job: Any) -> str:
-    """Voice or text where a contract has been authored, empty where none exists yet.
-
-    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
-    contract that really says text, or a voice run is filtered down to the wrong catalogue.
-    """
+def _contract_modalities(job: Any) -> Iterator[str]:
+    """The modality each of a job's authored contracts states, lowercased as written."""
     for output in job.stage_outputs or []:
         if not isinstance(output, dict) or output.get("kind") != "contract":
             continue
         data = output.get("data")
-        if isinstance(data, dict):
-            authored = str(data.get("modality") or "").lower()
-            if authored in {"text", "voice"}:
-                return authored
+        if isinstance(data, dict) and (authored := str(data.get("modality") or "")):
+            yield authored.lower()
+
+
+def contract_modality(job: Any) -> str:
+    """The modality a job's authored contract states, as written (a build writes ``chat``
+    for a text agent); empty where none exists yet."""
+    return next(_contract_modalities(job), "")
+
+
+def authored_modality(job: Any) -> str:
+    """Voice or text where a contract has been authored, empty where none exists yet.
+
+    Builds write "chat" for a chat agent; it is the same modality as "text" and reads as text.
+    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
+    contract that really says text, or a voice run is filtered down to the wrong catalogue.
+    """
+    for authored in _contract_modalities(job):
+        if authored in {"chat", "text"}:
+            return "text"
+        if authored == "voice":
+            return authored
     return ""
 
 
-def _secret_safe(value: Any, *, key: str = "") -> Any:
-    """Return an authoring document safe to persist and display.
+_REFUSAL_FILE = "/work/authoring/failure.json"
+_REFUSAL_FILE_INVALID = "invalid"
+FAILURE_FILE_UNREADABLE = "unreadable"
 
-    Authoring outputs should normally contain references rather than secret values. This is a
-    second boundary check so a malformed/generated environment cannot leak a credential into the
-    job JSON or API response.
-    """
-    normalized = key.lower()
-    safe_secret_metadata = {
-        "secret_purposes",
-        "secret_refs",
-        "required_secrets",
-        "required_credentials",
-    }
-    secret_markers = (
-        "api_key",
-        "api_secret",
-        "password",
-        "private_key",
-        "access_token",
-        "refresh_token",
-        "client_secret",
-        "credential_json",
-        "secret_value",
-    )
-    if normalized not in safe_secret_metadata and (
-        normalized == "secrets"
-        or normalized.endswith("_secret")
-        or any(marker in normalized for marker in secret_markers)
-    ):
-        return "[redacted]"
-    if isinstance(value, dict):
-        return {
-            str(item_key): _secret_safe(item_value, key=str(item_key))
-            for item_key, item_value in value.items()
-        }
-    if isinstance(value, list):
-        return [_secret_safe(item) for item in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    return str(value)
+
+def read_failure_file(sandbox, path: str = _REFUSAL_FILE) -> Any:
+    """The failure the guest wrote before exiting: None when absent, the parsed object,
+    invalid, or unreadable when the read itself failed."""
+    try:
+        body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return None
+    except Exception:  # noqa: BLE001 - unknown, so never read as "no file"
+        logger.warning("refusal_file_unreadable path=%s", path, exc_info=True)
+        return FAILURE_FILE_UNREADABLE
+    if not body:
+        return None
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return _REFUSAL_FILE_INVALID
+
+
+def refusal_failure(observation: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The guest's declared failure, validated; None when absent or malformed."""
+    from simulate.serializers.hosted_harness import HarnessFailureSerializer
+
+    value = observation.get("refusal_file")
+    if not isinstance(value, dict):
+        return None
+    serializer = HarnessFailureSerializer(data=value)
+    if not serializer.is_valid():
+        return None
+    retryable = value.get("retryable", False)
+    details = value.get("details", {})
+    if not isinstance(retryable, bool) or not isinstance(details, dict):
+        return None
+    return {**serializer.validated_data, "retryable": retryable, "details": details}
 
 
 def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
@@ -5525,6 +9874,36 @@ def _record_harness_spend(
     job.updated_at = locked.updated_at
 
 
+def all_actors(actors_file: Any) -> dict[str, Any] | None:
+    """Every actor in the environment's one `actors.json`, speaking or acting only through the world, in the shape the
+    actor list stage output keeps: the scenarios list and drawer name each one, channel or not."""
+    if not isinstance(actors_file, dict):
+        return None
+    return {
+        "call_actors": [
+            one for one in actors_file.get("actors") or [] if isinstance(one, dict)
+        ]
+    }
+
+
+def call_actors_summary(listing: dict[str, Any]) -> str:
+    """The stage output's one-line summary of the environment's actor list."""
+    count = len(listing.get("call_actors") or [])
+    return f"{count} actor" + ("" if count == 1 else "s")
+
+
+def scenarios_to_build(job: HostedHarnessJob, build_yield: Any = None) -> int:
+    """What a build finishes with: the count it asked for, or fewer when its yield says the agent supports only that
+    many distinct cases."""
+    asked = int(job.scenario_count or 0)
+    supports = build_yield.get("supports") if isinstance(build_yield, dict) else None
+    try:
+        cases = int((supports or {}).get("cases") or 0)
+    except (AttributeError, TypeError, ValueError):
+        cases = 0
+    return min(asked, cases) if asked and cases > 0 else asked
+
+
 def authoring_stage_outputs(
     contract: Any,
     environment: Any,
@@ -5536,23 +9915,39 @@ def authoring_stage_outputs(
     repair_history: Any = None,
     action_certification: Any = None,
     coverage: Any = None,
+    call_actors: Any = None,
+    build_yield: Any = None,
+    source_model: Any = None,
+    tool_certification: Any = None,
+    cua_certification: Mapping[str, Any] | None = None,
+    procedural_coverage: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the complete, secret-safe snapshots shown by the hosted-run UI."""
     outputs: list[dict[str, Any]] = []
     if isinstance(contract, dict):
         tools = contract.get("tools") or []
+        safe_contract = _secret_safe(contract)
+        prompt = contract.get("system_prompt")
+        if (
+            not has_verified_system_prompt(safe_contract)
+            or safe_contract.get("system_prompt") != prompt
+        ):
+            safe_contract.pop("system_prompt", None)
+            safe_contract.pop("system_prompt_origin", None)
         outputs.append(
             {
                 "id": "00000000-0000-0000-0000-000000000001",
                 "kind": "contract",
                 "title": "Agent contract",
                 "summary": f"{len(tools)} tools · {contract.get('modality') or 'unknown'} modality",
-                "data": _secret_safe(contract),
+                "data": safe_contract,
             }
         )
     if isinstance(environment, dict) or isinstance(bundle, dict):
         environment_data = dict(environment or {})
         if isinstance(bundle, dict):
+            for key, value in bundle.items():
+                environment_data.setdefault(key, value)
             environment_data["bundle_manifest"] = bundle
         services = environment_data.get("services") or []
         processes = (bundle or {}).get("processes") if isinstance(bundle, dict) else []
@@ -5588,6 +9983,17 @@ def authoring_stage_outputs(
                 "data": _secret_safe(sub_goals),
             }
         )
+    # Sent even when emptied, so a list read on an earlier poll does not outlive it.
+    if isinstance(call_actors, dict):
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-000000000007",
+                "kind": "call_actors",
+                "title": "Actors",
+                "summary": call_actors_summary(call_actors),
+                "data": _secret_safe(call_actors),
+            }
+        )
     stores = _seeded_stores(build_output)
     if stores:
         tables = sum(len(store["tables"]) for store in stores)
@@ -5612,6 +10018,42 @@ def authoring_stage_outputs(
                 "title": "Coverage",
                 "summary": f"{placed} of {total} placed across {len(axes)} axes",
                 "data": _secret_safe(coverage),
+            }
+        )
+    if isinstance(build_yield, dict):
+        # ALK's `generic-harness/yield.json`: what the build was asked for, what runs, what is held and why,
+        # and, when that is fewer than were asked for, how many distinct cases the agent supports and why.
+        supports = build_yield.get("supports")
+        supports = supports if isinstance(supports, dict) else {}
+        summary = "; ".join(
+            str(line)
+            for line in (build_yield.get("line"), supports.get("line"))
+            if line
+        )
+        if supports.get("why"):
+            summary = (
+                f"{summary}. {supports['why']}" if summary else str(supports["why"])
+            )
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-000000000008",
+                "kind": "yield",
+                "title": "Runnable cases",
+                "summary": summary,
+                "data": _secret_safe(
+                    {
+                        field: build_yield.get(field)
+                        for field in (
+                            "asked",
+                            "runnable",
+                            "cases",
+                            "held",
+                            "line",
+                            "rounds",
+                            "supports",
+                        )
+                    }
+                ),
             }
         )
     if isinstance(certification, dict):
@@ -5641,6 +10083,91 @@ def authoring_stage_outputs(
                 ),
             }
         )
+    for kind, title, document, version, identifier in (
+        (
+            "source_model",
+            "Source schema",
+            source_model,
+            "futureagi.source-model.v2",
+            "a",
+        ),
+        (
+            "tool_certification",
+            "Tool certification",
+            tool_certification,
+            "futureagi.tool-certification.v1",
+            "9",
+        ),
+    ):
+        if not isinstance(document, dict) or document.get("schema_version") != version:
+            continue
+        if not isinstance(
+            document.get("tables" if kind == "source_model" else "tools"), list
+        ):
+            continue
+        content = {
+            key: value for key, value in document.items() if key != "fingerprint"
+        }
+        encoded = json.dumps(
+            content, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        if (
+            document.get("fingerprint")
+            != "sha256:" + hashlib.sha256(encoded).hexdigest()
+        ):
+            continue
+        outputs.append(
+            {
+                "id": f"00000000-0000-0000-0000-00000000000{identifier}",
+                "kind": kind,
+                "title": title,
+                "summary": "",
+                "data": _secret_safe(document),
+            }
+        )
+    if isinstance(cua_certification, Mapping):
+        from simulate.services.browser_surface import (
+            is_cua_certification_passed,
+            normalize_cua_certification,
+        )
+
+        normalized_cert = normalize_cua_certification(cua_certification)
+        total = normalized_cert["total_checks"] if normalized_cert is not None else 0
+        passed = normalized_cert["passed_count"] if normalized_cert is not None else 0
+        cert_status = (
+            "certified"
+            if is_cua_certification_passed(cua_certification)
+            else "uncertified"
+        )
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-00000000000b",
+                "kind": "cua_certification",
+                "title": "CUA certification",
+                "summary": f"{cert_status} · {passed}/{total} checks passed",
+                "data": _secret_safe(dict(cua_certification)),
+            }
+        )
+    if isinstance(procedural_coverage, Mapping):
+        kept = procedural_coverage.get("kept_count")
+        evaluated = (
+            procedural_coverage.get("total_evaluated")
+            if procedural_coverage.get("total_evaluated") is not None
+            else procedural_coverage.get("total_variants")
+        )
+        skipped = procedural_coverage.get("skipped")
+        proc_summary = (
+            f"skipped ({skipped})" if skipped else f"{kept or 0}/{evaluated or 0} kept"
+        )
+        outputs.append(
+            {
+                "id": "00000000-0000-0000-0000-00000000000c",
+                "kind": "procedural_coverage",
+                "title": "Solvability coverage",
+                "summary": proc_summary,
+                "data": _secret_safe(dict(procedural_coverage)),
+            }
+        )
     return outputs
 
 
@@ -5660,9 +10187,9 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
             continue
         counts = record.get("row_counts")
         tables = [
-            {"name": str(name), "rows": int(rows)}
+            {"name": str(name), "rows": rows, "internal": name in INTERNAL_TABLES}
             for name, rows in sorted((counts or {}).items())
-            if isinstance(rows, int)
+            if type(rows) is int and rows >= 0
         ]
         if not tables:
             continue
@@ -5689,10 +10216,17 @@ def authoring_stage_outputs_from_archive(
         "environment.json",
         "scenarios.json",
         "sub_goals.json",
+        "actors.json",
         "certification.json",
         "repair-history.json",
         "action-certification.json",
         "coverage.json",
+        "yield.json",
+        "source-model.json",
+        "tool-certification.json",
+        "cua-certification.json",
+        "procedural-coverage.json",
+        "build.json",
     }
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
         for member in archive.getmembers():
@@ -5703,10 +10237,21 @@ def authoring_stage_outputs_from_archive(
                 and len(path.parts) >= 3
                 and path.parts[-3] == "scenarios"
             )
+            evidence_paths = {
+                "source-model.json": {("generic-harness", name), (name,)},
+                "tool-certification.json": {("generic-harness", name), (name,)},
+                "cua-certification.json": {("generic-harness", name), (name,)},
+                "procedural-coverage.json": {("generic-harness", name), (name,)},
+                "build.json": {("artifacts", name), (name,)},
+            }
             if (
                 (name not in wanted and not is_scenario)
                 or not member.isfile()
                 or member.size > 8 * 1024 * 1024
+                or (
+                    name in evidence_paths
+                    and _archive_parts(member.name) not in evidence_paths[name]
+                )
             ):
                 continue
             source = archive.extractfile(member)
@@ -5739,6 +10284,13 @@ def authoring_stage_outputs_from_archive(
         repair_history=documents.get("repair-history.json"),
         action_certification=documents.get("action-certification.json"),
         coverage=documents.get("coverage.json"),
+        call_actors=all_actors(documents.get("actors.json")),
+        build_yield=documents.get("yield.json"),
+        source_model=documents.get("source-model.json"),
+        tool_certification=documents.get("tool-certification.json"),
+        build_output=documents.get("build.json"),
+        cua_certification=documents.get("cua-certification.json"),
+        procedural_coverage=documents.get("procedural-coverage.json"),
     )
 
 
@@ -5838,8 +10390,10 @@ _SEALED_ARCHIVE_ROOTS = frozenset({"environment-bundle", "generic-harness"})
 
 
 def _scenario_token(value: object) -> str:
-    """One spelling for a scenario's folder, name and key, which older outputs wrote differently."""
-    return Path(str(value or "").strip()).name.lower().replace("-", "_")
+    """One spelling for a scenario's folder, name and key: the one ``harness_starting_records.scenario_token``."""
+    from simulate.services.harness_starting_records import scenario_token
+
+    return scenario_token(str(value or ""))
 
 
 def _suite_tokens(suite: list[dict]) -> set[str]:
@@ -5880,14 +10434,112 @@ def _edit_for(folder: str, document: object, suite: list[dict]) -> dict | None:
     )
 
 
+def _provider_profile_bytes(agent_version: Any) -> bytes | None:
+    if agent_version is None:
+        return None
+    from simulate.services.provider_profile import profile_bytes_for_version
+
+    return profile_bytes_for_version(agent_version)
+
+
+def _read_connected_profile(job: HostedHarnessJob) -> None:
+    from simulate.services.hosted_harness import frozen_build_pin
+    from simulate.services.provider_profile import profile_for_version
+
+    if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
+        return
+    version = frozen_build_pin(job) or job.agent_version
+    if version is not None:
+        profile_for_version(version, at_build=True)
+
+
+def _seed_profile_for(job: HostedHarnessJob) -> bytes | None:
+    from simulate.services.hosted_harness import frozen_build_pin
+
+    if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
+        return None
+    pinned = frozen_build_pin(job)
+    return _provider_profile_bytes(pinned if pinned is not None else job.agent_version)
+
+
+def _live_sandbox_refs(job: HostedHarnessJob) -> set[str]:
+    """Every live authoring or chat sandbox of the job's environment."""
+    environment = job.environment or job
+    job_ids = [
+        environment.id,
+        *environment.simulation_runs.values_list("id", flat=True),
+    ]
+    refs = set(
+        HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation__job_id__in=job_ids,
+            state__in=(
+                HostedHarnessConversationLease.State.STARTING,
+                HostedHarnessConversationLease.State.ACTIVE,
+            ),
+        ).values_list("provider_ref", flat=True)
+    )
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job=job, attempt_number=job.current_attempt_number
+        )
+        .exclude(provider_ref__isnull=True)
+        .exclude(
+            state__in=(
+                HostedHarnessAttempt.State.FAILED,
+                HostedHarnessAttempt.State.SUPERSEDED,
+                HostedHarnessAttempt.State.CLEANING_UP,
+            )
+        )
+        .first()
+    )
+    if attempt is not None and attempt.provider_ref:
+        refs.add(attempt.provider_ref)
+    return {str(ref) for ref in refs if ref}
+
+
+def push_provider_profile_into_live_sandbox(
+    job: HostedHarnessJob, agent_version: Any
+) -> bool:
+    """Put a version's provider definition into every live workspace of the
+    environment, so a rebuild onto it reads the agent as that version holds it."""
+    profile = _provider_profile_bytes(agent_version)
+    if profile is None:
+        return False
+    refs = _live_sandbox_refs(job)
+    if not refs:
+        return False
+    client = HostedHarnessGateway().client
+    delivered = False
+    for ref in refs:
+        try:
+            sandbox = client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+            sandbox.fs.upload_file(profile, _PROVIDER_PROFILE_PATH)
+            delivered = True
+        except Exception:  # noqa: BLE001 - a stopped guest is the ordinary case
+            logger.warning(
+                "provider_profile_not_delivered job=%s provider_ref=%s",
+                job.id,
+                ref,
+                exc_info=True,
+            )
+    logger.info(
+        "provider_profile_pushed job=%s agent_version=%s sandboxes=%d delivered=%s",
+        job.id,
+        getattr(agent_version, "id", None),
+        len(refs),
+        delivered,
+    )
+    return delivered
+
+
 def push_scenarios_into_live_sandbox(job: HostedHarnessJob, suite: list[dict]) -> bool:
     """Land an edited suite in every live authoring or chat workspace."""
     environment = job.environment or job
     job_ids = [
         environment.id,
-        *environment.simulation_runs.filter(evidence_drafting__isnull=True).values_list(
-            "id", flat=True
-        ),
+        *environment.simulation_runs.filter(
+            evidence_drafting__isnull=True, evidence_reproducing__isnull=True
+        ).values_list("id", flat=True),
     ]
     refs = set(
         HostedHarnessConversationLease.no_workspace_objects.filter(
@@ -6012,11 +10664,16 @@ def rewrite_authoring_scenarios(
             code=SCENARIO_EDIT_ON_RUN,
             status_code=409,
         )
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     versioned = is_versioned(job)
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
-    if not object_key:
+    if not str(metadata.get("authoring_object_key") or "").strip():
         return None
+    object_key = own_authoring_key(job)
+    if not object_key:
+        # Only an archive the platform wrote for this environment takes the edit.
+        raise AuthoringArchiveKept("the saved scenarios could not be read")
     client = get_storage_client()
     response = None
     try:
@@ -6090,7 +10747,8 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             job_id__in=[
                 environment.id,
                 *environment.simulation_runs.filter(
-                    evidence_drafting__isnull=True
+                    evidence_drafting__isnull=True,
+                    evidence_reproducing__isnull=True,
                 ).values_list("id", flat=True),
             ],
             latest_workspace_object_key__isnull=False,
@@ -6099,11 +10757,12 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
     client = get_storage_client()
     rewritten_count = 0
     for conversation in conversations:
+        object_key = conversation.latest_workspace_object_key
+        if not object_key:
+            continue
         response = None
         try:
-            response = client.get_object(
-                UPLOAD_BUCKET_NAME, conversation.latest_workspace_object_key
-            )
+            response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
             body = response.read()
             rewritten = _rewritten_authoring_archive(body, suite)
             if rewritten is None:
@@ -6209,7 +10868,13 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    with tarfile.open(fileobj=out, mode="w:gz") as target:
+    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
+    # database's): the same suite gives the same bytes, so the same content-keyed
+    # object, whenever it is written. A case's file keeps its own key order.
+    with (
+        gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as target,
+    ):
         for member, data in members:
             parts = _archive_parts(member.name)
             if len(parts) >= 2 and parts[0] == "scenarios" and parts[1] not in kept:
@@ -6222,17 +10887,22 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 document = documents.get(parts[1])
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
+                    # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
                     document = {
-                        **document,
-                        **{
-                            key: value
-                            for key, value in edit.items()
-                            if key not in {"scenario_key", "scenario_id"}
-                        },
+                        key: value
+                        for key, value in {
+                            **document,
+                            **{
+                                key: value
+                                for key, value in edit.items()
+                                if key not in {"scenario_key", "scenario_id"}
+                            },
+                        }.items()
+                        if key not in INDEX_ONLY_FIELDS
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
             elif parts == ("scenarios.json",):
-                data = json.dumps(suite, indent=2).encode("utf-8")
+                data = json.dumps(suite, indent=2, sort_keys=True).encode("utf-8")
             member.size = len(data)
             target.addfile(member, io.BytesIO(data))
             written.add(parts)
@@ -6290,6 +10960,31 @@ def freeze_authoring_archive(
     )
 
     origin = "extend" if extending else "authoring"
+    provided_bundle = bool((job.payload.get("metadata") or {}).get("provided_bundle"))
+
+    def prepared_payload(payload):
+        payload = _authored_payload(payload, body)
+        if provided_bundle:
+            payload["metadata"]["provided_bundle_recorded"] = True
+        return payload
+
+    if provided_bundle and not extending and job.environment_id is None:
+        # Unlike ordinary first builds, failure must leave the upload eligible for
+        # another poll: a pre-existing upload key is not evidence of versioning.
+        recorded = record_authoring(
+            job,
+            body,
+            origin=origin,
+            proved_since=proved_since,
+            prepare_payload=prepared_payload,
+        )
+        if recorded is not None:
+            return
+        # Preserve the legacy path when versioning is disabled.
+        store_authoring_archive(job, body, advance_lifecycle=False)
+        job.payload.setdefault("metadata", {})["provided_bundle_recorded"] = True
+        job.save(update_fields=["payload", "updated_at"])
+        return
     # Read fresh: a backfill can version the environment while the archive downloads.
     if job.environment_id is None and is_versioned(job):
         record_authoring(
@@ -6321,6 +11016,39 @@ def freeze_authoring_archive(
 
 # A versioned freeze that keeps failing for one attempt stops being retried after this.
 FREEZE_FAILURE_LIMIT = 5
+# The validation evidence the frozen authoring snapshot was taken with.
+_FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
+
+
+def _late_evidence_digest(invariants: Any, certification: Any) -> str:
+    """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
+    evidence = {
+        name: value
+        for name, value in (
+            ("source-data-invariants.json", invariants),
+            ("generic-harness/certification.json", certification),
+        )
+        if isinstance(value, dict)
+    }
+    if not evidence:
+        return ""
+    return hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def _note_frozen_evidence(job: HostedHarnessJob, evidence: str) -> None:
+    """Record which validation evidence the snapshot just frozen holds."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata[_FROZEN_EVIDENCE_KEY] = evidence
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
 
 
 def _freeze_failures(metadata: dict[str, Any], attempt_number: int) -> int:
@@ -6372,7 +11100,15 @@ def store_authoring_archive(
 ) -> str:
     """Persist fresh authoring output and attach its opaque key to the hosted job."""
     digest = hashlib.sha256(body).hexdigest()
-    object_key = f"harness-authoring/{job.organization_id}/{job.id}/{digest}.tar.gz"
+    source_dir = ""
+    if reviewed_builds.sourced(job):
+        pin = reviewed_builds.check_archive(job, body)
+        source_dir = (
+            hashlib.sha256(json.dumps(pin, sort_keys=True).encode()).hexdigest() + "/"
+        )
+    object_key = (
+        f"harness-authoring/{job.organization_id}/{job.id}/{source_dir}{digest}.tar.gz"
+    )
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -6411,28 +11147,38 @@ def store_authoring_archive(
     return object_key
 
 
+# Storage takes 2048 bytes of metadata on an object, names and values together.
+_FOLDER_NAME_BYTES = 1900
+_FINGERPRINT_METADATA = "source-fingerprint"
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
 def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
-    Returns the descriptor the caller echoes to the client. The resulting
+    Returns the descriptor the caller echoes to the client, all but its
+    `source_fingerprint`, which a new version is given. The resulting
     `source_id` is used later as `source.archive_artifact_id` and resolved by
     `HostedSourceAcquirer` for `source.kind == "archive"`.
     """
     source_id = str(uuid.uuid4())
     archive = io.BytesIO()
     total = 0
-    seen: set[str] = set()
+    members: dict[str, Any] = {}
+    for uploaded, raw_path in zip(files, paths, strict=True):
+        relative = _safe_source_member(raw_path)
+        if relative in members:
+            raise HostedHarnessError(
+                "source_path_duplicate",
+                f"duplicate source path: {relative}",
+                status_code=400,
+            )
+        members[relative] = uploaded
+    fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for uploaded, raw_path in zip(files, paths, strict=True):
-            relative = _safe_source_member(raw_path)
-            if relative in seen:
-                raise HostedHarnessError(
-                    "source_path_duplicate",
-                    f"duplicate source path: {relative}",
-                    status_code=400,
-                )
-            seen.add(relative)
-            data = uploaded.read()
+        for relative in sorted(members, key=path_order):
+            data = members[relative].read()
+            fingerprint.add(relative, data)
             total += len(data)
             info = tarfile.TarInfo(f"source/{relative}")
             info.size = len(data)
@@ -6446,6 +11192,13 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
+    folder = (name or "uploaded-agent")[:255]
+    while len(quote(folder)) > _FOLDER_NAME_BYTES:
+        folder = folder[:-1]
+    metadata: dict[str, str | list[str] | tuple[str]] = {"folder-name": quote(folder)}
+    digest = fingerprint.hexdigest()
+    if digest:
+        metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -6454,24 +11207,66 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
         data=io.BytesIO(body),
         length=len(body),
         content_type="application/gzip",
+        metadata=metadata,
     )
     return {
         "source_id": source_id,
         "name": (name or "uploaded-agent")[:255],
         "file_count": len(files),
         "total_bytes": total,
+        "source_fingerprint": digest,
     }
 
 
+def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
+    try:
+        stat = get_storage_client().stat_object(
+            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
+        )
+    except (MinioException, HTTPError, ValueError, ParseError) as exc:
+        # minio raises the last two for some answers without a body it can read.
+        logger.warning(
+            "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
+            source_id,
+            name,
+            type(exc).__name__,
+        )
+        return None
+    for key, value in (getattr(stat, "metadata", None) or {}).items():
+        if str(key).lower() in (f"x-amz-meta-{name}", name):
+            return str(value) or None
+    return None
+
+
+def stored_upload_name(organization_id: Any, source_id: Any) -> str | None:
+    """The folder name an upload was stored with; None for an older upload or one
+    that can't be read."""
+    name = _upload_metadata(organization_id, source_id, "folder-name")
+    return unquote(name) if name else None
+
+
+def stored_upload_fingerprint(organization_id: Any, source_id: Any) -> str | None:
+    """The fingerprint an upload was stored with, the kit's of its unpacked files;
+    None for an older upload, one without one or one that can't be read."""
+    value = _upload_metadata(organization_id, source_id, _FINGERPRINT_METADATA)
+    return value if value and _FINGERPRINT.fullmatch(value) else None
+
+
 def _load_source_archive(job: HostedHarnessJob) -> bytes:
-    source_id = str(job.payload["source"].get("archive_artifact_id") or "")
+    return load_source_archive(
+        job.organization_id, job.payload["source"].get("archive_artifact_id")
+    )
+
+
+def load_source_archive(organization_id: Any, archive_artifact_id: Any) -> bytes:
+    source_id = str(archive_artifact_id or "")
     if not source_id:
         raise HostedHarnessError(
             "archive_artifact_missing",
             "archive source requires archive_artifact_id",
             status_code=422,
         )
-    key = _source_object_key(job.organization_id, source_id)
+    key = _source_object_key(organization_id, source_id)
     response = None
     try:
         response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)

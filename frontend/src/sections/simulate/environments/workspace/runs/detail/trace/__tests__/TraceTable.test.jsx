@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
 
 import TraceTable from "../TraceTable";
+import { STATUS_META } from "../../../runs.constants";
+
+// These tests read which groups are open; a group's rows fade in the app.
+vi.mock("@mui/material", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Fade: ({ in: shown, children }) => (shown ? children : null),
+}));
 
 const row = (id) => ({
   id,
@@ -202,8 +209,24 @@ describe("TraceTable — sub-goal verdicts", () => {
               {
                 ...row("a1"),
                 subGoalResults: [
-                  { name: "pin_verified", passed: true },
-                  { name: "exact_greeting", passed: false },
+                  {
+                    name: "pin_verified",
+                    passed: true,
+                    display_name: "pin_verified",
+                  },
+                  {
+                    name: "exact_greeting",
+                    passed: false,
+                    display_name: "exact_greeting",
+                  },
+                  {
+                    name: "read_only",
+                    display_name: "read_only (Order-lookup worker)",
+                    passed: false,
+                    subject: "worker:order_lookup",
+                    subject_kind: "worker",
+                    worker_id: "order_lookup",
+                  },
                 ],
               },
             ],
@@ -214,7 +237,8 @@ describe("TraceTable — sub-goal verdicts", () => {
     );
     const cells = activeRow().querySelectorAll("td");
     expect(cells[cells.length - 1]).toHaveTextContent(
-      /pin_verified.*exact_greeting/,
+      // A worker's own check reads as the server names it, with the worker's name, never its id.
+      /pin_verified.*exact_greeting.*read_only \(Order-lookup worker\)/,
     );
   });
 
@@ -232,6 +256,7 @@ describe("TraceTable — sub-goal verdicts", () => {
                 ...row("a1"),
                 subGoalResults: verdicts.map((passed) => ({
                   name: "Verify identity",
+                  display_name: "Verify identity",
                   passed,
                 })),
               },
@@ -244,20 +269,17 @@ describe("TraceTable — sub-goal verdicts", () => {
       const goals = within(activeRow()).getAllByText("Verify identity");
       expect(goals).toHaveLength(verdicts.length);
       goals.forEach((goal, index) => {
-        const result = within(goal.parentElement);
-        if (verdicts[index] === "Inconclusive") {
-          expect(result.getByText("Inconclusive")).toBeInTheDocument();
-        } else {
-          expect(
-            result.getByRole("img", { name: verdicts[index] }),
-          ).toBeInTheDocument();
-        }
+        expect(
+          within(goal.parentElement).getByRole("img", {
+            name: verdicts[index],
+          }),
+        ).toBeInTheDocument();
       });
     };
 
     try {
       const { rerender } = render(duplicateGoals([true, false]));
-      expectVerdicts(["Passed", "Failed"]);
+      expectVerdicts(["Failed", "Passed"]);
 
       rerender(duplicateGoals([false, null, true]));
       expectVerdicts(["Failed", "Inconclusive", "Passed"]);
@@ -285,9 +307,21 @@ describe("TraceTable — sub-goal verdicts", () => {
                 ...row("a1"),
                 status: "failed",
                 subGoalResults: [
-                  { name: "Verify identity", passed: true },
-                  { name: "Create refund", passed: false },
-                  { name: "Send confirmation", passed: null },
+                  {
+                    name: "Verify identity",
+                    passed: true,
+                    display_name: "Verify identity",
+                  },
+                  {
+                    name: "Create refund",
+                    passed: false,
+                    display_name: "Create refund",
+                  },
+                  {
+                    name: "Send confirmation",
+                    passed: null,
+                    display_name: "Send confirmation",
+                  },
                 ],
               },
             ],
@@ -305,15 +339,79 @@ describe("TraceTable — sub-goal verdicts", () => {
       ["Send confirmation", "Inconclusive"],
     ]) {
       const result = within(details).getByText(name).parentElement;
-      if (verdict === "Inconclusive") {
-        expect(within(result).getByText(verdict)).toBeInTheDocument();
-      } else {
-        expect(
-          within(result).getByRole("img", { name: verdict }),
-        ).toBeInTheDocument();
-        expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
-      }
+      expect(
+        within(result).getByRole("img", { name: verdict }),
+      ).toBeInTheDocument();
+      expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
     }
+    const names = within(details)
+      .getAllByText(/^(Verify identity|Create refund|Send confirmation)$/)
+      .map((one) => one.textContent);
+    expect(names).toEqual([
+      "Create refund",
+      "Send confirmation",
+      "Verify identity",
+    ]);
+  });
+
+  it("says a check whose evidence never arrived is not measured, and what each check was decided from", () => {
+    render(
+      table({
+        groups: [
+          {
+            ...group("A", ["a1"]),
+            rows: [
+              {
+                ...row("a1"),
+                status: "failed",
+                subGoalResults: [
+                  {
+                    name: "Refund row",
+                    display_name: "Refund row",
+                    passed: false,
+                    evidence: ["world_state", "tool_calls"],
+                  },
+                  {
+                    name: "Polite",
+                    display_name: "Polite",
+                    passed: null,
+                    result: "unmeasured",
+                    evidence: ["transcript"],
+                  },
+                  {
+                    name: "Refund once",
+                    display_name: "Refund once",
+                    passed: null,
+                    result: "unmeasured",
+                    reason:
+                      "Unmeasured: the world's action log could not be read",
+                    evidence: ["world_state"],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        activeCallId: "a1",
+      }),
+    );
+    const details = within(activeRow())
+      .getAllByText("Scenario a1")[0]
+      .closest("td");
+    expect(
+      within(details).getAllByRole("img", { name: "Unmeasured" }),
+    ).toHaveLength(2);
+    expect(
+      within(details).getByText("Refund row").parentElement,
+    ).toHaveAccessibleName("From the world, the agent's calls");
+    expect(
+      within(details).getByText("Polite").parentElement,
+    ).toHaveAccessibleName("From the transcript");
+    expect(
+      within(details).getByText("Refund once").parentElement,
+    ).toHaveAccessibleName(
+      "From the world. Unmeasured: the world's action log could not be read",
+    );
   });
 });
 
@@ -388,8 +486,12 @@ describe("TraceTable — group row while its calls run", () => {
     {
       ...call("g1", "completed"),
       subGoalResults: [
-        { name: "pin_verified", passed: true },
-        { name: "exact_greeting", passed: null },
+        { name: "pin_verified", passed: true, display_name: "pin_verified" },
+        {
+          name: "exact_greeting",
+          passed: null,
+          display_name: "exact_greeting",
+        },
       ],
     },
   ];
@@ -528,20 +630,22 @@ describe("TraceTable — eval cells without a score", () => {
     },
   );
 
-  it("marks a failed eval Failed and explains it with its reason", async () => {
+  it("marks a failed eval Couldn't score and explains it with its reason", async () => {
     renderCell({
       evalResults: [
         { id: "e1", score: null, status: "failed", reason: "Model quota hit" },
       ],
     });
-    expect(await hoverText("Failed")).toHaveTextContent(
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
       "Evaluation failed: Model quota hit",
     );
   });
 
-  it("marks a failed eval with no reason Failed, with a generic tip", async () => {
+  it("marks a failed eval with no reason Couldn't score, with a generic tip", async () => {
     renderCell({ evalResults: [{ id: "e1", score: null, status: "failed" }] });
-    expect(await hoverText("Failed")).toHaveTextContent("Evaluation failed");
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
+      "Evaluation failed",
+    );
   });
 
   it("marks a timed-out eval Timed out and shows the server's reason", async () => {
@@ -586,7 +690,7 @@ describe("TraceTable — eval cells without a score", () => {
     renderCell({
       evalResults: [{ id: "e1", score: null, status: "error", reason: "Boom" }],
     });
-    expect(await hoverText("Failed")).toHaveTextContent(
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
       "Evaluation failed: Boom",
     );
   });
@@ -717,7 +821,7 @@ describe("TraceTable — CSAT cell from the call's CSAT status", () => {
       csatStatus: "failed",
       csatReason: "CSAT could not be scored.",
     });
-    expect(await hoverCsat("Failed")).toHaveTextContent(
+    expect(await hoverCsat("Couldn't score")).toHaveTextContent(
       "CSAT could not be scored.",
     );
   });
@@ -831,5 +935,271 @@ describe("TraceTable — persona cell", () => {
     );
     expect(screen.getByText("Indian male")).toBeInTheDocument();
     expect(screen.getByText("Anxious")).toBeInTheDocument();
+  });
+});
+
+describe("TraceTable skipped scenarios", () => {
+  it("shows why a scenario was skipped beside its outcome", () => {
+    render(
+      table({
+        rows: [
+          {
+            ...row("off"),
+            status: "error",
+            durationMs: null,
+            outcomeReason: "actors are switched off",
+            subGoalResults: [
+              { name: "noticed", passed: null, display_name: "noticed" },
+            ],
+          },
+        ],
+        columns: new Set(["callDetails"]),
+      }),
+    );
+    expect(screen.getByText("actors are switched off")).toBeInTheDocument();
+    expect(screen.getByText("noticed")).toBeInTheDocument();
+  });
+});
+
+describe("TraceTable calls with no pass or fail", () => {
+  it("reads No score with the reason the server gives", () => {
+    render(
+      table({
+        rows: [
+          {
+            ...row("ns"),
+            status: "no_score",
+            outcomeReason: "2 not applicable, 1 inconclusive",
+            subGoalResults: [
+              {
+                name: "noticed",
+                passed: null,
+                result: "not_applicable",
+                display_name: "noticed",
+              },
+            ],
+          },
+        ],
+        columns: new Set(["callDetails"]),
+      }),
+    );
+    expect(screen.getByText("No score")).toBeInTheDocument();
+    expect(
+      screen.getByText("2 not applicable, 1 inconclusive"),
+    ).toBeInTheDocument();
+  });
+
+  it("reads Inconclusive with why the call was not scored", () => {
+    render(
+      table({
+        rows: [
+          {
+            ...row("in"),
+            status: "unmeasured",
+            outcomeReason: "The deciding moment cannot be heard.",
+            subGoalResults: [
+              { name: "booked", passed: true, display_name: "booked" },
+            ],
+          },
+        ],
+        columns: new Set(["callDetails"]),
+      }),
+    );
+    expect(screen.getByText("Inconclusive")).toBeInTheDocument();
+    expect(
+      screen.getByText("The deciding moment cannot be heard."),
+    ).toBeInTheDocument();
+  });
+
+  it("says a sub-goal did not apply, and why, apart from an inconclusive one", () => {
+    render(
+      table({
+        rows: [
+          {
+            ...row("na"),
+            status: "no_score",
+            subGoalResults: [
+              {
+                name: "noticed",
+                display_name: "noticed",
+                passed: null,
+                result: "not_applicable",
+                reason: "The roommate never spoke",
+              },
+            ],
+          },
+        ],
+        columns: new Set(["callDetails"]),
+      }),
+    );
+    const line = screen.getByText("noticed").parentElement;
+    expect(
+      within(line).getByRole("img", { name: STATUS_META.not_applicable.label }),
+    ).toBeInTheDocument();
+    expect(line).toHaveAccessibleName("The roommate never spoke");
+  });
+
+  it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {
+    const longPrompt = "A".repeat(500);
+    render(
+      table({
+        groups: [group(longPrompt, ["long-1"])],
+        columns: new Set(["callDetails", "turns"]),
+      }),
+    );
+    const labelCell = screen.getByTestId("trace-group-label-cell");
+    const style = window.getComputedStyle(labelCell);
+    expect(style.maxWidth).toBe("360px");
+    expect(style.overflow).toBe("hidden");
+    expect(screen.getByTestId("trace-group-label")).toHaveTextContent(
+      longPrompt,
+    );
+  });
+});
+
+describe("TraceTable — pinned Run details column", () => {
+  const makeSelection = () => ({
+    isSelected: () => false,
+    canSelect: () => true,
+    onToggle: vi.fn(),
+    onTogglePage: vi.fn(),
+    groupState: () => ({
+      selectable: true,
+      checked: false,
+      indeterminate: false,
+    }),
+    onToggleGroup: vi.fn(),
+    pageChecked: false,
+    pageIndeterminate: false,
+    pageSelectable: true,
+  });
+
+  it.each([
+    ["at 44px when selectable", makeSelection(), "44px", 1],
+    ["at 0px when not selectable", null, "0px", 0],
+  ])(
+    "pins callDetails band, header, group cell and call cell %s",
+    (_label, selection, expectedLeft, colIndex) => {
+      render(
+        table({
+          selection,
+          activeCallId: "a1",
+          firstColumnLabel: "Use case",
+        }),
+      );
+
+      const bandCell = document.querySelectorAll("thead tr:first-of-type th")[
+        colIndex
+      ];
+      const headCell = document.querySelectorAll("thead tr:last-of-type th")[
+        colIndex
+      ];
+      const groupCell = screen.getAllByTestId("trace-group-label-cell")[0];
+      const callCell = activeRow().children[colIndex];
+
+      [bandCell, headCell, groupCell, callCell].forEach((cell) => {
+        const style = window.getComputedStyle(cell);
+        expect(style.position).toBe("sticky");
+        expect(style.left).toBe(expectedLeft);
+        expect(style.width).toBe("360px");
+        expect(style.maxWidth).toBe("360px");
+        expect(style.boxShadow).toMatch(/1px 0(?:px)? 0(?:px)?/);
+      });
+
+      expect(window.getComputedStyle(callCell).backgroundImage).toContain(
+        "linear-gradient",
+      );
+    },
+  );
+
+  it("pins callDetails in No grouping mode too", () => {
+    render(
+      table({
+        rows: [row("r1")],
+        selection: makeSelection(),
+      }),
+    );
+    const headCell = document.querySelectorAll("thead tr:last-of-type th")[1];
+    const callCell = document.querySelectorAll("tbody tr")[0].children[1];
+    [headCell, callCell].forEach((cell) => {
+      const style = window.getComputedStyle(cell);
+      expect(style.position).toBe("sticky");
+      expect(style.left).toBe("44px");
+      expect(style.width).toBe("360px");
+    });
+  });
+
+  it.each([
+    ["when selectable", makeSelection(), 1],
+    ["when not selectable", null, 0],
+  ])(
+    "pins none of the other columns when callDetails is hidden %s",
+    (_label, selection, startIndex) => {
+      render(
+        table({
+          selection,
+          activeCallId: "a1",
+          columns: new Set(["persona", "scenario", "csat"]),
+        }),
+      );
+
+      const bandCells = [
+        ...document.querySelectorAll("thead tr:first-of-type th"),
+      ].slice(startIndex);
+      const headCells = [
+        ...document.querySelectorAll("thead tr:last-of-type th"),
+      ].slice(startIndex);
+      const groupCells = [
+        ...screen.getAllByTestId("trace-group-label-cell")[0].closest("tr")
+          .children,
+      ].slice(startIndex);
+      const callCells = [...activeRow().children].slice(startIndex);
+
+      [...bandCells, ...headCells, ...groupCells].forEach((cell) => {
+        const { left } = window.getComputedStyle(cell);
+        expect(left).not.toBe("0px");
+        expect(left).not.toBe("44px");
+      });
+
+      callCells.forEach((cell) => {
+        const { position, left } = window.getComputedStyle(cell);
+        expect(position).not.toBe("sticky");
+        expect(left).not.toBe("0px");
+        expect(left).not.toBe("44px");
+      });
+
+      // The group label moved to the next descriptive column (persona) and keeps its inner cap.
+      expect(
+        window.getComputedStyle(groupCells[0].firstElementChild).maxWidth,
+      ).toBe(selection ? "167px" : "168px");
+    },
+  );
+
+  it("renders both the group title and scenario counts stacked without squeezing the title", () => {
+    const longTitle =
+      "Create a ticket in the tracker when a customer reports a billing issue across two accounts";
+    render(
+      table({
+        groups: [
+          {
+            ...group(longTitle, ["a1", "a2", "a3"]),
+            scenarioOutcomes: { running: 2, not_scored: 1 },
+          },
+        ],
+      }),
+    );
+
+    const labelCell = screen.getByTestId("trace-group-label-cell");
+    const titleEl = within(labelCell).getByTestId("trace-group-label");
+    expect(titleEl).toHaveTextContent(longTitle);
+    expect(labelCell).toHaveTextContent(
+      "3 scenarios: 2 running · 1 not scored",
+    );
+    expect(window.getComputedStyle(labelCell.firstElementChild).maxWidth).toBe(
+      "328px",
+    );
+    expect(window.getComputedStyle(titleEl.parentElement).flexDirection).toBe(
+      "column",
+    );
   });
 });

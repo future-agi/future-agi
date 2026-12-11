@@ -81,7 +81,7 @@ urls:
   api: ""
   # -- [AGENTCC_GATEWAY_PUBLIC_URL] Public HTTPS base URL shown in the dashboard's gateway configuration, e.g. `https://gateway.example.com`. Empty: the backend's default URL (http://localhost:8090).
   gateway: ""
-  # -- [FI_COLLECTOR_PUBLIC_URL] Public OTLP/HTTP base URL of fi-collector, e.g. `https://otlp.example.com`: what SDKs outside the cluster set as FI_BASE_URL, shown in the install notes, the in-app SDK snippet and the setup screen. Set it when the collector is exposed another way (e.g. `fiCollector.service.type=LoadBalancer`). Empty: derived from `ingress.otlp` with `ingress.enabled`, else from `gatewayApi.otlp` with `gatewayApi.enabled`, else `http://localhost:4318` (the port-forward in the install notes).
+  # -- [FI_COLLECTOR_PUBLIC_URL] Public OTLP/HTTP base URL of fi-collector, e.g. `https://otlp.example.com`: what SDKs outside the cluster set as FI_TRACES_URL (their FI_BASE_URL is `urls.api`), shown in the install notes, the in-app SDK snippet and the setup screen. Set it when the collector is exposed another way (e.g. `fiCollector.service.type=LoadBalancer`). Empty: derived from `ingress.otlp` with `ingress.enabled`, else from `gatewayApi.otlp` with `gatewayApi.enabled`, else `http://localhost:4318` (the port-forward in the install notes).
   otlp: ""
   # -- Public URL browsers download stored files from [MINIO_URL]; used when `objectStorage.backend` is `minio`. Empty: derived from `ingress.objects.host` with `ingress.enabled`, else the external endpoint, else `http://localhost:<objectStorage.bundled.service.downloadPort>` (9005).
   objects: ""
@@ -102,7 +102,7 @@ config:
   extraCsrfOrigins: ""
   # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
   telemetry: true
-  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail).
+  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail).
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).
   otel: false
@@ -848,7 +848,7 @@ fiCollector:
     enabled: true
     # -- At most this many collector pods down during voluntary disruptions.
     maxUnavailable: 1
-  # -- Extra environment variables (FI_* overrides, see fi-collector/README.md), as `NAME: value`.
+  # -- Extra environment variables as `NAME: value`. `FI_ADMIN_ADDR: ":9500"` moves the Pod listener, readiness and GKE check; the Service still accepts 9464. See UPGRADING.md for supported binds.
   extraEnv: {}
   # -- Pod annotations.
   podAnnotations: {}
@@ -862,6 +862,17 @@ fiCollector:
   extraVolumes: []
   # -- Extra volume mounts.
   extraVolumeMounts: []
+  persistence:
+    # -- Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod.
+    enabled: false
+    # -- `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume.
+    accessMode: ReadWriteOnce
+    # -- Size of the volume.
+    size: 1Gi
+    # -- StorageClass of the volume. Empty: `global.storageClass`, else the cluster default.
+    storageClass: ""
+    # -- An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it.
+    existingClaim: ""
   # -- Node selector. Empty: the top-level `nodeSelector`.
   nodeSelector: {}
   # -- Tolerations. Empty: the top-level `tolerations`.
@@ -1213,7 +1224,7 @@ gatewayApi:
     websocket: 24h
   gke:
     healthChecks:
-      # -- GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its admin port 9464, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs).
+      # -- GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs).
       enabled: false
 
 networkPolicy:

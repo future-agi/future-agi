@@ -170,6 +170,42 @@ InlineTagsRow.propTypes = {
   traceId: PropTypes.string,
 };
 
+const PROVIDER_LABELS = {
+  others: "Phone",
+  phone: "Phone",
+  vapi: "Vapi",
+  retell: "Retell AI",
+  retell_chat: "Retell AI (Chat)",
+  livekit: "LiveKit",
+  livekit_bridge: "LiveKit",
+  bland: "Bland.ai",
+  elevenlabs: "ElevenLabs",
+};
+
+const formatProviderLabel = (provider) => {
+  const raw = String(provider || "").trim();
+  if (!raw) return "";
+  return PROVIDER_LABELS[raw.toLowerCase()] || raw;
+};
+
+const formatEndedReason = (reason) => {
+  const raw = String(reason || "").trim();
+  if (!raw) return "";
+  if (
+    /failed to create the livekit room/i.test(raw) ||
+    /room_end:ServerError|room_delete:ServerError/i.test(raw)
+  ) {
+    return "Voice call could not start (platform voice bridge error).";
+  }
+  if (/background_audio_close:TimeoutError/i.test(raw)) {
+    return "Voice call ended unexpectedly during audio teardown.";
+  }
+  if (/livekit test case failed; call teardown failed/i.test(raw)) {
+    return "Voice call failed before connecting to the agent.";
+  }
+  return raw;
+};
+
 const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
   const chips = useMemo(() => {
     const out = [];
@@ -197,7 +233,8 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     }
 
     const provider = data?.provider || data?.call_metadata?.provider;
-    if (provider) out.push({ label: "Provider", value: String(provider) });
+    if (provider)
+      out.push({ label: "Provider", value: formatProviderLabel(provider) });
 
     const cost = formatCost(data?.cost ?? data?.total_cost);
     if (cost) out.push({ label: "Cost", value: cost });
@@ -208,7 +245,7 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     if (data?.ended_reason) {
       out.push({
         label: "Ended",
-        value: data.ended_reason,
+        value: formatEndedReason(data.ended_reason),
       });
     }
     return out;

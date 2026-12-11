@@ -26,6 +26,8 @@ class TestExecution(BaseModel):
     Model to store test execution results
     """
 
+    __test__ = False
+
     class ExecutionStatus(models.TextChoices):
         PENDING = "pending", "Pending"
         RUNNING = "running", "Running"
@@ -159,6 +161,9 @@ class TestExecution(BaseModel):
                 fields=["status", "picked_up_by_executor"], name="idx_status_executor"
             ),
             models.Index(fields=["run_test_id"], name="idx_testexecution_run_test_id"),
+            models.Index(
+                fields=["run_test", "-created_at"], name="idx_testexec_runtest_created"
+            ),
         ]
 
     def __str__(self):
@@ -523,6 +528,8 @@ class CallExecution(BaseModel):
         "recording_url",
         "stereo_recording_url",
         "cost_cents",
+        "customer_cost_cents",
+        "customer_cost_breakdown",
         "stt_cost_cents",
         "llm_cost_cents",
         "tts_cost_cents",
@@ -574,6 +581,8 @@ class CallExecution(BaseModel):
         self.recording_url = None
         self.stereo_recording_url = None
         self.cost_cents = None
+        self.customer_cost_cents = None
+        self.customer_cost_breakdown = None
         self.stt_cost_cents = None
         self.llm_cost_cents = None
         self.tts_cost_cents = None
@@ -656,6 +665,9 @@ class CallTranscript(BaseModel):
         SYSTEM = "system", "System"
         TOOL_CALLS = "tool_calls", "Tool Calls"
         TOOL_CALL_RESULT = "tool_call_result", "Tool Call Result"
+        ACTOR = "actor", "Actor"
+        # A scenario's own start message, when no person or actor sent it.
+        TASK = "task", "Task"
         UNKNOWN = "unknown", "Unknown"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -673,7 +685,6 @@ class CallTranscript(BaseModel):
         default=SpeakerRole.UNKNOWN,
         help_text="Role of the speaker (user or assistant)",
     )
-
     content = models.TextField(help_text="Transcript content")
 
     start_time_ms = models.BigIntegerField(
@@ -696,6 +707,23 @@ class CallTranscript(BaseModel):
 
     def __str__(self):
         return f"{self.speaker_role} - {self.content[:50]}..."
+
+
+class CallTranscriptActor(models.Model):
+    """Who spoke an actor's turn in a call transcript; a side table so the transcript table is unchanged."""
+
+    transcript = models.OneToOneField(
+        CallTranscript,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="actor_turn",
+    )
+    speaker_name = models.CharField(max_length=255, blank=True, default="")
+    actor_id = models.CharField(max_length=255, null=True, blank=True)
+
+    class Meta:
+        db_table = "simulate_call_transcript_actor"
 
 
 class CallExecutionSnapshot(BaseModel):
@@ -738,6 +766,8 @@ class CallExecutionSnapshot(BaseModel):
 
     # Cost data
     cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_breakdown = models.JSONField(null=True, blank=True)
     stt_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     llm_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     tts_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))

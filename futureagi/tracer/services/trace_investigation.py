@@ -11,7 +11,7 @@ from decimal import Decimal
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Q
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q
 from django.utils import timezone
 
 from tracer.constants.grouping_versions import GROUPING_GATE_VERSION
@@ -505,18 +505,17 @@ def claim_due_investigations(
     """Claim due generations while transactionally enforcing project capacity."""
     now = timezone.now()
     _expire_claims(now)
-    has_due_simulation = TraceInvestigationJob.no_workspace_objects.filter(
-        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-        state=TraceInvestigationJobState.WAITING,
-        not_before__lte=now,
-    ).exists()
-    trace_claim_limit = limit - 1 if has_due_simulation else limit
+    simulation_concurrency = getattr(
+        settings,
+        "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
+        max(20, settings.ERROR_FEED_OMEGA_PROJECT_CONCURRENCY),
+    )
     due_jobs = TraceInvestigationJob.no_workspace_objects.filter(
         project_id=OuterRef("project_id"),
         state=TraceInvestigationJobState.WAITING,
         not_before__lte=now,
     )
-    saturated_projects = (
+    saturated_observe_projects = (
         TraceInvestigationAttempt.no_workspace_objects.filter(
             status=TraceInvestigationAttemptStatus.CLAIMED,
             lease_expires_at__gt=now,
@@ -526,9 +525,7 @@ def claim_due_investigations(
         .filter(active_count__gte=settings.ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)
         .values("job__project_id")
     )
-    # Rotate projects, not traces: one large old backlog must not monopolize
-    # every free slot. The expensive pending ledger is probed with EXISTS.
-    candidate_ids = list(
+    observe_candidates_qs = (
         TraceScanConfig.no_workspace_objects.filter(
             enabled=True,
             sampling_rate__gt=0,
@@ -536,13 +533,123 @@ def claim_due_investigations(
             project__trace_type="observe",
         )
         .filter(Exists(due_jobs))
-        .exclude(project_id__in=saturated_projects)
-        .order_by(F("omega_last_claimed_at").asc(nulls_first=True), "project_id")
-        .values_list("id", flat=True)[: min(limit * 2, 100)]
+        .exclude(project_id__in=saturated_observe_projects)
     )
+    # Claim interactive simulation runs before background Observe backlogs so a
+    # user waiting on Debug failures is not serialized behind Observe queues,
+    # while still reserving one slot for Observe when limit > 1.
+    has_due_observe = limit > 1 and observe_candidates_qs.exists()
+    simulation_claim_limit = limit - 1 if has_due_observe else limit
     claims = []
+    if simulation_concurrency > 0 and simulation_claim_limit > 0:
+        saturated_simulation_projects = (
+            TraceInvestigationAttempt.no_workspace_objects.filter(
+                status=TraceInvestigationAttemptStatus.CLAIMED,
+                lease_expires_at__gt=now,
+                job__workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+            )
+            .values("job__project_id")
+            .annotate(active_count=Count("id"))
+            .filter(active_count__gte=simulation_concurrency)
+            .values("job__project_id")
+        )
+        # Rotate across due simulation projects so one large execution near its
+        # cap cannot fill the candidate window and starve another execution.
+        simulation_project_ids = list(
+            TraceInvestigationJob.no_workspace_objects.filter(
+                workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+                state=TraceInvestigationJobState.WAITING,
+                not_before__lte=now,
+                project__deleted=False,
+            )
+            .exclude(project_id__in=saturated_simulation_projects)
+            .values("project_id")
+            .annotate(
+                earliest_due=Min("not_before"), earliest_created=Min("created_at")
+            )
+            .order_by("earliest_due", "earliest_created", "project_id")
+            .values_list("project_id", flat=True)[
+                : min(simulation_claim_limit * 2, 100)
+            ]
+        )
+        for project_id in simulation_project_ids:
+            if len(claims) >= simulation_claim_limit:
+                break
+            with transaction.atomic():
+                # Lock Project (no_key) before TraceInvestigationJob to match
+                # record_trace_notifications / soft_delete_projects lock order
+                # and serialize per-project capacity checks under READ COMMITTED.
+                project = (
+                    Project.no_workspace_objects.select_for_update(
+                        skip_locked=True, no_key=True
+                    )
+                    .filter(id=project_id, deleted=False)
+                    .first()
+                )
+                if project is None:
+                    continue
+                active = TraceInvestigationAttempt.no_workspace_objects.filter(
+                    job__project_id=project_id,
+                    status=TraceInvestigationAttemptStatus.CLAIMED,
+                    lease_expires_at__gt=now,
+                ).count()
+                available = min(
+                    simulation_concurrency - active,
+                    simulation_claim_limit - len(claims),
+                )
+                if available <= 0:
+                    continue
+                jobs = list(
+                    TraceInvestigationJob.no_workspace_objects.select_for_update(
+                        skip_locked=True
+                    )
+                    .filter(
+                        project_id=project_id,
+                        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+                        state=TraceInvestigationJobState.WAITING,
+                        not_before__lte=now,
+                    )
+                    .order_by("not_before", "created_at", "id")[:available]
+                )
+                for sim_job in jobs:
+                    if sim_job.test_execution_id is None:
+                        continue
+                    token = secrets.token_urlsafe(32)
+                    memory: list[dict] = []
+                    memory_digest = _digest(memory)
+                    attempt = TraceInvestigationAttempt.no_workspace_objects.create(
+                        job=sim_job,
+                        generation=sim_job.generation,
+                        worker_id=worker_id,
+                        engine_version=engine_version,
+                        lease_token_digest=_token_digest(token),
+                        lease_expires_at=now
+                        + timedelta(seconds=settings.ERROR_FEED_OMEGA_LEASE_SECONDS),
+                        read_cutoff=now,
+                        memory_snapshot_id=str(
+                            uuid.uuid5(
+                                uuid.NAMESPACE_URL, f"simulation-memory:{sim_job.id}"
+                            )
+                        ),
+                        memory_digest=memory_digest,
+                        memory=memory,
+                        limits=_DEFAULT_LIMITS.copy(),
+                    )
+                    sim_job.state = TraceInvestigationJobState.RUNNING
+                    sim_job.save(update_fields=["state", "updated_at"])
+                    claims.append(_claim_payload(attempt, token))
+    if len(claims) >= limit:
+        return {"claims": claims}
+    # Rotate projects, not traces: one large old backlog must not monopolize
+    # every free slot. The expensive pending ledger is probed with EXISTS.
+    remaining = limit - len(claims)
+    candidate_ids = list(
+        observe_candidates_qs.order_by(
+            F("omega_last_claimed_at").asc(nulls_first=True), "project_id"
+        ).values_list("id", flat=True)[: min(remaining * 2, 100)]
+    )
     for config_id in candidate_ids:
-        if len(claims) >= trace_claim_limit:
+        if len(claims) >= limit:
             break
         with transaction.atomic():
             config = (
@@ -610,63 +717,6 @@ def claim_due_investigations(
             job.save(update_fields=["state", "updated_at"])
             config.omega_last_claimed_at = now
             config.save(update_fields=["omega_last_claimed_at"])
-            claims.append(_claim_payload(attempt, token))
-    simulation_jobs = list(
-        TraceInvestigationJob.no_workspace_objects.filter(
-            workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-            state=TraceInvestigationJobState.WAITING,
-            not_before__lte=now,
-        )
-        .exclude(project_id__in=saturated_projects)
-        .order_by("not_before", "created_at", "id")
-        .values_list("id", flat=True)[:limit]
-    )
-    for job_id in simulation_jobs:
-        if len(claims) >= limit:
-            break
-        with transaction.atomic():
-            job = (
-                TraceInvestigationJob.no_workspace_objects.select_for_update(
-                    skip_locked=True
-                )
-                .filter(
-                    id=job_id,
-                    workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-                    state=TraceInvestigationJobState.WAITING,
-                    not_before__lte=now,
-                )
-                .first()
-            )
-            if job is None or job.test_execution_id is None:
-                continue
-            active = TraceInvestigationAttempt.no_workspace_objects.filter(
-                job__project_id=job.project_id,
-                status=TraceInvestigationAttemptStatus.CLAIMED,
-                lease_expires_at__gt=now,
-            ).count()
-            if active >= settings.ERROR_FEED_OMEGA_PROJECT_CONCURRENCY:
-                continue
-            token = secrets.token_urlsafe(32)
-            memory = []
-            memory_digest = _digest(memory)
-            attempt = TraceInvestigationAttempt.no_workspace_objects.create(
-                job=job,
-                generation=job.generation,
-                worker_id=worker_id,
-                engine_version=engine_version,
-                lease_token_digest=_token_digest(token),
-                lease_expires_at=now
-                + timedelta(seconds=settings.ERROR_FEED_OMEGA_LEASE_SECONDS),
-                read_cutoff=now,
-                memory_snapshot_id=str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"simulation-memory:{job.id}")
-                ),
-                memory_digest=memory_digest,
-                memory=memory,
-                limits=_DEFAULT_LIMITS.copy(),
-            )
-            job.state = TraceInvestigationJobState.RUNNING
-            job.save(update_fields=["state", "updated_at"])
             claims.append(_claim_payload(attempt, token))
     return {"claims": claims}
 
@@ -1123,15 +1173,15 @@ def publish_investigation(
         ):
             raise InvestigationConflict("report does not match its claimed attempt")
         if simulation:
-            from simulate.models.test_execution import CallExecution, TestExecution
+            from simulate.models.test_execution import CallExecution
+            from tracer.services.simulation_investigation import (
+                FINISHED_RUN_STATUSES,
+            )
 
             execution = job.test_execution
-            if (
-                execution is None
-                or execution.status != TestExecution.ExecutionStatus.COMPLETED
-            ):
+            if execution is None or execution.status not in FINISHED_RUN_STATUSES:
                 raise InvestigationConflict(
-                    "simulation execution is no longer complete"
+                    "simulation execution is no longer finished"
                 )
             if result["coverage"]["read_complete"]:
                 # A simulation job investigates exactly its own call.

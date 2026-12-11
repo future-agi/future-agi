@@ -79,6 +79,52 @@ describe("CallTracesPanel", () => {
     });
   });
 
+  it("opens the trace a Participants step asked for", () => {
+    renderPanel({
+      testExecutionId: "run-1",
+      openTrace: { traceId: "trace-1" },
+    });
+    expect(mocks.store.setTraceDetailDrawerOpen).toHaveBeenCalledWith({
+      traceId: "trace-1",
+      projectId: "hidden-project",
+      testExecutionId: "run-1",
+    });
+  });
+
+  it("opens the asked-for trace at the step's span when it has one", () => {
+    renderPanel({
+      testExecutionId: "run-1",
+      openTrace: { traceId: "trace-1", spanId: "span-7" },
+    });
+    expect(mocks.store.setTraceDetailDrawerOpen).toHaveBeenCalledWith({
+      traceId: "trace-1",
+      projectId: "hidden-project",
+      testExecutionId: "run-1",
+      spanId: "span-7",
+    });
+  });
+
+  it("does not reopen the asked-for trace when the call's traces refresh", () => {
+    const { rerender } = renderPanel({
+      testExecutionId: "run-1",
+      openTrace: { traceId: "trace-1" },
+    });
+    rerender(
+      <CallTracesPanel
+        traces={[...TRACES]}
+        projectId="hidden-project"
+        testExecutionId="run-1"
+        openTrace={{ traceId: "trace-1" }}
+      />,
+    );
+    expect(mocks.store.setTraceDetailDrawerOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing when no trace was asked for", () => {
+    renderPanel({ testExecutionId: "run-1" });
+    expect(mocks.store.setTraceDetailDrawerOpen).not.toHaveBeenCalled();
+  });
+
   it("clears the trace drawer state and its URL key when it unmounts", () => {
     const { unmount } = renderPanel();
     expect(mocks.store.resetStates).not.toHaveBeenCalled();
@@ -134,16 +180,116 @@ describe("CallTracesPanel", () => {
     expect(screen.queryByTestId("trace-drawer")).toBeNull();
   });
 
-  it("keeps the rows it has when a background refetch fails", () => {
+  it("keeps the rows it has when a background refetch fails, and says the refresh failed", () => {
     renderPanel({ isError: true });
 
     expect(screen.getByText("book_ride")).toBeInTheDocument();
     expect(screen.queryByText(CALL_TRACES_COPY.error)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(CALL_TRACES_COPY.refreshError),
+    ).toBeInTheDocument();
   });
 
   it("shows the error words only when there is nothing to show", () => {
     renderPanel({ isError: true, traces: [] });
 
     expect(screen.getByText(CALL_TRACES_COPY.error)).toBeInTheDocument();
+  });
+
+  describe("reading again", () => {
+    const retryButton = () => screen.queryByRole("button", { name: "Retry" });
+
+    it("offers no Retry when its owner gives no way to read again", () => {
+      renderPanel({ traces: [], projectId: null, isError: true });
+
+      expect(screen.getByText(CALL_TRACES_COPY.error)).toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
+
+    it("reads the call's traces again from Retry, passing no arguments", () => {
+      const onRetry = vi.fn();
+      renderPanel({ traces: [], projectId: null, isError: true, onRetry });
+
+      fireEvent.click(retryButton());
+
+      expect(onRetry.mock.calls).toEqual([[]]);
+    });
+
+    it("shows the loader in place of the error and Retry while a retry reads", () => {
+      renderPanel({
+        traces: [],
+        projectId: null,
+        isError: true,
+        isFetching: true,
+        onRetry: vi.fn(),
+      });
+
+      expect(
+        screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.error),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
+
+    it("shows the loader, not that there is no trace, while nothing has been read yet", () => {
+      renderPanel({
+        traces: [],
+        projectId: null,
+        isLoading: true,
+        isFetching: true,
+        onRetry: vi.fn(),
+      });
+
+      expect(
+        screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.empty),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps saying there is no trace while an empty result refreshes", () => {
+      renderPanel({ traces: [], isFetching: true, onRetry: vi.fn() });
+
+      expect(screen.getByText(CALL_TRACES_COPY.empty)).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(retryButton()).toBeNull();
+    });
+
+    it("reads the cached rows again from the refresh note's Retry, passing no arguments", () => {
+      const onRetry = vi.fn();
+      renderPanel({ isError: true, onRetry });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.getByText(CALL_TRACES_COPY.refreshError),
+      ).toBeInTheDocument();
+      fireEvent.click(retryButton());
+
+      expect(onRetry.mock.calls).toEqual([[]]);
+    });
+
+    it("keeps the cached rows and drops the refresh note while that Retry reads", () => {
+      renderPanel({ isError: true, isFetching: true, onRetry: vi.fn() });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.refreshError),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+    });
+
+    it("says nothing about refreshing over rows that read fine", () => {
+      renderPanel({ onRetry: vi.fn() });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.refreshError),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
   });
 });

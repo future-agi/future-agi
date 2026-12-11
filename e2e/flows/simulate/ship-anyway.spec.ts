@@ -166,10 +166,10 @@ async function stubFixApi(page: Page, fixId: string) {
   return seen;
 }
 
-test('SIM-E2E-010: a candidate only its must-pass check refused ships on the developer\'s reason', {
+test('SIM-E2E-100: a candidate only its must-pass check refused ships on the developer\'s reason', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-010', area: 'simulate',
+    id: 'SIM-E2E-100', area: 'simulate',
     userGoal: 'A developer ships an epoch\'s candidate that broke only must-pass checks, giving a reason, and sees which candidate is now the default and who shipped it, when and why',
     steps: ['open a finished epoch with a winner and a candidate only must-pass refused', 'read that candidate\'s row',
             'press Ship', 'pick that candidate in the Candidate dropdown', 'read the checks it broke', 'type the reason',

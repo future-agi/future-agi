@@ -428,6 +428,23 @@ class TestGetSecretKeysPagination:
         assert _metadata(via_alias)["page_number"] == 1
         assert _rows(via_alias) == _rows(via_legacy)
 
+    @pytest.mark.parametrize("sort_order", ["asc", "desc"])
+    def test_tied_sort_values_have_stable_order_across_pages(
+        self, auth_client, seeded_keys, sort_order
+    ):
+        """Equal sort values use the key ID to determine the page boundary."""
+        expected_ids = sorted(str(key.id) for key in seeded_keys)
+        actual_ids = []
+        for page in range(2):
+            response = auth_client.get(
+                f"{SECRET_KEYS_URL}?search=-key&sort_field=type"
+                f"&sort_order={sort_order}&page_size=2&page_number={page}"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            actual_ids.extend(str(row["id"]) for row in _rows(response))
+
+        assert actual_ids == expected_ids
+
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
         response = auth_client.get(f"{SECRET_KEYS_URL}?search=no-such-key-name-12345")
@@ -618,6 +635,7 @@ class TestGetSecretKeysRowContent:
             "created_at",
             "enabled",
             "type",
+            "can_switch",
             "expires_at",
             "is_expired",
         }
@@ -730,6 +748,24 @@ class TestIngestKeysStayOffTheKeysPage:
         _assert_unknown_field(response, "type")
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
+
+    def test_generate_secret_key_cannot_create_a_system_key(
+        self, auth_client, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        systems = OrgApiKey.all_objects.filter(organization=organization, type="system")
+        before = systems.count()
+
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "Requested System Key", "type": "system"},
+            format="json",
+        )
+
+        _assert_unknown_field(response, "type")
+        assert systems.count() == before
+        assert not OrgApiKey.all_objects.filter(name="Requested System Key").exists()
 
     def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey

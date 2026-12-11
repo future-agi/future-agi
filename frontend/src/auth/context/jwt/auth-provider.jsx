@@ -7,13 +7,14 @@ import axiosPackage from "axios";
 import { HOST_API } from "src/config-global";
 
 import { AuthContext } from "./auth-context";
+import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
   clearTokens,
+  getRefreshToken,
   setRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
-import { identifyUser, resetUser } from "src/utils/Mixpanel";
 import { identifyPostHogUser, resetPostHogUser } from "src/utils/PostHog";
 import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
@@ -31,6 +32,10 @@ import {
   SAML_AUTH_GENERATION_KEY,
   SESSION_KEYS_TO_CLEAR,
 } from "src/auth/saml-bootstrap";
+import {
+  bootstrapCurrentUser,
+  isSessionReplaced,
+} from "src/auth/bootstrap-current-user";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -101,26 +106,40 @@ const reducer = (state, action) => {
 
 const STORAGE_KEY = "accessToken";
 
+// Read the signed-in user for the stored session. The read asks for the tab's
+// pinned organization, so the backend does not answer for whichever org was
+// last switched to in another tab. When the stored session changes during the
+// read (another sign-in, a sign-out, or a renewed token), that answer is set
+// aside and the session stored then is read once more.
+async function readStoredSession(accessToken) {
+  try {
+    return await bootstrapCurrentUser(accessToken);
+  } catch (error) {
+    if (!isSessionReplaced(error)) throw error;
+    const storedNow = localStorage.getItem(STORAGE_KEY);
+    return storedNow ? bootstrapCurrentUser(storedNow) : null;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const queryClient = useQueryClient();
 
+  // A sign-in method the user started becomes "last used" once a session
+  // exists (see src/auth/last-auth-method.js).
+  useEffect(() => {
+    if (state.user) confirmPendingAuthMethod();
+  }, [state.user]);
+
   const initialize = useCallback(async () => {
     try {
-      const accessToken = localStorage.getItem(STORAGE_KEY);
+      const storedToken = localStorage.getItem(STORAGE_KEY);
+      const current = storedToken ? await readStoredSession(storedToken) : null;
 
-      if (accessToken) {
-        // Without this the backend answers for whichever org was last switched
-        // to in any tab.
-        const storedOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
-        const response = await axios.get(endpoints.auth.me, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            ...(storedOrgId ? { "X-Organization-Id": storedOrgId } : {}),
-          },
-        });
-
-        const user = response.data;
+      if (current) {
+        // The token the answer belongs to: after a renewed token it is the
+        // renewed one, never the expired one read at the start.
+        const { user, accessToken } = current;
 
         // Org-less user (removed from org) — still authenticated but flagged
         if (user?.requires_org_setup) {
@@ -141,7 +160,6 @@ export function AuthProvider({ children }) {
         if (user?.remember_me) {
           setRememberMe(user.remember_me);
         }
-        identifyUser(user);
         identifyPostHogUser(user);
         setUser({
           id: user?.id,
@@ -166,6 +184,19 @@ export function AuthProvider({ children }) {
         });
       }
     } catch (error) {
+      if (isSessionReplaced(error)) {
+        // The stored session changed again during the second read. The
+        // session stored now is kept as it is (no sign-out); this tab shows as
+        // signed out and does not adopt an answer read for an earlier session.
+        dispatch({
+          type: "INITIAL",
+          payload: {
+            user: null,
+          },
+        });
+        return;
+      }
+
       // Only clear session for authentication errors (401, 403) or specific user_not_found error
       // Don't clear session for network errors (no response) or server errors (5xx)
       if (
@@ -267,7 +298,6 @@ export function AuthProvider({ children }) {
     // Store user ID in sessionStorage for cross-tab user detection
     sessionStorage.setItem(SS_KEY_USER_ID, user.id);
 
-    identifyUser(user);
     identifyPostHogUser(user);
     setUser({
       id: user.id,
@@ -332,9 +362,11 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
+      // Sent with the logout so the server retires this session's refresh
+      // token too; read it before the local tokens are cleared.
+      const refreshToken = getRefreshToken();
       setSession(null);
       clearTokens();
-      resetUser();
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
@@ -345,7 +377,7 @@ export function AuthProvider({ children }) {
       });
       await axios.post(
         endpoints.auth.logout,
-        {},
+        refreshToken ? { refresh: refreshToken } : {},
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,

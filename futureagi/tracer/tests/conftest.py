@@ -3,9 +3,12 @@ Conftest for tracer app tests.
 Provides fixtures specific to tracer models and test data.
 """
 
+import importlib.util
 import json
+import sys
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from django.utils import timezone
@@ -25,11 +28,76 @@ from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    _ensure_ch_eval_logger_table,
+    _get_ch_client,
     seed_ch_span,
     seed_ch_spans,
     seed_ch_trace_sessions,
     truncate_ch_spans,
 )
+
+
+def _load_suite_paths():
+    if "suite_paths" in sys.modules:
+        return sys.modules["suite_paths"]
+    path = Path(__file__).resolve().parents[2] / ".ci" / "suite_paths.py"
+    spec = importlib.util.spec_from_file_location("suite_paths", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["suite_paths"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SUITE_PATHS = _load_suite_paths()
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Single source of truth lives in futureagi/.ci/suite_paths.py so collection
+# pruning and marker assignment cannot drift apart.
+METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES
+NOT_METRICS_SUITE_MODULES = _SUITE_PATHS.NOT_METRICS_SUITE_MODULES
+
+
+def is_metrics_suite_module(path: Path) -> bool:
+    return _SUITE_PATHS.is_metrics_module(path, _BACKEND_ROOT)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """Mark the Metrics suite before -m deselects and pytest-split shards."""
+
+    modules = {}
+    for item in items:
+        path = Path(item.path)
+        if path not in modules:
+            modules[path] = is_metrics_suite_module(path.resolve())
+        if modules[path]:
+            item.add_marker(pytest.mark.metrics)
+
+
+@pytest.fixture(autouse=True)
+def _metric_schema_installed(monkeypatch):
+    """Scenario fixtures create only the ClickHouse tables they read, so the
+    deployment readiness probe would refuse them. test_metric_schema_install
+    resets this to exercise the probe itself."""
+    from tracer.services.derived_metrics import schema_install
+
+    monkeypatch.setattr(schema_install._cache, "installed", True)
+
+
+@pytest.fixture
+def _debug_failures_readable(monkeypatch):
+    """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure
+    rule, for modules that test the job mechanics on such runs. A module opts in
+    with ``pytest.mark.usefixtures``; test_simulation_investigation_rule.py and
+    simulate/tests/test_debug_analysis_refusals.py read the rule for real."""
+    from tracer.services import simulation_investigation
+
+    monkeypatch.setattr(
+        simulation_investigation,
+        "connected_call_count",
+        lambda _: simulation_investigation.MIN_CONNECTED_CALLS,
+    )
+    monkeypatch.setattr(simulation_investigation, "failing_call_count", lambda _: 1)
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +133,66 @@ def _stub_eval_task_workflow(monkeypatch):
         _fake_signal,
         raising=False,
     )
+
+
+@pytest.fixture
+def trace_write_client(user, workspace):
+    from rest_framework.test import APIClient
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    token = AuthToken.objects.create(
+        user=user, auth_type=AuthTokenType.ACCESS.value, last_used_at=timezone.now()
+    )
+    bearer = generate_encrypted_message({"user_id": str(user.pk), "id": str(token.pk)})
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {bearer}",
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        HTTP_X_WORKSPACE_ID=str(workspace.pk),
+    )
+    return client
+
+
+@pytest.fixture
+def enabled_metrics(settings):
+    """Opt enabled-feature scenarios in without changing the test-wide default."""
+    settings.METRICS_ENABLED = 1
+
+
+@pytest.fixture
+def retained_metrics_source_policy(workspace, monkeypatch):
+    """Give read/run contract fixtures a real, authoritative retained policy."""
+    from ee.usage.models.usage import PlanEntitlement
+    from tfc.capabilities import retention as policy_adapter
+    from tfc.licensing.types import DeploymentFlavor
+
+    monkeypatch.setattr(
+        policy_adapter, "get_deployment_flavor", lambda: DeploymentFlavor.CLOUD
+    )
+    policy, _ = PlanEntitlement.objects.update_or_create(
+        organization=workspace.organization,
+        plan="free",
+        feature="retention_traces_days",
+        defaults={"value_int": 900},
+    )
+    return policy
+
+
+@pytest.fixture(scope="module")
+def ch_eval_logger_table():
+    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
+
+    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
+    defaults to it. Request this fixture instead of relying on an earlier test
+    to have created it. Module scope re-checks after a test drops the table.
+    """
+    client = _get_ch_client()
+    try:
+        _ensure_ch_eval_logger_table(client)
+    finally:
+        client.close()
 
 
 @pytest.fixture

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+  act,
   render as rtlRender,
   screen,
   waitFor,
@@ -52,25 +53,34 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => {
 });
 
 // The launch form has its own tests; here it only shows which run and environment it opens on.
+// It stays mounted and toggles `open` (so the drawer slides); closed, it shows nothing.
 vi.mock("../LaunchFixDialog", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ envId, sourceRunId }) => (
-    <div
-      data-testid="launch-fix-dialog"
-      data-env={envId}
-      data-source={sourceRunId}
-    />
-  ),
+  default: ({ open, envId, sourceRunId }) =>
+    open && (
+      <div
+        data-testid="launch-fix-dialog"
+        data-env={envId}
+        data-source={sourceRunId}
+      />
+    ),
 }));
 
 const axios = (await import("src/utils/axios")).default;
-const { listResult } = await import("../fixRunView");
+// Mocked for every test in setupTests.js; a viewer case overrides it.
+const { default: useSimulationAccess } = await import(
+  "../../../hooks/useSimulationAccess"
+);
+const { headline, listResult } = await import("../fixRunView");
 const { default: FixRunPage } = await import("../FixRunPage");
 const { default: FixFinishedView, FinishedActions } = await import(
   "../FixFinishedView"
 );
 const { default: FixVerdict } = await import("../FixVerdict");
 const { default: FixDecisionDrawer } = await import("../FixDecisionDrawer");
+const { default: CandidatesTable } = await import("../CandidatesTable");
+const { default: EpochEnding } = await import("../EpochEnding");
+const { default: TrialChart } = await import("../TrialChart");
 
 const fixOf = (id, extra = {}) => ({
   ...structuredClone(fixtureFixRun(id)),
@@ -95,20 +105,22 @@ const wrap = (ui) => (
   </QueryClientProvider>
 );
 const renderUi = (ui) => render(wrap(ui));
-const renderPage = (fixId) =>
-  renderUi(<FixRunPage envId="env-1" fixId={fixId} />);
+const renderPage = (fixId) => renderUi(<FixRunPage fixId={fixId} />);
 
 const shipPosts = () =>
   axios.post.mock.calls.filter(([url]) =>
     /make-default|pull-request/.test(url),
   );
 
-async function confirmShip(user, button) {
-  await user.click(await screen.findByRole("button", { name: "Ship" }));
+// The ship trigger says "Ship Candidate N"; inside the drawer, confirm says Open pull request or Make default.
+async function confirmShip(user, confirmButton) {
+  await user.click(
+    await screen.findByRole("button", { name: /^Ship Candidate \d+$/ }),
+  );
   const dialog = await screen.findByRole("dialog");
   return {
     dialog,
-    confirm: within(dialog).getByRole("button", { name: button }),
+    confirm: within(dialog).getByRole("button", { name: confirmButton }),
   };
 }
 
@@ -126,16 +138,61 @@ describe("FixVerdict", () => {
     expect(screen.queryByText("Held back")).toBeNull();
     expect(screen.queryByText("Overfit gap")).toBeNull();
     expect(screen.queryByText("Limited validation")).toBeNull();
+    expect(listResult(fixOf("fix-ready-no-held")).note).toMatch(
+      /^Proven on the targets only · /,
+    );
   });
 
-  it("lists must-pass breaks, noting what was within noise", () => {
-    renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
-    const breaks = within(screen.getByTestId("must-pass-breaks"));
-    expect(breaks.getByText("on-time-cancel")).toBeInTheDocument();
-    expect(breaks.getByText(/refund-window/)).toBeInTheDocument();
+  it("does not say proven on the targets only when cases were held back but have no rate", () => {
+    renderUi(
+      <FixVerdict
+        fix={fixOf("fix-ready-no-held", {
+          request: {
+            ...fixOf("fix-ready-no-held").request,
+            held_back_scenario_keys: ["a", "b", "c", "d"],
+          },
+        })}
+      />,
+    );
+    expect(screen.queryByText("Proven on the targets only")).toBeNull();
+    expect(screen.queryByText("Limited validation")).toBeNull();
+  });
+
+  it("shows the server's headline and caveats as written", () => {
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.wording = {
+      ...winner.wording,
+      headline: "Held-back pass rate 17% → 83%. Said by the server.",
+      caveats: [
+        "Platform evals did not finish on this candidate, so their results are missing. Review it closely.",
+        "A second caveat.",
+      ],
+    };
+    renderUi(<FixVerdict fix={fix} />);
     expect(
-      breaks.getByText(/within normal noise, not counted/),
+      screen.getByText("Held-back pass rate 17% → 83%. Said by the server."),
     ).toBeInTheDocument();
+    // Caveats show as a count on the checks line; their text under Show all.
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "2 notes",
+    );
+    act(() => {
+      screen.getByRole("button", { name: "Show all" }).click();
+    });
+    const caveats = within(screen.getByTestId("verdict-caveats"));
+    winner.wording.caveats.forEach((caveat) =>
+      expect(caveats.getByText(caveat)).toBeInTheDocument(),
+    );
+  });
+
+  it("shows no caveats when the server gives none", () => {
+    const fix = fixOf("fix-ready-archive");
+    fix.candidates.forEach((c) => {
+      c.wording = { ...c.wording, caveats: [] };
+    });
+    renderUi(<FixVerdict fix={fix} />);
+    expect(screen.queryByTestId("verdict-caveats")).toBeNull();
   });
 
   it("marks a check the fix could not measure as Unknown, with its own icon", () => {
@@ -189,6 +246,25 @@ describe("FixVerdict", () => {
     return fix;
   };
 
+  it("shows the winner's cost and reply time as cards, and none without a ceilings check", () => {
+    const { unmount } = renderUi(<FixVerdict fix={withCeilingParts()} />);
+    const latency = within(screen.getByTestId("verdict-card-latency"));
+    expect(latency.getByText("Reply time")).toBeInTheDocument();
+    expect(latency.getByText("+10%")).toBeInTheDocument();
+    expect(
+      latency.getByText("1.10 s against 1.00 s on the current version"),
+    ).toBeInTheDocument();
+    const cost = within(screen.getByTestId("verdict-card-cost"));
+    expect(cost.getByText("Cost / conversation")).toBeInTheDocument();
+    expect(cost.getByText("Not measured")).toBeInTheDocument();
+    unmount();
+
+    renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
+    expect(screen.queryByTestId("verdict-card-latency")).toBeNull();
+    expect(screen.queryByTestId("verdict-card-cost")).toBeNull();
+    expect(screen.getByTestId("verdict-card-held")).toBeInTheDocument();
+  });
+
   it("shows each ceiling's own status in the verdict's full list of checks", async () => {
     renderUi(<FixVerdict fix={withCeilingParts()} />);
 
@@ -196,8 +272,9 @@ describe("FixVerdict", () => {
       .setup()
       .click(screen.getByRole("button", { name: "Show all" }));
 
-    const latency = screen.getByText("Reply time").parentElement;
-    const cost = screen.getByText("Agent's cost").parentElement;
+    const checks = within(screen.getByTestId("verdict-checks"));
+    const latency = checks.getByText("Reply time").parentElement;
+    const cost = checks.getByText("Agent's cost").parentElement;
     expect(within(latency).queryByText("Reply time unknown")).toBeNull();
     expect(
       within(latency).getByText(
@@ -264,30 +341,68 @@ describe("FixVerdict", () => {
     expect(screen.getByText("How it was decided")).toBeInTheDocument();
   });
 
-  it("labels limited validation, with the held-back tally only when cases were held back", async () => {
-    const { unmount } = renderUi(
-      <FixVerdict
-        fix={fixOf("fix-ready-archive", { limited_validation: true })}
-      />,
-    );
+  it.each([
+    [7, " — it takes 7 or more to tell."],
+    [undefined, "."],
+  ])("labels limited validation (minimum: %s)", async (minimum, end) => {
+    const fix = fixOf("fix-ready-archive", {
+      limited_validation: true,
+      held_back_verified_min: minimum,
+    });
+    renderUi(<FixVerdict fix={fix} />);
     expect(screen.getByText("Limited validation")).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "Too few to tell · Fixed 1 of 2 failing scenarios it never saw — it takes 4 or more to tell.",
+        `Too few to tell · Fixed 1 of 2 failing scenarios it never saw${end}`,
       ),
     ).toBeInTheDocument();
-    unmount();
-    renderUi(
+    expect(screen.queryByText("Proven on the targets only")).toBeNull();
+    expect(listResult(fix).note).toMatch(/^Limited validation · /);
+  });
+
+  it("shows a positive Verified · N held back badge when ready with enough held-back scenarios", () => {
+    const fix = fixOf("fix-ready-archive", {
+      limited_validation: false,
+      request: {
+        ...fixOf("fix-ready-archive").request,
+        held_back_scenario_keys: ["h1", "h2", "h3", "h4"],
+      },
+    });
+    renderUi(<FixVerdict fix={fix} />);
+    expect(screen.getByTestId("verified-held-back-badge")).toHaveTextContent(
+      "Verified · 4 held back",
+    );
+    expect(screen.queryByText("Limited validation")).toBeNull();
+  });
+
+  it("hides the Verified badge when held-back count is below minimum or limited_validation is true", () => {
+    const { unmount } = renderUi(
       <FixVerdict
-        fix={fixOf("fix-ready-no-held", { limited_validation: true })}
+        fix={fixOf("fix-ready-archive", {
+          limited_validation: false,
+          request: {
+            ...fixOf("fix-ready-archive").request,
+            held_back_scenario_keys: ["h1", "h2", "h3"],
+          },
+        })}
       />,
     );
+    expect(screen.queryByTestId("verified-held-back-badge")).toBeNull();
+    unmount();
+
+    renderUi(
+      <FixVerdict
+        fix={fixOf("fix-ready-archive", {
+          limited_validation: true,
+          request: {
+            ...fixOf("fix-ready-archive").request,
+            held_back_scenario_keys: ["h1", "h2", "h3", "h4"],
+          },
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("verified-held-back-badge")).toBeNull();
     expect(screen.getByText("Limited validation")).toBeInTheDocument();
-    expect(screen.queryByText(/Too few to tell/)).toBeNull();
-    expect(screen.queryByText("Proven on the targets only")).toBeNull();
-    expect(
-      listResult(fixOf("fix-ready-archive", { limited_validation: true })).note,
-    ).toMatch(/^Limited validation · /);
   });
 
   it("warns with each platform eval's rate pair, and says nothing when the field is absent", () => {
@@ -326,6 +441,104 @@ describe("FixVerdict", () => {
   });
 });
 
+describe("finished trial presentation", () => {
+  function showTrials(fix) {
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    const plot = screen.getByRole("img", {
+      name: "Target pass rate per candidate",
+    });
+    return within(plot.parentElement.parentElement);
+  }
+
+  it("plots rejected candidates without a lead", () => {
+    const fix = fixOf("fix-no-improvement");
+    fix.candidates[0].verdict.target_pass_rate = [0, 0.9];
+    const chart = showTrials(fix);
+    expect(chart.getAllByTestId("trial-point")).toHaveLength(2);
+    expect(chart.queryByText(/best so far|winner/i)).toBeNull();
+  });
+
+  it("highlights the latest winner in a multi-winner verify chain", () => {
+    const fix = fixOf("fix-ready-github");
+    const base = fix.candidates[0];
+    fix.candidates = [
+      {
+        ...base,
+        id: "cand-1",
+        attempt: 1,
+        outcome: "winner",
+        verdict: { ...base.verdict, target_pass_rate: [0, 0.33] },
+      },
+      {
+        ...base,
+        id: "cand-2",
+        attempt: 2,
+        outcome: "winner",
+        verdict: { ...base.verdict, target_pass_rate: [0, 1] },
+      },
+    ];
+    const chart = showTrials(fix);
+    expect(
+      chart.getByText(
+        /pass rate on the target scenarios · Candidate 2 · winner/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("explains rejections in product words without displaying engine text", async () => {
+    const fix = fixOf("fix-no-improvement");
+    const [first, second] = fix.candidates;
+    first.verdict = {
+      target_pass_rate: [0, 0.9],
+      reason: "INTERNAL_VERDICT_A",
+    };
+    second.verdict.reason = "INTERNAL_VERDICT_B";
+    showTrials(fix);
+    // Rejected groups start folded: open both, so the rows are on the page.
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("candidate-group-rejected"));
+    await user.click(screen.getByTestId("candidate-group-target"));
+    const firstRow = within(screen.getByTestId("candidate-1"));
+    const secondRow = within(screen.getByTestId("candidate-2"));
+    expect(firstRow.queryByText(first.verdict.reason)).not.toBeInTheDocument();
+    expect(
+      secondRow.queryByText(second.verdict.reason),
+    ).not.toBeInTheDocument();
+    // Rejected without checks shows "—" in Result without repeating "Rejected.".
+    expect(firstRow.queryByText(/Rejected\./)).toBeNull();
+    expect(firstRow.getAllByText("—")).toHaveLength(2);
+    expect(screen.getByTestId("candidate-group-target")).toHaveTextContent(
+      "Didn't improve the target scenarios",
+    );
+    expect(secondRow.getByText("Not a clear gain.")).toBeVisible();
+  });
+
+  it("leads with the kept candidate even when a rejected candidate scored higher", () => {
+    const fix = fixOf("fix-ready-archive");
+    fix.candidates.find(
+      (c) => c.outcome === "rejected",
+    ).verdict.target_pass_rate = [0, 1];
+    const kept = fix.candidates.find((c) => c.outcome === "winner");
+    kept.verdict.target_pass_rate = [0.1, 0.7];
+    const chart = showTrials(fix);
+    expect(chart.getByText(/Candidate 3 · winner ▲ 60 pts/)).toBeVisible();
+    const points = chart.getAllByTestId("trial-point");
+    const filled = points.filter((point) => {
+      const dot = point.querySelector("circle");
+      return dot.getAttribute("fill") === dot.getAttribute("stroke");
+    });
+    expect(filled).toHaveLength(1);
+    expect(filled[0].textContent).toBe(String(kept.attempt));
+  });
+});
+
 describe("FixFinishedView, no safe improvement", () => {
   it("says what stopped the trials in one sentence, the numbers behind a toggle", async () => {
     renderUi(
@@ -337,11 +550,15 @@ describe("FixFinishedView, no safe improvement", () => {
       />,
     );
 
+    // The badge names the ending; the sentence says what stopped the candidates.
+    const ending = within(screen.getByTestId("epoch-ending"));
     expect(
-      screen.getByText(
-        "No safe improvement: neither candidate improved the target scenarios.",
-      ),
+      ending.getByText("Epoch 6 · No safe improvement"),
     ).toBeInTheDocument();
+    expect(
+      ending.getByText("Neither candidate improved the target scenarios."),
+    ).toBeInTheDocument();
+    expect(ending.getByText("Spent 412 credits.")).toBeInTheDocument();
     // The engine's summary is not the headline any more.
     expect(
       screen.queryByText(
@@ -430,20 +647,12 @@ describe("FixFinishedView, what to try next", () => {
 });
 
 describe("FixFinishedView, protected cases it could not be held to", () => {
-  it("names them in plain words, and says nothing for a report without them", () => {
-    const fix = fixOf("fix-no-improvement");
-    fix.report = {
-      ...fix.report,
-      flaky_protected: [
-        {
-          key: "s3",
-          name: "Escalate a large order",
-          sub_goal: "a",
-          passed: 2,
-          runs: 3,
-        },
-      ],
-    };
+  it("shows the server's sentences as written, and nothing without them", () => {
+    const said = [
+      "Protected scenario “Escalate a large order” is flaky on the current version, so this epoch wasn't held to it: a check passed 2 of 3 runs.",
+      "1 protected scenario is flaky on the current version, so this epoch wasn't held to it.",
+    ];
+    const fix = fixOf("fix-no-improvement", { flaky_protected_text: said });
     const { unmount } = renderUi(
       <FixFinishedView
         fix={fix}
@@ -452,9 +661,8 @@ describe("FixFinishedView, protected cases it could not be held to", () => {
         renderTab={() => null}
       />,
     );
-    expect(screen.getByTestId("flaky-protected")).toHaveTextContent(
-      "1 protected case is flaky on the current version, so this epoch wasn't held to it: “Escalate a large order”.",
-    );
+    const flaky = within(screen.getByTestId("flaky-protected"));
+    said.forEach((line) => expect(flaky.getByText(line)).toBeInTheDocument());
     unmount();
 
     renderUi(
@@ -466,6 +674,22 @@ describe("FixFinishedView, protected cases it could not be held to", () => {
       />,
     );
     expect(screen.queryByTestId("flaky-protected")).toBeNull();
+  });
+});
+
+describe("FixDecisionDrawer, must-pass scenarios broken", () => {
+  it("shows the server's count of scenarios, not of checks", () => {
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    // Two broken checks on one scenario: one scenario broke.
+    winner.verdict.must_pass_regressions = [
+      "refund-flow: greeted",
+      "refund-flow: refunded",
+    ];
+    winner.wording = { ...winner.wording, must_pass_broken: 1 };
+    renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
+    const row = screen.getByText("Must-pass scenarios broken").parentElement;
+    expect(within(row).getByText("1")).toBeInTheDocument();
   });
 });
 
@@ -513,7 +737,7 @@ describe("FixDecisionDrawer without a kept trial", () => {
     const row = trial.getByText("Must-pass scenarios").parentElement;
     expect(
       within(row).getByText(
-        "not run — an earlier check failed: Target scenarios",
+        "Not run: an earlier check failed (Target scenarios)",
       ),
     ).toBeInTheDocument();
     expect(row.getAttribute("data-check")).toBe("not-run");
@@ -573,30 +797,469 @@ describe("FixFinishedView", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("The fix did not finish.")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Ship$/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /^(Open pull request|Make default)$/,
+      }),
+    ).toBeNull();
   });
 
-  it("offers Retry on a retryable failed fix and opens the new fix", async () => {
-    const user = userEvent.setup();
-    const { unmount } = renderUi(
-      <FinishedActions
-        fix={fixOf("fix-failed", { retryable: false })}
-        onReview={vi.fn()}
+  const view = (fix) =>
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  const variationsRun = {
+    label: "variations",
+    run_id: "rt-variations",
+    test_execution_id: "te-variations",
+  };
+  const tooFew = (parents, run = variationsRun) => {
+    const fix = fixOf("fix-not-reproduced");
+    return {
+      ...fix,
+      state: "too_few_cases",
+      request: { ...fix.request, variation_parents: parents },
+      scenario_names: {
+        a: "Refund",
+        b: "Exchange",
+        v1: "Late refund",
+        v2: "Partial refund",
+        v3: "Gift exchange",
+      },
+      check_runs: [...fix.check_runs, run],
+    };
+  };
+  const runLink = { name: "Open variations run" };
+
+  it("shows post-variations count and guidance instead of suggesting writing variations again", () => {
+    const serverMsg =
+      "The run had 9 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    const { unmount } = view({
+      ...tooFew({}),
+      check_runs: [],
+      failure: { code: "fix_variations_none", message: serverMsg },
+    });
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText(serverMsg)).toBeInTheDocument();
+    expect(
+      ending.getByTestId("too-few-variations-guidance"),
+    ).toHaveTextContent(
+      "Add more failing scenarios to the environment or run again.",
+    );
+    expect(ending.queryByText(/let the epoch write variations/)).toBeNull();
     unmount();
-    renderUi(<FinishedActions fix={fixOf("fix-failed")} onReview={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    view(tooFew({ v1: "a" }));
+    const fallbackEnding = within(screen.getByTestId("epoch-ending"));
+    expect(
+      fallbackEnding.getByText(/wrote variations and still found too few/i),
+    ).toBeInTheDocument();
+    expect(
+      fallbackEnding.queryByText(/let the epoch write variations/),
+    ).toBeNull();
+    expect(
+      fallbackEnding.queryByTestId("too-few-variations-guidance"),
+    ).toBeNull();
+  });
+
+  it("pairs each kept variation with its original case only in the too-few ending", () => {
+    const fix = tooFew({ v1: "a", v2: "a", v3: "b" });
+    const { unmount } = view(fix);
+    const ending = within(screen.getByTestId("epoch-ending"));
+    const rows = ending.getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Late refund — variation of Refund",
+      "Partial refund — variation of Refund",
+      "Gift exchange — variation of Exchange",
+    ]);
+    unmount();
+    view({ ...fix, state: "not_reproduced" });
+    expect(screen.queryByText("Kept variations")).toBeNull();
+    expect(screen.queryByRole("link", runLink)).toBeNull();
+  });
+
+  it("links to the variations check, not the baseline, even when nothing was kept", () => {
+    view(tooFew({}));
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.queryByRole("list")).toBeNull();
+    expect(ending.getByRole("link", runLink)).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-1/runs/rt-variations/te-variations",
+    );
+  });
+
+  it.each(["run_id", "test_execution_id"])(
+    "shows the kept variation without a broken link when %s is absent",
+    (field) => {
+      view(tooFew({ v1: "a" }, { ...variationsRun, [field]: null }));
+      const ending = within(screen.getByTestId("epoch-ending"));
+      expect(ending.getByRole("listitem")).toHaveTextContent(
+        "Late refund — variation of Refund",
+      );
+      expect(ending.queryByRole("link", runLink)).toBeNull();
+    },
+  );
+
+  it("offers Retry Epoch N as the ending's one way on, and opens the new fix", async () => {
+    const user = userEvent.setup();
+    view(fixOf("fix-failed"));
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText("Epoch 2 · Failed")).toBeInTheDocument();
+    expect(
+      ending.getByText("Spent 412 credits before it stopped."),
+    ).toBeInTheDocument();
+    expect(
+      ending.queryByRole("button", { name: "Run Epoch again" }),
+    ).toBeNull();
+    await user.click(ending.getByRole("button", { name: "Retry Epoch 2" }));
     await waitFor(() => expect(navigate).toHaveBeenCalled());
     expect(navigate.mock.calls[0][0]).toMatch(
       /^\/dashboard\/simulate\/environments\/env-1\/improvements\/fix-new-\d+$/,
     );
   });
+
+  it("keeps Retry out of the header, so the ending's is the one primary", () => {
+    renderUi(<FinishedActions fix={fixOf("fix-failed")} onReview={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  });
+
+  it("runs a new epoch from the same run once a failed fix was retried", async () => {
+    view(fixOf("fix-failed", { retryable: false }));
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.queryByRole("button", { name: /^Retry/ })).toBeNull();
+    await userEvent
+      .setup()
+      .click(ending.getByRole("button", { name: "Run Epoch again" }));
+    expect(screen.getByTestId("launch-fix-dialog")).toHaveAttribute(
+      "data-source",
+      "te-source-run-1",
+    );
+  });
+
+  it.each([
+    [
+      "fix-stopped",
+      "Epoch 3 · Stopped",
+      "Spent 412 credits before it stopped.",
+    ],
+    [
+      "fix-out-of-budget",
+      "Epoch 4 · Stopped at budget",
+      "Spent 1,500 credits before it stopped.",
+    ],
+    [
+      "fix-not-reproduced",
+      "Epoch 5 · Could not reproduce",
+      "Spent 412 credits on this check.",
+    ],
+  ])(
+    "reads %s in the one ending layout: badge, sentence, spent, one way on",
+    (id, label, spent) => {
+      const fix = fixOf(id);
+      view(fix);
+      const ending = within(screen.getByTestId("epoch-ending"));
+      expect(ending.getByText(label)).toBeInTheDocument();
+      expect(ending.getByText(headline(fix))).toBeInTheDocument();
+      expect(ending.getByText(spent)).toBeInTheDocument();
+      expect(
+        ending.getAllByRole("button", { name: "Run Epoch again" }),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("says nothing about spend for an epoch that never started", () => {
+    view(
+      fixOf("fix-failed", {
+        started_at: null,
+        failure: { code: "fix_queue_timeout", message: "" },
+      }),
+    );
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText(/could not start/)).toBeInTheDocument();
+    expect(ending.queryByText(/^Spent/)).toBeNull();
+  });
+
+  it("runs an issue's epoch again from its issue", () => {
+    view(
+      fixOf("fix-stopped", {
+        issue: { job_id: "j", cluster_id: "S-1A2B3C4D", project_id: "p" },
+      }),
+    );
+    expect(
+      within(screen.getByTestId("epoch-ending")).getByRole("link", {
+        name: "Run Epoch again",
+      }),
+    ).toHaveAttribute("href", "/dashboard/error-feed/S-1A2B3C4D");
+  });
+
+  it("keeps an issue's rerun on an epoch that found no safe improvement", () => {
+    view(
+      fixOf("fix-no-improvement", {
+        issue: { job_id: "j", cluster_id: "S-1A2B3C4D", project_id: "p" },
+      }),
+    );
+    expect(
+      within(screen.getByTestId("epoch-ending")).getAllByRole("link", {
+        name: "Run Epoch again",
+      }),
+    ).toHaveLength(1);
+    // From a run, What to try next has the one way on.
+    expect(
+      screen.getAllByRole("button", {
+        name: /^Run (Epoch again|a new epoch)$/,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ["a failed epoch's Retry", "fix-failed", {}, /^Retry Epoch/],
+    ["a stopped epoch's rerun", "fix-stopped", {}, "Run Epoch again"],
+    [
+      "a no-safe epoch's new epoch",
+      "fix-no-improvement",
+      {},
+      "Run a new epoch",
+    ],
+  ])("locks %s for a viewer, with why", async (_, id, extra, name) => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    try {
+      view(fixOf(id, extra));
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      await userEvent.setup().hover(button.parentElement);
+      expect(
+        await screen.findByText("You don't have permission to start runs."),
+      ).toBeInTheDocument();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
+  });
+
+  it("offers no way on when the run it started from is gone", () => {
+    view(fixOf("fix-stopped", { source_run_id: null }));
+    const ending = within(screen.getByTestId("epoch-ending"));
+    expect(
+      ending.queryByRole("button", { name: "Run Epoch again" }),
+    ).toBeNull();
+    expect(ending.getByText(/You stopped this epoch/)).toBeInTheDocument();
+  });
+});
+
+describe("FixFinishedView, candidates", () => {
+  const view = (id) =>
+    renderUi(
+      <FixFinishedView
+        fix={fixOf(id)}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+
+  it("groups the candidates by where they stopped, the closest calls open", async () => {
+    view("fix-ready-archive");
+    expect(screen.getByTestId("candidate-group-winner")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(
+      within(screen.getByTestId("candidate-3")).getByText("Winner"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("candidate-2")).getByText("Passed, not picked"),
+    ).toBeInTheDocument();
+    // A rejected group starts folded.
+    const rejected = screen.getByTestId("candidate-group-target");
+    expect(rejected).toHaveTextContent("Didn't improve the target scenarios");
+    expect(screen.queryByTestId("candidate-1")).toBeNull();
+    await userEvent.setup().click(rejected);
+    const row = within(screen.getByTestId("candidate-1"));
+    expect(row.getByText("Not a clear gain.")).toBeInTheDocument();
+    expect(row.getByText("Not run")).toBeInTheDocument();
+  });
+
+  it("shows a candidate's change line, clamped to two lines", () => {
+    const said =
+      "Changes agent.py, config.py, instructions.md and 3 more files: 108 lines added, 30 removed.";
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.wording = { ...winner.wording, changes: said };
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    const line = within(screen.getByTestId("candidate-3")).getByTestId(
+      "candidate-changes",
+    );
+    expect(line).toHaveTextContent(said);
+    expect(line).not.toHaveClass("MuiTypography-noWrap");
+  });
+
+  it("opens each candidate's own check run, and keeps the pass-rate chart below", () => {
+    view("fix-ready-archive");
+    expect(
+      within(screen.getByTestId("candidate-3")).getByRole("link", {
+        name: "Open run",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-1/runs/rt-fix-ready-archive/te-fix-ready-archive-c3",
+    );
+    expect(screen.getAllByTestId("trial-point")).toHaveLength(3);
+  });
+
+  it("folds a finished epoch's diagnosis into one line that opens to every cause", async () => {
+    const fix = fixOf("fix-ready-archive", {
+      diagnosis: {
+        causes: [
+          "the instructions never ask it to escalate",
+          "it replies before it looks the order up",
+        ],
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    const diagnosis = within(screen.getByTestId("finished-diagnosis"));
+    const toggle = diagnosis.getByRole("button");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent(
+      "The instructions never ask it to escalate. · 1 more",
+    );
+    await userEvent.setup().click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      diagnosis.getByText("It replies before it looks the order up."),
+    ).toBeInTheDocument();
+    // Open, each cause shows once: the folded summary does not repeat the first.
+    expect(
+      diagnosis.getAllByText(/The instructions never ask it to escalate\./),
+    ).toHaveLength(1);
+    expect(diagnosis.queryByText(/· 1 more/)).toBeNull();
+  });
+
+  it("labels a failed epoch's diagnosis as from before it stopped, beside not your agent", () => {
+    const view = (fix) =>
+      renderUi(
+        <FixFinishedView
+          fix={fix}
+          tab="trials"
+          onTab={vi.fn()}
+          renderTab={() => null}
+        />,
+      );
+    const failed = fixOf("fix-failed", {
+      failure: { code: "fix_engine_died", message: "" },
+    });
+    const { unmount } = view(failed);
+    expect(screen.getByText(/not your agent/)).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("finished-diagnosis")).getByText(
+        "Diagnosis before it stopped",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    // Nothing found before it failed: no line at all.
+    view({ ...failed, diagnosis: { causes: [] } });
+    expect(screen.queryByTestId("finished-diagnosis")).toBeNull();
+  });
+
+  it("shows the gap's size, its side in words", () => {
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.verdict.target_pass_rate = [0.3, 0.71];
+    winner.verdict.held_back_pass_rate = [0.2, 0.8];
+    renderUi(<FixVerdict fix={fix} />);
+    const gap = within(screen.getByTestId("verdict-card-gap"));
+    expect(gap.getByText("9 pts")).toBeInTheDocument();
+    expect(
+      gap.getByText("held back did better than target"),
+    ).toBeInTheDocument();
+    expect(gap.queryByText(/-9/)).toBeNull();
+  });
+
+  it("says nothing about a diagnosis a finished epoch never ran", () => {
+    renderUi(
+      <FixFinishedView
+        fix={fixOf("fix-stopped", { diagnosis: null })}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(screen.queryByTestId("finished-diagnosis")).toBeNull();
+  });
+
+  it("opens a group that appears on a later read as its default says, and keeps a person's fold", async () => {
+    const before = fixOf("fix-ready-archive");
+    before.candidates = before.candidates.filter((c) => c.outcome !== "winner");
+    const { rerender } = renderUi(<CandidatesTable fix={before} />);
+    expect(screen.queryByTestId("candidate-group-winner")).toBeNull();
+    // The person folds Passed, not picked.
+    await userEvent
+      .setup()
+      .click(screen.getByTestId("candidate-group-finalist"));
+    expect(screen.getByTestId("candidate-group-finalist")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    rerender(wrap(<CandidatesTable fix={fixOf("fix-ready-archive")} />));
+    expect(screen.getByTestId("candidate-group-winner")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByTestId("candidate-3")).toBeInTheDocument();
+    expect(screen.getByTestId("candidate-group-finalist")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("opens a candidate's change beside the page", async () => {
+    const user = userEvent.setup();
+    view("fix-no-improvement");
+    await user.click(screen.getByTestId("candidate-group-target"));
+    await user.click(
+      within(screen.getByTestId("candidate-2")).getByRole("button", {
+        name: "See its change",
+      }),
+    );
+    const drawer = within(await screen.findByTestId("candidate-change"));
+    expect(drawer.getByText("Candidate 2's change")).toBeInTheDocument();
+    expect(
+      await drawer.findByText("<!-- fix-no-improvement-c2 -->"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Ship, while the evals grade the winner", () => {
-  const shipButton = () => screen.findByRole("button", { name: "Ship" });
+  const shipButton = () =>
+    screen.findByRole("button", {
+      name: /^Ship Candidate \d+$/,
+    });
 
   it("waits until grading finishes, and says why", async () => {
     updateFixtureFixRun("fix-ready-github", (f) => ({
@@ -610,16 +1273,31 @@ describe("Ship, while the evals grade the winner", () => {
     );
   });
 
-  it("ships a trial the evals could not finish grading, and says so", async () => {
+  it("ships a trial the evals could not finish grading; the verdict's caveat says so", async () => {
+    const said =
+      "Platform evals did not finish on this candidate, so their results are missing. Review it closely.";
     updateFixtureFixRun("fix-ready-archive", (f) => ({
       ...f,
       eval_grading: "incomplete",
+      candidates: f.candidates.map((c) =>
+        c.outcome === "winner"
+          ? { ...c, wording: { ...c.wording, caveats: [said] } }
+          : c,
+      ),
     }));
     renderPage("fix-ready-archive");
     expect(await shipButton()).toBeEnabled();
-    expect(screen.getByTestId("ship-grading-note")).toHaveTextContent(
-      "Platform evals did not finish on this candidate, so their results are missing. You can still ship it.",
+    // Said once, in the words the pull request uses.
+    expect(screen.queryByTestId("ship-grading-note")).toBeNull();
+    expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
+      "1 note",
     );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all" }));
+    expect(
+      within(screen.getByTestId("verdict-caveats")).getByText(said),
+    ).toBeInTheDocument();
   });
 
   it("says nothing once grading is done", async () => {
@@ -642,7 +1320,9 @@ describe("Ship", () => {
     expect(
       await within(dialog).findByText("instructions.md"),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("+3 −1")).toBeInTheDocument();
+    // Added and removed lines read as two aligned columns.
+    expect(within(dialog).getByText("+3")).toBeInTheDocument();
+    expect(within(dialog).getByText("−1")).toBeInTheDocument();
     expect(within(dialog).queryByText("Repo")).toBeNull();
     expect(shipPosts()).toHaveLength(0);
     await user.click(confirm);
@@ -666,8 +1346,11 @@ describe("Ship", () => {
     axios.post.mockClear();
     renderPage("fix-ready-archive");
     ({ dialog, confirm } = await confirmShip(user, "Make default"));
+    expect(within(dialog).getByText("Ship Candidate 3")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Make Candidate 3's version the default?"),
+      within(dialog).getByText(
+        "Makes Candidate 3's version the environment's default.",
+      ),
     ).toBeInTheDocument();
     expect(shipPosts()).toHaveLength(0);
     await user.click(confirm);
@@ -678,6 +1361,46 @@ describe("Ship", () => {
     );
     expect(shipPosts()[0][0]).toMatch(/make-default\/$/);
   });
+
+  it.each([
+    [
+      "a pull request with nothing held back",
+      "fix-ready-github",
+      "Open pull request",
+      { held_back_scenario_keys: [] },
+      false,
+      "Proven on the targets only: it opens as a draft pull request, marked Proven on the targets only in its title and body.",
+    ],
+    [
+      "a version with nothing held back",
+      "fix-ready-archive",
+      "Make default",
+      { held_back_scenario_keys: [] },
+      false,
+      "Proven on the targets only: nothing was held back to prove this change.",
+    ],
+    [
+      "a pull request with too few held back",
+      "fix-ready-github",
+      "Open pull request",
+      {},
+      true,
+      "Limited validation: it opens as a draft pull request, marked Limited validation in its title and body.",
+    ],
+  ])(
+    "says how strong the result is before it ships %s",
+    async (_, id, button, request, limited, note) => {
+      const user = userEvent.setup();
+      updateFixtureFixRun(id, (f) => ({
+        ...f,
+        request: { ...f.request, ...request },
+        limited_validation: limited,
+      }));
+      renderPage(id);
+      const { dialog } = await confirmShip(user, button);
+      expect(within(dialog).getByText(note)).toBeInTheDocument();
+    },
+  );
 
   it("shows the server's message when the version cannot be activated", async () => {
     hooks.ship = {
@@ -694,7 +1417,45 @@ describe("Ship", () => {
     expect(
       await screen.findByText("Could not activate v11"),
     ).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Ship" })).toBeEnabled();
+    // Wait for the drawer to close, then the trigger button stays enabled.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByRole("button", { name: "Ship Candidate 3" }),
+    ).toBeEnabled();
+  });
+
+  it("says a winner waiting for its check becomes the default once it passes", async () => {
+    hooks.ship = {
+      isPending: false,
+      mutateAsync: vi.fn().mockResolvedValue({ kind: "validating" }),
+    };
+    const user = userEvent.setup();
+    renderPage("fix-ready-archive");
+    await user.click((await confirmShip(user, "Make default")).confirm);
+    expect(
+      await screen.findByText(
+        "It becomes the default once it passes a check with this environment",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says there are no file changes when the patch is empty", async () => {
+    const user = userEvent.setup();
+    const real = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, ...rest) =>
+      /\/patch\//.test(url)
+        ? Promise.resolve({ data: "" })
+        : real(url, ...rest),
+    );
+    try {
+      renderPage("fix-ready-github");
+      const { dialog } = await confirmShip(user, "Open pull request");
+      expect(
+        await within(dialog).findByText("No file changes."),
+      ).toBeInTheDocument();
+    } finally {
+      axios.get.mockImplementation(real);
+    }
   });
 
   it("offers the patch when the repository cannot take a pull request", async () => {
@@ -841,6 +1602,292 @@ describe("Ship anyway", () => {
         within(dialog).getByRole("button", { name: "Make default" }),
       );
       expect(await screen.findByText(copy)).toBeInTheDocument();
+    },
+  );
+});
+
+describe("Epoch UI polish regressions", () => {
+  it("keeps raw notes out of the table tooltip and renders Notes from Epoch with code spans in the drawer", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.summary = "Update `prompts/system.md`\nAdd `## Leave` section.";
+    winner.wording = {
+      ...winner.wording,
+      changes: "Changes prompts/system.md: 4 lines added.",
+    };
+    renderUi(<CandidatesTable fix={fix} />);
+
+    const cellText = within(screen.getByTestId("candidate-3")).getByTestId(
+      "candidate-changes",
+    );
+    await user.hover(cellText);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Changes prompts/system.md: 4 lines added.");
+    expect(tip).not.toHaveTextContent(/Notes from Epoch/);
+    expect(tip).not.toHaveTextContent(/## Leave/);
+
+    await user.click(
+      within(screen.getByTestId("candidate-3")).getByRole("button", {
+        name: "See its change",
+      }),
+    );
+    const drawer = await screen.findByTestId("candidate-change");
+    expect(
+      within(drawer).getByText("Against the version the epoch started from"),
+    ).toBeInTheDocument();
+    const notes = within(drawer).getByTestId("candidate-notes");
+    expect(within(notes).getByText("Notes from Epoch")).toBeInTheDocument();
+    expect(
+      [...notes.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["prompts/system.md", "## Leave"]);
+  });
+
+  it("right-aligns Held back with sign-aware delta color and omits redundant Rejected text", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-no-improvement");
+    fix.candidates[0].verdict = {
+      target_pass_rate: [0.2, 0.5],
+      held_back_pass_rate: [0.44, 0.33],
+      tiers: [
+        { name: "target", status: "passed", detail: "" },
+        { name: "held-back", status: "failed", detail: "" },
+      ],
+    };
+    renderUi(<CandidatesTable fix={fix} />);
+    const row = within(screen.getByTestId("candidate-1"));
+    expect(row.getByText("33%")).toBeInTheDocument();
+    const drop = row.getByText("↓ 11 pts");
+    expect(drop).toBeInTheDocument();
+    expect(getComputedStyle(drop).color).toBe("rgb(185, 28, 28)");
+    expect(row.getByText("Not a clear gain.")).toBeInTheDocument();
+
+    // Candidate 2 has no held-back run -> right-aligned Not run
+    await user.click(screen.getByTestId("candidate-group-target"));
+    expect(
+      within(screen.getByTestId("candidate-2")).getByText("Not run"),
+    ).toBeInTheDocument();
+  });
+
+  it("embeds FinishedDiagnosis in EpochEnding, renders code spans, and uses an ordered list when open", async () => {
+    const user = userEvent.setup();
+    const fix = fixOf("fix-failed", {
+      diagnosis: {
+        causes: [
+          "the agent skips `lookup_order`",
+          "missing `## Leave` section in `prompts/system.md`",
+        ],
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    const ending = within(screen.getByTestId("epoch-ending"));
+    const diagnosis = ending.getByTestId("finished-diagnosis");
+    expect(
+      within(diagnosis).getByText("Diagnosis before it stopped"),
+    ).toBeInTheDocument();
+    expect(within(diagnosis).getByText(/· 1 more/)).toBeInTheDocument();
+    expect(
+      [...diagnosis.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["lookup_order"]);
+
+    await user.click(within(diagnosis).getByRole("button"));
+    const list = diagnosis.querySelector("ol");
+    expect(list).not.toBeNull();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      [...list.querySelectorAll("code")].map((el) => el.textContent),
+    ).toEqual(["lookup_order", "## Leave", "prompts/system.md"]);
+  });
+
+  it("hides finished TrialChart when fewer than two candidates have target rates, and shows legend for 2+", () => {
+    const single = fixOf("fix-no-improvement").candidates.slice(0, 1);
+    const { container, rerender } = renderUi(
+      <TrialChart candidates={single} finished />,
+    );
+    expect(container.querySelector("svg")).toBeNull();
+
+    // Still renders when not finished (running view)
+    rerender(wrap(<TrialChart candidates={single} finished={false} />));
+    expect(container.querySelector("svg")).not.toBeNull();
+    expect(screen.getByText("Target pass rate")).toBeInTheDocument();
+    expect(screen.getByText(/^Before the change ·/)).toBeInTheDocument();
+    expect(screen.queryByText("Candidate")).toBeNull();
+  });
+
+  it("colors negative deltas in FixDecisionDrawer with status.danger.fg and positive with status.success.fg", () => {
+    const fix = fixOf("fix-ready-archive");
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.verdict.held_back_pass_rate = [0.5, 0.35];
+    winner.verdict.target_pass_rate = [0.2, 0.6];
+    renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
+
+    const drop = screen.getByText("↓ 15 pts");
+    const gain = screen.getByText("↑ 40 pts");
+    expect(getComputedStyle(drop).color).toBe("rgb(185, 28, 28)");
+    expect(getComputedStyle(gain).color).toBe("rgb(21, 128, 61)");
+  });
+
+  it("renders a quiet inline row for terminal-only ep-failure logs inside EpochEnding", () => {
+    renderUi(
+      <EpochEnding
+        label="Epoch 2 · Failed"
+        sentence="Stopped on our side."
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine hit an error it could not recover from",
+                },
+              ],
+            },
+          ],
+        }}
+        onOpenLogs={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Failed at Failure")).toBeNull();
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine hit an error it could not recover from",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Relaunched candidates sequential display numbering", () => {
+  const relaunchedReadyFix = (withDisplayNumber) => {
+    const base = fixOf("fix-ready-archive");
+    const attempts = [1, 102, 104];
+    return {
+      ...base,
+      candidates: base.candidates.map((c, idx) => ({
+        ...c,
+        id: `rel-${attempts[idx]}`,
+        attempt: attempts[idx],
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      })),
+    };
+  };
+
+  it.each([true, false])(
+    "displays sequential Candidate 1, 2, 3 across table, chart, decision drawer, and actions (display_number=%s)",
+    async (withDisplayNumber) => {
+      const user = userEvent.setup();
+      const fix = relaunchedReadyFix(withDisplayNumber);
+      // Drop target_pass_rate on candidate 1 to verify chart ticks still number 102->2, 104->3.
+      fix.candidates[0].verdict.target_pass_rate = null;
+
+      const { unmount } = renderUi(
+        <>
+          <FinishedActions fix={fix} onReview={vi.fn()} />
+          <FixFinishedView
+            fix={fix}
+            tab="trials"
+            onTab={vi.fn()}
+            renderTab={() => null}
+          />
+        </>,
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Review Candidate 3" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Ship Candidate 3" }),
+      ).toBeInTheDocument();
+
+      // Keeps data-testid anchored to internal attempt while rendering sequential label.
+      expect(
+        within(screen.getByTestId("candidate-104")).getByText("Candidate 3"),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("candidate-102")).getByText("Candidate 2"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      const chartTicks = screen
+        .getAllByTestId("trial-point")
+        .map((point) => point.textContent);
+      expect(chartTicks).toEqual(["2", "3"]);
+      expect(
+        screen.getByText(
+          /pass rate on the target scenarios · Candidate 3 · winner/,
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getAllByRole("button", { name: "How it was decided" })[0],
+      );
+      const decision = within(await screen.findByTestId("fix-decision"));
+      expect(decision.getByText(/· Candidate 3 kept/)).toBeInTheDocument();
+      expect(
+        within(decision.getByTestId("finalist-102")).getByText("Candidate 2"),
+      ).toBeInTheDocument();
+      expect(
+        within(decision.getByTestId("finalist-104")).getByText("Candidate 3"),
+      ).toBeInTheDocument();
+      expect(decision.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      unmount();
+
+      // Also verify rejected candidates in NoSafeNumbers and FixDecisionDrawer.
+      const noSafe = fixOf("fix-no-improvement");
+      noSafe.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...noSafe.candidates[idx % noSafe.candidates.length],
+        id: `ns-${attempt}`,
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      }));
+      renderUi(
+        <FixFinishedView
+          fix={noSafe}
+          tab="trials"
+          onTab={vi.fn()}
+          renderTab={() => null}
+        />,
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Show each candidate's result" }),
+      );
+      const numbers = within(screen.getByTestId("no-safe-numbers"));
+      expect(numbers.getByText(/^Candidate 1 ·/)).toBeInTheDocument();
+      expect(numbers.getByText(/^Candidate 2 ·/)).toBeInTheDocument();
+      expect(numbers.getByText(/^Candidate 3 ·/)).toBeInTheDocument();
+      expect(numbers.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+
+      await user.click(
+        screen.getByRole("button", { name: "How it was decided" }),
+      );
+      const noSafeDecision = within(await screen.findByTestId("fix-decision"));
+      expect(
+        within(noSafeDecision.getByTestId("rejected-102")).getByText(
+          "Candidate 2",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(noSafeDecision.getByTestId("rejected-104")).getByText(
+          "Candidate 3",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        noSafeDecision.queryByText(/Candidate 102|Candidate 104/),
+      ).toBeNull();
     },
   );
 });

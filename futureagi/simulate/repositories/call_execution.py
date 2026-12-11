@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
+from django.db.models import Exists, F, JSONField, OuterRef, Q
+from django.db.models.expressions import RawSQL
+
 from simulate.models.test_execution import CallExecution
+
+
+class CallBinding(NamedTuple):
+    """Who owns a call execution, and what was stored on it at dispatch."""
+
+    organization_id: str
+    # The workflow stored at dispatch, or "" when none was.
+    workflow_id: str
+    provider_call_data: dict[str, Any] = {}
+    service_provider_call_id: str = ""
 
 
 class CallExecutionRepository:
@@ -32,6 +46,51 @@ class CallExecutionRepository:
         }
 
     @staticmethod
+    async def get_call_binding(call_id: UUID | str) -> CallBinding | None:
+        """Return the owner and stored identifiers of a call execution.
+
+        Returns None if the call execution doesn't exist.
+        """
+        try:
+            rows = CallExecution.objects.filter(id=call_id).values_list(
+                "test_execution__run_test__organization_id",
+                "provider_call_data",
+                "service_provider_call_id",
+            )
+            row = await rows.afirst()
+        except (ValueError, ValidationError):
+            return None
+        if row is None:
+            return None
+        org_id, provider_call_data, service_provider_call_id = row
+        if not isinstance(provider_call_data, dict):
+            provider_call_data = {}
+        livekit = provider_call_data.get("livekit")
+        workflow_id = livekit.get("workflow_id") if isinstance(livekit, dict) else ""
+        if not isinstance(workflow_id, str):
+            workflow_id = ""
+        return CallBinding(
+            organization_id=str(org_id),
+            workflow_id=workflow_id,
+            provider_call_data=provider_call_data,
+            service_provider_call_id=service_provider_call_id or "",
+        )
+
+    @staticmethod
+    async def room_bound_to_another_call(call_id: UUID | str, room_name: str) -> bool:
+        """Whether a call execution other than ``call_id`` holds the room, as
+        its provider call id or as its stored LiveKit room."""
+        try:
+            call_uuid = UUID(str(call_id))
+        except ValueError:
+            return True
+        holders = CallExecution.objects.filter(
+            Q(service_provider_call_id=room_name)
+            | Q(provider_call_data__livekit__room_name=room_name)
+        ).exclude(id=call_uuid)
+        return await holders.aexists()
+
+    @staticmethod
     async def get_call_id_by_room_name(room_name: str) -> str | None:
         """Look up a CallExecution by its service_provider_call_id (room name).
 
@@ -45,6 +104,61 @@ class CallExecutionRepository:
         except Exception:
             return None
         return str(ce.id) if ce else None
+
+    @staticmethod
+    async def update_egress_files(
+        call_id: str | None, *, room_name: str, egress_id: str
+    ) -> bool:
+        """Drop legacy raw-file references only for the bound room and job."""
+        if not room_name or not egress_id:
+            return False
+        # LiveKit authenticates the installation, not a tenant. Never select
+        # the first SIP room: the stored room/job pair must identify one call.
+        bound = CallExecution.objects.filter(
+            provider_call_data__livekit__egress_id=egress_id
+        )
+        if call_id:
+            try:
+                pk = UUID(call_id)
+            except ValueError:
+                return False
+            bound = bound.filter(
+                Q(service_provider_call_id__isnull=True)
+                | Q(
+                    service_provider_call_id__in=[
+                        "",
+                        room_name,
+                    ]
+                ),
+                Q(provider_call_data__livekit__room_name__isnull=True)
+                | Q(provider_call_data__livekit__room_name=room_name),
+                pk=pk,
+            )
+        else:
+            # Outbound SIP stores the actual bridge room here, while the JSON
+            # room_name can still identify the pre-created dispatch room.
+            bound = bound.filter(service_provider_call_id=room_name)
+            # Resolve ambiguity in the UPDATE's snapshot, not in a prior read.
+            competitors = bound.exclude(pk=OuterRef("pk"))
+            bound = bound.filter(~Exists(competitors))
+
+        # The webhook has no tenant claim. Require the bound scenario and
+        # execution to have the same current owner at the time of the write.
+        owned = CallExecution.objects.filter(
+            scenario__organization_id=F("test_execution__run_test__organization_id")
+        )
+        updated = await bound.filter(
+            pk__in=owned.values("pk"),
+        ).aupdate(
+            # file_results lists the raw input, not the split outputs. Leave
+            # the feeder's recording map intact, including concurrent writes.
+            provider_call_data=RawSQL(
+                "provider_call_data #- '{livekit,recording_files}'",
+                (),
+                output_field=JSONField(),
+            )
+        )
+        return updated > 0
 
     @staticmethod
     async def update_lifecycle(

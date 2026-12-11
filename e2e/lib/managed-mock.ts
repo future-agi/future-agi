@@ -33,8 +33,16 @@ export function validateMockRouting(source: string, evalBackground = false): voi
   let cfg;
   try { cfg = doc.toJS({ maxAliasCount: 0 }); }
   catch { throw new Error('STOP: managed mock aliased gateway YAML'); }
-  requireSafe(cfg && same(Object.keys(cfg).sort(), ['guardrails', 'logging', 'providers', 'server']),
+  requireSafe(cfg && same(Object.keys(cfg).sort(), ['cache', 'guardrails', 'logging', 'providers', 'server']),
     'unexpected gateway sections');
+  // Both Distributed and Standalone mount gateway.e2e.yaml. Admit only its local
+  // exact-cache fixture (GW-E2E-007), never Redis, semantic providers or edge routes.
+  const cache = cfg.cache ?? {};
+  requireSafe(same(Object.keys(cache).sort(), ['backend', 'default_ttl', 'edge', 'enabled', 'max_entries', 'semantic']) &&
+    cache.enabled === true && cache.backend === 'memory' && cache.default_ttl === '30m' && cache.max_entries === 10000 &&
+    same(Object.keys(cache.semantic ?? {}), ['enabled']) && cache.semantic.enabled === false &&
+    same(Object.keys(cache.edge ?? {}), ['enabled']) && cache.edge.enabled === false,
+  'unexpected cache configuration');
   // The engine switch lets org-configured checks run (GW-E2E-004). Static rules and
   // streaming checks are refused: a rule names its own upstream, outside the mock.
   const guardrails = cfg.guardrails ?? {};
@@ -115,9 +123,11 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     if (!value) continue;
     requireSafe(!PROXY_OR_PRELOAD.test(key), `${service} has a proxy/preload override`);
     // The E2E backend enables webhook authentication; the worker may leave it
-    // unset. This dummy secret grants no provider route or credential override.
+    // unset. E2E overlays also shorten gateway log/OTLP flush ticks to 250ms.
+    // None of these grants a provider route or credential override.
     if (key.startsWith('AGENTCC_')) requireSafe(allowed[key] === value || wiring[key] === value ||
-      (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret'),
+      (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret') ||
+      ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
     if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
       requireSafe(value === MOCK_KEY || value === 'e2e-mock', `${service} has a non-mock provider key (${key})`);
@@ -410,6 +420,7 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       }
       requireSafe(selected.backend.Image === selected.worker.Image, 'backend/worker image mismatch');
       const paths = ['entrypoint.sh', 'tfc/settings/settings.py', 'tfc/logging/sentry.py', 'analytics/utils.py', 'analytics/mixpanel_util.py',
+        'analytics/product_events.py', 'analytics/posthog_util.py',
         'tfc/management/commands/start_temporal_worker.py', 'tfc/temporal/__init__.py',
         'tfc/temporal/common/client.py', 'tfc/temporal/common/registry.py', 'tfc/temporal/common/worker.py',
         'tracer/tasks/eval_clustering.py', 'tracer/services/eval_tasks/run_entry.py', 'tracer/ee_boundary.py',

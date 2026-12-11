@@ -99,6 +99,8 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { CATEGORY_PALETTE } from "../insightsDistribution";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -112,6 +114,11 @@ const RUN_ID = runFixture.result.id;
 const configDetail = { ...sessionsConfig, runs: [sessionsConfig.latest_run] };
 
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
+
+// Preset windows read the clock and start on a whole UTC hour, so the clock
+// is fixed: the window the page computes and the one expected here are the
+// same. No zone has a local midnight between 14:37 and 15:00 UTC.
+const NOW = new Date(Date.UTC(2026, 10, 20, 14, 37, 12));
 
 function LocationProbe() {
   const location = useLocation();
@@ -133,11 +140,21 @@ function UserPageProbe() {
   );
 }
 
-function renderAt(search) {
+// `hub`: mounted inside the Insights hub, as its Reports tab.
+function renderAt(search, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const theme = createTheme({ palette: palette("light"), typography });
+  const view = hub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <InsightsView />
+    </InsightsHubContext.Provider>
+  ) : (
+    <InsightsView />
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -149,7 +166,7 @@ function renderAt(search) {
               path="/dashboard/observe/:observeId/insights"
               element={
                 <>
-                  <InsightsView />
+                  {view}
                   <LocationProbe />
                 </>
               }
@@ -203,6 +220,9 @@ function memoryStorage() {
 }
 
 beforeEach(() => {
+  // Only Date is fixed: timeouts, intervals and waitFor keep real time.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   setViewport(1440);
   vi.stubGlobal("localStorage", memoryStorage());
   mocks.enriched = false;
@@ -260,6 +280,7 @@ const postsTo = (url) =>
   mocks.post.mock.calls.filter(([called]) => called === url);
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -492,12 +513,17 @@ describe("InsightsView", () => {
         await screen.findByText("Summarising each item: 16 of 18 sessions"),
       ).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-      fireEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("button", {
-          name: "Stop run",
-        }),
+      // Red is kept for the confirmation, not the button that asks for it.
+      expect(screen.getByRole("button", { name: "Stop" })).not.toHaveClass(
+        "MuiButton-outlinedError",
       );
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      const confirm = within(await screen.findByRole("dialog")).getByRole(
+        "button",
+        { name: "Stop run" },
+      );
+      expect(confirm).toHaveClass("MuiButton-containedError");
+      fireEvent.click(confirm);
       await waitFor(
         () =>
           expect(
@@ -878,16 +904,56 @@ describe("InsightsView", () => {
           listed[1].id,
         ),
       );
-    else
-      expect(
-        await screen.findByText(
-          "What do you want to learn about your traffic?",
-        ),
-      ).toBeInTheDocument();
+    else expect(await screen.findByText("No reports yet")).toBeInTheDocument();
     expect(screen.getByTestId("location").textContent).not.toContain(CONFIG_ID);
     expect(
       screen.queryByText(/This report could not be loaded/),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the shared first-run state with one New report action", async () => {
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) =>
+      url === "/tracer/insights/configs/"
+        ? ok({ ...configsFixture.result, configs: [] })
+        : base(url, options),
+    );
+    renderAt("");
+    const main = await screen.findByRole("main");
+    expect(
+      await within(main).findByRole("heading", { name: "No reports yet" }),
+    ).toBeInTheDocument();
+    // One button in the pane; the templates stay in the rail.
+    expect(within(main).getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByText("Start from a template")).toBeInTheDocument();
+    fireEvent.click(within(main).getByRole("button", { name: "New report" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toContain("new=1"),
+    );
+    // The lens is picked in the creation flow.
+    expect(
+      await screen.findByRole("radiogroup", { name: "What to learn" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens New report on the template picked from the rail", async () => {
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) =>
+      url === "/tracer/insights/configs/"
+        ? ok({ ...configsFixture.result, configs: [] })
+        : base(url, options),
+    );
+    renderAt("");
+    await screen.findByText("No reports yet");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Where is the agent failing?" }),
+    );
+    expect(
+      await screen.findByRole("radio", { name: /Failures/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("location").textContent).toContain(
+      "lens=failures",
+    );
   });
 
   it("shows why the reports didn't load in the page, with the rail closed", async () => {
@@ -1073,6 +1139,28 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders the page and its citation preview as blocked boxes for Session Replay", async () => {
+    mocks.enriched = true;
+    renderAt(`?report=${CONFIG_ID}`);
+    const [chip] = await screen.findAllByRole("button", {
+      name: "Open example 11",
+    });
+    const root = chip.closest("[data-sentry-block]");
+    expect(root).toContainElement(document.getElementById("insights-pane"));
+    fireEvent.mouseEnter(chip);
+    const card = await waitFor(() => {
+      const found = screen
+        .getAllByRole("tooltip")
+        .find((el) => el.textContent.includes("Click to open the example"));
+      expect(found).toBeTruthy();
+      return found;
+    });
+    // The preview is portalled out of the page root and blocked on its own.
+    const portal = card.closest("[data-sentry-block]");
+    expect(root.contains(portal)).toBe(false);
+    expect(portal.parentElement).toBe(document.body);
+  });
+
   it("expands a category into its subcategories", async () => {
     renderAt(`?report=${CONFIG_ID}`);
     const toggle = await screen.findByRole("button", {
@@ -1086,6 +1174,20 @@ describe("InsightsView", () => {
     expect(
       within(table).getByText("Ignored Explicit Requests for Human Agent"),
     ).toBeInTheDocument();
+  });
+
+  it("leaves the category table's header to the shared table theme", async () => {
+    const theme = createTheme({ palette: palette("light"), typography });
+    renderAt(`?report=${CONFIG_ID}`);
+    await screen.findByRole("button", {
+      name: "Show subcategories of Unresponsive Support and No Escalation",
+    });
+    const header = within(screen.getByRole("table")).getByRole("columnheader", {
+      name: "Category",
+    });
+    expect(header).not.toHaveStyle({
+      backgroundColor: theme.palette.background.neutral,
+    });
   });
 
   it("switches columns from the Columns menu and keeps the choice", async () => {
@@ -1258,7 +1360,9 @@ describe("InsightsView", () => {
     );
     renderAt(`?report=${CONFIG_ID}&run=${RUN_ID}`);
     const shown = await screen.findAllByText("Oct 22–23 · 1 filter");
-    expect(shown.some((label) => label.closest(".MuiChip-root"))).toBe(true);
+    expect(
+      shown.some((label) => label.closest('[data-testid="report-meta"]')),
+    ).toBe(true);
     expect(screen.queryByText(/Custom range/)).toBeNull();
   });
 
@@ -1320,6 +1424,361 @@ describe("InsightsView", () => {
         "category=3ffe0720fc9b",
       ),
     );
+  });
+
+  describe("the category share card", () => {
+    const NAME = "Unresponsive Support and No Escalation";
+    const original = Element.prototype.scrollIntoView;
+    let scrolled;
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView() {
+        scrolled.push(this);
+      };
+    });
+
+    afterEach(() => {
+      if (original) Element.prototype.scrollIntoView = original;
+      else delete Element.prototype.scrollIntoView;
+    });
+
+    const findCard = () =>
+      screen.findByRole("region", { name: "Category share across runs" });
+    // The card's two ways to pick a category: its legend entry and its
+    // segment of the bar.
+    const picks = {
+      legend: async () => {
+        const card = await findCard();
+        fireEvent.click(within(card).getByRole("button", { name: NAME }));
+      },
+      segment: async () => {
+        const card = await findCard();
+        const bar = within(card).getByRole("img");
+        // Each segment is named by its tooltip.
+        const segment = [...bar.children].find((child) =>
+          (
+            child.getAttribute("title") ||
+            child.getAttribute("aria-label") ||
+            ""
+          ).startsWith(`${NAME} ·`),
+        );
+        expect(segment).toBeTruthy();
+        fireEvent.click(segment);
+      },
+    };
+
+    it.each(Object.keys(picks))(
+      "scrolls to, expands and flashes the row in the hub from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`, { hub: true });
+        await picks[way]();
+        const table = screen.getByRole("table");
+        const row = within(table).getByRole("row", {
+          name: new RegExp(`^${NAME}:`),
+        });
+        await waitFor(() => expect(row).toHaveAttribute("data-flash", "true"));
+        expect(scrolled).toContain(row);
+        expect(row).toHaveFocus();
+        expect(
+          within(table).getByText("Ignored Explicit Requests for Human Agent"),
+        ).toBeInTheDocument();
+        expect(screen.getByTestId("location").textContent).not.toContain(
+          "category=",
+        );
+        // A flash, not a lasting highlight.
+        await waitFor(() => expect(row).not.toHaveAttribute("data-flash"), {
+          timeout: 3000,
+        });
+      },
+    );
+
+    it("still opens the explorer from a row in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      const table = await screen.findByRole("table");
+      fireEvent.click(within(table).getByText(NAME));
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          "category=3ffe0720fc9b",
+        ),
+      );
+    });
+
+    it.each(Object.keys(picks))(
+      "opens the explorer on Observe from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`);
+        await picks[way]();
+        await waitFor(() =>
+          expect(screen.getByTestId("location").textContent).toContain(
+            "category=3ffe0720fc9b",
+          ),
+        );
+      },
+    );
+
+    // Two runs with categories, then a completed run that found none: the
+    // chart stays, with no category to pick and the run pager still there.
+    it("offers no category picks on a run without categories in the hub", async () => {
+      const EMPTY_ID = "7d1f3a52-2c0e-4b8a-9f44-0c6b1e2d9a71";
+      const latest = sessionsConfig.latest_run;
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+      };
+      const empty = {
+        ...latest,
+        id: EMPTY_ID,
+        created_at: "2026-10-18T09:44:09.871575Z",
+        finished_at: "2026-10-18T09:46:54.284132Z",
+        analysed_count: 0,
+        taxonomy_mode: "classify",
+        distribution: [],
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({
+            ...configDetail,
+            latest_run: empty,
+            runs: [empty, latest, older],
+          });
+        if (url === `/tracer/insights/runs/${EMPTY_ID}/`)
+          return ok({
+            ...runFixture.result,
+            id: EMPTY_ID,
+            analysed_count: 0,
+            taxonomy_mode: "classify",
+            created_at: empty.created_at,
+            finished_at: empty.finished_at,
+            result: { ...runFixture.result.result, categories: [] },
+          });
+        return base(url, options);
+      });
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      expect(
+        await screen.findByText("No categories in this run"),
+      ).toBeInTheDocument();
+      const card = await findCard();
+      expect(
+        within(card).getByRole("img", {
+          name: "Share of each category in 2 runs",
+        }),
+      ).toBeInTheDocument();
+      expect(within(card).getByText(NAME)).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: NAME })).toBeNull();
+      const olderRun = within(card).getByRole("button", { name: "Older" });
+      expect(olderRun).toBeEnabled();
+      fireEvent.click(olderRun);
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          `run=${RUN_ID}`,
+        ),
+      );
+    });
+  });
+
+  describe("a report's colours on its rail card and its page", () => {
+    // Seven topics as common as each other, listed Z to A: more than the
+    // card shows on its own.
+    const TIED = [
+      ["t-zip", "Zip code rejected"],
+      ["t-wrong", "Wrong size sent"],
+      ["t-tracking", "Tracking stuck"],
+      ["t-refund", "Refund delayed"],
+      ["t-login", "Login loops"],
+      ["t-coupon", "Coupon refused"],
+      ["t-address", "Address change"],
+    ];
+    // Six saved categories, listed Z to A by the run, saved in another order.
+    const SAVED = [
+      ["s-returns", "Returns refused"],
+      ["s-sizing", "Sizing unclear"],
+      ["s-delivery", "Delivery late"],
+      ["s-payment", "Payment failed"],
+      ["s-account", "Account locked"],
+      ["s-stock", "Stock wrong"],
+    ];
+    const SAVED_LISTED = [...SAVED].sort((a, b) => b[1].localeCompare(a[1]));
+    // An earlier run that found categories of its own.
+    const EARLIER = [
+      ["o-gift", "Gift card refused"],
+      ["o-chat", "Chat dropped"],
+      ["o-price", "Price match denied"],
+      ["o-email", "Email bounced"],
+    ];
+    const [fixtureTop] = runFixture.result.result.categories;
+    const distribution = (topics) =>
+      topics.map(([category_id, name]) => ({
+        category_id,
+        name,
+        count: 10,
+        share: 1 / topics.length,
+        status: "active",
+      }));
+
+    // The report on the rail and on its page: the latest run with `topics`,
+    // the run before it with `earlier`, and `saved` categories if any.
+    function serveReport({ topics, earlier, saved }) {
+      const latest = {
+        ...sessionsConfig.latest_run,
+        distribution: distribution(topics),
+      };
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+        distribution: distribution(earlier),
+      };
+      const report = {
+        ...sessionsConfig,
+        has_taxonomy: Boolean(saved),
+        taxonomy: saved
+          ? {
+              ...sessionsConfig.taxonomy,
+              tops: saved.map(([id, name]) => ({
+                id,
+                name,
+                level: 1,
+                status: "active",
+                parent_id: null,
+              })),
+            }
+          : {},
+        latest_run: latest,
+      };
+      const opened = {
+        ...runFixture.result,
+        result: {
+          ...runFixture.result.result,
+          categories: topics.map(([id, name]) => ({
+            ...fixtureTop,
+            id,
+            name,
+            children: [],
+            has_children: false,
+            notable: [],
+            stats: {
+              ...fixtureTop.stats,
+              count: 10,
+              share: 1 / topics.length,
+            },
+          })),
+        },
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === "/tracer/insights/configs/")
+          return ok({ configs: [report] });
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({ ...report, runs: [latest, older] });
+        if (url === `/tracer/insights/runs/${RUN_ID}/`) return ok(opened);
+        return base(url, options);
+      });
+    }
+
+    // Each legend entry's swatch, by the name beside it.
+    const swatches = (container) =>
+      Object.fromEntries(
+        within(container)
+          .getAllByRole("listitem")
+          .map((item) => [item.children[1].textContent, item.children[0]]),
+      );
+    const colourOf = (swatch) =>
+      window.getComputedStyle(swatch).backgroundColor;
+
+    it.each([
+      [
+        "no saved categories",
+        { topics: TIED, earlier: TIED },
+        [
+          "Address change",
+          "Coupon refused",
+          "Login loops",
+          "Refund delayed",
+          "Tracking stuck",
+          "Other",
+        ],
+      ],
+      [
+        "saved categories",
+        { topics: SAVED_LISTED, earlier: EARLIER, saved: SAVED },
+        SAVED.map(([, name]) => name),
+      ],
+    ])(
+      "gives each topic the same swatch on the card and in the trend, with %s",
+      async (_, served, onCard) => {
+        serveReport(served);
+        renderAt(`?report=${CONFIG_ID}`);
+        // The list, the report, then its run: slow on a loaded runner.
+        const card = await screen.findByRole(
+          "link",
+          { name: `Open report ${sessionsConfig.name}` },
+          { timeout: 5000 },
+        );
+        const trend = await screen.findByRole(
+          "region",
+          { name: "Category share across runs" },
+          { timeout: 5000 },
+        );
+        await within(card).findByText(onCard[0]);
+        await within(trend).findByText(onCard[0]);
+        const cardSwatches = swatches(card);
+        const trendSwatches = swatches(trend);
+        // The card shows the topics the report colours first, in its hues.
+        expect(Object.keys(cardSwatches)).toEqual(onCard);
+        onCard.slice(0, 4).forEach((name, slot) => {
+          expect(cardSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+          expect(trendSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+        });
+        // Every topic the card names is named in the trend, in its colour.
+        onCard
+          .filter((name) => name !== "Other")
+          .forEach((name) => {
+            expect(trendSwatches[name]).toBeDefined();
+            expect(colourOf(trendSwatches[name])).toBe(
+              colourOf(cardSwatches[name]),
+            );
+          });
+      },
+    );
+  });
+
+  describe("the Change column on a report's only run", () => {
+    it("is listed as needing a second run in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      const change = screen.getByRole("menuitemcheckbox", { name: /Change/ });
+      expect(change).toHaveAttribute("aria-disabled", "true");
+      expect(change).toHaveAttribute("aria-checked", "false");
+      expect(
+        within(change).getByText("Needs a second run"),
+      ).toBeInTheDocument();
+      fireEvent.click(change);
+      const table = screen.getByRole("table", { hidden: true });
+      expect(
+        within(table).queryByRole("columnheader", {
+          name: "Change",
+          hidden: true,
+        }),
+      ).toBeNull();
+      expect(localStorage.getItem(`insights-columns:${CONFIG_ID}`)).toBeNull();
+    });
+
+    it("is left out on Observe", async () => {
+      renderAt(`?report=${CONFIG_ID}`);
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      expect(
+        screen.queryByRole("menuitemcheckbox", { name: /Change/ }),
+      ).toBeNull();
+    });
   });
 
   it("keeps measured categories visible while labelling a failed summary partial", async () => {
@@ -1564,6 +2023,25 @@ describe("InsightsView", () => {
     });
   });
 
+  it("still says a run keeps going when the scope can't be counted", async () => {
+    mocks.post.mockImplementation((url) =>
+      url === "/tracer/insights/estimate/"
+        ? Promise.reject({ statusCode: 503 })
+        : ok({ run_id: RUN_ID, config_id: CONFIG_ID }),
+    );
+    renderAt("?new=1&lens=failures");
+    expect(
+      await screen.findByText(
+        "The scope and report cost could not be checked.",
+      ),
+    ).toBeInTheDocument();
+    // The line under Run report keeps its note rather than going blank.
+    expect(
+      screen.getByText(/it keeps running if you leave/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Counting the /)).toBeNull();
+  });
+
   it("guides a new report and starts it on the scope the server reads", async () => {
     renderAt("?new=1&lens=failures");
     expect(
@@ -1580,7 +2058,7 @@ describe("InsightsView", () => {
     expect(counted).toEqual({
       project_id: PROJECT,
       unit: "sessions",
-      scope: { filters: [windowItem(presetWindow("7D"))] },
+      scope: { filters: [windowItem(presetWindow("7D", NOW))] },
       sample_size: 300,
     });
     fireEvent.click(screen.getByRole("button", { name: "Run report" }));
@@ -1595,10 +2073,10 @@ describe("InsightsView", () => {
       sample_size: 300,
     });
     expect(body.scope).toEqual({
-      filters: [windowItem(presetWindow("7D"))],
+      filters: [windowItem(presetWindow("7D", NOW))],
       label: "Past 7D",
       preset: "7D",
-      window: presetWindow("7D"),
+      window: presetWindow("7D", NOW),
     });
     // The server reads the rows: none collected in the browser, no cap.
     expect(body).not.toHaveProperty("population");
@@ -1609,6 +2087,130 @@ describe("InsightsView", () => {
       expect(screen.getByTestId("location").textContent).toBe(
         `?report=${CONFIG_ID}&run=${RUN_ID}&tab=insights`,
       ),
+    );
+  });
+
+  it("marks the selected lens with a neutral border, not purple", async () => {
+    const theme = createTheme({ palette: palette("light"), typography });
+    renderAt("?new=1&lens=failures");
+    const failures = await screen.findByRole("radio", { name: /Failures/ });
+    expect(failures).toHaveAttribute("aria-checked", "true");
+    expect(failures).toHaveStyle({
+      borderColor: theme.palette.text.secondary,
+      backgroundColor: theme.palette.action.selected,
+    });
+    expect(screen.getByRole("radio", { name: /Usage/ })).toHaveStyle({
+      borderColor: theme.palette.divider,
+    });
+  });
+
+  it("counts the unit the user picks while the sessions check is still out", async () => {
+    // The check for sessions never answers.
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      unit === "sessions" && limit === 1
+        ? new Promise(() => {})
+        : Promise.resolve({
+            items: population.slice(0, limit),
+            total: 108,
+            totalIsLowerBound: false,
+            truncated: false,
+          }),
+    );
+    renderAt("?new=1&lens=failures");
+    await screen.findByRole("radio", { name: /Failures/ });
+    await waitFor(() =>
+      expect(mocks.collect).toHaveBeenCalledWith(
+        expect.objectContaining({ unit: "sessions", limit: 1 }),
+      ),
+    );
+    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    // The footer says what it waits for, not the tail of a sentence.
+    expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(screen.queryByText(/it keeps running if you leave/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Traces" }));
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
+    );
+    const [[, counted]] = postsTo("/tracer/insights/estimate/");
+    expect(counted.unit).toBe("traces");
+    expect(
+      (await screen.findAllByText(/Analysing all 108 traces/)).length,
+    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Run report" }),
+      ).not.toBeDisabled(),
+    );
+  });
+
+  it("moves an untouched form to traces when the project has no sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve(
+        unit === "sessions"
+          ? { items: [], total: 0, totalIsLowerBound: false, truncated: false }
+          : {
+              items: population.slice(0, limit),
+              total: 108,
+              totalIsLowerBound: false,
+              truncated: false,
+            },
+      ),
+    );
+    renderAt("?new=1&lens=failures");
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
+    );
+    // Counted once, for traces: never first for sessions and thrown away.
+    const [[, counted]] = postsTo("/tracer/insights/estimate/");
+    expect(counted.unit).toBe("traces");
+    expect(screen.getByRole("button", { name: "Traces" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Run report" }),
+      ).not.toBeDisabled(),
+    );
+  });
+
+  it("counts sessions when the user clicks Sessions while the check is still out", async () => {
+    // The check for sessions never answers.
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      unit === "sessions" && limit === 1
+        ? new Promise(() => {})
+        : Promise.resolve({
+            items: population.slice(0, limit),
+            total: 108,
+            totalIsLowerBound: false,
+            truncated: false,
+          }),
+    );
+    renderAt("?new=1&lens=failures");
+    await screen.findByRole("radio", { name: /Failures/ });
+    await waitFor(() =>
+      expect(mocks.collect).toHaveBeenCalledWith(
+        expect.objectContaining({ unit: "sessions", limit: 1 }),
+      ),
+    );
+    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
+    const sessions = screen.getByRole("button", { name: "Sessions" });
+    expect(sessions).toHaveAttribute("aria-pressed", "true");
+
+    // Sessions is already shown; clicking it makes it the user's choice.
+    fireEvent.click(sessions);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
+    );
+    const [[, counted]] = postsTo("/tracer/insights/estimate/");
+    expect(counted.unit).toBe("sessions");
+    expect(sessions).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Run report" }),
+      ).not.toBeDisabled(),
     );
   });
 
@@ -1685,7 +2287,7 @@ describe("InsightsView", () => {
       JSON.stringify(
         viewSeed({
           unit: "users",
-          filters: [windowItem(presetWindow("30D")), COST],
+          filters: [windowItem(presetWindow("30D", NOW)), COST],
           dateFilter: { dateOption: "30D" },
           search: "ada",
         }),
@@ -1709,7 +2311,7 @@ describe("InsightsView", () => {
     expect(mocks.collect).not.toHaveBeenCalledWith(
       expect.objectContaining({ unit: "users" }),
     );
-    const window = presetWindow("30D");
+    const window = presetWindow("30D", NOW);
     expect(postsTo("/tracer/insights/estimate/").at(-1)[1]).toEqual({
       project_id: PROJECT,
       unit: "users",
@@ -1755,11 +2357,11 @@ describe("InsightsView", () => {
     expect(body.scope).toMatchObject({
       label: "Past 30D · 1 filter",
       preset: "30D",
-      window: presetWindow("30D"),
+      window: presetWindow("30D", NOW),
     });
     expect(body.scope.filters).toEqual([
       expect.objectContaining({ column_id: "total_cost" }),
-      windowItem(presetWindow("30D")),
+      windowItem(presetWindow("30D", NOW)),
     ]);
   }, 60000);
 
@@ -1814,7 +2416,7 @@ describe("InsightsView", () => {
       .getByRole("combobox", { name: "Sample size" })
       .closest(".MuiTextField-root");
     expect(getComputedStyle(sampleField).flexShrink).toBe("0");
-    const week = presetWindow("7D");
+    const week = presetWindow("7D", NOW);
     await waitFor(() =>
       expect(postsTo("/tracer/insights/estimate/").at(-1)?.[1].scope).toEqual({
         filters: [windowItem(week)],
@@ -1963,7 +2565,7 @@ describe("InsightsView", () => {
       k.startsWith("observe-handoff:"),
     );
     const seed = JSON.parse(sessionStorage.getItem(key));
-    const week = presetWindow("7D");
+    const week = presetWindow("7D", NOW);
     expect(seed).toMatchObject({
       unit: "sessions",
       filters: [STATUS, windowItem(week)],

@@ -17,13 +17,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.test import APIClient
 
-from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from accounts.authentication import (
+    APIKeyAuthentication,
+    LangfuseBasicAuthentication,
+    generate_encrypted_message,
+)
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.run_prompt import PromptTemplate
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -32,6 +39,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -153,6 +161,356 @@ def _make_request(headers=None, method="GET", path="/api/test/", query_params=No
     return request
 
 
+def _client_for(user, org, workspace, kind):
+    client = APIClient()
+    if kind == "session":
+        row = AuthToken.no_workspace_objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            last_used_at=timezone.now(),
+            is_active=True,
+        )
+        token = generate_encrypted_message({"user_id": str(user.pk), "id": str(row.pk)})
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    else:
+        key = OrgApiKey.no_workspace_objects.create(
+            organization=org,
+            workspace=workspace,
+            type=kind,
+            user=user if kind == "user" else None,
+        )
+        client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+@pytest.mark.parametrize("kind", ["session", "user"])
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_all_explicit_selectors_must_identify_one_scope(
+    auth_user, org_primary, org_invited, ws_primary, ws_primary_staging, kind, scope
+):
+    client = _client_for(auth_user, org_primary, ws_primary, kind)
+    url = "/accounts/organizations/current/"
+    param = f"{scope}_id"
+    header = f"HTTP_X_{scope.upper()}_ID"
+    if scope == "organization":
+        target, other = org_primary.pk, org_invited.pk
+    else:
+        target, other = ws_primary.pk, ws_primary_staging.pk
+    headers = {header: str(target)}
+    if scope == "workspace":
+        headers["HTTP_X_ORGANIZATION_ID"] = str(org_primary.pk)
+    # Equivalent forms and repeated matching parameters are unambiguous.
+    response = client.get(url, {param: [target.hex.upper(), str(target)]}, **headers)
+    assert response.status_code == 200
+    assert response.data["result"]["organization"]["id"] == str(org_primary.pk)
+
+    for values in ([str(other)], [str(other), str(target)], [""], ["invalid"]):
+        response = client.get(url, {param: values}, **headers)
+        assert response.status_code == 403
+        assert response.data["code"] == "tenant_selection_unavailable"
+
+
+def test_conflicting_selection_does_not_write_in_either_organization(
+    auth_user, org_primary, org_invited, ws_primary
+):
+    client = _client_for(auth_user, org_primary, ws_primary, "session")
+    names = (org_primary.name, org_invited.name)
+    response = client.patch(
+        f"/accounts/organizations/update/?organization_id={org_invited.pk}",
+        {"name": "Example update"},
+        format="json",
+        HTTP_X_ORGANIZATION_ID=str(org_primary.pk),
+    )
+    assert response.status_code == 403
+    org_primary.refresh_from_db()
+    org_invited.refresh_from_db()
+    assert (org_primary.name, org_invited.name) == names
+
+
+@pytest.mark.parametrize("kind", ["system", "user", "session"])
+def test_organization_listing_uses_credential_scope(
+    auth_user, org_primary, org_invited, ws_primary, kind
+):
+    client = _client_for(auth_user, org_primary, ws_primary, kind)
+    response = client.get("/accounts/organizations/")
+    assert response.status_code == 200
+    result = response.data["result"]
+    expected = {str(org_primary.pk)}
+    if kind == "session":
+        expected.add(str(org_invited.pk))
+    assert {org["id"] for org in result["organizations"]} == expected
+    assert result["total_count"] == len(expected)
+
+
+@pytest.mark.parametrize("kind", ["system", "user"])
+@pytest.mark.parametrize(
+    "path,field",
+    [
+        ("/accounts/organizations/create/", "organization_name"),
+        ("/accounts/organizations/new/", "name"),
+    ],
+)
+def test_organization_keys_cannot_create_an_organization(
+    auth_user, org_primary, ws_primary, kind, path, field
+):
+    client = _client_for(auth_user, org_primary, ws_primary, kind)
+    before = Organization.objects.count()
+    config = auth_user.config.copy()
+    response = client.post(path, {field: "Sample group"}, format="json")
+    assert response.status_code == 403
+    assert Organization.objects.count() == before
+    auth_user.refresh_from_db()
+    assert auth_user.organization_id == org_primary.pk
+    assert auth_user.config == config
+
+
+def test_key_bindings_apply_to_directory_paths(
+    auth_user, org_primary, org_invited, ws_primary, ws_primary_staging
+):
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    for ws, expected in ((ws_primary, 200), (ws_primary_staging, 403)):
+        response = client.get(f"/accounts/workspace/{ws.pk}/members/")
+        assert response.status_code == expected
+    response = client.get(f"/model-hub/organizations/{org_invited.pk}/users/")
+    assert response.status_code == 403
+    assert response.data["code"] == "tenant_selection_unavailable"
+
+
+@pytest.mark.parametrize("with_workspace", [False, True])
+def test_select_sibling_workspace_with_system_key(
+    auth_user, org_primary, ws_primary, ws_primary_staging, with_workspace
+):
+    # The system key acts for its whole organization; its own workspace is only
+    # the default when nothing is selected.
+    key_workspace = ws_primary if with_workspace else None
+    client = _client_for(auth_user, org_primary, key_workspace, "system")
+    response = client.get(
+        "/accounts/user-info/",
+        HTTP_X_WORKSPACE_ID=str(ws_primary_staging.pk),
+    )
+    assert response.status_code == 200
+    assert response.data["default_workspace_id"] == str(ws_primary_staging.pk)
+
+
+def test_bound_key_naming_a_sibling_workspace_stays_in_its_own(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    response = client.get(
+        "/accounts/user-info/",
+        HTTP_X_WORKSPACE_ID=str(ws_primary_staging.pk),
+    )
+    assert response.status_code == 200
+    assert response.data["default_workspace_id"] == str(ws_primary.pk)
+
+
+@pytest.mark.parametrize("named_by", ["header", "query"])
+def test_bound_key_naming_another_workspace_reads_and_writes_its_own(
+    auth_user, org_primary, ws_primary, ws_primary_staging, named_by
+):
+    """A bound key naming another workspace reads and writes in its own."""
+    own = PromptTemplate.no_workspace_objects.create(
+        name="Own prompt", organization=org_primary, workspace=ws_primary
+    )
+    other = PromptTemplate.no_workspace_objects.create(
+        name="Other prompt", organization=org_primary, workspace=ws_primary_staging
+    )
+    # The key is bound to the default workspace; each request names the other one.
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    url = "/model-hub/prompt-templates/"
+    selection = {}
+    if named_by == "header":
+        selection["HTTP_X_WORKSPACE_ID"] = str(ws_primary_staging.pk)
+    else:
+        url = f"{url}?workspace_id={ws_primary_staging.pk}"
+
+    listed = client.get(url, **selection)
+
+    assert listed.status_code == 200, listed.data
+    listed_ids = {row["id"] for row in listed.data["results"]}
+    assert str(own.pk) in listed_ids
+    assert str(other.pk) not in listed_ids
+
+    clear_workspace_context()
+    created = client.post(url, {"name": "Key prompt"}, format="json", **selection)
+
+    assert created.status_code == 201, created.data
+    row = PromptTemplate.no_workspace_objects.get(pk=created.data["id"])
+    assert row.workspace_id == ws_primary.pk
+    staging = PromptTemplate.no_workspace_objects.filter(workspace=ws_primary_staging)
+    assert list(staging) == [other]
+
+
+def _seat(membership, workspace):
+    """Give the member of ``membership`` a Member seat in ``workspace``."""
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=workspace,
+        user=membership.user,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=membership,
+    )
+
+
+def test_bound_key_lists_no_members_of_another_workspace(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """A bound key that asks for another workspace's member list is refused
+    and is shown none of its members; its own workspace's list still answers."""
+    other_member = User.objects.create_user(
+        email="other-workspace-member@futureagi.com",
+        password="testpassword123",
+        name="Other Workspace Member",
+        organization=org_primary,
+        # A role the list does not include everywhere, so only the seat lists
+        # this member.
+        organization_role=OrganizationRoles.WORKSPACE_MEMBER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=other_member,
+        organization=org_primary,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    _seat(membership, ws_primary_staging)
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+
+    refused = client.get(f"/accounts/user/list/?workspace_id={ws_primary_staging.pk}")
+
+    assert refused.status_code == 403, refused.data
+    assert BOUND_KEY_OTHER_WORKSPACE in str(refused.data)
+    assert other_member.email not in refused.content.decode()
+
+    clear_workspace_context()
+    own = client.get(f"/accounts/user/list/?workspace_id={ws_primary.pk}")
+
+    assert own.status_code == 200, own.data
+    assert other_member.email not in own.content.decode()
+
+
+def test_bound_key_cannot_switch_the_saved_workspace_to_another(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """A bound key that switches to another workspace is refused and leaves
+    the person's saved workspaces as they were; switching to its own
+    workspace answers."""
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    before = User.objects.get(pk=auth_user.pk).config
+
+    refused = client.post(
+        "/accounts/workspace/switch/",
+        {"new_workspace_id": str(ws_primary_staging.pk)},
+        format="json",
+    )
+
+    assert refused.status_code == 403, refused.data
+    assert BOUND_KEY_OTHER_WORKSPACE in str(refused.data)
+    assert User.objects.get(pk=auth_user.pk).config == before
+
+    clear_workspace_context()
+    own = client.post(
+        "/accounts/workspace/switch/",
+        {"new_workspace_id": str(ws_primary.pk)},
+        format="json",
+    )
+
+    assert own.status_code == 200, own.data
+
+
+def test_system_key_selects_only_a_workspace_its_user_can_use(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """The system key may select only a workspace its user can use."""
+    # The key's user is a Member with a seat in the key's own workspace only.
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=auth_user, organization=org_primary
+    )
+    membership.role = OrganizationRoles.MEMBER
+    membership.level = Level.MEMBER
+    membership.save()
+    _seat(membership, ws_primary)
+    client = _client_for(auth_user, org_primary, ws_primary, "system")
+    selection = {"HTTP_X_WORKSPACE_ID": str(ws_primary_staging.pk)}
+
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "permission_denied"
+    assert response.data["detail"] == "Access denied to this workspace"
+
+    _seat(membership, ws_primary_staging)
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 200, response.data
+    assert response.data["default_workspace_id"] == str(ws_primary_staging.pk)
+
+
+def test_system_key_default_is_its_workspace_only_while_active(
+    auth_instance, auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """With no selection, the system key uses its workspace only while active."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=org_primary, workspace=ws_primary_staging, type="system"
+    )
+    pair = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
+
+    request = _make_request(headers=dict(pair))
+    assert auth_instance.authenticate(request) == (auth_user, None)
+    assert request.workspace.pk == ws_primary_staging.pk
+
+    Workspace.no_workspace_objects.filter(pk=ws_primary_staging.pk).update(
+        is_active=False
+    )
+    clear_workspace_context()
+    request = _make_request(headers=dict(pair))
+    auth_instance.authenticate(request)
+
+    # The user's default workspace answers instead of the inactive one.
+    assert request.workspace.pk == ws_primary.pk
+
+
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_leftover_selection_is_refused_outside_self_service_routes(
+    org_primary, ws_primary, scope
+):
+    """A leftover selection from someone in no organization is refused, except on
+    the routes where they manage their own account and sign-in."""
+    user = User.objects.create_user(
+        email="departed@test.com",
+        password="testpass123",
+        name="Departed",
+        organization=org_primary,
+        organization_role=OrganizationRoles.MEMBER,
+        config={},
+    )
+    # They have left the organization that their selection still names.
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=org_primary,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    client = _client_for(user, None, None, "session")
+    target = org_primary if scope == "organization" else ws_primary
+    selection = {f"HTTP_X_{scope.upper()}_ID": str(target.pk)}
+    assert client.get("/accounts/organizations/").status_code == 200
+
+    response = client.get("/accounts/organizations/", **selection)
+
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "tenant_selection_unavailable"
+    assert response.data["detail"] == f"Access denied to this {scope}"
+
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 200, response.data
+    assert response.data["requires_org_setup"] is True
+
+
 # ---------------------------------------------------------------------------
 # authenticate tests
 # ---------------------------------------------------------------------------
@@ -186,9 +544,9 @@ class TestAPIKeyAuthentication:
             user=auth_user,
             deleted=True,
         )
-        encoded = base64.b64encode(
-            f"{key.api_key}:{key.secret_key}".encode("utf-8")
-        ).decode("ascii")
+        encoded = base64.b64encode(f"{key.api_key}:{key.secret_key}".encode()).decode(
+            "ascii"
+        )
         request = _make_request()
         request.META = {"HTTP_AUTHORIZATION": f"Basic {encoded}"}
 
@@ -516,30 +874,18 @@ class TestResolveOrganization:
         org = auth_instance._resolve_organization(request, user)
         assert org is None
 
-    def test_invalid_header_falls_through(self, auth_instance, auth_user):
-        """Invalid X-Organization-Id falls through to first active membership."""
-        request = _make_request(
-            headers={"X-Organization-Id": "00000000-0000-0000-0000-000000000000"}
-        )
-        org = auth_instance._resolve_organization(request, auth_user)
-        # Should resolve to any active membership's org
-        assert org is not None
-        assert OrganizationMembership.no_workspace_objects.filter(
-            user=auth_user, organization=org, is_active=True
-        ).exists()
+    @pytest.mark.parametrize("value", ["", "not-an-id", "0" * 32])
+    def test_invalid_header_is_refused(self, auth_instance, auth_user, value):
+        request = _make_request(headers={"X-Organization-Id": value})
+        with pytest.raises(PermissionDenied):
+            auth_instance._resolve_organization(request, auth_user)
 
-    def test_no_access_org_in_header_falls_through(
+    def test_no_access_org_in_header_is_refused(
         self, auth_instance, auth_user, org_no_access
     ):
-        """Org in header that user can't access falls through to first membership."""
         request = _make_request(headers={"X-Organization-Id": str(org_no_access.id)})
-        org = auth_instance._resolve_organization(request, auth_user)
-        # Should resolve to any active membership's org (not the no-access org)
-        assert org is not None
-        assert org.id != org_no_access.id
-        assert OrganizationMembership.no_workspace_objects.filter(
-            user=auth_user, organization=org, is_active=True
-        ).exists()
+        with pytest.raises(PermissionDenied):
+            auth_instance._resolve_organization(request, auth_user)
 
     def test_stale_config_falls_through(self, auth_instance, auth_user):
         """Stale org in config (deleted) falls through to first membership."""
@@ -567,6 +913,7 @@ class TestResolveOrganization:
         request = _make_request(headers={"X-Organization-Id": str(org_invited.id)})
         mock_api_key = MagicMock()
         mock_api_key.organization = org_invited
+        mock_api_key.organization_id = org_invited.id
         request.org_api_key = mock_api_key
 
         org = auth_instance._resolve_organization(request, auth_user)
@@ -589,27 +936,25 @@ class TestGetRequestedWorkspace:
         ws = auth_instance._get_requested_workspace(request, auth_user, org_primary)
         assert ws.id == ws_primary.id
 
-    def test_workspace_header_wrong_org_returns_none(
+    def test_workspace_header_wrong_org_is_refused(
         self, auth_instance, auth_user, org_primary, ws_invited
     ):
-        """Workspace from a different org is rejected."""
         request = _make_request(headers={"X-Workspace-Id": str(ws_invited.id)})
-        ws = auth_instance._get_requested_workspace(request, auth_user, org_primary)
-        assert ws is None
+        with pytest.raises(PermissionDenied):
+            auth_instance._get_requested_workspace(request, auth_user, org_primary)
 
     def test_no_header_returns_none(self, auth_instance, auth_user, org_primary):
         request = _make_request()
         ws = auth_instance._get_requested_workspace(request, auth_user, org_primary)
         assert ws is None
 
-    def test_invalid_workspace_id_returns_none(
-        self, auth_instance, auth_user, org_primary
+    @pytest.mark.parametrize("value", ["", "not-an-id", "0" * 32])
+    def test_invalid_workspace_is_refused(
+        self, auth_instance, auth_user, org_primary, value
     ):
-        request = _make_request(
-            headers={"X-Workspace-Id": "00000000-0000-0000-0000-000000000000"}
-        )
-        ws = auth_instance._get_requested_workspace(request, auth_user, org_primary)
-        assert ws is None
+        request = _make_request(headers={"X-Workspace-Id": value})
+        with pytest.raises(PermissionDenied):
+            auth_instance._get_requested_workspace(request, auth_user, org_primary)
 
 
 # ---------------------------------------------------------------------------
@@ -654,15 +999,23 @@ class TestGetUserDefaultWorkspace:
         # Should get invited org's default workspace, not primary's
         assert ws.id == ws_invited.id
 
-    def test_creates_default_workspace_if_missing(
+    def test_member_of_invited_org_does_not_bootstrap_it(
         self, auth_instance, auth_user, org_invited
     ):
-        """Creates default workspace for org if none exists."""
-        # org_invited has no workspaces
-        ws = auth_instance._get_user_default_workspace(auth_user, org_invited)
-        assert ws is not None
-        assert ws.organization_id == org_invited.id
-        assert ws.is_default is True
+        # The workspace list is a route a member with no seat still reaches.
+        request = _make_request(
+            headers={"X-Organization-Id": str(org_invited.id)},
+            path="/accounts/workspace/list/",
+        )
+        auth_instance._set_workspace_context(request, auth_user)
+
+        assert request.organization == org_invited
+        assert request.workspace is None
+        assert request.no_workspace_access is True
+        assert not Workspace.objects.filter(organization=org_invited).exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=auth_user, workspace__organization=org_invited
+        ).exists()
 
     def test_returns_none_when_no_org(self, auth_instance, auth_user):
         ws = auth_instance._get_user_default_workspace(auth_user, None)
@@ -731,25 +1084,40 @@ class TestSetWorkspaceContextIntegration:
                 "X-Workspace-Id": str(ws_invited.id),  # belongs to invited, not primary
             }
         )
-        auth_instance._set_workspace_context(request, auth_user)
+        with pytest.raises(PermissionDenied):
+            auth_instance._set_workspace_context(request, auth_user)
 
-        assert request.organization.id == org_primary.id
-        # Workspace should NOT be ws_invited (wrong org)
-        assert request.workspace is None or request.workspace.id != ws_invited.id
-
-    def test_orgless_user_gets_none(self, db, auth_instance):
-        """User with no org at all gets None for both."""
+    def test_orgless_user_gets_none_under_accounts(self, db, auth_instance):
+        """User with no org at all gets None for both on an /accounts/ read."""
         user = User.objects.create_user(
             email="noorg@test.com",
             password="testpass123",
             name="No Org",
             config={},
         )
-        request = _make_request()
+        request = _make_request(path="/accounts/organizations/")
         auth_instance._set_workspace_context(request, user)
 
         assert request.organization is None
         assert request.workspace is None
+
+        request = _make_request(
+            path="/accounts/organizations/",
+            headers={"X-Workspace-Id": "0" * 32},
+        )
+        with pytest.raises(PermissionDenied):
+            auth_instance._set_workspace_context(request, user)
+
+    def test_orgless_user_is_refused_a_read_outside_accounts(self, db, auth_instance):
+        user = User.objects.create_user(
+            email="noorg-read@test.com",
+            password="testpass123",
+            name="No Org",
+            config={},
+        )
+
+        with pytest.raises(PermissionDenied):
+            auth_instance._set_workspace_context(_make_request(), user)
 
     def test_config_org_switches_workspace_context(
         self, auth_instance, auth_user, org_invited, ws_invited
@@ -811,8 +1179,7 @@ class TestE2EAuthScenarios:
         self, auth_instance, auth_user, org_invited, org_primary, ws_primary
     ):
         """
-        Scenario: User has header pointing to Invited org, but membership
-        was just deactivated. Should fall through to FK org.
+        The explicit org is refused after removal, even with another membership.
         """
         # Deactivate invited membership
         membership = OrganizationMembership.no_workspace_objects.get(
@@ -822,10 +1189,8 @@ class TestE2EAuthScenarios:
         membership.save()
 
         request = _make_request(headers={"X-Organization-Id": str(org_invited.id)})
-        auth_instance._set_workspace_context(request, auth_user)
-
-        # Should fall back to primary org
-        assert request.organization.id == org_primary.id
+        with pytest.raises(PermissionDenied):
+            auth_instance._set_workspace_context(request, auth_user)
 
     def test_scenario_fresh_login_uses_last_org(
         self, auth_instance, auth_user, org_invited, ws_invited

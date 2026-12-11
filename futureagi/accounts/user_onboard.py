@@ -4,7 +4,8 @@ import uuid
 from copy import deepcopy
 
 import structlog
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models.sql import InsertQuery
 from django.utils import timezone
 
 from accounts.base_data import (
@@ -40,8 +41,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.views.utils.utils import replace_column_ids
-
-logger = structlog.get_logger(__name__)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -50,6 +49,8 @@ from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.utils.helper import get_default_project_version_config
 from tracer.utils.otel import AttributeDecoder
+
+logger = structlog.get_logger(__name__)
 
 
 def update_dict_values(d, func):
@@ -1052,12 +1053,71 @@ Include a brief note explaining how your answer connects to the context.
         raise
 
 
+def _demo_publication_table_ready():
+    """False only while an old install migrates through accounts.0020, before
+    accounts.0029 creates the publication outbox. accounts.0030 then queues
+    every demo trace created without a publication row."""
+    from django.db import connection
+
+    from accounts.models.demo_seed import DemoTracePublication
+
+    return DemoTracePublication._meta.db_table in connection.introspection.table_names()
+
+
+def _create_default_workspace(organization, user):
+    """Create the org's default workspace, tolerating pre-0037 schemas while an
+    old install migrates through accounts.0020 before newer columns exist."""
+    with connection.cursor() as cursor:
+        existing_columns = {
+            col.name
+            for col in connection.introspection.get_table_description(
+                cursor, Workspace._meta.db_table
+            )
+        }
+    fields = [
+        f for f in Workspace._meta.local_concrete_fields if f.column in existing_columns
+    ]
+    if len(fields) == len(Workspace._meta.local_concrete_fields):
+        return Workspace.objects.create(
+            name="Default Workspace",
+            organization=organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+    now = timezone.now()
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Default Workspace",
+        display_name="Default Workspace",
+        description="",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+        created_at=now,
+        updated_at=now,
+        deleted=False,
+        deleted_at=None,
+    )
+    query = InsertQuery(Workspace)
+    query.insert_values(fields, [workspace])
+    query.get_compiler(using=Workspace.objects.db).execute_sql(returning_fields=None)
+    workspace._state.adding = False
+    workspace._state.db = Workspace.objects.db
+    return workspace
+
+
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
+    publish = publish and _demo_publication_table_ready()
     try:
         organization = Organization.objects.get(id=organization_id)
 
+        # Only the user's id is needed (as the workspace creator). Loading just
+        # that column keeps the shipped accounts.0020 reseed working on a schema
+        # from before later User columns were added.
         if user_id:
-            user = User.objects.get(id=user_id)
+            user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(
                 user=user, organization=organization, is_active=True
             ).exists():
@@ -1069,7 +1129,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
             org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
             ).values_list("user_id", flat=True)
-            user = User.objects.filter(id__in=org_user_ids).first()
+            user = User.objects.filter(id__in=org_user_ids).only("id").first()
             if not user:
                 logger.error(f"No users found for organization {organization_id}")
                 return {"error": "No users found for organization"}
@@ -1107,33 +1167,38 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
         # 	},
         # ]
 
-        # Get the default workspace for the organization
-        try:
-            default_workspace = Workspace.objects.get(
+        # Get the default workspace for the organization. Project only pre-0020
+        # columns so historical migration callers (accounts.0020) never SELECT
+        # columns added by later Workspace migrations, while returning a cached
+        # Workspace instance so Project pre_save/post_save signals never trigger
+        # a lazy Workspace SELECT.
+        default_workspace = (
+            Workspace.objects.filter(
                 organization=organization, is_default=True, is_active=True
             )
-        except Workspace.DoesNotExist:
+            .only("id", "organization_id", "is_default", "is_active")
+            .first()
+        )
+        if default_workspace is None:
             # Create default workspace if it doesn't exist
             try:
-                default_workspace = Workspace.objects.create(
-                    name="Default Workspace",
-                    organization=organization,
-                    is_default=True,
-                    is_active=True,
-                    created_by=user,
-                )
+                default_workspace = _create_default_workspace(organization, user)
                 logger.info(
                     f"Created default workspace for organization {organization_id}"
                 )
-            except IntegrityError:
+            except IntegrityError as exc:
                 # Race condition - another process created it
-                default_workspace = Workspace.objects.filter(
-                    organization=organization, is_default=True, is_active=True
-                ).first()
+                default_workspace = (
+                    Workspace.objects.filter(
+                        organization=organization, is_default=True, is_active=True
+                    )
+                    .only("id", "organization_id", "is_default", "is_active")
+                    .first()
+                )
                 if default_workspace is None:
                     raise RuntimeError(
                         f"Failed to get/create default workspace for org {organization_id}"
-                    )
+                    ) from exc
 
         for trace_type in ["experiment", "observe"]:
             project = Project.objects.create(
@@ -4430,12 +4495,26 @@ def _write_demo_trace_to_clickhouse(trace, spans):
             column_names=list(_TRACE_COLUMNS),
             settings={"async_insert": 0},
         )
-        client.insert(
-            "trace_sessions",
-            [trace_session_to_row(trace.session)],
-            column_names=list(_TRACE_SESSION_COLUMNS),
-            settings={"async_insert": 0},
-        )
+        # session_id is a soft reference: a trace can outlive its PG session.
+        # Keep that ID on the trace and spans without fabricating a session row.
+        try:
+            session = trace.session
+        except TraceSession.DoesNotExist:
+            session = None
+            transaction.on_commit(
+                lambda: logger.info(
+                    "demo_trace_session_missing",
+                    trace_id=str(trace.id),
+                    session_id=str(trace.session_id),
+                )
+            )
+        if session is not None:
+            client.insert(
+                "trace_sessions",
+                [trace_session_to_row(session)],
+                column_names=list(_TRACE_SESSION_COLUMNS),
+                settings={"async_insert": 0},
+            )
         # Publication is serialized by its pending-row lock. Re-inserting saved
         # spans after a lost acknowledgement would double additive MV metrics,
         # even though ReplacingMergeTree deduplicates the source rows under FINAL.

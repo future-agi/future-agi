@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
+  AREA_OF_E2E_DIR,
+  FE_AREA,
   buildPinnedIndex,
   classifyChange,
   classifyPath,
@@ -15,6 +18,7 @@ import {
   renderHuman,
   resolveBase,
 } from "./e2e-coverage.mjs";
+import { flowIdsAndAreas, readFlowSpecTexts } from "./flow-ids.mjs";
 
 const readE2E = (rel) =>
   readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
@@ -24,7 +28,9 @@ const REAL_SPECS = [
   "flows/observe/span-filter-parity.spec.ts",
   "flows/observe/trace-ingestion.spec.ts",
 ].map((file) => ({ file, text: readE2E(file) }));
-const REAL_CATALOG = readE2E("FLOWS.md");
+const REAL_FLOWS = flowIdsAndAreas(
+  readFlowSpecTexts(fileURLToPath(new URL("..", import.meta.url))),
+);
 
 test("globToRegExp handles **, *, and {a,b}", () => {
   assert.ok(
@@ -54,7 +60,6 @@ test("globToRegExp handles nested {a,{b,c}} groups", () => {
 });
 
 const cases = [
-  ["e2e/FLOWS.md", "E0", null],
   ["api_contracts/openapi/swagger.json", "E0", null],
   ["README.md", "E1", null],
   [".github/workflows/e2e-ci.yml", "E2", null],
@@ -79,6 +84,18 @@ const cases = [
   ["frontend/src/sections/projects/Alerts/common.js", "B2", "alerts"],
   ["frontend/src/components/traceDetail/SpanDetailPane.jsx", "B2", "observe"],
   ["frontend/src/sections/tasks/TaskList.jsx", "B2", "tasks"],
+  ["frontend/src/sections/skills/library/SkillsLibraryView.jsx", "B2", "skills"],
+  ["futureagi/model_hub/models/skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/selectors/skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/serializers/skills_hub.py", "B3", "skills"],
+  ["futureagi/model_hub/services/skills_hub/drafts.py", "E5", "skills"],
+  ["futureagi/model_hub/views/skills_hub.py", "B3", "skills"],
+  ["futureagi/model_hub/views/skills_hub_v11.py", "B3", "skills"],
+  ["futureagi/model_hub/urls_skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/urls_skills_hub_v11.py", "E5", "skills"],
+  ["futureagi/model_hub/views/datasets.py", "B3", "datasets"],
+  ["futureagi/model_hub/models/skills_hub_unrelated_name.py", "E5", "datasets"],
+  ["futureagi/model_hub/tests/skills_hub/test_api_core.py", "E3", null],
   ["futureagi/tracer/urls.py", "B3", "observe"],
   ["futureagi/tracer/views/eval_task.py", "B3", "evals"],
   ["futureagi/model_hub/views/annotation_queues.py", "B3", "annotations"],
@@ -194,8 +211,7 @@ test("a serializer rename plus its frontend API module is not tests-only", () =>
       },
     },
     specs: REAL_SPECS,
-    catalog: REAL_CATALOG,
-    flowsDiffAdded: [],
+    flowCatalog: REAL_FLOWS,
     titleType: "fix",
     body: null,
   });
@@ -314,7 +330,7 @@ test("detectHits ignores generated, docs, tooling and tests-only files", () => {
       added: ["      run: curl /tracer/observation-span/list_spans_observe/"],
       removed: [],
     },
-    "e2e/FLOWS.md": {
+    "frontend/src/generated/flows.json": {
       status: "M",
       added: ['- `col-id="trace_name"`'],
       removed: [],
@@ -427,6 +443,35 @@ test("detectNewSurface fires on routes, urls.py, new views, new pages, collector
   assert.equal(signals.length, 6);
 });
 
+test("Skills has its own catalog prefix and uncovered-feature signal", () => {
+  assert.equal(FE_AREA.skills, "skills");
+  assert.equal(AREA_OF_E2E_DIR.skills, "SKILLS");
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/skills/library/SkillsLibraryView.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["skills"]), [
+    "feat: PR in area skills, which has no flows",
+  ]);
+});
+
+test("the Insights hub has its own area and a catalog prefix the flow id pattern accepts", () => {
+  assert.equal(FE_AREA["insights-hub"], "insights-hub");
+  assert.equal(AREA_OF_E2E_DIR["insights-hub"], "INSIGHTSHUB");
+  assert.match(`${AREA_OF_E2E_DIR["insights-hub"]}-E2E-001`, /^[A-Z]+-E2E-\d{3}$/);
+  assert.deepEqual(
+    classifyPath("frontend/src/sections/insights-hub/InsightsHubPage.jsx"),
+    { cls: "B2", area: "insights-hub" },
+  );
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/insights-hub/InsightsHubPage.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["insights-hub"]), [
+    "feat: PR in area insights-hub, which has no flows",
+  ]);
+});
+
 test("detectNewSurface fires on feat title in an area with no flows", () => {
   const signals = detectNewSurface(
     {
@@ -488,8 +533,7 @@ test("detectNewSurface: a bug fix plus its regression test is not NEW-FLOW", () 
         { status: "A", added: ["it('x', () => {})"], removed: [] },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "fix",
     body: null,
   });
@@ -573,7 +617,7 @@ test("parseMarker treats the template's unfilled E2E: line as absent", () => {
 });
 
 const base = {
-  flowsDiffAdded: [],
+  newFlowIds: [],
   changedFlowFiles: {},
   catalogIds: ["OBS-E2E-001", "OBS-E2E-002", "EVAL-E2E-001", "AUTH-E2E-001"],
 };
@@ -637,14 +681,14 @@ test("decide: UPDATE-EXISTING needs updated/covered-by", () => {
     "block",
   );
 });
-test("decide: NEW-FLOW needs a new id visible in FLOWS.md; exempt requires override", () => {
+test("decide: NEW-FLOW needs a new flow id under e2e/flows; exempt requires override", () => {
   assert.equal(
     decide({
       ...base,
       classification: "NEW-FLOW",
       hits: [],
       marker: parseMarker("E2E: new ALERT-E2E-001"),
-      flowsDiffAdded: ["### ALERT-E2E-001 — x"],
+      newFlowIds: ["ALERT-E2E-001"],
     }).verdict,
     "pass",
   );
@@ -692,8 +736,7 @@ test("classifyChange end to end on a docs-only diff", () => {
   const r = classifyChange({
     fileDiffs: { "README.md": { status: "M", added: ["x"], removed: [] } },
     specs: [],
-    catalog: "# E2E Flow Catalog\n## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "docs",
     body: null,
   });
@@ -706,8 +749,7 @@ test("classifyChange reports no-changes on an empty diff", () => {
   const r = classifyChange({
     fileDiffs: {},
     specs: [],
-    catalog: "# E2E Flow Catalog\n## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: null,
     body: null,
   });
@@ -726,8 +768,7 @@ test("classifyChange still reports generated when every changed file is generate
       },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: null,
     body: null,
   });
@@ -752,8 +793,7 @@ const promptLibraryChange = (body) =>
   classifyChange({
     fileDiffs: PROMPT_LIBRARY_DIFF,
     specs: REAL_SPECS,
-    catalog: REAL_CATALOG,
-    flowsDiffAdded: [],
+    flowCatalog: REAL_FLOWS,
     titleType: "feat",
     body,
   });
@@ -790,8 +830,7 @@ test("classifyChange: behaviour file in a covered area with no hits and no signa
       },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "fix",
     body: null,
   });
@@ -966,8 +1005,7 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
     const r = classifyChange({
       fileDiffs,
       specs: fx.specs ?? [],
-      catalog: fx.catalog,
-      flowsDiffAdded: [],
+      flowCatalog: fx.flows,
       titleType: fx.titleType,
       body: null,
     });

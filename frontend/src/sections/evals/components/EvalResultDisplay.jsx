@@ -61,7 +61,32 @@ const EvalResultDisplay = ({ result }) => {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       {/* View toggle */}
-      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: result.ran_working_copy
+            ? "space-between"
+            : "flex-end",
+          gap: 1,
+        }}
+      >
+        {result.ran_working_copy && (
+          <Box
+            data-testid="working-copy-badge"
+            sx={{
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              fontSize: "12px",
+              fontWeight: 600,
+              backgroundColor: "status.warning.bg",
+              color: "status.warning.fg",
+            }}
+          >
+            Working copy
+          </Box>
+        )}
         <Box
           sx={{
             display: "inline-flex",

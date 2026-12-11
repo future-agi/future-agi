@@ -14,7 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
-import { HOST_API } from "src/config-global";
+import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
 import {
@@ -82,15 +82,6 @@ if (import.meta.hot) {
   });
 }
 
-function buildWsUrl(token, workspaceId) {
-  const isSecure = HOST_API.includes("https");
-  const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-  const protocol = isSecure ? "wss" : "ws";
-  const params = new URLSearchParams({ token });
-  if (workspaceId) params.set("workspace_id", workspaceId);
-  return `${protocol}://${wsHost}/ws/falcon-ai/?${params.toString()}`;
-}
-
 function ensureSocket(token, workspaceId) {
   if (
     socket &&
@@ -102,7 +93,7 @@ function ensureSocket(token, workspaceId) {
   }
 
   socketReady = new Promise((resolve, reject) => {
-    const ws = new WebSocket(buildWsUrl(token, workspaceId));
+    const ws = openAuthenticatedSocket("/ws/falcon-ai/", token, workspaceId);
     socket = ws;
 
     ws.onopen = () => {
@@ -166,8 +157,8 @@ async function send(payload, token, workspaceId) {
   ws.send(JSON.stringify(payload));
 }
 
-// Open + heartbeat-warm the socket ahead of time (called when the Fix tab
-// mounts) so the first run's chat frame lands on a live connection instead of
+// Open + heartbeat-warm the socket ahead of time (called when the Root cause
+// tab mounts) so the first run's chat frame lands on a live connection instead of
 // a cold/stale one — that cold-socket round-trip was the 20-30s-to-first-paint.
 // Idempotent: reuses an already-open socket.
 export function prewarmSocket({ token, workspaceId }) {
@@ -629,6 +620,30 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
       return;
     }
 
+    if (type === RCA_FRAME.CANCELLED) {
+      // The server ended the run before it finished and sends nothing more.
+      // Close the thread out so Re-run is available again.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        runState: RUN_STATE.DONE,
+        status: null,
+        messages: [
+          ...t.messages,
+          {
+            id: `cancelled-${Date.now()}`,
+            type: MESSAGE_TYPE.SYNTHESIS,
+            headline:
+              "The analysis was cancelled before it finished. Hit Re-run to try again.",
+            fix: "",
+            confidence: CONFIDENCE.LOW,
+            category: "error",
+          },
+        ],
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
     if (type === RCA_FRAME.ERROR) {
       patchThread(clusterId, (t) => ({
         ...t,
@@ -863,6 +878,27 @@ export async function runFollowUp({
         followUpRunState: RUN_STATE.DONE,
         messages: t.messages.map((m) =>
           m.id === subagentMsgId ? { ...m, status: STREAM_STATUS.DONE } : m,
+        ),
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
+    if (type === CHAT_FRAME.CANCELLED) {
+      // The server ended the answer before it finished; keep what arrived.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  answer ||
+                  "The answer was cancelled before it finished. Ask again.",
+              }
+            : m,
         ),
       }));
       handlers.delete(conversationId);

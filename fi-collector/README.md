@@ -53,21 +53,121 @@ credentials from the YAML into a deployment.
 
 ```bash
 # Still in fi-collector/; configure the database endpoints and auth first.
-FI_DEAD_LETTER_FILE=./dead_letter.jsonl \
+FI_DEAD_LETTER_FILE=dead_letter.jsonl \
   ./bin/fi-collector --config config/collector.yaml
 ```
+
+`FI_DEAD_LETTER_FILE` must be a clean path. Leading `./` segments are
+accepted and dropped; otherwise the collector refuses to start with any `.`
+or `..` component, or repeated or trailing separators. The collector never
+writes rows through a symlink, FIFO or other non-regular file at the file
+name itself; such a write fails and counts as lost rows. A symlinked parent directory still works. At startup and on the
+first append, a dead-letter file the collector owns with a single link is set
+to `0600`; a file with another owner or several links keeps its mode and still
+receives rows, with a warning. Only the default directory
+(`/var/lib/fi-collector`) is set to `0700` at startup.
 
 Set `FI_AUTH_REDIS_ADDR` for quota enforcement, usage metering, and cache
 invalidation. For self-hosted/local deployments without the Cloud usage-event
 consumer, set `USAGE_EVENTS_ENABLED=false` so its Redis stream does not grow
 undrained. See `config/collector.yaml` for the remaining settings.
 
-There is no Makefile or OCB install step. Configure real PostgreSQL auth and the
-ClickHouse schema/endpoint before running the production binary. It fails startup
-without PostgreSQL auth. Root application Compose deployments provide the broader
-stack; the older `docker-compose.standalone.yml` is **not a complete authenticated
-standalone deployment** and must not be advertised as a working two-service
-production setup. Do not start it on shared host ports as a benchmark shortcut.
+There is no Makefile or OCB install step. For real deployments, use the
+[root application Compose stack](../docker-compose.yml), which configures the
+collector alongside the rest of the platform. The fixture below is only for a
+local development smoke test; it is not a deployment or benchmark configuration.
+
+## Standalone development smoke test
+
+```bash
+cd fi-collector/
+docker compose -f docker-compose.standalone.yml up --build --wait
+# SDKs → localhost:4317 (gRPC) or http://localhost:4318/v1/traces (HTTP)
+# ClickHouse 25.3 at localhost:8123 (HTTP) / 9000 (native)
+curl --fail http://localhost:9464/healthz
+```
+
+This rig is for
+**local development only**, not a production sidecar. Published ports bind to
+`127.0.0.1`; PostgreSQL has no published host port. The dedicated PostgreSQL
+volume is initialized from `test/standalone/seed.sql`, which supplies only the
+collector's auth/project/subscription tables, not the full platform schema.
+Do not apply that SQL to an existing platform database.
+
+Authentication is **not bypassed**: `FI_PG_WRITE` and `FI_PG_READ` point to the
+seeded database. Send the public local-test pair `X-Api-Key: standalone-api-key`
+and `X-Secret-Key: standalone-secret-key` (lowercase metadata keys for gRPC).
+The seed uses UUID organization/workspace/user IDs; projects are auto-created
+with UUID IDs by the normal resolver. Do not substitute human-readable IDs:
+ClickHouse's `org_id` and `project_id` columns require UUIDs.
+
+Each OTLP `ResourceSpans` must have a nonempty string **resource attribute**
+`project_name` (not merely a span attribute). Alternatively, `X-Project-Name`
+(`FI-Project-Name` alias, lowercase for gRPC) supplies the fallback for resources
+without one. Missing routing is rejected. An unknown name creates an Observe
+project in the authenticated workspace; clients must not invent `fi.project_id`
+or `fi.org_id` attributes.
+
+### Export a span and verify storage
+
+From a local Python environment, send an authenticated span and flush the SDK:
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-grpc
+python - <<'PY'
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider(resource=Resource.create({
+    "service.name": "standalone-smoke",
+    "project_name": "standalone-smoke",
+}))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+    endpoint="localhost:4317",
+    insecure=True,
+    headers=(("x-api-key", "standalone-api-key"),
+             ("x-secret-key", "standalone-secret-key")),
+)))
+with provider.get_tracer("standalone-smoke").start_as_current_span("standalone-smoke"):
+    pass
+provider.force_flush()
+provider.shutdown()
+PY
+```
+
+After the collector's batch flush (up to 5 seconds by default), verify an actual
+**span** row, not just a successful export response or a row in `traces`:
+
+```bash
+curl --fail --get 'http://localhost:8123/' --data-urlencode \
+  "query=SELECT trace_id, org_id, project_id, name FROM spans WHERE name = 'standalone-smoke' ORDER BY start_time DESC LIMIT 1 FORMAT PrettyCompact"
+```
+
+Expect `org_id = 00000000-0000-4000-8000-000000000001` and a nonzero UUID
+`project_id`. If no span appears, inspect the collector logs with
+`docker compose -f docker-compose.standalone.yml logs fi-collector` and the
+dead-letter file `/var/lib/fi-collector/dead_letter.jsonl` in its persistent volume.
+A successful request alone is not proof of a ClickHouse span insert.
+
+The rig omits Redis, so quota enforcement, billing emission and immediate
+key/project cache invalidation are unavailable (auth still uses PostgreSQL and
+TTL-bound caches). It does not provide platform UI, custom model pricing or
+simulation routing. Use the full platform stack for those features; hosted
+collectors must keep their existing auth database, private credentials and TLS
+configuration. Never reuse these public test credentials remotely.
+
+PostgreSQL init scripts run only on an empty `pg-data` volume. Ordinary
+`docker compose -f docker-compose.standalone.yml down` preserves the data.
+To reset this disposable rig after seed/schema changes, the following command
+**deletes all of this compose stack's database and dead-letter volumes**; do not
+run it against data you want to retain:
+
+```bash
+docker compose -f docker-compose.standalone.yml down -v
+docker compose -f docker-compose.standalone.yml up --build --wait
+```
 
 ### Observed attributes
 
@@ -121,6 +221,104 @@ these four TLS variables; mount certificate files read-only at their configured
 container paths using a deployment override. Other deployments must explicitly
 pass the variables and mounts to the collector process/container.
 
+## PII redaction in the collector
+
+`FI_PII_SCRUB=off|enforce` controls redaction for incoming OTLP traces over HTTP
+and gRPC. The default, `enforce`, follows each authenticated project's setting
+before writing spans. Set `off` only on an operator's explicit decision: it
+turns redaction off for every project. Without authentication there is no
+project setting to enforce; the collector binary requires authentication to start.
+
+Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
+replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
+measured from the start of the last successful read. Active projects refresh
+every half that interval (15 seconds by default), leaving the other half for
+scheduling jitter and read latency. Callers that need a new setting share one
+primary read per project, with a 2-second timeout. A failed read does not
+restart the age clock.
+
+| Project setting at the time of the decision | What the collector does in `enforce` mode |
+| --- | --- |
+| The last known setting is on. | Redact, regardless of its age or a failed refresh. |
+| The setting is fresh and off. | Store the content as sent. |
+| An off setting went stale during this request, without a read failure. | Store as sent if its age is less than `auth.pii_max_age` plus the 2-second read timeout. |
+| A refresh failed after a known off setting. | Store as sent and count a grace pass while the last successful read is at most `auth.cache_ttl` old (default 5 minutes). |
+| A known off setting is too old for the applicable limit above. | Redact and count a stale-redact decision for the project. Do not return 503 for age alone. |
+| No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
+| The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
+
+Confirmed deletion alone does not trigger a retry. For a live hidden simulation
+project, the fallback read selects redaction if its source settings cannot be checked.
+
+**Redaction work limits.** The default 16 MiB body cap bounds the bytes to
+search, not the number of distinct strings. Separately, the collector admits
+up to 80,000 candidate findings per export attempt and 10,000 per text value, before
+deduplication. At 16 MiB that is about one candidate per 210 bytes. The
+near-limit coding-batch regression fixture needs 65,536 candidates just for
+namespace separators and phone-shaped numeric log fields, before any contact
+details. Denser batches can still hit the limit even without personal data.
+Only candidates submitted for validation or anonymization cost a unit. A
+candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+even after exhaustion. This includes a cached marker for an identical value
+that exceeded the per-value cap; each occurrence still counts as masked.
+Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
+key text. Once the cache is full, new values are still scanned under the same
+limits.
+
+For `N` distinct redacting projects, each gets a reserve of `20,000 / N`
+units, rounded down, with a minimum of one. After spending its reserve, any
+project can use the shared remainder in scan order. With two projects, each
+is guaranteed 10,000 units and either can draw from the other 60,000. All
+resource groups for a project use the same reserve and cache. Projects are
+scanned in ascending order of an estimate of the bytes the redaction walk will
+scan, with ties in request order. The estimate counts the values the walk
+selects (content attribute values, event attribute values, status messages,
+nested map keys and the digits of integers scanned as numbers), each distinct
+text once per project, because the cache scans a repeat only once. It counts
+the whole text of a JSON document, although the walk scans only its keys and
+leaves, and it counts a repeat again once the project's texts reach the cache
+limits, which all projects share. When a project's last resource group has
+been scanned, its unspent reserve returns to the shared remainder, so a small
+project does not hold back units a larger one scanned later needs.
+
+The guarantees are: every project keeps its reserve wherever it falls in the
+order, unspent reserves return to the shared remainder, projects with a smaller
+estimate go first, at most 80,000 candidates are admitted per attempt, and a
+value refused by a limit is masked, never stored unscanned. Bytes only
+approximate candidate counts, so a request whose total demand is within 80,000
+can still see masks: for example, a project with a lot of candidate-free text,
+or with large JSON documents, is scanned after a candidate-dense project with
+fewer bytes, which cannot use the later project's reserve.
+
+An authentication restart discards the old results and scans the original
+request under the new settings with a fresh 80,000-unit allowance. Only one
+restart is permitted: at most 160,000 candidates are admitted across both
+attempts, and only the accepted attempt reports masks.
+
+If another candidate would exceed either limit, its value is replaced with
+`[REDACTED: could not be scanned]`, not stored partially scanned. Both HTTP and
+gRPC return an OTLP `partial_success.error_message`. The warning adds zero to
+`rejected_spans`: the masked spans were accepted and should not be retried.
+The collector logs at most one work-limit warning per minute, without content.
+
+Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
+Prometheus server's `rule_files`.
+`FiCollectorPIIStaleRedacts` alerts on each increase in
+`fi_collector_pii_project_stale_redacts_total`: check the primary and settings
+refreshes for that project. `FiCollectorPIIRefusals` alerts on a nonzero rate
+of redaction-related 503s and gRPC refusals (`rate(fi_collector_pii_refusals_total[5m]) > 0`).
+Use `fi_collector_pii_never_read_refusals_total` to identify the subset due to
+unavailable settings. Both rules also detect a positive first sample.
+
+**Scope.** Redaction scans content attributes on resources and spans, span
+status messages, and event attribute values. It does not cover:
+
+- Non-content resource and span attributes such as `customer.email`, `user.id`,
+  `session.id` and `user.metadata`. As in the Python scrubber, these are stored as sent.
+- Span names and event names. They are not scrubbed.
+- Data already stored before deployment. It is not rewritten.
+- Dead-letter replay. It replays stored rows without running the scrub again.
+
 ## Pricing Configuration
 
 ### FI_PRICING_JSON
@@ -157,10 +355,13 @@ cd fi-collector
 go build -o bin/fi-collector ./cmd/fi-collector
 ```
 
-**Note:** Token-based cost computation also includes a per-organization fallback (`CustomAIModel`)
-for models not in the litellm table. Custom model pricing is stored in the Django Postgres database
-(scoped by organization); the collector reads it on-demand and caches for 24 hours. When neither
-the litellm table nor custom pricing applies, the span's cost is 0.
+**Note:** Token-based cost computation first applies an exact configured price (`CustomAIModel`)
+for the span's model name, including for models the litellm table also prices. Custom model pricing
+is stored in the Django Postgres database; the collector reads only the prices visible from the
+authenticated workspace, the same visibility the Django app applies, and caches each for 24 hours.
+The litellm table lookups (exact key, the OpenRouter rate for OpenRouter traffic, a provider-checked
+prefix, then the other Claude version spelling) are fallbacks. When none applies, the span's cost
+is 0.
 
 ## Ingest limits and backpressure
 
@@ -205,7 +406,13 @@ previously accepted batch still fits, nor acceptance of burst-delivery loss.
 
 Quota refusals are HTTP 429 without Retry-After and gRPC RESOURCE_EXHAUSTED
 without RetryInfo. The Go SDK and Collector otlp exporter do not retry that
-gRPC status; some other SDKs do. Temporary project resolution failures are
+gRPC status; some other SDKs do. When Redis is configured but the quota check
+gets no answer from it, or the org's plan cannot be read (from the Redis cache
+or, on a cache miss, PostgreSQL), the request is not admitted unchecked: it is
+refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
+`quota_unavailable`), and exporters retry it. A failed plan read is not cached,
+so the next request reads it again; an org without a subscription row is on
+the free plan. Temporary project resolution failures are
 503 + Retry-After: 1 / UNAVAILABLE and are not negatively cached. This includes
 an authentication-cache entry expired, evicted or replaced before or during
 project lookup/create, even a same-workspace replacement. The old lookup cannot merge
@@ -255,6 +462,7 @@ minimum Standalone resources has not been measured, so leave headroom.
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
+| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on). The 5s default fits the 10s default stop grace of Docker Compose and supervisord; raise it only together with the grace |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes
@@ -309,6 +517,127 @@ receipt field, not an unbounded-memory configuration. `FI_MAX_PENDING_ROWS` is
 obsolete and rejected at startup. Use the byte-budget settings above. gRPC gzip
 remains disabled because its decompression cannot be covered by the wire leases;
 HTTP gzip is supported and budgeted.
+
+The admin listener (`:9464` by default) also serves `/metrics` in the
+Prometheus text format, always with HTTP 200, even while `/healthz` answers
+503. The following process-wide series have no labels:
+
+| Series | Type | When |
+|---|---|---|
+| `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
+| `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
+| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
+| `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
+| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
+| `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
+
+Redaction counters use the `fi_collector_pii_` prefix. `scrubbed_spans_total`,
+`dropped_spans_total` and `unscannable_values_total` count spans scanned,
+spans rejected through partial success and values masked on scan failure.
+`fi_collector_pii_masked_values_total` breaks that last count down by `reason`:
+`budget` (project's request allowance), `value_cap` (per-text candidate cap),
+or `other` (all other unscannable values). No scanned text is used as a label.
+`grace_passes_total` and `stale_redacts_total` count accepted project decisions,
+not spans. `refusals_total` counts whole requests refused on either transport;
+`never_read_refusals_total` counts the settings-related subset. When a batch has
+both unread and deleted projects but no project to accept, it is retryable
+(HTTP 503 with `Retry-After: 5`, or gRPC `Unavailable`), not partial success.
+
+The `fi_collector_pii_project_` counters expose the same six span, value,
+decision and refusal counts by `project_id` (there is no project-level
+`never_read_refusals_total`). Project refusals count unresolved projects in
+refused requests, so their sum need not equal the request total. The label
+is the authenticated routing ID, not a project name or scanned attribute.
+At most 4,096 buckets per process are tracked, including `other` for overflow.
+The health probe still returns only the process totals.
+
+For the settings policy and Prometheus alert rules, see
+[PII redaction in the collector](#pii-redaction-in-the-collector).
+
+The scrub walk's regression test times 100 spans with distinct 1 KiB message
+arrays and a fresh cache per batch. It fails if the best of three walks takes
+longer than 160 ms, a floor of about 625 KiB of message content per second,
+excluding fixture construction and copying. Under the race detector it times
+25 spans against the same 160 ms limit. This is a test bound, not an
+end-to-end ingestion capacity measurement.
+
+While usage events are enabled, the collector also checks those counters every
+60 seconds and, only when the dropped or failed totals grew, logs one warning
+with the message `usage loss` and the fields `dropped_total`, `failed_total`,
+`dropped_delta`, `failed_delta` and `interval_seconds`.
+
+`/healthz` reports the two writer counters under `stats` too, as
+`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
+either is non-zero, the `/healthz` body also carries `"degraded": true` and
+`degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
+without loss both keys are absent. The counters are totals since the process
+started, so the body stays degraded until the collector restarts.
+
+Lost rows never change the `/healthz` status code, which stays 200 unless more
+than half of over 100 span batches failed. A 503 for lost rows would take the
+pod out of service while ClickHouse is down, the time rows are most likely to
+be lost, and the remaining pods would refuse more data, not less. Alert on the
+counters instead, with one rule per counter (the expressions are separate
+rules, not one query):
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows
+before its first scrape (for example, one that starts during a rollout while
+ClickHouse is down) first appears with a non-zero counter, so `increase()`
+reports nothing for that loss, while its `/healthz` body is degraded; the
+rules above fire only if the counter grows again. Add a rule per counter on
+the raw value as well; it fires for new series too, and, like the degraded
+body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules; use it,
+if at all, on the raw-value rules.
+
+### Replaying the dead-letter file
+
+Span rows ClickHouse did not take are appended to the dead-letter file
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
+replay command; replay with `clickhouse-client`, setting both input settings
+explicitly rather than relying on the server's or the user profile's
+defaults:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+A row that could not be JSON-encoded (a NaN or infinite number, an
+unsupported value) is written with those values as null and an extra
+`_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1`
+makes ClickHouse skip that field instead of refusing the line, and
+`input_format_null_as_default=1` stores each null as the column's default.
+With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an
+error, any column the target table does not have. Before replaying, check that
+the table has every column the dead-letter lines carry, apart from
+`_dead_letter_reason`.
+
+Rows of an insert whose response was HTTP 200 but unconfirmed may already be
+stored. Dead-letter lines carry no marker for that case, so reconcile the
+whole file against the table before replaying it.
 
 ## End-to-end benchmark and current evidence
 

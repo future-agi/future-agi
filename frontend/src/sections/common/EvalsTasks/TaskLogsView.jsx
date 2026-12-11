@@ -675,7 +675,21 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
   );
   const processedCount = successCount + errorsCount + skippedCount;
   const isDrained = totalCount > 0 && processedCount >= totalCount;
+  // successCount counts COMPLETED executions (valid false outcomes included),
+  // so this means every run executed without error, not that every evaluator
+  // passed. Skipped or errored runs never read as "all succeeded".
+  const allSucceeded =
+    isDrained &&
+    successCount === totalCount &&
+    skippedCount === 0 &&
+    errorsCount === 0;
   const isHighErrorRate = errorRate > 50;
+  // Name skipped runs in the caption so a 0% bar never reads as N errors.
+  const skippedSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : "";
+  const progressCaption =
+    totalCount > 0
+      ? `${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
+      : "—";
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -713,9 +727,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
                     : "No data"}
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            {totalCount > 0
-              ? `${successCount} / ${totalCount} evaluation runs completed without errors`
-              : "—"}
+            {progressCaption}
           </Typography>
         </Box>
         <LinearProgress
@@ -764,6 +776,15 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           color="error.main"
           bgColor={alpha(theme.palette.error.main, 0.1)}
         />
+        {skippedCount > 0 && (
+          <StatCard
+            icon="solar:info-circle-linear"
+            label="Skipped"
+            value={skippedCount}
+            color="info.main"
+            bgColor={alpha(theme.palette.info.main, 0.1)}
+          />
+        )}
         {warningsCount > 0 && (
           <StatCard
             icon="solar:danger-triangle-linear"
@@ -1036,7 +1057,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           </Alert>
         )}
 
-      {/* Empty state for no errors */}
+      {/* Drained runs can include skipped or failed evaluations. */}
       {!hasErrors && !hasWarnings && isDrained && (
         <Box
           sx={{
@@ -1048,16 +1069,22 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           }}
         >
           <Iconify
-            icon="solar:check-circle-bold"
+            icon={
+              allSucceeded
+                ? "solar:check-circle-bold"
+                : "solar:info-circle-bold"
+            }
             width={32}
-            sx={{ color: "success.main", mb: 1 }}
+            sx={{ color: allSucceeded ? "success.main" : "info.main", mb: 1 }}
           />
           <Typography
             variant="body2"
             color="text.secondary"
             sx={{ fontSize: "12px" }}
           >
-            All evaluations completed successfully
+            {allSucceeded
+              ? "All evaluation runs completed without errors"
+              : "Evaluation processing completed"}
           </Typography>
         </Box>
       )}

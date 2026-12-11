@@ -133,6 +133,9 @@ def _resource_limit(name, default):
 
 
 def query_scope(actor, project, start, end, sql):
+    from .metric_retention import require_source
+
+    require_source(actor.organization_id, project.id, start, sql, end=end)
     _, references = validate(sql)
     if (
         project.organization_id != actor.organization_id
@@ -220,7 +223,7 @@ def reusable_result(actor, project, key, now):
     seconds = result_cache_seconds()
     if not seconds or not key:
         return None
-    return (
+    job = (
         SQLExecution.objects.filter(
             cache_key=key,
             project_id=project.id,
@@ -234,6 +237,13 @@ def reusable_result(actor, project, key, now):
         .order_by("-finished_at")
         .first()
     )
+
+    if job is not None:
+        from .metric_retention import guard_result
+
+        if not guard_result(job):
+            return None
+    return job
 
 
 @dataclass(frozen=True)
@@ -555,7 +565,10 @@ def execution(actor, project_id, job_id):
 
 
 def snapshot(job: SQLExecution, *, include_result: bool = True) -> ExecutionSnapshot:
-    expired = job.expires_at <= timezone.now()
+    from .metric_retention import guard_result
+
+    allowed = guard_result(job) if include_result else True
+    expired = not allowed or job.expires_at <= timezone.now()
     stale = job.deadline <= timezone.now() and job.state in {"queued", "running"}
     return {
         "id": str(job.id),
@@ -737,25 +750,33 @@ def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours)
 
 
 def update_saved(
-    actor, saved_id, *, project_id, name, sql, visibility, chart, window_hours
+    actor,
+    saved_id,
+    *,
+    project_id,
+    name,
+    sql,
+    visibility=None,
+    chart=None,
+    window_hours=None,
 ):
+    """Rename/re-query a saved query; an omitted setting keeps its saved value."""
     authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
     if saved.created_by_id != actor.user_id:
         raise AccessDenied("Only the query owner can edit it. Save a copy instead.")
     validate(sql)
-    saved.name, saved.sql, saved.visibility = name, sql, visibility
-    saved.chart, saved.window_hours = chart, window_hours
-    saved.save(
-        update_fields=[
-            "name",
-            "sql",
-            "visibility",
-            "chart",
-            "window_hours",
-            "updated_at",
-        ]
-    )
+    saved.name, saved.sql = name, sql
+    changed = ["name", "sql"]
+    for field, value in (
+        ("visibility", visibility),
+        ("chart", chart),
+        ("window_hours", window_hours),
+    ):
+        if value is not None:
+            setattr(saved, field, value)
+            changed.append(field)
+    saved.save(update_fields=[*changed, "updated_at"])
     return saved
 
 
@@ -801,9 +822,15 @@ def add_widget(actor, project_id, saved_id, dashboard_id):
 
 def export_result(actor, project_id, job_id, format):
     job = execution(actor, project_id, job_id)
+    from .metric_retention import guard_result
+
+    # Fence first so a deleted or erased metric result is invalidated on read,
+    # but let job state decide the response: only a result that would
+    # otherwise be downloadable reports expiry/retention (410).
+    allowed = guard_result(job)
     if job.state != "succeeded":
         raise ResultNotReady("Only successful results can be downloaded.")
-    if job.expires_at <= timezone.now():
+    if not allowed or job.expires_at <= timezone.now():
         raise ResultExpired("This result has expired. Run the query again.")
     columns, rows = job.result["columns"], job.result["rows"]
     names = [column["name"] for column in columns]

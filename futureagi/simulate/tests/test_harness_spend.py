@@ -209,16 +209,24 @@ def test_the_ledger_is_read_before_the_only_delete_that_exists(monkeypatch):
         id = "attempt-3"
         job_id = "job-3"
         attempt_number = 1
+        state = gateway.HostedHarnessAttempt.State.CLEANING_UP
         provider_ref = "ref-3"
         # Cleanup only captures diagnostics when a real attempt has not already
         # finalized them. This lightweight test double exercises spend/delete
         # ordering, so model the normal terminal-poll path explicitly.
         diagnostics_final = True
 
+    class _Job:
+        current_attempt_number = 1
+
     monkeypatch.setattr(
         gateway, "_read_harness_spend", lambda *_: order.append("read_spend")
     )
-    monkeypatch.setattr(gateway, "record_cleanup", lambda *a, **k: None)
+    monkeypatch.setattr(gateway, "record_cleanup", lambda *a, **k: _Job())
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort",
+        lambda *a, **k: False,
+    )
     monkeypatch.setattr(
         "simulate.services.harness_usage.record_sandbox_runtime",
         lambda *args, **kwargs: None,

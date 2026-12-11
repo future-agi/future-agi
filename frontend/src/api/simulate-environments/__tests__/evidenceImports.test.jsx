@@ -18,15 +18,17 @@ vi.mock("src/api/harness/harness", async (importOriginal) => ({
 
 const { default: axios } = await import("src/utils/axios");
 const {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
   evidenceImportKey,
   evidenceImportsKey,
   expectedDraftsOf,
   useAddEvidenceCases,
   useCreateEvidenceImport,
   useDiscardEvidenceImport,
-  useDraftEvidenceCases,
-  useEvidenceImport,
+  useDraftAllPending,
 } = await import("../evidenceImports");
+const { evidenceReviewKey, useEvidenceReview, useMergeCases, useRejectCases } =
+  await import("../evidenceReview");
 const { draftsKey } = await import("../versions");
 const { validateContractedRequestConfig, validateContractedResponse } =
   await import("src/api/contracts/openapi-contract");
@@ -103,52 +105,75 @@ describe("useCreateEvidenceImport", () => {
     });
     expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(made);
   });
-});
 
-describe("useEvidenceImport", () => {
-  it("reads once and asks again only while the builder drafts", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    axios.get
-      .mockResolvedValueOnce({ data: bundle({ drafting: true }) })
-      .mockResolvedValue({ data: bundle({ drafting: false }) });
-    const { result } = renderHook(() => useEvidenceImport(ENV, IMPORT), {
+  it("a retry reads an open review of an earlier import again", async () => {
+    // Importing a blocked case's source again (B) supersedes the blocked case
+    // of the earlier import (A), so A's open review is out of date.
+    const EARLIER = "33333333-3333-3333-3333-333333333333";
+    axios.get.mockResolvedValue({ data: { id: EARLIER, cases: [] } });
+    const review = renderHook(() => useEvidenceReview(ENV, EARLIER), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.data?.drafting).toBe(true));
-    expect(axios.get).toHaveBeenCalledWith(`${BASE}${IMPORT}/`);
+    await waitFor(() => expect(review.result.current.data).toBeTruthy());
+    expect(axios.get).toHaveBeenCalledTimes(1);
 
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    await waitFor(() => expect(result.current.data?.drafting).toBe(false));
-    expect(axios.get).toHaveBeenCalledTimes(2);
-
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(axios.get).toHaveBeenCalledTimes(2);
-  });
-
-  it("asks for nothing without an import", () => {
-    renderHook(() => useEvidenceImport(ENV, null), { wrapper });
-    expect(axios.get).not.toHaveBeenCalled();
-  });
-});
-
-describe("useDraftEvidenceCases", () => {
-  it("sends what each record shows and keeps the answer", async () => {
-    const answer = bundle({ drafting: true });
-    axios.post.mockResolvedValue({ data: answer });
-    const { result } = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
-      wrapper,
-    });
-
+    axios.post.mockResolvedValue({ data: bundle() });
+    const { result } = renderHook(() => useCreateEvidenceImport(), { wrapper });
     await act(() =>
-      result.current.mutateAsync({ caseIds: ["c1"], shows: { c1: "success" } }),
+      result.current.mutateAsync({
+        envId: ENV,
+        projectId: "p1",
+        sourceKind: "session",
+        ids: ["s1"],
+      }),
     );
 
-    expect(axios.post).toHaveBeenCalledWith(`${BASE}${IMPORT}/draft/`, {
-      case_ids: ["c1"],
-      shows: { c1: "success" },
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${EARLIER}/review/`, {
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
-    expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(answer);
   });
+});
+
+describe("review writes that move another import's cases", () => {
+  const OTHER = "33333333-3333-3333-3333-333333333333";
+
+  it.each([
+    ["reject", () => useRejectCases, { case_ids: ["c1"], reason: "Not real" }],
+    ["merge", () => useMergeCases, { case_ids: ["c1", "c2"], keep: "c2" }],
+  ])(
+    "a %s reads another import's open review again",
+    async (route, writeHook, body) => {
+      // A Reject can make the other import's copy the case to draft, and a
+      // Merge can point its repeat at another case.
+      axios.get.mockResolvedValue({ data: { id: OTHER, cases: [] } });
+      const other = renderHook(() => useEvidenceReview(ENV, OTHER), {
+        wrapper,
+      });
+      await waitFor(() => expect(other.result.current.data).toBeTruthy());
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      const written = bundle();
+      axios.post.mockResolvedValue({ data: written });
+      const useWrite = writeHook();
+      const { result } = renderHook(() => useWrite(ENV, IMPORT), { wrapper });
+      await act(() => result.current.mutateAsync(body));
+
+      expect(axios.post).toHaveBeenCalledWith(
+        `${BASE}${IMPORT}/${route}/`,
+        body,
+      );
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+      expect(axios.get).toHaveBeenLastCalledWith(`${BASE}${OTHER}/review/`, {
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      });
+      expect(client.getQueryData(evidenceReviewKey(ENV, IMPORT))).toEqual(
+        written,
+      );
+    },
+  );
 });
 
 describe("useAddEvidenceCases", () => {
@@ -197,6 +222,22 @@ describe("useAddEvidenceCases", () => {
     expect(keys).toEqual(["key-1", "key-1"]);
   });
 
+  it("invalidates the cached review as well as drafts when add sees a changed draft", async () => {
+    const key = evidenceImportKey(ENV, IMPORT);
+    client.setQueryData(key, bundle());
+    const conflict = { statusCode: 409, error: "draft_changed" };
+    axios.post.mockRejectedValue(conflict);
+    const { result } = renderHook(() => useAddEvidenceCases(ENV, IMPORT), {
+      wrapper,
+    });
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ caseIds: ["c1"], drafts }),
+      ).rejects.toBe(conflict);
+    });
+    expect(client.getQueryState(key).isInvalidated).toBe(true);
+  });
+
   it("mints a new key after a refusal", async () => {
     axios.post
       .mockRejectedValueOnce({ statusCode: 409, error: "draft_changed" })
@@ -228,10 +269,9 @@ describe("evidence request bodies match the published contract", () => {
     const { result: create } = renderHook(() => useCreateEvidenceImport(), {
       wrapper,
     });
-    const { result: draft } = renderHook(
-      () => useDraftEvidenceCases(ENV, IMPORT),
-      { wrapper },
-    );
+    const { result: draft } = renderHook(() => useDraftAllPending(ENV), {
+      wrapper,
+    });
     const { result: add } = renderHook(() => useAddEvidenceCases(ENV, IMPORT), {
       wrapper,
     });
@@ -244,12 +284,7 @@ describe("evidence request bodies match the published contract", () => {
         ids: [CASE],
       }),
     );
-    await act(() =>
-      draft.current.mutateAsync({
-        caseIds: [CASE],
-        shows: { [CASE]: "partial" },
-      }),
-    );
+    await act(() => draft.current.mutateAsync(IMPORT));
     await act(() =>
       add.current.mutateAsync({
         caseIds: [CASE],
@@ -267,21 +302,25 @@ describe("evidence request bodies match the published contract", () => {
     });
   });
 
-  it("accepts a dataset create body, with or without an expected column", async () => {
+  it("accepts a dataset create body: column roles, select-all, draft settings and production", async () => {
     axios.post.mockResolvedValue({ data: bundle() });
     const { result: create } = renderHook(() => useCreateEvidenceImport(), {
       wrapper,
     });
 
-    for (const expected of [null, SUITE]) {
+    for (const selectedAllRows of [false, true]) {
       await act(() =>
         create.current.mutateAsync({
           envId: ENV,
           datasetId: "55555555-5555-5555-5555-555555555555",
           sourceKind: "dataset",
           ids: [CASE],
-          columns: { conversation: SUITE, labels: [], expected },
-          production: false,
+          selectedAllRows,
+          roles: { [SUITE]: "request", [CASE]: "expected" },
+          production: selectedAllRows,
+          startingData: "synthetic",
+          suite: "Refund regressions",
+          tags: ["refunds"],
         }),
       );
     }
@@ -291,9 +330,14 @@ describe("evidence request bodies match the published contract", () => {
       source_kind: "dataset",
       dataset_id: "55555555-5555-5555-5555-555555555555",
       ids: [CASE],
-      columns: { conversation: SUITE, labels: [], expected: null },
+      selected_all_rows: false,
+      columns: { roles: { [SUITE]: "request", [CASE]: "expected" } },
       production: false,
+      starting_data: "synthetic",
+      suite: "Refund regressions",
+      tags: ["refunds"],
     });
+    expect(axios.post.mock.calls[1][1].production).toBe(true);
     axios.post.mock.calls.forEach(([url, data]) => {
       expect(
         validateContractedRequestConfig({ url, method: "post", data }).ok,
@@ -452,6 +496,8 @@ describe("the environment's unfinished imports", () => {
     source_available: true,
     case_count: 3,
     added_count: 1,
+    drafted_count: 2,
+    queued_count: 0,
     status: "partly_added",
     created_at: "2026-11-12T10:00:00Z",
     can_discard: true,

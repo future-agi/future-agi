@@ -1,4 +1,6 @@
-from typing import Container
+from collections import Counter
+from collections.abc import Container
+from typing import Any
 
 import numpy as np
 
@@ -80,176 +82,130 @@ def _get_completed_call_executions(run_test, execution_id):
 
 
 def _build_template_statistics(eval_configs, call_executions):
-    """Build statistics grouped by template"""
-    template_stats = {}
+    """Build statistics grouped by template.
 
-    for eval_config in eval_configs:
+    Every binding's figures come from one read over ``call_executions``, graded
+    by the run-results read model, so the summary counts what run results count.
+    """
+    from simulate.services.eval_analytics import binding_figures
+    from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
+
+    eval_configs = list(eval_configs)
+    figures = binding_figures(
+        call_executions,
+        [
+            (str(eval_config.id), eval_config, resolve_eval_scoring_spec(eval_config))
+            for eval_config in eval_configs
+        ],
+        scores=True,
+        labels=True,
+    )
+    template_stats: dict[str, dict[str, Any]] = {}
+    for eval_config, figure in zip(eval_configs, figures, strict=True):
         template = eval_config.eval_template
-        template_id = str(template.id)
-
-        if template_id not in template_stats:
-            template_stats[template_id] = {"template": template, "configs": []}
-
-        config_outputs = _extract_config_outputs(eval_config, call_executions)
-        config_stats = _calculate_config_stats(eval_config, config_outputs)
-        template_stats[template_id]["configs"].append(config_stats)
+        stats = template_stats.setdefault(
+            str(template.id), {"template": template, "configs": [], "figures": []}
+        )
+        stats["configs"].append(_calculate_config_stats(eval_config, figure))
+        stats["figures"].append(figure)
 
     return template_stats
 
 
-def _extract_config_outputs(eval_config, call_executions):
-    """Extract outputs for a specific eval config from call executions"""
-    config_outputs = []
-    eval_config_id = str(eval_config.id)
-
-    for call_execution in call_executions:
-        eval_data = call_execution.eval_outputs.get(eval_config_id)
-        if eval_data:
-            output = eval_data.get("output")
-            output_type = eval_data.get("output_type")
-            reason = eval_data.get("reason", "")
-
-            if output is not None and output_type is not None:
-                config_outputs.append(
-                    {
-                        "output": output,
-                        "output_type": output_type,
-                        "reason": reason,
-                        "call_execution_id": str(call_execution.id),
-                    }
-                )
-
-    return config_outputs
-
-
 def _calculate_final_template_summaries(template_stats):
     """Calculate final template summaries from statistics"""
-    final_data = []
-
-    for _template_id, stats_data in template_stats.items():
-        template = stats_data["template"]
-        template_summary = _calculate_template_summary(template, stats_data["configs"])
-        final_data.append(template_summary)
-
-    return final_data
+    return [
+        _calculate_template_summary(
+            stats_data["template"], stats_data["configs"], stats_data["figures"]
+        )
+        for stats_data in template_stats.values()
+    ]
 
 
-def _calculate_config_stats(eval_config, outputs):
-    """Calculate statistics for a single evaluation config"""
-    total_calls = len(outputs)
-    if total_calls == 0:
-        return {
-            "name": eval_config.name,
-            "id": str(eval_config.id),
-            "total_cells": 0,
-            "output": {},
-        }
+def _calculate_config_stats(eval_config, figure):
+    """Calculate statistics for a single evaluation config.
 
-    output_type = outputs[0].get("output_type") if outputs else None
+    The family comes from the config's template, never from a stored value, so
+    a stored output type the summary does not name never fails it. A binding
+    with nothing graded reports no rate or average rather than zero.
+    """
+    from simulate.services.eval_analytics import summary_family
 
-    if output_type == "Pass/Fail":
-        return _calculate_pass_fail_stats(eval_config, outputs)
-    elif output_type == "score":
-        return _calculate_score_stats(eval_config, outputs)
-    elif output_type == "choices":
-        return _calculate_choices_stats(eval_config, outputs)
-    else:
-        raise ValueError(f"Invalid output type: {output_type}")
+    family = summary_family(eval_config.eval_template)
+    if family == "Pass/Fail":
+        return _calculate_pass_fail_stats(eval_config, figure)
+    if family == "choices":
+        return _calculate_choices_stats(eval_config, figure)
+    return _calculate_score_stats(eval_config, figure)
 
 
-def _calculate_pass_fail_stats(eval_config, outputs):
-    """Calculate Pass/Fail statistics"""
-    total_calls = len(outputs)
-    pass_count = 0
-    fail_count = 0
+NOT_APPLICABLE_OUTPUT = "Not applicable"
+INCONCLUSIVE_OUTPUT = "Inconclusive"
+# Results that are neither a pass nor a fail, so no pass rate counts them.
+UNSCORED_OUTPUTS = frozenset({NOT_APPLICABLE_OUTPUT, INCONCLUSIVE_OUTPUT})
 
-    for output in outputs:
-        value = output.get("output")
-        if isinstance(value, str):
-            if value.lower() in ["passed", "Passed"]:
-                pass_count += 1
-            elif value.lower() in ["failed", "Failed"]:
-                fail_count += 1
-        elif isinstance(value, bool):
-            if value:
-                pass_count += 1
-            else:
-                fail_count += 1
 
-    pass_rate = round((pass_count / total_calls) * 100, 2) if total_calls > 0 else 0
-    fail_rate = round((fail_count / total_calls) * 100, 2) if total_calls > 0 else 0
+def _share(count, total):
+    """``count`` as a percentage of ``total``, or None when nothing is counted."""
+    return round(count / total * 100, 2) if total else None
 
+
+def _percent(mean):
+    return round(mean * 100, 2) if mean is not None else None
+
+
+def _calculate_pass_fail_stats(eval_config, figure):
+    """Pass/Fail statistics over the cells run results give a verdict.
+
+    "Not applicable" and "Inconclusive" cells are counted on their own and are
+    neither a pass nor a fail.
+    """
+    total_cells = figure.passed + figure.failed
     return {
         "name": eval_config.name,
         "id": str(eval_config.id),
-        "total_cells": total_calls,
+        "total_cells": total_cells,
         "output": {
-            "pass": pass_rate,
-            "fail": fail_rate,
-            "pass_count": pass_count,
-            "fail_count": fail_count,
+            "pass": _share(figure.passed, total_cells),
+            "fail": _share(figure.failed, total_cells),
+            "pass_count": figure.passed,
+            "fail_count": figure.failed,
+            "not_applicable_count": figure.not_applicable,
+            "inconclusive_count": figure.inconclusive,
         },
     }
 
 
-def _calculate_score_stats(eval_config, outputs):
-    """Calculate score statistics with percentiles"""
-    total_calls = len(outputs)
-    valid_scores = []
+def _calculate_score_stats(eval_config, figure):
+    """Score statistics with percentiles over the graded cells.
 
-    for output in outputs:
-        value = output.get("output")
-        if isinstance(value, int | float) and value is not None:
-            score = float(value)
-            valid_scores.append(score * 100)  # convert to percentage
-
-    if not valid_scores:
-        return {
-            "name": eval_config.name,
-            "id": str(eval_config.id),
-            "total_cells": total_calls,
-            "output": {},
-        }
-
-    percentiles = _calculate_percentiles(valid_scores)
-    avg_score = _calculate_avg_score(valid_scores)
-
+    Each cell's score is the one run results give it, with the binding's
+    threshold and reversal applied.
+    """
     return {
         "name": eval_config.name,
         "id": str(eval_config.id),
-        "total_cells": total_calls,
-        "output": percentiles,
-        "avg_score": avg_score,
+        "total_cells": figure.graded,
+        "output": _calculate_percentiles([score * 100 for score in figure.scores]),
+        "avg_score": _percent(figure.mean),
     }
 
 
-def _calculate_avg_score(valid_scores):
-    """Calculate average score"""
-    return round(sum(valid_scores) / len(valid_scores), 2) if valid_scores else 0
+def _calculate_choices_stats(eval_config, figure):
+    """Label shares over the measured cells that hold a label.
 
-
-def _calculate_choices_stats(eval_config, outputs):
-    """Calculate choice distribution statistics"""
-    total_calls = len(outputs)
-    choice_counts = {}
-
-    for output in outputs:
-        value = output.get("output")
-        if value is not None:
-            choice = str(value)
-            choice_counts[choice] = choice_counts.get(choice, 0) + 1
-
-    choice_percentages = {}
-    for choice, count in choice_counts.items():
-        choice_percentages[choice] = (
-            round((count / total_calls) * 100, 2) if total_calls > 0 else 0
-        )
-
+    A label counts at most once per cell, so no share exceeds 100.
+    """
+    total_cells = figure.labelled
     return {
         "name": eval_config.name,
         "id": str(eval_config.id),
-        "total_cells": total_calls,
-        "output": choice_percentages,
+        "total_cells": total_cells,
+        "output": {
+            label: _share(count, total_cells)
+            for label, count in figure.label_cells.items()
+        },
+        "avg_score": _percent(figure.mean),
     }
 
 
@@ -274,11 +230,15 @@ def _calculate_percentiles(values):
     }
 
 
-def _calculate_template_summary(template, config_stats):
-    """Calculate overall template summary across all configs"""
-    output_type = template.config.get("output", "unknown")
-    total_calls = sum(config.get("total_cells", 0) for config in config_stats)
+def _calculate_template_summary(template, config_stats, figures):
+    """Calculate overall template summary across all configs.
 
+    The totals pool the bindings' unrounded counts and sums, weighted by the
+    cells each binding grades (or labels), and are null when nothing is.
+    """
+    from simulate.services.eval_analytics import summary_family
+
+    output_type = summary_family(template)
     result = {
         "name": template.name,
         "id": str(template.id),
@@ -287,53 +247,23 @@ def _calculate_template_summary(template, config_stats):
     }
 
     if output_type == "Pass/Fail":
-        total_pass_count = sum(
-            config.get("output", {}).get("pass_count", 0) for config in config_stats
+        result["total_pass_rate"] = _share(
+            sum(figure.passed for figure in figures),
+            sum(figure.passed + figure.failed for figure in figures),
         )
-        total_pass_rate = (
-            round((total_pass_count / total_calls) * 100, 2) if total_calls > 0 else 0
-        )
-        result["total_pass_rate"] = total_pass_rate
-
     elif output_type == "score":
-        total_weighted_sum = 0
-        total_cells = 0
-
-        for config in config_stats:
-            config_avg = config.get("avg_score", 0)
-            config_cells = config.get("total_cells", 0)
-
-            total_weighted_sum += config_avg * config_cells
-            total_cells += config_cells
-
-        total_avg = round(total_weighted_sum / total_cells, 2) if total_cells > 0 else 0
-        result["total_avg"] = total_avg
-
-    elif output_type == "choices":
-        all_choices = set()
-        config_output = config_stats[0].get("output", {})
-        all_choices.update(config_output.keys())
-
-        total_choices_avg = {}
-        for choice in all_choices:
-            total_weighted_sum = 0
-            total_cells = 0
-
-            for config in config_stats:
-                config_cells = config.get("total_cells", 0)
-                config_output = config.get("output", {})
-                choice_percentage = config_output.get(choice, 0)
-
-                choice_count = (choice_percentage / 100) * config_cells
-                total_weighted_sum += choice_count
-                total_cells += config_cells
-
-            total_choices_avg[choice] = (
-                round((total_weighted_sum / total_cells) * 100, 2)
-                if total_cells > 0
-                else 0
-            )
-
-        result["total_choices_avg"] = total_choices_avg
+        graded = sum(figure.graded for figure in figures)
+        score_sum = sum(figure.score_sum or 0.0 for figure in figures)
+        result["total_avg"] = round(score_sum / graded * 100, 2) if graded else None
+    else:
+        labelled = sum(figure.labelled for figure in figures)
+        label_cells: Counter[str] = Counter()
+        for figure in figures:
+            label_cells.update(figure.label_cells)
+        result["total_choices_avg"] = (
+            {label: _share(count, labelled) for label, count in label_cells.items()}
+            if labelled
+            else None
+        )
 
     return result

@@ -26,7 +26,12 @@ describe("Error Feed observe project picker", () => {
 
   it("maps the complete bounded project catalog into dropdown options", async () => {
     fetchAllObserveProjects.mockResolvedValue([
-      { id: "project-1", name: "Tertiary fixture" },
+      {
+        id: "project-1",
+        name: "Tertiary fixture",
+        last_30_days_vol: 42,
+        last_active: "2026-12-08T10:00:00Z",
+      },
       { id: "project-2", name: "Primary fixture" },
     ]);
 
@@ -37,8 +42,18 @@ describe("Error Feed observe project picker", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data).toEqual([
-      { value: "project-1", label: "Tertiary fixture" },
-      { value: "project-2", label: "Primary fixture" },
+      {
+        value: "project-1",
+        label: "Tertiary fixture",
+        last30DaysVol: 42,
+        lastActive: "2026-12-08T10:00:00Z",
+      },
+      {
+        value: "project-2",
+        label: "Primary fixture",
+        last30DaysVol: null,
+        lastActive: null,
+      },
     ]);
     expect(fetchAllObserveProjects).toHaveBeenCalledOnce();
     expect(fetchAllObserveProjects).toHaveBeenCalledWith({

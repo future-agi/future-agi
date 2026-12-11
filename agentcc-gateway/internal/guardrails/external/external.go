@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // providerAdapter builds HTTP requests and parses responses for a specific provider.
@@ -29,12 +30,32 @@ type ExternalGuardrail struct {
 	client  *http.Client
 }
 
-// New creates an ExternalGuardrail from rule config.
+// New creates an ExternalGuardrail from the operator's rule config
+// (config.yaml). A string value written as "${NAME}" is replaced with the
+// environment value NAME.
 func New(name string, cfg map[string]interface{}) *ExternalGuardrail {
+	return newGuardrail(name, expandConfig(cfg), nil)
+}
+
+// NewForOrg creates an ExternalGuardrail from an organization's own rule
+// config. Values are used as written, never read from the gateway's
+// environment, and every request (the adapter's token request included) goes
+// through netguard: an endpoint that is or resolves to a loopback, link-local
+// or metadata address (or a private one, unless allowPrivate) is refused
+// before anything is sent. As with New, a redirect is never followed.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *ExternalGuardrail {
+	return newGuardrail(name, cfg, netguard.SharedTransport(allowPrivate))
+}
+
+// newGuardrail builds the guardrail from cfg as given. transport, when not
+// nil, carries every request the guardrail makes. No request the guardrail
+// makes follows a redirect, so its keys and headers reach only the host it
+// names.
+func newGuardrail(name string, cfg map[string]interface{}, transport http.RoundTripper) *ExternalGuardrail {
 	g := &ExternalGuardrail{
 		name:   name,
 		retry:  0,
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: netguard.RefuseRedirect},
 	}
 
 	if cfg == nil {
@@ -80,7 +101,9 @@ func New(name string, cfg map[string]interface{}) *ExternalGuardrail {
 	case "zscaler":
 		g.adapter = newZscalerAdapter(cfg)
 	case "crowdstrike":
-		g.adapter = newCrowdstrikeAdapter(cfg)
+		a := newCrowdstrikeAdapter(cfg)
+		a.transport = transport
+		g.adapter = a
 	case "aporia":
 		g.adapter = newAporiaAdapter(cfg)
 	case "lasso":
@@ -250,9 +273,27 @@ func expandEnv(s string) string {
 	return s
 }
 
+// expandConfig returns a copy of an operator's cfg with each top-level string
+// value passed through expandEnv. It is never applied to an organization's
+// config.
+func expandConfig(cfg map[string]interface{}) map[string]interface{} {
+	if cfg == nil {
+		return nil
+	}
+	out := make(map[string]interface{}, len(cfg))
+	for k, v := range cfg {
+		if s, ok := v.(string); ok {
+			out[k] = expandEnv(s)
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func getStringConfig(cfg map[string]interface{}, key, defaultVal string) string {
 	if v, ok := cfg[key].(string); ok && v != "" {
-		return expandEnv(v)
+		return v
 	}
 	return defaultVal
 }

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
@@ -173,6 +174,99 @@ def test_closed_membership_frozen_and_all_late_contact_rows_selected(
     assert EvalSamplingCohort.objects.get(task=task).complete
 
 
+def test_sampled_pass_logs_one_summary_line(project, custom_eval_config, monkeypatch):
+    task = make_task(project, custom_eval_config)
+    trace = Trace.objects.create(project=project, name="selected rows")
+    rows = [
+        [
+            ("trace-a-span", "session:chosen", "", 0, False),
+            ("trace-b-span", "session:chosen", "", 0, False),
+            ("other-span", "session:other", "", 0, False),
+        ]
+    ]
+
+    def stream(sql, params):
+        if "WHERE selected" in sql:
+            yield [("session:chosen", '["control",[]]', 0.5, 2)]
+        else:
+            for block in rows:
+                yield [row for row in block if row[1] in params["sp_member_units"]]
+
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", stream
+    )
+
+    def span_fks(_reader, _row_type, ids, *, project_id):
+        assert project_id == str(project.pk)
+        return {key: {"trace_id": trace.id, "observation_span_id": key} for key in ids}
+
+    with (
+        capture_logs() as logs,
+        patch("tracer.services.eval_tasks.entries.get_reader"),
+        patch("tracer.services.eval_tasks.entries._resolve_entry_fks", span_fks),
+    ):
+        result = reconcile(task)
+
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    # Counts and window bounds only, never row ids or sampling units.
+    assert set(line) == {
+        "event",
+        "log_level",
+        "task_id",
+        "sampled",
+        "candidates",
+        "matched",
+        "created",
+        "skipped",
+        "requeued",
+        "dropped",
+        "window_floor",
+        "covered_through",
+        "duration_ms",
+    }
+    assert line["task_id"] == str(task.id)
+    assert line["sampled"] is True
+    assert line["candidates"] == line["matched"] == 2
+    assert line["created"] == result.created == 2
+    assert EvalLogger.objects.filter(eval_task_id=str(task.id)).count() == 2
+    assert line["skipped"] == 0
+    assert line["requeued"] == result.requeued
+    assert line["dropped"] == result.dropped
+    # The first pass is a full read: no arrival floor.
+    assert line["window_floor"] is None
+    assert line["covered_through"] is not None
+    assert isinstance(line["duration_ms"], int)
+
+
+def test_restored_sample_result_is_not_a_new_entry(
+    project, custom_eval_config, observation_span, monkeypatch
+):
+    from tracer.services.eval_tasks.recalculate import begin_recalculation
+
+    task = make_task(project, custom_eval_config)
+    previous = EvalLogger.objects.create(
+        trace_id=observation_span.trace_id,
+        observation_span=observation_span,
+        custom_eval_config=custom_eval_config,
+        eval_task_id=str(task.id),
+        target_type="span",
+        status=EvalEntryStatus.COMPLETED,
+    )
+    replacement = begin_recalculation(previous)
+    EvalLogger.objects.filter(pk=replacement.pk).update(status=EvalEntryStatus.PENDING)
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", lambda *_: iter(())
+    )
+
+    with capture_logs() as logs:
+        result = reconcile(task)
+
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    assert result.created == line["created"] == 0
+    assert result.dropped == line["dropped"] == 1
+    assert EvalLogger.objects.get(eval_task_id=str(task.id)).pk == previous.pk
+
+
 def test_partial_freeze_failure_rolls_back_cohort_entries_and_cursor(
     project, custom_eval_config, monkeypatch
 ):
@@ -272,6 +366,39 @@ def test_sampling_metadata_survives_real_result_write(project, custom_eval_confi
     entry.refresh_from_db()
     assert entry.output_metadata["_task_selection"] == metadata["_task_selection"]
     assert entry.output_metadata["usage"]["total_tokens"] == 14
+
+
+def test_workspace_viewer_can_preview_but_not_create_eval_tasks(
+    project, custom_eval_config
+):
+    from accounts.tests.test_rbac_regressions import _viewer_client
+
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    task = make_task(project, custom_eval_config)
+    client = _viewer_client(project.organization, project.workspace)
+    with (
+        patch("tracer.views.eval_sampling.preview_slot"),
+        patch(
+            "tracer.services.eval_tasks.sampling.service.stream_query", return_value=[]
+        ),
+    ):
+        response = client.post(
+            "/tracer/eval-task/sampling_preview/",
+            {
+                "task": str(task.pk),
+                "project": str(project.pk),
+                "sampling_policy": task.sampling_policy,
+                "evals": [str(custom_eval_config.pk)],
+            },
+            format="json",
+        )
+    assert response.status_code == 200
+    assert response.data["result"]["evaluator_count"] == 1
+
+    denied = client.post("/tracer/eval-task/", {}, format="json")
+    assert denied.status_code == 403
+    assert "Write access denied to this workspace" in str(denied.data)
 
 
 def test_preview_rejects_other_workspace_before_clickhouse(
@@ -1608,3 +1735,70 @@ def test_stored_policy_task_with_hidden_window_fails_closed(
     task.refresh_from_db()
     with pytest.raises(InvalidSamplingPolicy, match="task date range"):
         task_policy(task, now=timezone.now())
+
+
+def test_rollback_reader_refuses_unknown_policy_before_touching_queued_work(
+    project, custom_eval_config, monkeypatch, settings
+):
+    """Exercise the strict-policy rollback boundary, not an old deployment."""
+    from tracer.services.eval_tasks.sampling import policy as policy_module
+
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    task = make_task(project, custom_eval_config)
+    task.sampling_policy["attribute_semantics"] = "overflow-v1"
+    task.save(update_fields=["sampling_policy"])
+    stub_materialization(monkeypatch, task)
+
+    def stream(sql, params):
+        if "WHERE selected" in sql:
+            yield [("session:x", '["default",[]]', 1.0, 1)]
+        else:
+            yield [("queued-row", "session:x", "", 0, 0)]
+
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", stream
+    )
+    reconcile(task)
+    settings.EVAL_SAMPLING_ATTRIBUTE_SEMANTICS = 1  # This must not unpin the worker.
+    reconcile(task)
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    cohorts = EvalSamplingCohort.objects.filter(task=task)
+    members = EvalSamplingMember.objects.filter(cohort__task=task)
+    assert (
+        entries.get().output_metadata["_task_selection"]["sampling"][
+            "attribute_semantics"
+        ]
+        == "overflow-v1"
+    )
+    assert cohorts.get().policy["attribute_semantics"] == "overflow-v1"
+    assert members.count() == 1
+
+    def persisted():
+        return [
+            list(queryset.order_by("pk").values())
+            for queryset in (entries, cohorts, members)
+        ]
+
+    before = persisted()
+    original_keys = policy_module._keys
+
+    def legacy_keys(value, allowed, context):
+        # The pre-marker validator's actual contract: reject unknown top-level
+        # keys before interpreting a policy. Keep every other check in place.
+        original_keys(
+            value,
+            allowed - {"attribute_semantics"} if context == "policy" else allowed,
+            context,
+        )
+
+    with (
+        patch.object(policy_module, "_keys", legacy_keys),
+        patch("tracer.services.eval_tasks.sampling.service._acquire") as acquire,
+    ):
+        with pytest.raises(
+            policy_module.InvalidSamplingPolicy, match="unknown policy fields"
+        ):
+            reconcile(task)
+    acquire.assert_not_called()
+    assert persisted() == before

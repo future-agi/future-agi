@@ -1,6 +1,7 @@
 """Public IDN URLs must work with an ASCII-only internal MinIO endpoint."""
 
 import importlib
+import os
 import uuid
 from io import BytesIO
 from types import SimpleNamespace
@@ -8,6 +9,9 @@ from urllib.parse import urlsplit
 
 import pytest
 import requests
+
+# The test compose MinIO; bin/test may move it (FI_TEST_MINIO_PORT).
+_MINIO = f"localhost:{os.environ.get('FI_TEST_MINIO_PORT', '19005')}"
 
 PUBLIC_HOSTS = ["münchen.example", "xn--mnchen-3ya.example"]
 
@@ -18,7 +22,7 @@ def idn_storage(monkeypatch):
     monkeypatch.setattr(storage, "STORAGE_BACKEND", "minio")
     for name in ("S3_ENDPOINT", "S3_SECURE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("S3_ENDPOINT_URL", "http://localhost:19005")
+    monkeypatch.setenv("S3_ENDPOINT_URL", f"http://{_MINIO}")
     monkeypatch.setenv("S3_ACCESS_KEY", "minioadmin")
     monkeypatch.setenv("S3_SECRET_KEY", "minioadmin")
     monkeypatch.setenv("S3_REGION", "us-east-1")
@@ -68,7 +72,7 @@ def test_existing_idn_url_rewrites_to_internal_endpoint(
     monkeypatch.setenv("MINIO_URL", f"https://{public_host}:9443")
     url = f"https://{stored_host}:9443/uploads/notes.txt?download=1"
     assert idn_storage.server_reachable_url(url) == (
-        "http://localhost:19005/uploads/notes.txt?download=1"
+        f"http://{_MINIO}/uploads/notes.txt?download=1"
     )
     # An unrelated authority or port must not be rewritten.
     for other in ("other.example:9443", f"{stored_host}:9444"):
@@ -87,7 +91,7 @@ def test_generated_url_is_recognised_as_own_storage(own_idn_storage, public_host
     assert url == f"https://{public_host}{port}/uploads/images/synthetic.png"
     assert own_idn_storage.storage.is_own_storage_url(url, "uploads") is True
     assert own_idn_storage.client.server_reachable_url(url) == (
-        "http://localhost:19005/uploads/images/synthetic.png"
+        f"http://{_MINIO}/uploads/images/synthetic.png"
     )
 
 
@@ -220,7 +224,7 @@ def test_dataset_upload_with_public_idn_roundtrips_real_minio(
             f"https://xn--mnchen-3ya.example/{bucket}/{key}"
         )
         internal_url = idn_storage.server_reachable_url(url)
-        assert urlsplit(internal_url).netloc == "localhost:19005"
+        assert urlsplit(internal_url).netloc == _MINIO
         with requests.get(internal_url, timeout=10) as response:
             response.raise_for_status()
             assert response.content == payload

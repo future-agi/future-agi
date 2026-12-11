@@ -22,20 +22,44 @@ const environmentPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/", { id });
 const environmentRunPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/run/", { id });
+const environmentEvaluationsPath = (id) =>
+  apiPath("/simulate/api/harness-environments/{id}/evaluations/", { id });
+const environmentEvaluationRequirementPath = (id, evalConfigId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/evaluations/{eval_config_id}/requirement/",
+    { id, eval_config_id: evalConfigId },
+  );
 const environmentEvaluationPath = (id, evalConfigId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/evaluations/{eval_config_id}/",
     { id, eval_config_id: evalConfigId },
   );
 
+/**
+ * Every filter is optional; one left out is not sent.
+ * @param {{
+ *   page?: number | null,
+ *   limit?: number | null,
+ *   search?: string | null,
+ *   status?: string | null,
+ *   agentType?: string | null,
+ *   agentDefinitionId?: string | null,
+ * }} [filters]
+ */
 export const listHarnessEnvironments = async ({
   page,
   limit,
+  search,
+  status,
+  agentType,
   agentDefinitionId,
 } = {}) => {
   const params = {};
   if (page != null) params.page = page;
   if (limit != null) params.limit = limit;
+  if (search) params.search = search;
+  if (status) params.status = status;
+  if (agentType) params.agent_type = agentType;
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
   return (await axios.get(environmentsPath(), { params })).data;
 };
@@ -50,18 +74,43 @@ export const getHarnessEnvironment = async (id) =>
   (await axios.get(environmentPath(id))).data;
 
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
-// the user changed; the rest run the environment's defaults.
+// the user changed; the rest run the environment's defaults. A `split` of the
+// locked version with no scenarioIds runs every scenario of that split. A
+// `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
+// scenarios; named scenarios still win over the server's pick.
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
   trials,
   idempotencyKey,
   picks,
+  seed,
+  split,
+  excludeIds = null,
+  maxCredits = null,
+  rerun = null,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
-      { scenario_ids: scenarioIds, trials, ...versionPickFields(picks) },
+      {
+        // None for a run of them all: the server runs the whole suite (less excludeIds), or the split.
+        // A failed/flaky re-run names the run and lets the server pick, since ids sent would win over its pick.
+        ...(scenarioIds && !rerun ? { scenario_ids: scenarioIds } : {}),
+        ...(!scenarioIds && !rerun && excludeIds?.length
+          ? { exclude_scenario_ids: excludeIds }
+          : {}),
+        trials,
+        ...(split ? { split } : {}),
+        ...versionPickFields(picks),
+        // Omitted so the run keeps the environment's seed.
+        ...(seed != null ? { seed } : {}),
+        ...(rerun
+          ? { source_run_id: rerun.sourceRunId, only: rerun.only }
+          : {}),
+        // Omitted so the server applies the workspace policy ceiling if configured.
+        ...(maxCredits != null ? { max_credits: maxCredits } : {}),
+      },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
   ).data;
@@ -77,6 +126,30 @@ export const renameHarnessEnvironment = async (id, name) =>
 // locally.
 export const deleteAppliedEvaluation = async (id, evalConfigId) =>
   (await axios.delete(environmentEvaluationPath(id, evalConfigId))).data;
+
+export const addSuggestedEvaluation = async (
+  id,
+  { name, required, passThreshold },
+) =>
+  (
+    await axios.post(environmentEvaluationsPath(id), {
+      name,
+      required,
+      pass_threshold: passThreshold,
+    })
+  ).data;
+
+export const setEvaluationRequirement = async (
+  id,
+  evalConfigId,
+  { required, passThreshold },
+) =>
+  (
+    await axios.patch(environmentEvaluationRequirementPath(id, evalConfigId), {
+      required,
+      pass_threshold: passThreshold,
+    })
+  ).data;
 
 // Edit an applied evaluation. Same path as the remove; the body carries only
 // the fields being changed and never grades. The 200 body is the updated eval
@@ -125,9 +198,21 @@ const runEvaluationsAgainPath = (id, executionId) =>
 // without rerunning the calls. The 202 body is `{ call_execution_count }`.
 // A refusal carries its sentence under `detail`; a 503 means the grading job
 // could not be queued and every score is as it was.
-export const runEvaluationsAgain = async (id, executionId, evalConfigIds) =>
+export const runEvaluationsAgain = async (
+  id,
+  executionId,
+  evalConfigIds,
+  options,
+) =>
   (
     await axios.post(runEvaluationsAgainPath(id, executionId), {
       eval_config_ids: evalConfigIds,
+      ...(options?.enableToolEvaluation !== undefined && {
+        enable_tool_evaluation: options.enableToolEvaluation,
+      }),
     })
   ).data;
+
+
+export const updateHarnessEnvironmentSurfaceSites = async (id, body) =>
+  (await axios.patch(`${environmentPath(id)}surface-sites/`, body)).data;

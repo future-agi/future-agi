@@ -25,18 +25,28 @@ type errorBody struct {
 }
 
 // newErrorBody redacts like the other dialect writers: an upstream message can
-// carry a credential in a URL, and this is a boundary a response leaves through.
+// carry a credential in a URL, or the gateway's own provider credential, and
+// this is a boundary a response leaves through.
 func newErrorBody(errorType, message, code string) errorBody {
 	body := errorBody{Type: "error"}
 	body.Error.Type = errorType
-	body.Error.Message = models.RedactCredentials(message)
+	body.Error.Message = models.RedactForCaller(message)
 	body.Error.Code = code
 	return body
 }
 
 // WriteError writes an error response in Anthropic format.
 func WriteError(w http.ResponseWriter, statusCode int, errorType string, message string) {
-	writeErrorBody(w, statusCode, newErrorBody(errorType, message, ""))
+	code := ""
+	if gate, ok := w.(interface {
+		GuardrailError(*models.APIError) *models.APIError
+	}); ok {
+		original := &models.APIError{Status: statusCode, Type: errorType, Message: message}
+		if safe := gate.GuardrailError(original); safe != original {
+			statusCode, errorType, message, code = safe.Status, ErrorType(safe), safe.Message, safe.Code
+		}
+	}
+	writeErrorBody(w, statusCode, newErrorBody(errorType, message, code))
 }
 
 func writeErrorBody(w http.ResponseWriter, statusCode int, body errorBody) {
@@ -86,5 +96,10 @@ func MapStatusToErrorType(statusCode int) string {
 
 // WriteAPIError converts a gateway APIError to Anthropic error format.
 func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
+	if gate, ok := w.(interface {
+		GuardrailError(*models.APIError) *models.APIError
+	}); ok {
+		apiErr = gate.GuardrailError(apiErr)
+	}
 	writeErrorBody(w, apiErr.Status, newErrorBody(ErrorType(apiErr), apiErr.Message, apiErr.Code))
 }

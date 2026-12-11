@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resolveBackendContainer } from '../lib/simulate-seed';
+import { buildHarnessEnvironmentSeedOptions, resolveBackendContainer } from '../lib/simulate-seed';
 
 // Only the Docker listing boundary is replaced. The same parser and selector
 // used by OBS-E2E-034 runs without a browser, stack, or shared process env.
@@ -84,4 +84,54 @@ test('simulation seeding keeps the explicit override without discovering or gues
     throw new Error('Docker discovery must not run for an explicit override');
   });
   expect(container).toBe('explicit-runtime');
+});
+
+test('harness environment seed leaves opt-in completedRuns and batches null when omitted', () => {
+  const options = buildHarnessEnvironmentSeedOptions({ refunds: 2, lookups: 1 });
+  expect(options.completed_runs).toBeNull();
+  expect(options.batches).toBeNull();
+  expect(options.editable_scenarios).toBe(false);
+  expect(options.must_pass_keys).toBeNull();
+  expect(options.use_cases).toBeNull();
+  expect(options.refunds).toBe(2);
+  expect(options.lookups).toBe(1);
+});
+
+test('harness environment seed serializes completedRuns and batches with snake_case minutes_ago', () => {
+  const options = buildHarnessEnvironmentSeedOptions({
+    completedRuns: [
+      {
+        outcomes: {
+          '@0': ['passed', 'failed', { outcome: 'passed', comparable: false }],
+        },
+        minutesAgo: 15,
+      },
+      {
+        outcomes: { '@1': ['passed'] },
+      },
+    ],
+    batches: [
+      { source: 'derived', label: 'Built from agent', keys: ['@0'], minutesAgo: 60 },
+      { source: 'manual', keys: ['@1'] },
+    ],
+    editableScenarios: true,
+    mustPassKeys: ['@0', '@2'],
+    useCases: { '@0': 'Process refund request', '@2': 'Check order status' },
+  });
+  expect(options.editable_scenarios).toBe(true);
+  expect(options.must_pass_keys).toEqual(['@0', '@2']);
+  expect(options.use_cases).toEqual({ '@0': 'Process refund request', '@2': 'Check order status' });
+  expect(options.completed_runs).toEqual([
+    {
+      outcomes: { '@0': ['passed', 'failed', { outcome: 'passed', comparable: false }] },
+      minutes_ago: 15,
+    },
+    {
+      outcomes: { '@1': ['passed'] },
+    },
+  ]);
+  expect(options.batches).toEqual([
+    { source: 'derived', label: 'Built from agent', keys: ['@0'], minutes_ago: 60 },
+    { source: 'manual', keys: ['@1'] },
+  ]);
 });

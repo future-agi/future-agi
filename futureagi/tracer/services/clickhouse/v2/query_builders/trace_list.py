@@ -42,6 +42,7 @@ from tracer.services.clickhouse.query_builders.trace_list import (
     LatestFilterPredicate,
     TraceListQueryBuilder,
     _unix_microseconds,
+    has_runtime_cohort_filter,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
@@ -54,6 +55,8 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.simulation_recordings import recording_resource_path_sql
+from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
 # Columns the trace-list content replay adds when it carries the trace
 # rollup (``build_content_query(..., include_trace_rollup=True)``).
@@ -331,6 +334,8 @@ class UserEnrichmentLimitExceeded(ReadDeadlineExceeded):
 class _TraceRootReplayV2:
     """CH25 physical replacement and hydration, independent of acquisition policy."""
 
+    filters: list[dict]
+
     @staticmethod
     def filter_classifier_has_exact_start_time_identity() -> bool:
         """CH25 replacement identity uses start hour, not exact producer time."""
@@ -535,6 +540,12 @@ class _TraceRootReplayV2:
             "project_id, observation_type, service_name, "
             "toStartOfHour(start_time), trace_id, id"
         )
+        # Reference each WITH scalar once in the final SELECT. The analyzer
+        # re-resolves a scalar subquery at every reference (its value is cached,
+        # its analysis is not), and first_llm_contents nests trace_rollup_rows,
+        # so each use of the first_llm_content alias re-analyzed both. Reading
+        # first_llm_contents as a column of the FROM subquery keeps the result
+        # and removes those repeated resolutions.
         return f"""
         LEFT ANY JOIN (
             WITH
@@ -655,20 +666,28 @@ class _TraceRootReplayV2:
                 tupleElement(rollup_row, 7) AS first_llm_model,
                 tupleElement(rollup_row, 8) AS first_llm_provider,
                 arrayElement(
-                    tupleElement(first_llm_contents, 2),
-                    indexOf(tupleElement(first_llm_contents, 1),
+                    tupleElement(page_first_llm_contents, 2),
+                    indexOf(tupleElement(page_first_llm_contents, 1),
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
                 tupleElement(first_llm_content, 2) AS first_llm_output
-            FROM (SELECT arrayJoin(trace_rollup_rows) AS rollup_row)
+            FROM (
+                SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
+                    first_llm_contents AS page_first_llm_contents
+            )
         ) AS trace_rollup
           ON latest_physical_roots.project_id = trace_rollup.trace_rollup_project_id
          AND latest_physical_roots.trace_id = trace_rollup.trace_rollup_trace_id
         """
 
     def _root_replay_query(
-        self, identities: list[tuple], *, content: bool, trace_rollup: bool = False
+        self,
+        identities: list[tuple],
+        *,
+        content: bool,
+        trace_rollup: bool = False,
+        include_trajectory: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Replay the finite page by immutable coordinates, with no time/version prefilter.
 
@@ -732,6 +751,14 @@ class _TraceRootReplayV2:
         ]
         if content:
             fields += self._root_replay_content_fields()
+            if include_trajectory:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    TRAJECTORY_SPAN_COLUMNS,
+                    is_trajectory_store_read_enabled,
+                )
+
+                if is_trajectory_store_read_enabled():
+                    fields += [(col, col) for col in TRAJECTORY_SPAN_COLUMNS]
         else:
             fields += [
                 ("trace_name", "trace_name"),
@@ -765,7 +792,24 @@ class _TraceRootReplayV2:
             "toJSONString(metadata) AS metadata" if alias == "metadata" else alias
             for _, alias in fields[5:]
         ]
+        runtime_cohort = has_runtime_cohort_filter(self.filters)
+        if runtime_cohort and not content:
+            selected = [
+                f"if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', {column}, NULL) AS {column}"
+                if column in {"status", "latency_ms"}
+                else column
+                for column in selected
+            ]
+        # Whether any stored version of the root names a simulation mark or
+        # link key in its resource paths. Only the flag is read, never the
+        # resource attributes, and it is appended after every other column.
+        resource_mark_inner = ""
+        resource_mark_middle = ""
         if content:
+            resource_mark_inner = (
+                f", max({recording_resource_path_sql()}) AS _root_resource_mark"
+            )
+            resource_mark_middle = ", _root_resource_mark"
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
                 selected.extend(TRACE_ROLLUP_COLUMNS)
@@ -775,6 +819,7 @@ class _TraceRootReplayV2:
                         for project, trace, *_rest in identities
                     )
                 )
+            selected.append("_root_resource_mark AS has_resource_mark")
         else:
             selected.append("_root_observation_type AS observation_type")
         project_version = ""
@@ -786,13 +831,13 @@ class _TraceRootReplayV2:
         FROM (
             SELECT project_id, trace_id, root_span_id,
                 _root_observation_type, _root_service_name, _root_start_hour,
-                {", ".join(projected)}
+                {", ".join(projected)}{resource_mark_middle}
             FROM (
                 SELECT project_id, trace_id, id AS root_span_id,
                     observation_type AS _root_observation_type,
                     service_name AS _root_service_name,
                     toStartOfHour(start_time) AS _root_start_hour,
-                    argMax(tuple({", ".join(source for source, _ in fields)}), _version) AS _root_snapshot
+                    argMax(tuple({", ".join(source for source, _ in fields)}), _version) AS _root_snapshot{resource_mark_inner}
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}
                   AND (observation_type, service_name,
@@ -807,7 +852,7 @@ class _TraceRootReplayV2:
         {self._root_replay_content_join_sql() if content else ""}
         {self._trace_rollup_join_sql(prefix) if trace_rollup else ""}
         WHERE latest_is_deleted = 0
-          AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+          {"" if runtime_cohort else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version}
         ORDER BY start_time DESC, trace_id DESC, project_id DESC
         LIMIT {len(identities)}
@@ -827,6 +872,7 @@ class _TraceRootReplayV2:
         *,
         root_identities: list[tuple] | None = None,
         include_trace_rollup: bool = False,
+        include_trajectory: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         if not trace_ids:
             return "", {}
@@ -864,8 +910,14 @@ class _TraceRootReplayV2:
         identities = self.content_root_identities_for_rows(rows)
         if {identity[1] for identity in identities} != set(map(str, trace_ids)):
             raise ValueError("v2 content replay identity escaped requested traces")
+        extra_kwargs: dict[str, Any] = {}
+        if include_trajectory:
+            extra_kwargs["include_trajectory"] = True
         return self._root_replay_query(
-            identities, content=True, trace_rollup=include_trace_rollup
+            identities,
+            content=True,
+            trace_rollup=include_trace_rollup,
+            **extra_kwargs,
         )
 
 
@@ -883,6 +935,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
     # Use the v2 filter compiler so filters read the v2 dimension tables
     # (end_users, etc.) instead of the dropped legacy CDC tables.
     _FILTER_BUILDER_CLS = ClickHouseFilterBuilderV2
+
+    # The root identity ``_validated_root_identity`` reads, from the same
+    # columns as ``_root_replay_query``. ``build(include_root_identity=True)``
+    # selects it so a legacy page row can key the content replay.
+    _root_replay_projection = ",\n            ".join(
+        (
+            "id AS root_span_id",
+            "observation_type AS _root_observation_type",
+            "service_name AS _root_service_name",
+            "toStartOfHour(start_time) AS _root_start_hour",
+            "_version AS _root_version",
+        )
+    )
 
     def _attribute_coordinate_replay_regime(self) -> str:
         """Which coordinate-replay regime this read is in, or ``""`` for none.
@@ -1826,6 +1891,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         "_bounded_membership_filters",
         "_bounded_global_span_witnesses",
         "_bounded_include_filter_witnesses",
+        "_use_display_trace_name",
         # Derived from filters at construction and NOT recomputed on a rebind,
         # so it is a genuine independent input rather than a shadow of
         # ``filters``: a builder whose filters were rebound still answers with
@@ -2445,6 +2511,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
                 f"{self.project_filter_sql('sp')} AND sp.trace_id IN %(user_trace_ids)s"
             )
         span_window = self._span_time_window(params, column="sp.start_time")
+        # A version-scoped list shows each trace's user from its own project
+        # version; another version may reuse the trace id with another user.
+        version_select = version_filter = ""
+        if self.project_version_id:
+            params["project_version_id"] = str(self.project_version_id)
+            version_select = (
+                ",\n                        argMax(tuple(sp.project_version_id), "
+                "sp._version).1 AS latest_project_version_id"
+            )
+            version_filter = (
+                "\n                  AND latest_project_version_id = "
+                "%(project_version_id)s"
+            )
 
         query = f"""
         WITH
@@ -2468,13 +2547,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
                         sp.start_time,
                         argMax(tuple(sp.end_user_id), sp._version).1
                             AS latest_end_user_id,
-                        argMax(sp.is_deleted, sp._version) AS latest_is_deleted
+                        argMax(sp.is_deleted, sp._version) AS latest_is_deleted{version_select}
                     FROM spans AS sp
                     PREWHERE {page_filter}
                       {span_window}
                     GROUP BY sp.project_id, sp.trace_id, sp.id, sp.start_time
                 ) AS latest_page_spans
-                WHERE latest_is_deleted = 0
+                WHERE latest_is_deleted = 0{version_filter}
                   AND latest_end_user_id IS NOT NULL
                   AND latest_end_user_id !=
                       toUUID('00000000-0000-0000-0000-000000000000')
@@ -2688,7 +2767,12 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
 
         return BoundedUserResolution(data=resolved_rows, query_count=2)
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self,
+        *,
+        root_row_metrics: bool = False,
+        exact: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
 
         Fast path: when no per-row filter / search / project-version is set,
@@ -2709,13 +2793,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         # the caller supplied are time bounds (the rollup is itself keyed by
         # hour so the time range applies natively). Search/project_version
         # and any attribute filter still require raw scan.
-        non_time_filters = [
-            f
-            for f in (self.filters or [])
-            if (f.get("column_id") or f.get("columnId"))
-            not in ("created_at", "start_time")
-        ]
-        if not non_time_filters and not self.search and not self.project_version_id:
+        non_time_filters = self._active_non_time_filters()
+        if (
+            not non_time_filters
+            and not self.search
+            and not self.project_version_id
+            and self.simulation_filter == SIMULATION_FILTER_INCLUDE
+        ):
             # Ensure start_date / end_date are bound even if build() wasn't
             # called first (count is sometimes invoked standalone, e.g. for
             # pagination prefetch). parse_time_range honours any time filter
@@ -2738,8 +2822,18 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             # V2RewriteMixin appends the v2 SETTINGS to the returned SQL.
             return sql, params
 
+        if self.simulation_filter != SIMULATION_FILTER_INCLUDE:
+            # Raw count reads start_date/end_date from params set by build();
+            # bind them here so standalone count queries work when rollup is bypassed.
+            self.params["start_date"], self.params["end_date"] = self.parse_time_range(
+                self.filters or []
+            )
+
         # Slow path: v1's raw uniq over spans; the mixin rewrites + applies SETTINGS.
-        return super().build_count_query()
+        return super().build_count_query(
+            root_row_metrics=root_row_metrics,
+            exact=exact,
+        )
 
 
 class TraceListQueryBuilderV2(V2RewriteMixin, _TraceListQueryBuilderV2Core):

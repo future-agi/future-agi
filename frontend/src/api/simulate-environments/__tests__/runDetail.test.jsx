@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   enrichTurns,
   computeCallMetrics,
@@ -30,7 +34,7 @@ const {
   withScoringStatus,
   useRunCalls,
 } = await import("../runDetail");
-const { runSummaryKey } = await import("../runCalls");
+const { countsWholeRun, runSummaryKey } = await import("../runCalls");
 const { RUN_COLORS } = await import(
   "src/sections/simulate/environments/workspace/runs/runs.constants"
 );
@@ -46,6 +50,10 @@ const executionsPayload = () => ({
       agent_version: "v2",
       total_chats: 12,
       success_rate: 100,
+      outcome_status: "passed",
+      pass_rate: 74,
+      graded_pass_rate: 74,
+      trial_pass_rate: 74,
     },
     {
       id: "ex-old",
@@ -54,6 +62,10 @@ const executionsPayload = () => ({
       agent_version: "v1",
       total_chats: 10,
       success_rate: 60,
+      outcome_status: "failed",
+      pass_rate: 55,
+      graded_pass_rate: 55,
+      trial_pass_rate: 55,
     },
   ],
   count: 2,
@@ -71,15 +83,6 @@ const kpisPayload = () => ({
   avg_turn_count: 7,
   calls_connected_percentage: 90,
   task_completion: 75,
-});
-
-const perfPayload = () => ({
-  test_run_performance_metrics: {
-    pass_rate: 74,
-    total_test_runs: 12,
-    latest_fail_rate: 26,
-  },
-  top_performing_scenarios: [],
 });
 
 describe("buildRunIdentity", () => {
@@ -105,15 +108,15 @@ describe("buildRunIdentity", () => {
 });
 
 describe("buildRunStats", () => {
-  it("derives counts from kpis and the pass rate from the performance summary", () => {
+  it("derives counts from kpis and reads the pass rate from the run's row", () => {
     const rows = mapExecutions(executionsPayload());
     const row = rows.find((r) => r.executionId === "ex-new");
 
-    const stats = buildRunStats(kpisPayload(), perfPayload(), row);
+    const stats = buildRunStats(kpisPayload(), row);
     expect(stats.total).toBe(12);
     expect(stats.failed).toBe(3);
     expect(stats.passed).toBe(9);
-    // Pass rate comes from the performance summary, not the derived 75%.
+    // The server's rate, not the derived 75%.
     expect(stats.passRate).toBe(74);
     expect(stats.durationS).toBe(600);
     expect(stats.avgDurationMs).toBe(50000);
@@ -139,14 +142,15 @@ describe("buildRunStats", () => {
           outcome_passed: 2,
           outcome_failed: 1,
           outcome_skipped: 0,
+          outcome_status: "running",
+          pass_rate: 67,
+          graded_pass_rate: 67,
+          trial_pass_rate: 67,
+          scored: 3,
         },
       ],
     })[0];
-    const stats = buildRunStats(
-      { total_calls: 6, failed_calls: 0 },
-      { test_run_performance_metrics: { pass_rate: 100 } },
-      row,
-    );
+    const stats = buildRunStats({ total_calls: 6, failed_calls: 0 }, row);
 
     expect(stats).toMatchObject({
       total: 6,
@@ -154,20 +158,21 @@ describe("buildRunStats", () => {
       failed: 1,
       measured: 3,
       unmeasured: 3,
-      passRate: 33,
+      passRate: 67,
     });
   });
 
-  it("falls back to the executions row counts and derives the pass rate when kpis/perf are absent", () => {
+  it("falls back to the executions row counts and still reads the server's pass rate, never passed over total", () => {
     const rows = mapExecutions(executionsPayload());
     const row = rows.find((r) => r.executionId === "ex-old");
 
-    const stats = buildRunStats(null, null, row);
+    const stats = buildRunStats(null, row);
     // Row: total 10, success_rate 60 → passed 6, failed 4.
     expect(stats.total).toBe(10);
     expect(stats.passed).toBe(6);
     expect(stats.failed).toBe(4);
-    expect(stats.passRate).toBe(60);
+    expect(stats.passRate).toBe(55);
+    expect(buildRunStats(null, null).passRate).toBeNull();
     expect(stats.durationS).toBeNull();
     expect(stats.avgDurationMs).toBeNull();
   });
@@ -185,7 +190,6 @@ describe("buildRunStats", () => {
         connected_calls: 12,
         total_calls: 16,
       },
-      null,
       null,
     );
     expect(stats.completed).toBe(12);
@@ -205,7 +209,6 @@ describe("buildRunStats", () => {
         total_calls: 16,
       },
       null,
-      null,
     );
     expect(stats.completed).toBe(12);
     expect(stats.total).toBe(16);
@@ -214,7 +217,7 @@ describe("buildRunStats", () => {
   it("leaves `completed` null (never 0, never `total`) while kpis hasn't loaded yet", () => {
     const rows = mapExecutions(executionsPayload());
     const row = rows.find((r) => r.executionId === "ex-old");
-    const stats = buildRunStats(null, null, row);
+    const stats = buildRunStats(null, row);
     expect(stats.completed).toBeNull();
     expect(stats.completed).not.toBe(stats.total);
   });
@@ -224,7 +227,6 @@ describe("buildRunStats", () => {
   it("leaves `completed` null when a loaded kpis payload carries no completed_calls", () => {
     const stats = buildRunStats(
       { agent_type: "voice", connected_calls: 9, total_calls: 16 },
-      null,
       null,
     );
     expect(stats.completed).toBeNull();
@@ -243,7 +245,6 @@ describe("buildRunStats", () => {
         task_success: 49,
       },
       null,
-      null,
     );
     expect(stats.completed).toBe(12);
     expect(stats.scores).toEqual({ task_success: 49 });
@@ -258,7 +259,6 @@ describe("buildRunStats", () => {
         total_calls: 16,
         task_success: 49,
       },
-      null,
       null,
     );
     expect(stats.completed).toBe(12);
@@ -368,6 +368,35 @@ describe("mapCallDetail", () => {
     expect(d.stats.words).toBe(11);
   });
 
+  it("reads a chat row whose message is the scenario's own task as the task, not the customer", () => {
+    const d = mapCallDetail({
+      id: "chat-task",
+      simulation_call_type: "text",
+      persona: null,
+      transcript: [
+        {
+          role: "user",
+          speaker_role: "task",
+          content: [
+            { role: "task", content: "Nightly reconciliation: post deal 9." },
+          ],
+        },
+        {
+          role: "assistant",
+          speaker_role: "assistant",
+          content: [{ role: "assistant", content: "Posted." }],
+        },
+        {
+          role: "user",
+          speaker_role: "user",
+          content: [{ role: "user", content: "Thanks" }],
+        },
+      ],
+    });
+    expect(d.turns.map((t) => t.role)).toEqual(["task", "agent", "customer"]);
+    expect(d.persona).toBeNull();
+  });
+
   it("maps a real voice call-detail payload to the CallDetail view-model", () => {
     const d = mapCallDetail(callDetailPayload());
     expect(d.id).toBe("call-1");
@@ -420,10 +449,11 @@ describe("mapCallDetail", () => {
       transcript: [
         {
           role: "assistant",
+          speaker_role: "assistant",
           content: "Refund issued.",
           tool_calls: [{ function: { name: "issue_refund" } }],
         },
-        { role: "user", content: "thanks" },
+        { role: "user", speaker_role: "user", content: "thanks" },
       ],
       recordings: {},
       eval_metrics: {},
@@ -431,11 +461,10 @@ describe("mapCallDetail", () => {
     expect(d.type).toBe("chat");
     expect(d.turns[0]).toMatchObject({ role: "agent", text: "Refund issued." });
     expect(d.turns[0].toolCalls).toHaveLength(1);
-    expect(d.stats.toolCalls).toBe(1);
     expect(d.recordings).toEqual({});
   });
 
-  it("adds top-level v3 function calls to the transcript and tool count", () => {
+  it("adds top-level v3 function calls to the transcript", () => {
     const d = mapCallDetail({
       id: "chat-with-tool",
       simulation_call_type: "text",
@@ -458,7 +487,45 @@ describe("mapCallDetail", () => {
     });
     expect(d.turns[1].text).toContain('→ args: {"order_id":"AB-1"}');
     expect(d.turns[1].text).toContain('← result: {"status":"shipped"}');
+  });
+
+  it("shows the tool-call count the API gives, and keeps hand-offs in the transcript", () => {
+    const d = mapCallDetail({
+      id: "flow-call",
+      simulation_call_type: "text",
+      transcript: [{ role: "assistant", content: "Here is the post." }],
+      function_calls: [
+        {
+          name: "Shakespearean Bard",
+          delegated_to: "Shakespearean Bard",
+          result: "a draft",
+        },
+        {
+          name: "Character Counter Tool",
+          arguments: { text: "a draft" },
+          result: "208",
+        },
+        {
+          name: "X Post Verifier",
+          delegated_to: "X Post Verifier",
+          result: "valid",
+        },
+      ],
+      tool_call_count: 1,
+      eval_metrics: {},
+    });
+
     expect(d.stats.toolCalls).toBe(1);
+    expect(d.turns.filter((turn) => turn.role === "tool")).toHaveLength(3);
+  });
+
+  it("says actors are on only when the server says so", () => {
+    expect(
+      mapCallDetail({ id: "c1", actors_enabled: true }).actorsEnabled,
+    ).toBe(true);
+    expect(
+      mapCallDetail({ id: "c1", actors_enabled: false }).actorsEnabled,
+    ).toBe(false);
   });
 
   it("returns null for a missing payload", () => {
@@ -535,6 +602,50 @@ describe("mapCallDetail", () => {
       },
     );
   });
+
+  it("shows an actor's turn as theirs, with the role and channel the turn carries", () => {
+    const d = mapCallDetail({
+      id: "call-actor-chat",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          role: "user",
+          speaker_role: "user",
+          content: "Please apply 25% to deal 8.",
+        },
+        {
+          role: "user",
+          speaker_role: "actor",
+          speaker_name: "Alex Vance",
+          actor_id: "alex_vance",
+          actor_role: "Sales Manager",
+          channel: "chat_message",
+          content: "I approved it in the CRM.",
+        },
+      ],
+      recordings: {},
+    });
+    expect(
+      d.turns.map((t) => [
+        t.role,
+        t.speakerName,
+        t.actorId,
+        t.actorRole,
+        t.channel,
+        t.text,
+      ]),
+    ).toEqual([
+      ["customer", "", "", "", "", "Please apply 25% to deal 8."],
+      [
+        "actor",
+        "Alex Vance",
+        "alex_vance",
+        "Sales Manager",
+        "chat_message",
+        "I approved it in the CRM.",
+      ],
+    ]);
+  });
 });
 
 describe("callTranscript", () => {
@@ -608,21 +719,27 @@ describe("callTranscript", () => {
     ]);
   });
 
-  it("keeps explicit zero offsets and equal timestamps in stable order", () => {
+  it("keeps explicit zero offsets, and puts a tool call before the reply that shares its time", () => {
     expect(
       callTranscript({
-        transcript: [{ id: "greeting", start_time_seconds: 0 }],
+        transcript: [
+          { id: "reply", speaker_role: "assistant", start_time_ms: 0 },
+          { id: "later-reply", speaker_role: "assistant", start_time_ms: 1500 },
+        ],
         function_calls: [
           { id: "first", start_time_seconds: "0" },
           { id: "second", start_time_ms: 0 },
+          { id: "actor", kind: "world_actor_action", start_time_ms: 1500 },
           { id: "third", start_time_ms: 1500 },
         ],
       }).map((row) => [row.id, row.start_time_seconds]),
     ).toEqual([
-      ["greeting", 0],
       ["first", 0],
       ["second", 0],
+      ["reply", 0],
       ["third", 1.5],
+      ["later-reply", 1.5],
+      ["actor", 1.5],
     ]);
   });
 
@@ -637,6 +754,84 @@ describe("callTranscript", () => {
       }).every((row) => row.start_time_seconds === null),
     ).toBe(true);
     expect(callTranscript({ function_calls: null })).toEqual([]);
+  });
+
+  it("shows a world actor's action as theirs, not as the agent's tool call", () => {
+    const detail = mapCallDetail({
+      function_calls: [
+        {
+          id: "agent",
+          name: "update_deal",
+          actor_id: "agent",
+          kind: "agent_call",
+          start_time_ms: 1000,
+        },
+        {
+          id: "manager",
+          name: "approve",
+          actor_id: "manager",
+          actor_name: "Pat Lee",
+          kind: "world_actor_action",
+          outcome: "refused",
+          start_time_ms: 2000,
+        },
+      ],
+    });
+    expect(detail.turns.map((turn) => [turn.role, turn.speakerName])).toEqual([
+      ["tool", ""],
+      ["world_actor", "Pat Lee"],
+    ]);
+    expect(detail.turns[1].text).toMatch(/^Refused · approve/);
+    expect(detail.turns[1].toolCalls).toBeNull();
+  });
+
+  it("heads a world actor's action by how the world took it, with its error", () => {
+    const { turns } = mapCallDetail({
+      function_calls: [
+        {
+          name: "approve",
+          actor_id: "manager",
+          kind: "world_actor_action",
+          outcome: "faulted",
+          error: "crm returned 503",
+        },
+        {
+          name: "approve",
+          actor_id: "manager",
+          kind: "world_actor_action",
+          outcome: "refused",
+          error: "not permitted",
+        },
+        {
+          name: "approve",
+          actor_id: "manager",
+          kind: "world_actor_action",
+          outcome: "committed",
+          actor_role: "store manager",
+          result: {},
+        },
+        {
+          name: "approve",
+          actor_id: "manager",
+          kind: "world_actor_action",
+          outcome: "duplicate",
+        },
+      ],
+    });
+    expect(turns.map((turn) => turn.text.split("\n")[0])).toEqual([
+      "Failed · approve",
+      "Refused · approve",
+      "Committed · approve",
+      "Duplicate · approve",
+    ]);
+    expect(turns.map((turn) => turn.actorRole)).toEqual([
+      "",
+      "",
+      "store manager",
+      "",
+    ]);
+    expect(turns[0].text).toContain("× error: crm returned 503");
+    expect(turns[1].text).toContain("× error: not permitted");
   });
 });
 
@@ -748,6 +943,15 @@ describe("useCallDetail", () => {
     expect(query.options.refetchInterval(query)).toBe(3000);
     queryClient.setQueryData(queryKey, withEval("timed_out"));
     expect(query.options.refetchInterval(query)).toBe(false);
+    for (const live of [
+      { status: "ongoing" },
+      { status: "analyzing" },
+      { scoring_status: "pending" },
+      { csat_status: "pending" },
+    ]) {
+      queryClient.setQueryData(queryKey, { ...withEval("succeeded"), ...live });
+      expect(query.options.refetchInterval(query)).toBe(3000);
+    }
     unmount();
   });
 });
@@ -770,6 +974,8 @@ describe("useRunDetail", () => {
           pinned_agent_version: { id: "a4", label: "v4" },
           environment_version: { id: "e2", label: "v2" },
           suite_version: { id: "s3", label: "v3" },
+          split: "train",
+          locked_version: { id: "lv1", label: "2026.11.1", locked: true },
           agent_differs: true,
           resume: {
             resumable: true,
@@ -819,6 +1025,12 @@ describe("useRunDetail", () => {
       id: "s3",
       label: "v3",
     });
+    expect(result.current.identity.split).toBe("train");
+    expect(result.current.identity.lockedVersion).toEqual({
+      id: "lv1",
+      label: "2026.11.1",
+      locked: true,
+    });
     expect(result.current.identity.agentDiffers).toBe(true);
     expect(result.current.identity.resume).toEqual({
       resumable: true,
@@ -827,11 +1039,156 @@ describe("useRunDetail", () => {
       history: [{ at: "2026-11-04T09:00:00Z", by: "u1", calls: 12 }],
     });
     expect(result.current.stats.total).toBe(12);
+    expect(result.current.stats.calls).toBe(12);
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
       { params: { page: 1, page_size: 1 } },
     );
+  });
+
+  it("maps execution status_reason timed_out into identity.runState ahead of stop", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-timeout",
+          ordinal: 3,
+          agent_version: "v2",
+          agent_type: "TEXT",
+          status: "failed",
+          status_reason: "timed_out",
+          stop: { status: "confirmed" },
+          started_at: "2026-01-14T09:12:00.000Z",
+          summary: {
+            total: 4,
+            measured: 0,
+            pass_rate: null,
+            outcomes: { passed: 0, failed: 0, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-timeout", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.runState).toBe("timed_out");
+    expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
+  it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-trials",
+          ordinal: 1,
+          status: "completed",
+          summary: { total: 66, outcomes: { passed: 50 } },
+          scenarios_total: 22,
+          scenarios_passed: 10,
+          scenarios_flaky: 8,
+          scenarios_failed: 3,
+          scenarios_running: 0,
+          scenarios_not_scored: 1,
+        },
+      },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-trials"), {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.stats.total).toBe(22);
+    expect(result.current.stats.calls).toBe(66);
+    expect(result.current.stats.scenarioCounts).toEqual({
+      passed: 10,
+      flaky: 8,
+      failed: 3,
+      running: 0,
+      not_scored: 1,
+      scored: 21,
+    });
+  });
+
+  it("maps the readiness the run started under and the cases it held back", async () => {
+    const snapshot = { answer: { kind: "blocked" }, rows: [] };
+    const selection = {
+      requested: 10,
+      running: 8,
+      held_back: { count: 2, keys: ["a", "b"], truncated: false, by: {} },
+      reasons: {},
+    };
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-ready",
+          status: "completed",
+          capability_snapshot: snapshot,
+          readiness_selection: selection,
+        },
+      },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-ready"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.identity.capabilitySnapshot).toEqual(snapshot);
+    expect(result.current.identity.readinessSelection).toEqual(selection);
+  });
+
+  it("reads no readiness for a run that kept none", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { execution: { id: "ex-none", status: "completed" } },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-none"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.identity.capabilitySnapshot).toBeNull();
+    expect(result.current.identity.readinessSelection).toBeNull();
+  });
+
+  it("reads the connected and failing counts Debug failures needs", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-counts",
+          status: "completed",
+          connected_calls: 15,
+          summary: { total: 15, outcomes: { passed: 14, error: 1 } },
+        },
+      },
+    });
+    axios.get.mockResolvedValueOnce({ data: { failing_calls: 0 } });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-counts"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.stats.connected).toBe(15);
+    expect(result.current.stats.failed).toBe(1);
+    await waitFor(() => expect(result.current.stats.failingCalls).toBe(0));
+  });
+
+  it("reads no connected count from a backend that sends none", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { execution: { id: "ex-old", status: "completed" } },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-old"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.stats.connected).toBeNull();
   });
 
   it.each([
@@ -1018,6 +1375,48 @@ describe("useRunDetail", () => {
   });
 });
 
+describe("useRunDetail while calls are scoring", () => {
+  beforeEach(() => {
+    axios.get.mockReset();
+  });
+
+  it.each([
+    [1, 2],
+    [0, 1],
+  ])(
+    "reads a finished run's header again while %s call is scoring",
+    async (pending, reads) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        axios.get.mockResolvedValue({
+          data: {
+            execution: {
+              id: "ex-scoring",
+              status: "completed",
+              summary: { total: 1, outcomes: {} },
+            },
+            summary: { scoring: { pending } },
+          },
+        });
+        const { unmount } = renderHook(
+          () => useRunDetail("rt1", "ex-scoring"),
+          { wrapper: makeWrapper() },
+        );
+        await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+
+        expect(axios.get).toHaveBeenCalledTimes(reads);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+});
+
 describe("call detail evals carry their scoring status", () => {
   const detail = (eval_metrics, evaluations) =>
     mapCallDetail({
@@ -1028,6 +1427,38 @@ describe("call detail evals carry their scoring status", () => {
       eval_metrics,
       evaluations,
     });
+
+  it("joins drawer verdicts to canonical evaluation IDs, preserving false and null", () => {
+    const stored = {
+      name: "Policy",
+      value: 0.6,
+      type: "score",
+      status: "completed",
+    };
+    const d = detail({ a: stored, b: stored }, [
+      { id: "b", score: null, passed: null, status: null },
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      {
+        id: "c",
+        name: "Canonical only",
+        score: 0,
+        passed: false,
+        status: "succeeded",
+      },
+    ]);
+    expect(
+      d.evalResults.map(({ id, score, passed, status }) => ({
+        id,
+        score,
+        passed,
+        status,
+      })),
+    ).toEqual([
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      { id: "b", score: null, passed: null, status: null },
+      { id: "c", score: 0, passed: false, status: "succeeded" },
+    ]);
+  });
 
   it("lists a timed-out eval the stored metrics hold as an empty row", () => {
     const d = detail({ "cfg-a": {} }, [
@@ -1280,6 +1711,46 @@ describe("useRunDetail fed by the calls table", () => {
     expect(callsRequests()[0][1].params.page_size).toBe(100);
   });
 
+  it("keeps scoring pending state when the calls table owns the header cache", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const pending = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 2 } },
+    };
+    const cleared = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 0 } },
+    };
+    axios.get
+      .mockResolvedValueOnce({
+        data: { ...tablePage(pending), summary: pending.summary },
+      })
+      .mockResolvedValueOnce({
+        data: { ...tablePage(cleared), summary: cleared.summary },
+      });
+    const { result } = renderHook(
+      () => ({
+        header: useRunDetail("rt1", "ex-new", { callsShown: true }),
+        table: useRunCalls("ex-new", listQuery()),
+      }),
+      { wrapper: setup(queryClient).wrapper },
+    );
+
+    await waitFor(() => expect(result.current.header.identity).not.toBeNull());
+    expect(result.current.header.identity.scoringPending).toBe(true);
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1, 100],
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+  });
+
   it("fetches on its own when the table isn't mounted", async () => {
     axios.get.mockResolvedValue({ data: { execution: wholeRun() } });
     const { result } = renderHook(() => useRunDetail("rt1", "ex-new"), {
@@ -1512,6 +1983,217 @@ describe("useRunDetail fed by the calls table", () => {
     expect(result.current.header.stats).toEqual(before.stats);
     expect(callsRequests()).toHaveLength(1);
   });
+
+  // A table page whose scoring counts, like the rest of its summary, follow
+  // its filters: `pending` calls still to grade.
+  const scoredPage = (execution, pending, filteredTotal = 12) => ({
+    ...tablePage(execution, filteredTotal),
+    summary: {
+      total: filteredTotal,
+      outcomes: { passed: filteredTotal },
+      scoring: { pending },
+    },
+  });
+  // The header and the calls table as the run page wires them: the table
+  // feeds the header only while its counts are the whole run's.
+  const useRunPage = ({ filters }) => {
+    const query = { ...listQuery(filters), unit: "scenario" };
+    return {
+      header: useRunDetail("rt1", "ex-new", {
+        callsShown: countsWholeRun(query),
+      }),
+      table: useRunCalls("ex-new", { ...query, keepPrevious: true }),
+    };
+  };
+  const isHeaderRead = ([, config]) => config.params.page_size === 1;
+  const headerQuery = (queryClient) =>
+    queryClient.getQueryCache().find({ queryKey: runSummaryKey("ex-new") });
+  // The calls still to grade, as the header holds them.
+  const headerPending = (queryClient) =>
+    queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending;
+
+  it("counts the whole run with no search and no filter but the scenario chips", () => {
+    expect(countsWholeRun(null)).toBe(true);
+    expect(countsWholeRun(listQuery())).toBe(true);
+    expect(countsWholeRun(listQuery({ scenario_result: ["flaky"] }))).toBe(
+      true,
+    );
+    expect(countsWholeRun(listQuery({ status: ["failed"] }))).toBe(false);
+    expect(
+      countsWholeRun(
+        listQuery({ scenario_result: ["flaky"], goal: ["Refunds"] }),
+      ),
+    ).toBe(false);
+    expect(countsWholeRun({ ...listQuery(), search: "refund" })).toBe(false);
+  });
+
+  it("keeps the whole run's grading pending while a filtered page has none left", async () => {
+    const { queryClient, wrapper } = setup();
+    let runPending = 2;
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1 || params.filters === "{}"
+            ? scoredPage(wholeRun(), runPending)
+            : scoredPage(wholeRun(), 0, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+    // Sent later than the page above, so its answer is the newer one.
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() => expect(result.current.table.summary?.total).toBe(3));
+    await act(() => tick(20));
+    expect(result.current.header.identity.scoringPending).toBe(true);
+    // The header reads the run itself while it grades …
+    const query = headerQuery(queryClient);
+    expect(query.options.refetchInterval(query)).toBe(3000);
+
+    // … and sees grading finish over the whole run.
+    runPending = 0;
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: runSummaryKey("ex-new") }),
+    );
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+  });
+
+  it("doesn't take a filtered page kept on screen for the whole run's", async () => {
+    const { queryClient, wrapper } = setup();
+    axios.get.mockImplementation((url, { params }) =>
+      params.page_size === 1
+        ? Promise.resolve({ data: scoredPage(wholeRun(), 2) })
+        : params.filters === "{}"
+          ? new Promise(() => {})
+          : Promise.resolve({ data: scoredPage(wholeRun(), 0, 3) }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: { status: ["failed"] } },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+    await waitFor(() => expect(result.current.table.summary?.total).toBe(3));
+    // The filtered page is read again, later than the header.
+    await act(() => tick(5));
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1],
+      }),
+    );
+
+    // Cleared: the filtered page stays on screen while the whole run's loads.
+    rerender({ filters: {} });
+    await act(() => tick(20));
+    expect(result.current.table.summary.total).toBe(3);
+    expect(result.current.header.identity.scoringPending).toBe(true);
+  });
+
+  it("reads the run again when a filtered page sees it grading", async () => {
+    const { queryClient, wrapper } = setup();
+    // Between the two pages, another session started grading the run again.
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1
+            ? scoredPage(wholeRun("evaluating"), 5)
+            : params.filters === "{}"
+              ? scoredPage(wholeRun(), 0)
+              : scoredPage(wholeRun("evaluating"), 0, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.executionStatus).toBe("completed"),
+    );
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() =>
+      expect(result.current.header.identity.executionStatus).toBe("evaluating"),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+    // The header's own count, never the filtered page's.
+    expect(headerPending(queryClient)).toBe(5);
+    const query = headerQuery(queryClient);
+    expect(query.options.refetchInterval(query)).toBe(3000);
+  });
+
+  it("reads the run again when a filtered page sees calls still scoring", async () => {
+    const { queryClient, wrapper } = setup();
+    // Between the two pages, an eval was added: one filtered call is grading.
+    axios.get.mockImplementation((url, { params }) =>
+      Promise.resolve({
+        data:
+          params.page_size === 1
+            ? scoredPage(wholeRun(), 4)
+            : params.filters === "{}"
+              ? scoredPage(wholeRun(), 0)
+              : scoredPage(wholeRun(), 1, 3),
+      }),
+    );
+    const { result, rerender } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: {} },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(false),
+    );
+    await act(() => tick(5));
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(true),
+    );
+    expect(callsRequests().some(isHeaderRead)).toBe(true);
+    expect(headerPending(queryClient)).toBe(4);
+  });
+
+  it("keeps the table as the header's source under a scenario result chip", async () => {
+    const { queryClient, wrapper } = setup();
+    let runPending = 2;
+    // The server counts scoring before it applies the result filter.
+    axios.get.mockImplementation(() =>
+      Promise.resolve({ data: scoredPage(wholeRun(), runPending, 3) }),
+    );
+    const { result } = renderHook(useRunPage, {
+      wrapper,
+      initialProps: { filters: { scenario_result: ["failed"] } },
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+
+    // The table's next poll.
+    runPending = 0;
+    await act(() => tick(5));
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1],
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+    // One read of the run, the table's.
+    expect(callsRequests().some(isHeaderRead)).toBe(false);
+    expect(JSON.parse(callsRequests()[0][1].params.filters)).toEqual({
+      result: ["failed"],
+    });
+  });
 });
 
 describe("useCallTraces", () => {
@@ -1610,10 +2292,601 @@ describe("useCallTraces", () => {
     );
   });
 
+  describe("reading again", () => {
+    const unavailable = { statusCode: 503, result: "Service unavailable" };
+    const rowsOf = (...traceIds) => ({
+      data: {
+        project_id: "hidden-project",
+        traces: traceIds.map((id) => ({ trace_id: id, name: "book_ride" })),
+      },
+    });
+    const traceIdsOf = (result) =>
+      result.current.traces.map((trace) => trace.traceId);
+
+    it("reads the same call again from refetch after a failed read, and shows its rows", async () => {
+      const request = [
+        endpoints.runResultsV3.traces("exec-1"),
+        { params: { call_execution_id: "call-1" } },
+      ];
+      let answerRetry;
+      axios.get.mockRejectedValueOnce(unavailable).mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerRetry = () => resolve(rowsOf("trace-1"));
+        }),
+      );
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: makeWrapper(),
+      });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.traces).toEqual([]);
+
+      act(() => {
+        result.current.refetch();
+      });
+      // In flight with no rows, after a failure: the Traces panel draws this as loading, not as an empty result.
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+      expect(result.current.traces).toEqual([]);
+      expect(result.current.isLoading || result.current.isError).toBe(true);
+
+      await act(async () => answerRetry());
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-1"]));
+      expect(result.current.isError).toBe(false);
+      expect(result.current.projectId).toBe("hidden-project");
+      expect(axios.get.mock.calls).toEqual([request, request]);
+    });
+
+    it("is loading only until the call has a result, and keeps that result while it reads again", async () => {
+      let answerSecond;
+      axios.get
+        .mockResolvedValueOnce(rowsOf("trace-first"))
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            answerSecond = () => resolve(rowsOf("trace-second"));
+          }),
+        );
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: makeWrapper(),
+      });
+      expect(result.current.isLoading).toBe(true);
+      expect(result.current.isFetching).toBe(true);
+
+      await waitFor(() => expect(result.current.isFetching).toBe(false));
+      expect(result.current.isLoading).toBe(false);
+      expect(traceIdsOf(result)).toEqual(["trace-first"]);
+
+      act(() => {
+        result.current.refetch();
+      });
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+      expect(result.current.isLoading).toBe(false);
+      expect(traceIdsOf(result)).toEqual(["trace-first"]);
+
+      await act(async () => answerSecond());
+      await waitFor(() =>
+        expect(traceIdsOf(result)).toEqual(["trace-second"]),
+      );
+      expect(result.current.isFetching).toBe(false);
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it("keeps the rows it has when a read again fails, and leaves that failure to the app's error toast", async () => {
+      // Stands in for the app's QueryCache handler, which toasts a failed read unless the query's
+      // meta.errorHandled says its caller reports the failure itself.
+      const onError = vi.fn();
+      const client = new QueryClient({
+        queryCache: new QueryCache({ onError }),
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      axios.get
+        .mockResolvedValueOnce(rowsOf("trace-1"))
+        .mockRejectedValueOnce(unavailable);
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-1"]));
+      expect(onError).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.refetch();
+      });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(traceIdsOf(result)).toEqual(["trace-1"]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      const [error, query] = onError.mock.calls[0];
+      expect(error).toBe(unavailable);
+      expect(query.meta?.errorHandled).toBeFalsy();
+    });
+  });
+
   it("stays idle without a run or a call", () => {
     renderHook(() => useCallTraces(null, "call-1"), { wrapper: makeWrapper() });
     renderHook(() => useCallTraces("exec-1", null), { wrapper: makeWrapper() });
 
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("actor turns in a call", () => {
+  it("names who spoke on a voice turn, with the role and channel the turn carries", () => {
+    const voice = mapCallDetail({
+      id: "v",
+      transcript: [
+        {
+          speaker_role: "actor",
+          speaker_name: "Rowan",
+          actor_id: "friend",
+          actor_role: "roommate",
+          channel: "audio_mix",
+          content: "Two",
+        },
+        { speaker_role: "user", content: "One" },
+      ],
+    });
+    expect(
+      voice.turns.map((t) => [t.role, t.speakerName, t.actorRole, t.channel]),
+    ).toEqual([
+      ["actor", "Rowan", "roommate", "audio_mix"],
+      ["customer", "", "", ""],
+    ]);
+  });
+});
+
+describe("useCallWorkers", () => {
+  it("reads a pending record again even when its next read is already past, never turning the poll off", async () => {
+    const { readAgainDelay, READ_AGAIN_MIN_MS } = await import("../runDetail");
+    const now = Date.parse("2026-11-17T10:00:00Z");
+    // Past (a late answer, a client clock ahead of the server's): the shortest positive wait, never 0.
+    expect(readAgainDelay("2026-11-17T09:59:30Z", now)).toBe(READ_AGAIN_MIN_MS);
+    expect(readAgainDelay("2026-11-17T10:00:35Z", now)).toBe(35000);
+    expect(readAgainDelay(null, now)).toBe(false);
+    // An unreadable time still reads again, never NaN (which would leave the poll in an unknown state).
+    expect(readAgainDelay("not a date", now)).toBe(READ_AGAIN_MIN_MS);
+  });
+
+  it.each([
+    ["already past", () => new Date(Date.now() - 30_000).toISOString()],
+    ["unreadable", () => "not a date"],
+  ])(
+    "reads a pending record again shortly when its next read is %s",
+    async (_label, nextReadAt) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { useCallWorkers, READ_AGAIN_MIN_MS } = await import(
+          "../runDetail"
+        );
+        axios.get.mockReset();
+        axios.get.mockResolvedValue({
+          status: 202,
+          data: {
+            pending: true,
+            next_read_at: nextReadAt(),
+            participants_declared: true,
+          },
+        });
+        const client = new QueryClient();
+        const Wrapper = ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        );
+        Wrapper.propTypes = { children: PropTypes.node };
+        const { result } = renderHook(() => useCallWorkers("call-late"), {
+          wrapper: Wrapper,
+        });
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
+        expect(axios.get).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MIN_MS + 100);
+        await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps the record shown while a status change re-reads the same call, but never another call's", async () => {
+    const { useCallWorkers } = await import("../runDetail");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    const record = { workers: [], events: [], pending: false };
+    axios.get.mockReset();
+    axios.get.mockResolvedValueOnce({ status: 200, data: record });
+    let release;
+    axios.get.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: 200, data: record });
+        }),
+    );
+    const { result, rerender } = renderHook(
+      ({ id, status }) => useCallWorkers(id, status),
+      { wrapper: Wrapper, initialProps: { id: "call-1", status: "ongoing" } },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(record));
+    rerender({ id: "call-1", status: "completed" });
+    // Re-reading: the same call's record stays, so the open tab never blanks.
+    expect(result.current.data).toEqual(record);
+    rerender({ id: "call-2", status: "completed" });
+    expect(result.current.data).toBeUndefined();
+    release?.();
+  });
+
+  it.each([
+    ["passed", "queued"],
+    ["failed", "in_progress"],
+    ["cancelled", "queued"],
+  ])(
+    "never shows the previous attempt's record when the same call is rerun (%s to %s)",
+    async (ended, rerun) => {
+      const { useCallWorkers } = await import("../runDetail");
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      const record = {
+        workers: [{ id: "refund" }],
+        events: [],
+        pending: false,
+      };
+      axios.get.mockReset();
+      axios.get.mockResolvedValueOnce({ status: 200, data: record });
+      let release;
+      axios.get.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve({ status: 204, data: "" });
+          }),
+      );
+      const { result, rerender } = renderHook(
+        ({ status }) => useCallWorkers("call-1", status),
+        { wrapper: Wrapper, initialProps: { status: ended } },
+      );
+      await waitFor(() => expect(result.current.data).toEqual(record));
+      // An in-place rerun keeps the call id and has no attempt id: the new attempt's read is pending.
+      rerender({ status: rerun });
+      expect(result.current.data).toBeUndefined();
+      release?.();
+      await waitFor(() => expect(result.current.data).toBeNull());
+    },
+  );
+
+  it("reads an empty answer (204) as no worker record, not a failure", async () => {
+    const { useCallWorkers } = await import("../runDetail");
+    axios.get.mockResolvedValueOnce({ status: 204, data: "" });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    const { result } = renderHook(() => useCallWorkers("call-1"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBe(null);
+  });
+
+  it("shows Participants once a call has a record or while a multi-agent call's is collected, and not when it has none", async () => {
+    const { useHasWorkers } = await import("../runDetail");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    const has = async (id, response) => {
+      axios.get.mockReset();
+      axios.get.mockResolvedValue(response);
+      const { result } = renderHook(() => useHasWorkers(id), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(result.current).not.toBeUndefined());
+      return result.current;
+    };
+    expect(
+      await has("with-record", {
+        status: 200,
+        data: { workers: [], events: [], pending: false },
+      }),
+    ).toBe(true);
+    expect(
+      await has("still-coming", {
+        status: 202,
+        data: {
+          pending: true,
+          next_read_at: "2026-11-17T10:00:35+00:00",
+          participants_declared: true,
+        },
+      }),
+    ).toBe(true);
+    // A single-agent call is read after it ends too: no tab appears for the wait and vanishes after it.
+    expect(
+      await has("single-agent", {
+        status: 202,
+        data: {
+          pending: true,
+          next_read_at: "2026-11-17T10:00:35+00:00",
+          participants_declared: false,
+        },
+      }),
+    ).toBe(false);
+    expect(await has("none", { status: 204, data: "" })).toBe(false);
+  });
+
+  it("doesn't know whether a call has workers while unread, and shows the tab when the read fails", async () => {
+    const { useHasWorkers } = await import("../runDetail");
+    const client = new QueryClient();
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get.mockReset();
+    axios.get.mockRejectedValue(new Error("forbidden"));
+    const { result } = renderHook(() => useHasWorkers("call-unread"), {
+      wrapper: Wrapper,
+    });
+    expect(result.current).toBeUndefined();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        client.getQueryState([
+          "simulation-call-workers-v3",
+          "call-unread",
+          null,
+          null,
+        ]),
+      ).toMatchObject({ status: "error" }),
+    );
+    // The panel says it couldn't load; a hidden tab would read as a call with no other agents.
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it("reads a call's record again once the call ends while open", async () => {
+    const { useHasWorkers } = await import("../runDetail");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get.mockReset();
+    axios.get
+      .mockResolvedValueOnce({ status: 204, data: "" })
+      .mockResolvedValue({
+        status: 200,
+        data: { workers: [], events: [], pending: false },
+      });
+    const { result, rerender } = renderHook(
+      ({ status }) => useHasWorkers("call-ending", status),
+      { wrapper: Wrapper, initialProps: { status: "ongoing" } },
+    );
+    await waitFor(() => expect(result.current).toBe(false));
+    rerender({ status: "completed" });
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it("stops checking for a record once a check fails, and leaves the failure to the panel", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { useCallWorkers } = await import("../runDetail");
+      const soon = new Date(Date.now() + 35_000).toISOString();
+      axios.get.mockReset();
+      axios.get
+        .mockResolvedValueOnce({
+          status: 202,
+          data: { pending: true, next_read_at: soon },
+        })
+        .mockRejectedValue(new Error("forbidden"));
+      const client = new QueryClient();
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      const { result } = renderHook(() => useCallWorkers("call-failing"), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      await vi.advanceTimersByTimeAsync(35_000);
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(
+        client.getQueryCache().find({
+          queryKey: ["simulation-call-workers-v3", "call-failing", null, null],
+        }).meta.errorHandled,
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads again once at the time the API says, and stops once nothing is due", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { useCallWorkers, COLLECTING_WORKERS } = await import(
+        "../runDetail"
+      );
+      const record = { workers: [], events: [], pending: false };
+      const at = (seconds) =>
+        new Date(Date.now() + seconds * 1000).toISOString();
+      axios.get.mockReset();
+      axios.get
+        .mockResolvedValueOnce({
+          status: 202,
+          data: {
+            pending: true,
+            next_read_at: at(35),
+            participants_declared: true,
+          },
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { ...record, pending: true, next_read_at: at(635) },
+        })
+        .mockResolvedValue({ status: 200, data: record });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      const { result } = renderHook(() => useCallWorkers("call-2"), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(result.current.data).toBe(COLLECTING_WORKERS);
+      // Nothing is read before the time the API gave.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitFor(() => expect(result.current.data.workers).toEqual([]));
+      await vi.advanceTimersByTimeAsync(600_000);
+      await waitFor(() => expect(result.current.data).toEqual(record));
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(axios.get).toHaveBeenCalledTimes(3);
+      expect(axios.get).toHaveBeenCalledWith(
+        "/simulate/v3/call-executions/call-2/workers/",
+        undefined,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("useTrialRoutes", () => {
+  const wrapper = () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    return Wrapper;
+  };
+
+  it("reads one scenario's trials lined up, with tool calls only when asked", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const routes = { trials: [], columns: [], split: null, same_route: true };
+    axios.get.mockReset().mockResolvedValue({ status: 200, data: routes });
+    const { result } = renderHook(
+      () => useTrialRoutes("ex1", "refund-inside-window", true),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(routes));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=refund-inside-window&tool_calls=true",
+      undefined,
+    );
+  });
+
+  it("keeps the last lining-up on screen while tool-call columns load", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const first = { trials: [], columns: [], split: null, same_route: true };
+    let release;
+    axios.get
+      .mockReset()
+      .mockResolvedValueOnce({ status: 200, data: first })
+      .mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const { result, rerender } = renderHook(
+      ({ tools }) => useTrialRoutes("ex1", "s", tools),
+      { wrapper: wrapper(), initialProps: { tools: false } },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(first));
+    rerender({ tools: true });
+    expect(result.current.data).toEqual(first);
+    release({ status: 200, data: { ...first, tool_calls: true } });
+    await waitFor(() => expect(result.current.data.tool_calls).toBe(true));
+  });
+
+  it("asks the server to put two trials side by side", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const routes = {
+      trials: [],
+      columns: [],
+      split: null,
+      same_route: true,
+      comparison: { trials: [3, 1], rows: [] },
+    };
+    axios.get.mockReset().mockResolvedValue({ status: 200, data: routes });
+    const { result } = renderHook(
+      () => useTrialRoutes("ex1", "s", true, [3, 1]),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(routes));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
+      undefined,
+    );
+  });
+
+  it("reads nothing without a run or a scenario", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    axios.get.mockReset();
+    renderHook(() => useTrialRoutes("ex1", null, false), {
+      wrapper: wrapper(),
+    });
+    renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("CUA audit safety nets in runDetail", () => {
+  it("hides Stop and avoids Queued when execution is pending but every call has ended", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-stuck-queued",
+          status: "pending",
+          agent_type: "text",
+          summary: {
+            total: 2,
+            outcomes: { passed: 1, failed: 1, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-stuck-queued"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.stoppable).toBe(false);
+    expect(result.current.identity.runState).toBe("finished");
+    expect(result.current.identity.status).toBe("passed");
+  });
+
+  it("prefers duration_seconds over duration in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-1",
+      duration: 0,
+      duration_seconds: 69,
+      chat_messages: [],
+    });
+    expect(mapped.durationS).toBe(69);
   });
 });

@@ -12,14 +12,25 @@ import functools
 import hashlib
 import json
 import logging
-from collections.abc import Callable
-from typing import Any
+import uuid
+from collections import Counter
+from collections.abc import Callable, Collection
+from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
-from django.db.models import Func, JSONField, QuerySet
+from django.db.models import Count, F, Func, JSONField, QuerySet
+from django.db.models.fields.json import KT, KeyTransform
 
+from simulate.constants.run_outcome import SCENARIO_RESULTS
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
+from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_scenarios import level_label
+from simulate.services.run_reliability_v3 import (
+    scenario_ref,
+    scenario_rollup,
+    scenario_trials,
+    trial_number,
+)
 from simulate.services.run_results_v3 import (
     CALL_ROW_FIELDS,
     CALL_ROW_METADATA_KEYS,
@@ -33,14 +44,21 @@ from simulate.services.run_results_v3_queries import (
     ORDERING_FIELDS,
     OUTCOMES,
     UNGROUPED,
+    _aggregate_expressions,
     _configured_eval_verdict,
     _eval_score,
     _group_keys,
     _summary_from_values,
     apply_run_call_query,
+    call_actor_keys,
+    run_calls_queryset,
 )
 from simulate.services.run_results_v3_scan import scan_call_values
-from simulate.services.run_results_v3_scoring import LiveEvals, live_eval_specs
+from simulate.services.run_results_v3_scoring import (
+    LiveEvals,
+    live_eval_specs,
+    live_eval_specs_by_run_test,
+)
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_values
 
 logger = logging.getLogger(__name__)
@@ -57,7 +75,17 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_environment_error",
+    "result_persona_name",
+    "result_scenario_name",
+    "result_situation",
+    # The scenario a call is a trial of, its trial and its actors, for scenario rows.
+    "result_scenario_ref",
+    "result_trial_index",
+    "result_actors",
 )
+# What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
+ROWS_SHAPE = "calls:v9"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -68,9 +96,13 @@ METRIC_FIELDS = {
 SQL_ORDERED_FIELDS = frozenset(ORDERING_FIELDS) - {"started_at"}
 SUBSET_PARAMS = ("search", "filters", "group_by", "group_key", "ordering")
 STATUS_FILTERS = ("status", "status_not")
+CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 # CSAT and other per-call metrics can still land after the run completes
 # without moving anything in the cache key, so a cached pass stays short-lived.
 CACHE_TIMEOUT = 5 * 60
+# Compare's facts derive from a run's whole-run rows and hold the stamp those
+# rows were cached with; rows cached again under a new stamp drop them.
+COMPARE_FACTS_SHAPE = "compare-facts:v8"
 
 
 def _score_expressions(
@@ -100,9 +132,21 @@ def _call_values(
     # counts cost no second pass. A cached row holds that state, never a status:
     # the scoring clocks move with no write, so each request derives from it.
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
-    for values in scoring_values(queryset.annotate(**scores), *fields, *scores):
+    queryset = queryset.annotate(
+        **scores,
+        result_environment_error=F("result_environment_error"),
+        # Twin: the same fields in run_results_v3_scan; change both.
+        result_scenario_ref=scenario_ref(),
+        result_trial_index=KT("call_metadata__harness_trial_index"),
+        result_actors=KeyTransform(
+            "summary", KeyTransform("harness_call_actors", "call_metadata")
+        ),
+    )
+    for values in scoring_values(queryset, *fields, *scores):
         row = {field: values[field] for field in CALL_VALUE_FIELDS}
         row["id"] = str(row["id"])
+        row["result_trial_index"] = trial_number(row["result_trial_index"])
+        row["result_actors"] = call_actor_keys(row["result_actors"])
         row["scores"] = {
             str(column["id"]): values[f"score_{index}"]
             for index, column in enumerate(columns)
@@ -116,20 +160,34 @@ def _cache_key(
     execution: TestExecution,
     subset: dict[str, Any],
     columns: list[dict[str, str]],
+    *,
+    configs: list[tuple[Any, ...]] | None = None,
+    calls: int | None = None,
+    shape: str = ROWS_SHAPE,
 ) -> str | None:
+    """Cache key for a finished run's rows, run summary and trial pass.
+
+    Grading writes must reopen the run and settle it again: the settle stamps a new
+    ``completed_at``. A write that changes a call's ``eval_outputs`` without that
+    leaves the cached rows, summary and trial pass stale.
+    """
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at
-    # The live configs by content, not by their latest updated_at: a removal
-    # drops one from the set, a template edit moves its own stamp, and a
-    # save(update_fields=[...]) that skips updated_at still changes the config.
-    configs = list(
-        SimulateEvalConfig.objects.filter(run_test=execution.run_test, deleted=False)
-        .order_by("id")
-        .values_list("id", "updated_at", "config", "eval_template__updated_at")
-    )
-    # A call leaves a finished run only by deletion, which moves nothing else here.
-    calls = CallExecution.objects.filter(test_execution=execution).count()
+    if configs is None:
+        # The live configs by content, not by their latest updated_at: a removal
+        # drops one from the set, a template edit moves its own stamp, and a
+        # save(update_fields=[...]) that skips updated_at still changes the config.
+        configs = list(
+            SimulateEvalConfig.objects.filter(
+                run_test=execution.run_test, deleted=False
+            )
+            .order_by("id")
+            .values_list(*CONFIG_KEY_FIELDS)
+        )
+    if calls is None:
+        # A call leaves a finished run only by deletion, which moves nothing else here.
+        calls = CallExecution.objects.filter(test_execution=execution).count()
     fingerprint = hashlib.sha1(
         json.dumps(
             {
@@ -142,8 +200,145 @@ def _cache_key(
             default=str,
         ).encode()
     ).hexdigest()
-    # v2 names the shape of a cached row; an entry written in another shape must miss.
-    return f"simulate:v3:calls:v2:{execution.id}:{version.timestamp()}:{fingerprint}"
+    # The shape names what is cached and the outcome rules it was counted under
+    # (a worker's own check no longer fails the call; an errored call counts as
+    # failed unless it is an environment error on its linked hosted run); any
+    # other entry must miss.
+    return f"simulate:v3:{shape}:{execution.id}:{version.timestamp()}:{fingerprint}"
+
+
+def _run_key_inputs(
+    executions: list[TestExecution],
+) -> tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]]:
+    """Each run test's configs and each run's call count, read once for all runs."""
+    configs: dict[Any, list[tuple[Any, ...]]] = {}
+    for run_test_id, *config in (
+        SimulateEvalConfig.objects.filter(
+            run_test_id__in={execution.run_test_id for execution in executions},
+            deleted=False,
+        )
+        .order_by("id")
+        .values_list("run_test_id", *CONFIG_KEY_FIELDS)
+    ):
+        configs.setdefault(run_test_id, []).append(tuple(config))
+    calls = dict(
+        CallExecution.objects.filter(
+            test_execution_id__in=[execution.id for execution in executions]
+        )
+        .order_by()
+        .values("test_execution_id")
+        .annotate(count=Count("id"))
+        .values_list("test_execution_id", "count")
+    )
+    return configs, calls
+
+
+def _stamp_key(key: str) -> str:
+    """The key of the stamp a run's whole-run rows are cached with."""
+    return f"{key}:stamp"
+
+
+def cached_run_values(
+    executions: list[TestExecution],
+    read: Callable[[list[TestExecution]], dict[Any, Any]],
+    *,
+    shape: str,
+    columns_by_run: dict[Any, list[dict[str, str]]] | None = None,
+    key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
+    valid: Callable[[Any, Any], bool] | None = None,
+    stamps: dict[Any, str] | None = None,
+) -> dict[Any, Any]:
+    """Per-run values cached under the page's invalidation inputs, read in one batch.
+
+    ``read`` reads the runs the cache missed and returns their values by run id.
+    ``key_inputs`` is ``_run_key_inputs(executions)`` when the caller already has it;
+    a cached value ``valid(run_id, value)`` rejects is read again. With ``stamps``,
+    each value is cached with a fresh stamp, a value cached without one is read
+    again, and each run's stamp goes in ``stamps``.
+    """
+    configs, calls = key_inputs or _run_key_inputs(executions)
+    keys = {
+        execution.id: _cache_key(
+            execution,
+            {},
+            (columns_by_run or {}).get(execution.id, []),
+            configs=configs.get(execution.run_test_id, []),
+            calls=calls.get(execution.id, 0),
+            shape=shape,
+        )
+        for execution in executions
+    }
+    wanted = [key for key in keys.values() if key]
+    if stamps is not None:
+        wanted += [_stamp_key(key) for key in wanted]
+    cached = cache.get_many(wanted) if wanted else {}
+    values = {
+        execution_id: cached[key]
+        for execution_id, key in keys.items()
+        if key is not None
+        and key in cached
+        and (stamps is None or _stamp_key(key) in cached)
+        and (valid is None or valid(execution_id, cached[key]))
+    }
+    if stamps is not None:
+        stamps.update(
+            {
+                execution_id: cached[_stamp_key(cast(str, keys[execution_id]))]
+                for execution_id in values
+            }
+        )
+    missed = [execution for execution in executions if execution.id not in values]
+    if missed:
+        fresh = read(missed)
+        values.update(fresh)
+        to_cache = {}
+        for execution_id, value in fresh.items():
+            if stamps is not None:
+                stamps[execution_id] = uuid.uuid4().hex
+            if key := keys.get(execution_id):
+                to_cache[key] = value
+                if stamps is not None:
+                    to_cache[_stamp_key(key)] = stamps[execution_id]
+        try:
+            # django-redis sends set_many as one MULTI/EXEC, so no reader sees new
+            # rows under the old stamp; other backends (e.g. LocMem) may tear it.
+            cache.set_many(to_cache, timeout=CACHE_TIMEOUT)
+        except Exception:
+            # The values are already read; a refused write must not fail the page.
+            logger.warning(
+                "Could not cache %s runs' %s", len(to_cache), shape, exc_info=True
+            )
+    return values
+
+
+def cached_execution_rows(
+    executions: list[TestExecution],
+    columns_by_run: dict[Any, list[dict[str, str]]],
+    live_evals: LiveEvals | None = None,
+    key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
+    stamps: dict[Any, str] | None = None,
+) -> dict[Any, list[dict[str, Any]]]:
+    """Each run's unfiltered rows, from the entry the default calls page caches.
+
+    Each run's rows stamp goes in ``stamps``.
+    """
+
+    return cached_run_values(
+        executions,
+        lambda missed: {
+            execution.id: scan_call_values(
+                execution,
+                columns_by_run[execution.id],
+                "-started_at",
+                live_evals=live_evals,
+            )
+            for execution in missed
+        },
+        shape=ROWS_SHAPE,
+        columns_by_run=columns_by_run,
+        key_inputs=key_inputs,
+        stamps={} if stamps is None else stamps,
+    )
 
 
 def _cached_call_values(
@@ -159,7 +354,12 @@ def _cached_call_values(
     rows = read_rows()
     if key:
         try:
-            cache.set(key, rows, timeout=CACHE_TIMEOUT)
+            # The whole-run rows carry a new stamp, which compare's facts check.
+            # One MULTI/EXEC on django-redis, as above.
+            cache.set_many(
+                {key: rows, **({} if subset else {_stamp_key(key): uuid.uuid4().hex})},
+                timeout=CACHE_TIMEOUT,
+            )
         except Exception:
             # The rows are already read; a refused write must not fail the page.
             logger.warning(
@@ -188,6 +388,11 @@ def _aggregate_values(
     values: dict[str, Any] = {
         "total": len(rows),
         "measured": sum(outcome in EVALUATED_OUTCOMES for outcome in outcomes),
+        "environment_errors": sum(
+            1
+            for row in rows
+            if row["result_outcome"] == "error" and row.get("result_environment_error")
+        ),
         "tokens_total_value": _total([row["result_tokens"] for row in rows]),
         "cost_cents_total_value": _total([row["result_cost_cents"] for row in rows]),
         "csat_average": _average([row["result_csat"] for row in rows]),
@@ -221,6 +426,117 @@ def summarize_call_values(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return _summary_from_values(_aggregate_values(rows, []))
 
 
+def run_outcome_summaries(
+    executions: list[TestExecution],
+    *,
+    exclude_call_ids: set[uuid.UUID] | None = None,
+) -> dict[Any, dict[str, Any]]:
+    """Each run's graded summary, counted as the v3 calls page counts it.
+
+    A completed run's summary is cached under the page's own invalidation inputs.
+    """
+    completed = [
+        execution
+        for execution in executions
+        if execution.status == TestExecution.ExecutionStatus.COMPLETED
+        and not exclude_call_ids
+    ]
+    keys: dict[Any, str | None] = {}
+    if completed:
+        configs, calls = _run_key_inputs(completed)
+        keys = {
+            execution.id: _cache_key(
+                execution,
+                {},
+                [],
+                configs=configs.get(execution.run_test_id, []),
+                calls=calls.get(execution.id, 0),
+                shape="run-summary:v5",
+            )
+            for execution in completed
+        }
+    cache_keys = [key for key in keys.values() if key]
+    cached = cache.get_many(cache_keys) if cache_keys else {}
+    summaries = {
+        execution_id: cached[key]
+        for execution_id, key in keys.items()
+        if key is not None and key in cached
+    }
+    missed: dict[Any, list[TestExecution]] = {}
+    for execution in executions:
+        if execution.id not in summaries:
+            missed.setdefault(execution.run_test_id, []).append(execution)
+    if missed:
+        calls_qs = run_calls_queryset(
+            next(iter(missed.values()))[0],
+            [execution.id for group in missed.values() for execution in group],
+            live_evals_by_run_test=live_eval_specs_by_run_test(missed),
+        )
+        if exclude_call_ids:
+            calls_qs = calls_qs.exclude(pk__in=exclude_call_ids)
+        rows = (
+            calls_qs.order_by()
+            .values("test_execution_id")
+            .annotate(**_aggregate_expressions(include_percentiles=False))
+        )
+        for row in rows:
+            summaries[row["test_execution_id"]] = _summary_from_values(row)
+    empty = _summary_from_values({})
+    fresh = {
+        key: summaries.get(execution.id, empty)
+        for group in missed.values()
+        for execution in group
+        if (key := keys.get(execution.id))
+    }
+    if fresh:
+        try:
+            cache.set_many(fresh, timeout=CACHE_TIMEOUT)
+        except Exception:
+            # The summaries are already read; a refused write must not fail the list.
+            logger.warning(
+                "Could not cache the summaries of %s runs", len(fresh), exc_info=True
+            )
+    return {
+        execution.id: summaries.get(execution.id, empty) for execution in executions
+    }
+
+
+class GradedPass(TypedDict):
+    """A run's pass rate as its run page and compare read it, for the lists that show the run."""
+
+    # Calls that passed.
+    graded_passed: int
+    # Calls that passed or failed: the rate's base. An errored call counts as failed unless it is an environment
+    # error on its linked hosted run; inconclusive and unscored calls are counted apart.
+    graded_measured: int
+    # Percent, two places; None when no call passed or failed.
+    graded_pass_rate: float | None
+
+
+def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
+    """Each run's pass rate as the run page and compare show it, read in one fixed-size scan.
+
+    The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
+    page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
+    """
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return cached_run_values(
+        executions,
+        lambda missed: {
+            run_id: {
+                "graded_passed": one["graded_passed"],
+                "graded_measured": one["graded_measured"],
+                "graded_pass_rate": one["graded_pass_rate"],
+            }
+            for run_id, one in scan_run_verdicts(missed).items()
+        },
+        shape="graded-pass:v2",
+    )
+
+
 def _in_group(group_by: str, value: Any, key: str) -> bool:
     if group_by not in LIST_AXES:
         return str(value) == key
@@ -247,40 +563,58 @@ def group_call_values(
             continue
         for key in _group_keys(group_by, by_id[call_id][field]):
             ids_by_key.setdefault(key, []).append(call_id)
-    labelled_axis = group_by in {"sub_goal", "attack", "task"}
-    groups = []
-    for key, result_ids in ids_by_key.items():
-        members = [row for row in rows if _in_group(group_by, row[field], key)]
-        values = _aggregate_values(members, columns)
-        summary = _summary_from_values(values)
-        groups.append(
-            {
-                "key": key,
-                "label": (
-                    level_label(key)
-                    if labelled_axis and key != UNGROUPED
-                    else OUTCOME_LABELS.get(key, key)
-                ),
-                "result_ids": result_ids,
-                "aggregates": {
-                    "csat": values["csat_average"],
-                    "turns": values["turns_average"],
-                    "latency_ms": summary["latency"]["average"],
-                    "avg_stop_time_after_interruption": values["stop_latency_average"],
-                    "ai_interruptions": values["ai_interruptions_average"],
-                    "tokens": summary["tokens"]["total_value"],
-                    "evaluations": {
-                        str(column["id"]): {
-                            "scored": values[f"eval_{column['id']}_scored"],
-                            "score_sum": values[f"eval_{column['id']}_sum"],
-                        }
-                        for column in columns
-                    },
-                },
-                **summary,
-            }
-        )
+    groups = [
+        group_entry(rows, group_by, key, result_ids, columns)
+        for key, result_ids in ids_by_key.items()
+    ]
     return sorted(groups, key=lambda group: (-group["total"], group["label"].lower()))
+
+
+def group_label(group_by: str, key: str) -> str:
+    if group_by in {"sub_goal", "attack", "task"} and key != UNGROUPED:
+        return level_label(key)
+    return OUTCOME_LABELS.get(key, key)
+
+
+def group_entry(
+    rows: list[dict[str, Any]],
+    group_by: str,
+    key: str,
+    result_ids: list[str],
+    columns: list[dict[str, str]],
+    *,
+    members: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """One group of the rows: the summary and aggregates of its members.
+
+    ``members`` are the group's rows when the caller already picked them.
+    """
+    if members is None:
+        field = GROUP_FIELDS[group_by]
+        members = [row for row in rows if _in_group(group_by, row[field], key)]
+    values = _aggregate_values(members, columns)
+    summary = _summary_from_values(values)
+    return {
+        "key": key,
+        "label": group_label(group_by, key),
+        "result_ids": result_ids,
+        "aggregates": {
+            "csat": values["csat_average"],
+            "turns": values["turns_average"],
+            "latency_ms": summary["latency"]["average"],
+            "avg_stop_time_after_interruption": values["stop_latency_average"],
+            "ai_interruptions": values["ai_interruptions_average"],
+            "tokens": summary["tokens"]["total_value"],
+            "evaluations": {
+                str(column["id"]): {
+                    "scored": values[f"eval_{column['id']}_scored"],
+                    "score_sum": values[f"eval_{column['id']}_sum"],
+                }
+                for column in columns
+            },
+        },
+        **summary,
+    }
 
 
 def _scan_ordering(query: dict[str, Any]) -> str | None:
@@ -298,6 +632,9 @@ def _scan_ordering(query: dict[str, Any]) -> str | None:
 
 
 def _subset(query: dict[str, Any]) -> dict[str, Any]:
+    if not _has_subset(query) and _scan_ordering(query) == "-started_at":
+        # The whole run, newest first: the same entry as ``execution_rows``.
+        return {}
     subset = {name: query.get(name) for name in SUBSET_PARAMS}
     if subset["group_key"] is None:
         # A grouping with no key filters nothing, so every grouping reads the same rows.
@@ -409,11 +746,17 @@ class JsonbKeySubset(Func):
         )
 
 
-def page_calls(page: dict[str, Any], execution: TestExecution) -> list[CallExecution]:
+def load_row_calls(
+    call_ids: list[str], executions: dict[Any, TestExecution]
+) -> dict[str, CallExecution]:
+    """The calls by id, with only what ``build_call_rows`` reads, in one query."""
     # A run's calls are large (prompts in call_metadata, the run's own metadata
     # per joined row), so a page reads only what build_call_rows uses.
     queryset = (
-        CallExecution.objects.filter(id__in=page["page_ids"])
+        CallExecution.objects.filter(id__in=call_ids)
+        # Callers order by their own ids.
+        .order_by()
+        .annotate(result_provider=call_agent_provider_expression())
         .select_related("scenario")
         .only(
             *CALL_ROW_FIELDS,
@@ -422,17 +765,22 @@ def page_calls(page: dict[str, Any], execution: TestExecution) -> list[CallExecu
         # call_metadata itself stays deferred; build_call_rows reads this subset.
         .annotate(row_metadata=JsonbKeySubset("call_metadata", CALL_ROW_METADATA_KEYS))
     )
-    by_id = {}
+    by_id: dict[str, CallExecution] = {}
     for call in queryset:
-        if call.test_execution_id == execution.id:
+        if (execution := executions.get(call.test_execution_id)) is not None:
             call.test_execution = execution
         by_id[str(call.id)] = call
+    return by_id
+
+
+def page_calls(page: dict[str, Any], execution: TestExecution) -> list[CallExecution]:
+    by_id = load_row_calls(page["page_ids"], {execution.id: execution})
     goals = {row["id"]: row["result_goal"] for row in page["rows"]}
     calls = []
     for call_id in page["page_ids"]:
         if (call := by_id.get(call_id)) is None:
             continue
-        call.result_goal = goals[call_id]
+        call.result_goal = goals[call_id]  # type: ignore[attr-defined]
         calls.append(call)
     return calls
 
@@ -458,3 +806,193 @@ def page_groups(
             _score_expressions(execution, columns, live_evals),
         )
     return group_call_values(rows, group_by, page["page_ids"], columns)
+
+
+# A scenario row holds every trial (up to 20), so its pages hold fewer rows.
+SCENARIO_PAGE_SIZE_MAX = 50
+# Worst first: the order ``result`` sorts scenarios in.
+RESULT_ORDER = {"failed": 0, "flaky": 1, "running": 2, "not_scored": 3, "passed": 4}
+SCENARIO_ORDERINGS = frozenset({"result", "trials_passed"})
+ACTOR_GROUP = "actor"
+SCENARIO_METRICS = {
+    "duration_seconds": "duration_seconds",
+    "latency_ms": "result_latency_ms",
+    "turn_count": "result_turn_count",
+    "tokens": "result_tokens",
+    "cost_cents": "result_cost_cents",
+}
+
+
+def scenario_calls_query(query: dict[str, Any]) -> dict[str, Any]:
+    """The calls query a scenarios page selects its scenarios with: every filter
+    but ``result``, newest first, with an actor group's key as an actor filter."""
+    filters = {
+        key: value
+        for key, value in (query.get("filters") or {}).items()
+        if key != "result"
+    }
+    calls_query = {**query, "filters": filters, "ordering": "-started_at"}
+    if query.get("group_by") == ACTOR_GROUP:
+        if query.get("group_key") is not None:
+            filters["actor"] = [str(query["group_key"])]
+        calls_query.update(group_by="", group_key=None)
+    return calls_query
+
+
+def _sorted_scenarios(
+    scenarios: list[dict[str, Any]], ordering: str
+) -> list[dict[str, Any]]:
+    """``scenarios``, newest first, in ``ordering``; a missing metric sorts last."""
+    field, reverse = ordering.lstrip("-"), ordering.startswith("-")
+    if field == "started_at":
+        return scenarios if reverse else scenarios[::-1]
+
+    def ratio(one: dict[str, Any]) -> float:
+        return one["trials_passed"] / one["trials_total"] if one["trials_total"] else 0
+
+    ordered = sorted(
+        scenarios, key=lambda one: (one["scenario"].lower(), one["scenario_key"])
+    )
+    if field in ("result", "outcome"):
+        return sorted(
+            ordered,
+            key=lambda one: (RESULT_ORDER[one["result"]], ratio(one)),
+            reverse=reverse,
+        )
+    if field == "trials_passed":
+        return sorted(ordered, key=ratio, reverse=reverse)
+    if field == "goal":
+        return sorted(
+            ordered, key=lambda one: str(one["goal"] or "").lower(), reverse=reverse
+        )
+    if field in SCENARIO_METRICS:
+        measured = [one for one in ordered if one["metrics"][field] is not None]
+        missing = [one for one in ordered if one["metrics"][field] is None]
+        return [
+            *sorted(measured, key=lambda one: one["metrics"][field], reverse=reverse),
+            *missing,
+        ]
+    return ordered[::-1] if reverse else ordered
+
+
+def _group_keys_of(group_by: str, row: dict[str, Any]) -> list[str]:
+    if group_by == ACTOR_GROUP:
+        return list(row["result_actors"])
+    return _group_keys(group_by, row[GROUP_FIELDS[group_by]])
+
+
+def scenario_page(
+    page: dict[str, Any],
+    query: dict[str, Any],
+    columns: list[dict[str, str]],
+    *,
+    ended: bool = False,
+) -> dict[str, Any]:
+    """A calls page as scenario rows: each scenario any matching call is a trial
+    of, with all of its trials and its result over the whole run.
+
+    ``page`` is ``run_calls_page`` of ``scenario_calls_query(query)``; ``ended``:
+    the run has ended, so a trial that never finished is not scored.
+    """
+    trial_rows: dict[str, list[dict[str, Any]]] = {}
+    # Oldest start first, so trials sharing an index keep their start order.
+    for row in reversed(page["execution_rows"]):
+        trial_rows.setdefault(row["result_scenario_ref"], []).append(row)
+    matched: dict[str, list[dict[str, Any]]] = {}
+    for row in page["rows"]:
+        matched.setdefault(row["result_scenario_ref"], []).append(row)
+    scenarios = []
+    for ref, matching in matched.items():
+        rows = trial_rows.get(ref) or matching[::-1]
+        first = rows[0]
+        scenarios.append(
+            {
+                "scenario_key": ref,
+                "scenario": first["result_scenario_name"]
+                or first["result_goal"]
+                or ref,
+                "goal": first["result_goal"],
+                **scenario_rollup(
+                    scenario_trials(
+                        (row["id"], row["result_trial_index"], row["result_outcome"])
+                        for row in rows
+                    ),
+                    ended=ended,
+                ),
+                "metrics": {
+                    name: _average([row[field] for row in rows])
+                    for name, field in SCENARIO_METRICS.items()
+                },
+            }
+        )
+
+    def counted(refs: Collection[str] | None = None) -> dict[str, int]:
+        results = Counter(
+            one["result"]
+            for one in scenarios
+            if refs is None or one["scenario_key"] in refs
+        )
+        return {result: results[result] for result in SCENARIO_RESULTS}
+
+    wanted = set((query.get("filters") or {}).get("result") or [])
+    kept = _sorted_scenarios(
+        [one for one in scenarios if not wanted or one["result"] in wanted],
+        str(query.get("ordering") or "-started_at"),
+    )
+    page_size = min(query["page_size"], SCENARIO_PAGE_SIZE_MAX)
+    start = (query["page"] - 1) * page_size
+    shown = kept[start : start + page_size]
+    page_ids = [trial["call_execution_id"] for one in shown for trial in one["trials"]]
+
+    groups = []
+    group_by = query.get("group_by")
+    if (group_by in GROUP_FIELDS or group_by == ACTOR_GROUP) and shown:
+        kept_refs = {one["scenario_key"] for one in kept}
+        members: dict[str, list[dict[str, Any]]] = {}
+        refs: dict[str, set[str]] = {}
+        for row in page["rows"]:
+            for key in _group_keys_of(group_by, row):
+                refs.setdefault(key, set()).add(row["result_scenario_ref"])
+                # Like every other filter, the result filter narrows the group.
+                if row["result_scenario_ref"] in kept_refs:
+                    members.setdefault(key, []).append(row)
+        for key, group_refs in refs.items():
+            shown_here = [one for one in shown if one["scenario_key"] in group_refs]
+            if not shown_here:
+                continue
+            group_matched = group_refs & kept_refs
+            groups.append(
+                {
+                    **group_entry(
+                        page["rows"],
+                        group_by,
+                        key,
+                        [
+                            trial["call_execution_id"]
+                            for one in shown_here
+                            for trial in one["trials"]
+                        ],
+                        columns,
+                        members=members[key],
+                    ),
+                    # Scenarios, over every page; the rest of the summary counts
+                    # their matching calls.
+                    "total": len(group_matched),
+                    "scenario_keys": [one["scenario_key"] for one in shown_here],
+                    # A scenario counts under every group one of its calls is in.
+                    # Under every filter but result, as the top-level chips.
+                    "result_counts": counted(group_refs),
+                    # Under every filter: the group's rows, adding up to total.
+                    "matched_result_counts": counted(group_matched),
+                }
+            )
+        groups.sort(key=lambda group: (-group["total"], group["label"].lower()))
+    return {
+        "scenarios": shown,
+        "page_ids": page_ids,
+        "page_size": page_size,
+        "count": len(kept),
+        # Under every filter but ``result``, as ``status_counts`` leaves out status.
+        "result_counts": counted(),
+        "groups": groups,
+    }

@@ -167,21 +167,23 @@ def test_quick_analysis_deadline_cancels_stalled_trailing_stream(
 ):
     body, clients = managed_transport
     body.stall = True
-    real_timeout = asyncio.timeout
-    deadlines = []
-
-    def short_timeout(seconds):
-        deadlines.append(seconds)
-        return real_timeout(0.02)
-
-    monkeypatch.setattr(views_quick_analysis.asyncio, "timeout", short_timeout)
 
     async def run():
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(
-                views_quick_analysis._run_analysis("Summarize"), timeout=2
-            )
-        assert deadlines == [45]
-        assert_closed(body, clients)
+        deadline = asyncio.timeout(None)
+        deadlines = []
 
-    asyncio.run(run())
+        def analysis_timeout(seconds):
+            deadlines.append(seconds)
+            return deadline
+
+        monkeypatch.setattr(views_quick_analysis.asyncio, "timeout", analysis_timeout)
+        task = asyncio.create_task(views_quick_analysis._run_analysis("Summarize"))
+        await body.waiting.wait()
+        deadline.reschedule(asyncio.get_running_loop().time())
+        with pytest.raises(TimeoutError):
+            await task
+        assert_closed(body, clients)
+        assert deadline.expired()
+        assert deadlines == [45]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=2))

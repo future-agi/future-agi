@@ -12,12 +12,33 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
+    UnavailableModelError,
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
+from model_hub.services.provider_key_auth import (
+    ProviderKeyRejectedError,
+    is_short_circuited,
+    record_auth_failure,
+    record_auth_success,
+    tracked_key_entry,
+)
 from model_hub.utils import call_websocket
 from django.core.cache import cache
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    VERTEX_CREDENTIALS_REQUIRED,
+    CustomModelCredentialError,
+    api_key_kwargs,
+    audio_api_key,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
+    log_dropped_credential_fields,
+    normalize_saved_key_config,
+    require_string_api_key,
+    service_account_info,
+    vertex_location,
+)
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
 from channels.db import sync_to_async
@@ -69,6 +90,7 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
 )
@@ -93,6 +115,17 @@ async def create_model_manager_async(model_name, organization_id):
     manager = LiteLLMModelManager(model_name)
     await sync_to_async(manager._add_custom_models)(organization_id)
     return manager
+
+
+def _handler_failure_cause(handler_response):
+    """The provider's authentication error behind a failed handler response
+    (handlers such as STT and TTS return failures instead of raising), so a
+    rejected saved key is recorded the same way as for chat models. Other
+    failures get no chained cause and keep their message as before."""
+    error = getattr(handler_response, "error", None)
+    if not isinstance(error, BaseException):
+        return None
+    return find_provider_auth_error(error)
 
 
 class RunPrompt:
@@ -518,14 +551,22 @@ class RunPrompt:
             "prompt": prompt,
         }
 
-        # Add API key based on provider
+        # Add API key based on provider. Image generation passes only an API
+        # key, so a saved credential without one (AWS, Vertex AI or a custom
+        # endpoint) is refused rather than left on the environment's.
         if isinstance(api_key, dict):
-            if "api_key" in api_key:
-                image_params["api_key"] = api_key["api_key"]
-            if "api_base" in api_key:
+            image_params["api_key"] = require_string_api_key(api_key)
+            if api_key.get("api_base"):
                 image_params["api_base"] = api_key["api_base"]
         else:
             image_params["api_key"] = api_key
+        has_credential = api_key not in (None, "")
+        if has_credential and provider:
+            # A saved key always goes to its own provider.
+            image_params["custom_llm_provider"] = provider
+        check_litellm_payload_credentials(
+            image_params, provider, org_credential=has_credential
+        )
 
         # Get configuration from run_prompt_config
         config = self.run_prompt_config or {}
@@ -1010,6 +1051,7 @@ class RunPrompt:
                     model_name=self.model,
                     token_usage=token_usage,
                     fallback_pricing=fallback_pricing,
+                    custom_endpoint=True,
                 )
 
                 metadata = {
@@ -1830,6 +1872,7 @@ class RunPrompt:
                 )
 
         if isinstance(api_key, dict):
+            log_dropped_credential_fields(api_key, provider, "run_prompt_payload")
             normalized = None
             provider_for_payload = provider
             if provider == "azure":
@@ -1839,7 +1882,13 @@ class RunPrompt:
 
             if not provider_for_payload == "openai":
                 payload["custom_llm_provider"] = provider_for_payload
-            if provider_for_payload in ["bedrock", "azure", "openai", "azure_ai"]:
+            if provider_for_payload in [
+                "bedrock",
+                "sagemaker",
+                "azure",
+                "openai",
+                "azure_ai",
+            ]:
                 if provider_for_payload == "azure":
                     # Normalize and filter Azure config - only pass litellm-supported fields
                     if normalized is None:
@@ -1864,29 +1913,42 @@ class RunPrompt:
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
+                elif provider_for_payload in ("bedrock", "sagemaker"):
+                    # Only the caller's own AWS credentials are copied.
+                    payload.update(aws_credential_kwargs(api_key, provider_for_payload))
                 else:
-                    payload.update(api_key)
+                    payload.update(api_key_kwargs(api_key))
                 if provider_for_payload == "openai":
                     payload["model"] = "openai/" + payload["model"]
             elif provider_for_payload.startswith("vertex_ai"):
-                vertex_location = (
-                    api_key.get("location") if isinstance(api_key, dict) else None
-                )
-                creds = (
-                    {k: v for k, v in api_key.items() if k != "location"}
-                    if isinstance(api_key, dict)
-                    else api_key
-                )
+                # Vertex AI runs only on a service account key.
+                creds = service_account_info(api_key)
+                if creds is None:
+                    raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                 payload["vertex_credentials"] = json.dumps(creds)
-                if vertex_location:
-                    payload["vertex_location"] = vertex_location
-            else:
+                location = vertex_location(api_key)
+                if location:
+                    payload["vertex_location"] = location
+            elif provider_for_payload == "custom":
+                # Posted over plain HTTP with the saved endpoint config.
                 payload["api_key"] = api_key
+            else:
+                payload.update(api_key_kwargs(api_key))
         else:
-            if provider != "openai":
+            # The provider is always pinned so a model name such as
+            # "vertex_ai/..." cannot route the key to another provider.
+            if provider:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
 
+        # Last check on what LiteLLM receives, by the provider it will use.
+        # A "custom" payload is posted over plain HTTP, not through LiteLLM.
+        check_litellm_payload_credentials(
+            payload,
+            provider,
+            custom_goes_to_http=True,
+            org_credential=api_key not in (None, ""),
+        )
         return payload
 
     def _litellm_response_old(
@@ -1924,14 +1986,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -2075,7 +2130,9 @@ class RunPrompt:
                     logger.info(
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
-                    return self._speech_response(start_time, api_key)
+                    return self._speech_response(
+                        start_time, audio_api_key(api_key, provider, self.model)
+                    )
                 except Exception as e:
                     error_str = str(e).lower()
                     # Fallback only for OpenAI audio-preview models
@@ -2161,6 +2218,8 @@ class RunPrompt:
             else:
                 return self._regular_response(payload, start_time)
 
+        except UnavailableModelError:
+            raise
         except Exception as e:
             # Build context for error logging
             context = ErrorContext(
@@ -2234,13 +2293,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -2738,6 +2791,8 @@ class RunPrompt:
                 )
             else:
                 return await sync_to_async(self._regular_response)(payload, start_time)
+        except UnavailableModelError:
+            raise
         except Exception as e:
             # Build context for error logging
             context = ErrorContext(
@@ -3164,6 +3219,8 @@ class RunPrompt:
 
         Enable via environment variable: USE_NEW_RUNPROMPT_HANDLERS=true
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3182,15 +3239,13 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context
@@ -3204,6 +3259,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3220,12 +3276,22 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
+
+            if key_entry is not None:
+                record_auth_success(key_entry)
 
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3241,6 +3307,12 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                record_auth_failure(key_entry, auth_error.__class__.__name__)
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     async def _litellm_response_async_new(
@@ -3260,6 +3332,8 @@ class RunPrompt:
 
         NOTE: Uses 'type' parameter (NOT 'run_type') - must preserve this for backward compatibility.
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3280,15 +3354,13 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context
@@ -3303,6 +3375,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3319,12 +3392,22 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
+
+            if key_entry is not None:
+                await sync_to_async(record_auth_success)(key_entry)
 
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3340,6 +3423,14 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                await sync_to_async(record_auth_failure)(
+                    key_entry, auth_error.__class__.__name__
+                )
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     # =========================================================================

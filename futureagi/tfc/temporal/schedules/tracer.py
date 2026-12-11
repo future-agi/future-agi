@@ -5,13 +5,30 @@ These replace the Celery Beat schedules for tracer tasks.
 """
 
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.utils.env import env_int
 
 # Tracer schedules (migrated from Celery Beat)
 TRACER_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
+        schedule_id="sweep-feed-escalations",
+        activity_name="sweep_feed_escalations",
+        interval_seconds=300,
+        queue="tasks_s",
+        description="Confirm finding-volume escalation and recover quiet Feed issues",
+    ),
+    ScheduleConfig(
+        schedule_id="cleanup-derived-metric-snapshots",
+        activity_name="tracer.cleanup_derived_metric_snapshots",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Resume durable metric erasure and queued snapshot captures",
+    ),
+    ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Process pending inline evaluations",
     ),
@@ -59,21 +76,25 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
         schedule_id="check-alerts",
         activity_name="check_alerts",
-        interval_seconds=60,
+        interval_seconds=env_int("FI_SCHEDULE_CHECK_ALERTS_SECONDS", 60, minimum=1),
         queue="tasks_l",
         description="Check and process alert monitors",
     ),
     ScheduleConfig(
         schedule_id="drain-feed-alerts",
         activity_name="drain_feed_alerts",
-        interval_seconds=30,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS", 30, minimum=1
+        ),
         queue="tasks_s",
         description="Dispatch committed Error Feed alerts to Slack",
     ),
     ScheduleConfig(
         schedule_id="run-evals-on-spans",
         activity_name="run_evals_on_spans",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Run evaluations on observation spans",
     ),
@@ -92,3 +113,17 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         description="Fetch logs from observability providers (VAPI, Retell, etc.)",
     ),
 ]
+
+# Enrolled projects still need policy expiry and physical debt cleanup when the
+# rollout is disabled. Admission restricts those reservations to privacy work.
+TRACER_SCHEDULES.append(
+    ScheduleConfig(
+        schedule_id="dispatch-derived-metrics",
+        activity_name="tracer.dispatch_derived_metrics",
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS", 60, minimum=1
+        ),
+        queue="tasks_s",
+        description="Dispatch metric refresh or mandatory source-policy cleanup",
+    )
+)

@@ -4,7 +4,10 @@ import os
 import re
 import traceback
 import uuid
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from functools import update_wrapper
 from typing import Any
 
 import chevron
@@ -12,21 +15,48 @@ import litellm
 import structlog
 import yaml
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.http import Http404
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2 import Environment, nodes, pass_environment, pass_eval_context
+from jinja2.compiler import CodeGenerator, Frame, optimizeconst
+from jinja2.filters import (
+    do_center,
+    do_format,
+    do_indent,
+    do_join,
+    do_replace,
+    do_truncate,
+    do_wordwrap,
+    make_attrgetter,
+)
+from jinja2.nodes import EvalContext
+from jinja2.runtime import Context
+from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
+from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import Organization
+from accounts.utils import get_request_organization
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
     ModelListResponseSerializer,
+)
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -37,7 +67,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
@@ -107,6 +137,7 @@ from tfc.utils.error_codes import (
     get_specific_error_message,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
@@ -132,7 +163,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -186,7 +218,45 @@ def _extract_tool_ids(tools):
     return tool_ids
 
 
+def _resolve_tools_for_request(request, tools):
+    """Resolve the complete tool selection within the request's active scope."""
+    error_message = "One or more tools are unavailable for this workspace."
+    tool_ids = _extract_tool_ids(tools)
+    if len(tool_ids) != len(tools or []):
+        raise ValueError(error_message)
+    try:
+        requested_ids = {uuid.UUID(str(tool_id)) for tool_id in tool_ids}
+    except ValueError:
+        raise ValueError(error_message) from None
+    if not requested_ids:
+        return []
+
+    organization = _request_organization(request)
+    if not organization:
+        raise ValueError(error_message)
+    resolved_tools = list(
+        Tools.objects.filter(
+            _request_workspace_filter(request),
+            id__in=requested_ids,
+            organization=organization,
+            deleted=False,
+        )
+    )
+    if {tool.id for tool in resolved_tools} != requested_ids:
+        raise ValueError(error_message)
+    return resolved_tools
+
+
 PROVIDERS_WITH_JSON = ["vertex_ai", "azure", "bedrock", "sagemaker"]
+
+
+class _DisallowedProviderKeyFields(Exception):
+    """A provider key config is refused on save, with a fixed message."""
+
+    def __init__(self, message=DISALLOWED_CREDENTIAL_FIELDS):
+        self.message = message
+        super().__init__(message)
+
 
 # Re-export for backward compatibility - prefer importing from column_utils directly
 from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
@@ -200,16 +270,31 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    # def get_queryset(self):
-    #     return ApiKey.objects.filter(organization=getattr(self.request, "organization", None) or self.request.user.organization)
+    def _key_scope(self):
+        """The authorized organization and workspace, or None for no access."""
+        request = self.request
+        if not request.user.is_authenticated:
+            return None
+        organization = get_request_organization(request)
+        workspace = getattr(request, "workspace", None)
+        if organization is None:
+            return None
+        if workspace is None:
+            if not request.user.has_global_workspace_access(organization):
+                return None
+        elif workspace.organization_id != organization.pk:
+            return None
+        return {"organization": organization, "workspace": workspace}
 
     def get_queryset(self):
-        queryset = ApiKey.objects.filter(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
-        # The decryption will happen automatically through the model's __init__ method
-        return queryset
+        scope = self._key_scope()
+        if scope is None:
+            return ApiKey.no_workspace_objects.none()
+        keys = ApiKey.no_workspace_objects.filter(organization=scope["organization"])
+        workspace = scope["workspace"]
+        if workspace is not None:
+            keys = keys.filter(workspace_q(workspace, "workspace", ApiKey))
+        return keys
 
     def _provider_uses_json_config(self, provider):
         return any(
@@ -217,26 +302,51 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             for json_provider in PROVIDERS_WITH_JSON
         )
 
-    def _request_workspace(self, request):
-        return getattr(request, "workspace", None)
-
-    def _save_context(self, request):
-        context = {
-            "organization": getattr(request, "organization", None)
-            or request.user.organization
-        }
-        workspace = self._request_workspace(request)
-        if workspace is not None:
-            context["workspace"] = workspace
-        return context
+    def _check_stored_provider_key(self, provider, instance):
+        """An update that keeps the stored credential (for example one that
+        only changes the provider) must leave a credential usable for the
+        effective provider."""
+        stored_json = instance.actual_json
+        if self._provider_uses_json_config(provider):
+            if isinstance(stored_json, dict) and stored_json:
+                if disallowed_credential_fields(stored_json):
+                    raise _DisallowedProviderKeyFields()
+                error = custom_model_credential_error(provider, stored_json)
+            else:
+                error = plain_key_credential_error(provider, instance.actual_key)
+        elif isinstance(stored_json, dict) and stored_json:
+            error = API_KEY_REQUIRED
+        else:
+            error = plain_key_credential_error(provider, instance.actual_key)
+        if error:
+            raise _DisallowedProviderKeyFields(error)
 
     def _normalize_provider_key_payload(self, data, instance=None):
         payload = data.copy() if hasattr(data, "copy") else dict(data)
         provider = payload.get("provider") or getattr(instance, "provider", None)
 
         if not self._provider_uses_json_config(provider):
-            if "key" in payload:
+            # These providers take a plain key; a config_json sent with one is
+            # checked for refused settings, then never stored.
+            config_json = payload.get("config_json")
+            if isinstance(config_json, str):
+                try:
+                    config_json = json.loads(config_json)
+                except json.JSONDecodeError:
+                    config_json = None
+            if disallowed_credential_fields(config_json):
+                raise _DisallowedProviderKeyFields()
+            if is_secret_reference(payload.get("key")):
+                raise _DisallowedProviderKeyFields()
+            if instance is None:
+                # A new key must be a usable plain key for this provider.
+                error = plain_key_credential_error(provider, payload.get("key"))
+                if error:
+                    raise _DisallowedProviderKeyFields(error)
+            if "key" in payload or "config_json" in payload:
                 payload["config_json"] = None
+            elif instance is not None:
+                self._check_stored_provider_key(provider, instance)
             return payload
 
         has_config_json = "config_json" in payload and payload.get(
@@ -248,6 +358,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         has_key = "key" in payload and payload.get("key") not in (None, "")
 
         if not has_config_json and not has_key:
+            if instance is None:
+                # A new JSON key must carry its provider's credentials.
+                raise _DisallowedProviderKeyFields(
+                    custom_model_credential_error(provider, {}) or API_KEY_REQUIRED
+                )
+            self._check_stored_provider_key(provider, instance)
             return payload
 
         config_json = (
@@ -260,6 +376,15 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             isinstance(value, dict) for value in config_json.values()
         ):
             raise ValidationError("Invalid JSON format for config_json")
+        # Settings that would pick the platform's identity or reroute the call
+        # are refused when saved; run time drops them from older keys.
+        if disallowed_credential_fields(config_json):
+            raise _DisallowedProviderKeyFields()
+        # A JSON key must hold its provider's own credentials (for Vertex AI a
+        # service account key); otherwise calls would run on the environment.
+        credential_error = custom_model_credential_error(provider, config_json)
+        if credential_error:
+            raise _DisallowedProviderKeyFields(credential_error)
 
         payload["config_json"] = config_json
         payload["key"] = None
@@ -276,8 +401,13 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def create(self, request, *args, **kwargs):
+        scope = self._key_scope()
+        if scope is None:
+            return self._gm.forbidden_response("Cannot save a key at this scope.")
         try:
             payload = self._normalize_provider_key_payload(request.data)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -285,43 +415,33 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if serializer.is_valid():
             validated_data = serializer.validated_data
 
-            # First try to get existing API key
+            # First try to get the existing key saved at exactly this scope. A
+            # workspace save never touches the organization-level key (NULL
+            # workspace) that other workspaces fall back to.
             try:
-                config_json = validated_data.get("config_json")
-                api_key = (
-                    self.get_queryset()
-                    .filter(
-                        provider=validated_data.get("provider"),
+                lookup = {"provider": validated_data["provider"], **scope}
+                with transaction.atomic():
+                    # Saves in one organization take turns on its row, so a
+                    # second save for the same provider and scope finds the
+                    # key the first one wrote and updates it.
+                    Organization.objects.select_for_update().get(
+                        pk=scope["organization"].pk
                     )
-                    .first()
-                )
-                if api_key:
-                    # Update existing key
-                    if config_json:
-                        api_key.config_json = config_json
-                        api_key.key = None
+                    api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    if api_key is None:
+                        api_key = ApiKey(**lookup)
                     else:
-                        api_key.key = validated_data.get("key")
-                        api_key.config_json = None
+                        # A replaced key starts healthy.
+                        for field, value in cleared_auth_state().items():
+                            setattr(api_key, field, value)
+                    api_key.config_json = validated_data.get("config_json") or None
+                    api_key.key = (
+                        None if api_key.config_json else validated_data.get("key")
+                    )
                     api_key.user = request.user
-                    workspace = self._request_workspace(request)
-                    if workspace is not None:
-                        api_key.workspace = workspace
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
                     api_key.save()
-                else:
-                    # Create new key if not found
-                    create_data = {
-                        "provider": validated_data.get("provider"),
-                        "user": request.user,
-                        **self._save_context(request),
-                    }
-                    if config_json:
-                        create_data["config_json"] = config_json
-                    else:
-                        create_data["key"] = validated_data.get("key")
-                    api_key = ApiKey.objects.create(
-                        **create_data,
-                    )
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -334,11 +454,37 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
+    def _org_key_refusal(self, request, instance):
+        """Every workspace falls back to the organization-level key (no
+        workspace), so only an organization admin may change or remove it."""
+        from tfc.constants.levels import Level
+
+        if instance.workspace_id is not None:
+            return None
+        level = request.user.get_membership_level(instance.organization)
+        if level is not None and level >= Level.ADMIN:
+            return None
+        return self._gm.forbidden_response(
+            "Only an organization admin can change the organization-wide key."
+        )
+
     def perform_update(self, serializer):
-        serializer.save(**self._save_context(self.request))
+        # An update keeps the key's own scope: the organization-level key (no
+        # workspace) is never moved into the workspace that edits it, neither
+        # here nor by the save signals that fill an empty workspace.
+        if serializer.instance.workspace_id is None:
+            serializer.instance.disable_auto_workspace_assignment = True
+        if replaces_saved_key(self.request.data):
+            # A replaced key starts healthy; a metadata-only edit keeps state.
+            serializer.save(**cleared_auth_state())
+        else:
+            serializer.save()
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -364,6 +510,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=False)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -375,6 +523,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=True)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -388,6 +538,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         and excludes it from the default manager (`objects`) queries.
         """
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        if instance.workspace_id is None:
+            instance.disable_auto_workspace_assignment = True
         instance.delete()
         return self._gm.success_response("success")
 
@@ -436,12 +591,345 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-# Jinja2 environment (reusable, sandboxed for security)
-_jinja2_env = SandboxedEnvironment()
+_MAX_JINJA_RENDER_CHARS = 1_000_000
+
+# Values whose size grows with "+" and "*" in a template.
+_SIZED_VALUE_TYPES = (str, list, tuple)
+# The part of a printf-style conversion after "%" and any "(key)":
+# flags, width, precision, length modifier and conversion character.
+_PRINTF_CONVERSION = re.compile(
+    r"[-+ #0]*(\*|[0-9]+)?(?:\.(\*|[0-9]*))?[hlL]?(.?)", re.DOTALL
+)
+_FORMAT_SPEC_NUMBER = re.compile(r"\d+")
+
+
+class PromptRenderLimitError(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
+
+
+def _check_render_size(size: int) -> None:
+    if size > _MAX_JINJA_RENDER_CHARS:
+        raise PromptRenderLimitError()
+
+
+def _check_render_size_text(digits: str) -> None:
+    """Check a width or precision written as digits in a format string."""
+    digits = digits.lstrip("0")
+    if len(digits) > len(str(_MAX_JINJA_RENDER_CHARS)):
+        raise PromptRenderLimitError()
+    _check_render_size(int(digits or "0"))
+
+
+def _check_printf_widths(template: str, values: Any) -> None:
+    """Keep printf-style widths and precisions within the render limit."""
+    args = values if isinstance(values, tuple) else (values,)
+    arg_index = 0
+    start = template.find("%")
+    while start >= 0:
+        position = start + 1
+        if template.startswith("(", position):
+            # Mapping key: skip to its matching close parenthesis.
+            depth = 0
+            while position < len(template):
+                if template[position] == "(":
+                    depth += 1
+                elif template[position] == ")":
+                    depth -= 1
+                position += 1
+                if not depth:
+                    break
+        match = _PRINTF_CONVERSION.match(template, position)
+        if match is None:
+            return
+        width, precision, conversion = match.groups()
+        for size in (width, precision):
+            if size == "*":
+                star_value = args[arg_index] if arg_index < len(args) else None
+                if isinstance(star_value, int):
+                    _check_render_size(abs(star_value))
+                arg_index += 1
+            elif size:
+                _check_render_size_text(size)
+        if conversion != "%":
+            arg_index += 1
+        start = template.find("%", match.end())
+
+
+def _bounded_format_filter(value: Any, *args: Any, **kwargs: Any) -> str:
+    _check_printf_widths(soft_str(value), kwargs or args)
+    return do_format(value, *args, **kwargs)
+
+
+class _BoundedFormatter(SandboxedFormatter):
+    """Sandboxed str.format with widths and precisions within the limit."""
+
+    def format_field(self, value: Any, format_spec: str) -> Any:
+        for digits in _FORMAT_SPEC_NUMBER.findall(str(format_spec)):
+            _check_render_size_text(digits)
+        return super().format_field(value, format_spec)
+
+
+class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
+    pass
+
+
+def _text_size(value: Any) -> int:
+    return len(value) if isinstance(value, str) else len(soft_str(value))
+
+
+def _measured_size(value: Any) -> int:
+    """Text size of a value, counting the items of containers recursively.
+
+    A string counts its length. A number counts its digits. A JSON cell counts
+    the text it was stored with, which is what it prints. A container counts
+    its leaves, each at least one, so a container of empty containers still
+    grows with its element count. Measuring stops as soon as the total passes
+    the render limit, so the measure itself stays bounded. Any other object
+    counts one; its text form is not built.
+    """
+    limit = _MAX_JINJA_RENDER_CHARS
+    total = 0
+    steps = 0
+    stack: list[tuple[Any, bool]] = [(value, True)]
+    while stack:
+        item, top = stack.pop()
+        steps += 1
+        if total > limit or steps > 2 * limit + 2:
+            return limit + 1
+        if isinstance(item, str):
+            total += len(item) if top else max(1, len(item))
+        elif isinstance(item, int):
+            bits = item.bit_length()
+            # Exact text length for ordinary numbers; an upper bound for long ones.
+            total += len(str(item)) if bits <= 64 else bits * 30103 // 100000 + 2
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            if item:
+                stack.extend((child, False) for child in item)
+            elif not top:
+                total += 1
+        elif isinstance(item, JsonStr):
+            # A JSON cell is printed as the text it was stored with.
+            size = _text_size(item._raw)
+            total += size if top else max(1, size)
+        elif isinstance(item, dict):
+            if item:
+                for key, child in item.items():
+                    stack.append((key, False))
+                    stack.append((child, False))
+            elif not top:
+                total += 1
+        elif not top:
+            total += 1
+    return total
+
+
+def _check_width(width: Any) -> None:
+    if isinstance(width, int):
+        _check_render_size(width)
+
+
+@pass_eval_context
+def _bounded_replace(
+    eval_ctx: EvalContext, s: Any, old: Any, new: Any, count: Any = None
+) -> Any:
+    text, target, other = soft_str(s), soft_str(old), soft_str(new)
+    matches = text.count(target) if target else len(text) + 1
+    if isinstance(count, int) and count >= 0:
+        matches = min(matches, count)
+    # Escaping can lengthen each character up to six times.
+    scale = 6 if eval_ctx.autoescape or eval_ctx.volatile else 1
+    growth = matches * max(0, len(other) - len(target))
+    _check_render_size(scale * (len(text) + growth))
+    return do_replace(eval_ctx, s, old, new, count)
+
+
+def _bounded_center(value: Any, width: Any = 80) -> str:
+    _check_width(width)
+    return do_center(value, width)
+
+
+def _bounded_indent(s: Any, width: Any = 4, *args: Any, **kwargs: Any) -> Any:
+    text = soft_str(s)
+    pad = width if isinstance(width, int) else _text_size(width)
+    _check_render_size(len(text) + max(pad, 0) * (text.count("\n") + 1))
+    return do_indent(s, width, *args, **kwargs)
+
+
+@pass_environment
+def _bounded_wordwrap(
+    environment: Environment,
+    s: Any,
+    width: Any = 79,
+    break_long_words: bool = True,
+    wrapstring: Any = None,
+    break_on_hyphens: bool = True,
+) -> str:
+    _check_width(width)
+    text = soft_str(s)
+    separator = environment.newline_sequence if wrapstring is None else wrapstring
+    step = width if isinstance(width, int) and width > 0 else 1
+    lines = len(text) // step + text.count("\n") + 1
+    _check_render_size(len(text) + lines * _text_size(separator))
+    return do_wordwrap(
+        environment, s, width, break_long_words, wrapstring, break_on_hyphens
+    )
+
+
+@pass_environment
+def _bounded_truncate(
+    environment: Environment,
+    s: Any,
+    length: Any = 255,
+    killwords: bool = False,
+    end: Any = "...",
+    leeway: Any = None,
+) -> str:
+    _check_width(length)
+    _check_render_size(_text_size(end))
+    return do_truncate(environment, s, length, killwords, end, leeway)
+
+
+@pass_eval_context
+def _bounded_join(
+    eval_ctx: EvalContext, value: Any, d: Any = "", attribute: Any = None
+) -> Any:
+    getter: Callable[[Any], Any] = (
+        (lambda item: item)
+        if attribute is None
+        else make_attrgetter(eval_ctx.environment, attribute)
+    )
+    separator = _text_size(d)
+    items: list[Any] = []
+    total = 0
+    for item in value:
+        items.append(item)
+        total += _measured_size(getter(item)) + separator
+        _check_render_size(total)
+    return do_join(eval_ctx, items, d, attribute)
+
+
+class _BoundedCodeGenerator(CodeGenerator):
+    """Checks the size of "~" joins and of each printed value before it is built."""
+
+    def _output_child_pre(
+        self,
+        node: nodes.Expr,
+        frame: Frame,
+        finalize: CodeGenerator._FinalizeInfo,
+    ) -> None:
+        if frame.eval_ctx.volatile:
+            convert = "(escape if context.eval_ctx.autoescape else str)"
+        elif frame.eval_ctx.autoescape:
+            convert = "escape"
+        else:
+            convert = "str"
+        self.write(f"environment.bounded_text({convert}, ")
+        if finalize.src is not None:
+            self.write(finalize.src)
+
+    @optimizeconst
+    def visit_Concat(self, node: nodes.Concat, frame: Frame) -> None:
+        if frame.eval_ctx.volatile:
+            join = "(markup_join if context.eval_ctx.volatile else str_join)"
+        elif frame.eval_ctx.autoescape:
+            join = "markup_join"
+        else:
+            join = "str_join"
+        self.write(f"environment.bounded_join({join}, (")
+        for part in node.nodes:
+            self.visit(part, frame)
+            self.write(", ")
+        self.write("))")
+
+
+class _PromptSandbox(SandboxedEnvironment):
+    """Sandbox that keeps values built by a template within the render limit."""
+
+    intercepted_binops = frozenset({"*", "+", "%"})
+    code_generator_class = _BoundedCodeGenerator
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.filters["format"] = _bounded_format_filter
+        self.filters["replace"] = _bounded_replace
+        self.filters["center"] = _bounded_center
+        self.filters["indent"] = _bounded_indent
+        self.filters["wordwrap"] = _bounded_wordwrap
+        self.filters["truncate"] = _bounded_truncate
+        self.filters["join"] = _bounded_join
+        # Compiled templates join every captured body (set blocks, filter
+        # blocks, macro and caller bodies) with environment.concat.
+        self.concat = self._bounded_concat  # type: ignore[method-assign]
+
+    def _bounded_concat(self, parts: Iterable[str]) -> str:
+        collected: list[str] = []
+        total = 0
+        for part in parts:
+            collected.append(part)
+            total += len(part)
+            _check_render_size(total)
+        return "".join(collected)
+
+    def bounded_join(
+        self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
+    ) -> Any:
+        _check_render_size(sum(_measured_size(part) for part in parts))
+        return join(parts)
+
+    def bounded_text(self, convert: Callable[[Any], str], value: Any) -> str:
+        _check_render_size(_measured_size(value))
+        return convert(value)
+
+    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
+        if operator == "*":
+            value, count = left, right
+            if isinstance(right, _SIZED_VALUE_TYPES):
+                value, count = right, left
+            if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
+                _check_render_size(_measured_size(value) * count)
+        elif operator == "+":
+            if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
+                _check_render_size(_measured_size(left) + _measured_size(right))
+        elif operator == "%" and isinstance(left, str):
+            _check_printf_widths(left, right)
+        elif operator == "%" and isinstance(left, (bytes, bytearray)):
+            # latin-1 maps each byte to one character, so positions match.
+            _check_printf_widths(left.decode("latin-1"), right)
+        return super().call_binop(context, operator, left, right)
+
+    def wrap_str_format(self, value: Any) -> Callable[..., str] | None:
+        if super().wrap_str_format(value) is None:
+            return None
+        template: str = value.__self__
+        formatter = (
+            _BoundedEscapeFormatter(self, escape=template.escape)
+            if isinstance(template, Markup)
+            else _BoundedFormatter(self)
+        )
+        is_format_map = value.__name__ == "format_map"
+
+        def wrapper(*args: Any, **kwargs: Any) -> str:
+            if not is_format_map:
+                return type(template)(formatter.vformat(template, args, kwargs))
+            if kwargs or len(args) != 1:
+                raise TypeError("format_map() takes exactly one argument")
+            return type(template)(formatter.vformat(template, (), args[0]))
+
+        return update_wrapper(wrapper, value)
+
+
+_jinja2_env = _PromptSandbox()
+
+
+class TemplateRenderError(ValueError):
+    def __init__(self, category: str):
+        self.category = category
+        super().__init__(f"Template rendering failed: {category}.")
 
 
 def render_template(
-    template_str: str, context: dict, template_format: str = None
+    template_str: str, context: dict, template_format: str | None = None
 ) -> str:
     """
     Render a template string with the given context.
@@ -458,11 +946,15 @@ def render_template(
     if not template_str:
         return template_str or ""
 
-    if template_format is None:
+    if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
-        return template_str.format(**context)
+        from tfc.utils.named_field_template import render_named_fields
+
+        # Named fields only: no attribute access, conversions or nested specs,
+        # so a saved template reads only the row data in ``context``.
+        return render_named_fields(template_str, context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         return chevron.render(template_str, context)
@@ -483,7 +975,15 @@ def render_template(
                 processed = processed.replace(
                     "{{ " + stripped + " }}", str(context.get(stripped, ""))
                 )
-        return _jinja2_env.from_string(processed).render(**safe_ctx)
+        remaining = _MAX_JINJA_RENDER_CHARS
+        chunks = []
+        for chunk in _jinja2_env.from_string(processed).generate(**safe_ctx):
+            if len(chunk) > remaining:
+                raise PromptRenderLimitError()
+            if chunk:
+                remaining -= len(chunk)
+                chunks.append(chunk)
+        return "".join(chunks)
 
     else:
         raise ValueError(
@@ -508,17 +1008,12 @@ def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
     try:
-        media_error = None
-        # Debug: Log input messages to see what template we're processing
-        logger.info(f"populate_placeholders called with messages: {messages}")
-
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
 
         # Create context for Handlebars with proper nesting
         context: dict[str, Any] = {}
         column_info = {}  # For image handling
-        raw_values = {}  # For debugging
 
         # Collect column values
         for column_id in column_ids:
@@ -531,11 +1026,6 @@ def populate_placeholders(
 
                     if not cell:
                         continue
-
-                    # Store raw values for debugging
-                    raw_values[column.name] = (
-                        cell.value if cell.value is not None else ""
-                    )
 
                     # Store column info for image handling
                     column_info[column_id] = {
@@ -582,82 +1072,86 @@ def populate_placeholders(
                     # Store at sanitized column_id level (hyphens -> underscores for Jinja2)
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
-
-                    # Debug: Log what we're adding to context
-                    logger.info(
-                        f"Added to context: column_name={column.name}, data_type={column.data_type}, "
-                        f"value_type={type(cell_value).__name__}, "
-                        f"value_preview={str(cell_value)[:100] if cell_value else 'None'}"
-                    )
             except Exception as e:
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
                 continue
 
-        # Debug: Log final context structure
-        logger.info(f"Final context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.info(
-                    f"Context['{key}'] is a dict with keys: {list(value.keys())}"
+        # All named-field paths must exist before the first part is formatted.
+        image_counter = 0
+        prepared_texts = None
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            prepared_texts = _prepare_named_texts(
+                messages,
+                column_info,
+                context,
+                image_counter,
+            )
+        processed_messages = []
+        for message in messages:
+            content = message.get("content")
+            processed_content = []
+
+            if isinstance(content, list):
+                processed_content = process_list_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
+                )
+            elif isinstance(content, str):
+                processed_content = process_string_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
                 )
 
-        # Process messages
-        image_counter = 0
-        processed_messages = []
-        try:
-            for message in messages:
-                content = message.get("content")
-                processed_content = []
+            if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
+                if isinstance(content, str):
+                    processed_content = [{"type": "text", "text": content}]
+                elif isinstance(content, list):
+                    processed_content = content
 
-                if isinstance(content, list):
-                    processed_content = process_list_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
-                elif isinstance(content, str):
-                    processed_content = process_string_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
+            # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
+            processed_messages.append({**message, "content": processed_content})
 
-                # If no content was processed, keep original
-                if not processed_content:
-                    if isinstance(content, str):
-                        processed_content = [{"type": "text", "text": content}]
-                    elif isinstance(content, list):
-                        processed_content = content
+        return processed_messages
 
-                # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
-                processed_messages.append({**message, "content": processed_content})
-
-            return processed_messages
-
-        except ValueError as e:
-            media_error = True
-            raise e
-
-    except Exception as e:
-        if media_error:
-            raise e
-        else:
-            traceback.print_exc()
-            logger.exception(f"Fatal error processing messages: {e}")
-            # Return original messages as fallback
-            return messages
+    except TemplateRenderError as error:
+        logger.error(
+            "template_render_failed",
+            category=error.category,
+            dataset_id=str(dataset_id),
+            row_id=str(row_id),
+            column_id=str(col_id),
+        )
+        raise
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format message recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("message_processing_failed", category=type(error).__name__)
+        return messages
 
 
 def process_list_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -672,6 +1166,7 @@ def process_list_content(
                 image_counter,
                 model_name,
                 template_format=template_format,
+                prepared_texts=prepared_texts,
             )
             processed_content.extend(text_segments)
         else:
@@ -690,9 +1185,16 @@ def process_list_content(
 
 
 def process_string_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
-    """Process string-type content with proper media handling"""
+    """Process string-type content with proper media handling."""
     return process_text_with_media(
         content,
         column_info,
@@ -700,21 +1202,19 @@ def process_string_content(
         image_counter,
         model_name,
         template_format=template_format,
+        prepared_texts=prepared_texts,
     )
 
 
-def process_text_with_media(
-    text, column_info, context, image_counter, model_name, template_format=None
-):
-    """Process text content, handling both templates and media placeholders"""
-    try:
-        # Get the text and fix doubled-up quotes
-        text = fix_double_quotes(text)
-        image_markers = {}
+@dataclass
+class _PreparedText:
+    text: str
+    image_markers: dict = field(default_factory=dict)
+    pdf_url: str = ""
+    pdf_name: str = ""
 
-        is_pdf = False
-        pdf_url = ""
-        pdf_name = ""
+    def prepare(self, column_info, image_counter):
+        self.text = fix_double_quotes(self.text)
 
         # Replace image/audio placeholders with unique markers
         for col_id, info in column_info.items():
@@ -724,16 +1224,16 @@ def process_text_with_media(
                 alt_placeholder = create_placeholder(info["name"])
 
                 for ph in [placeholder, alt_placeholder]:
-                    if ph in text:
+                    if ph in self.text:
                         marker = (
                             f"__{info['data_type'].upper()}_MARKER_{uuid.uuid4()}__"
                         )
-                        image_markers[marker] = {
+                        self.image_markers[marker] = {
                             "url": info["value"],
                             "counter": image_counter,
                             "type": info["data_type"],
                         }
-                        text = text.replace(ph, marker)
+                        self.text = self.text.replace(ph, marker)
                         image_counter += 1
 
             if info["data_type"] == "document" and info["value"]:
@@ -741,16 +1241,13 @@ def process_text_with_media(
                 placeholder = create_placeholder(col_id)
                 alt_placeholder = create_placeholder(info["name"])
 
-                if placeholder in text or alt_placeholder in text:
-                    is_pdf = True
-                    pdf_url = info["value"]
-                    pdf_name = info["name"]
+                if placeholder in self.text or alt_placeholder in self.text:
+                    self.pdf_url = info["value"]
+                    self.pdf_name = info["name"]
 
                     # Replace both UUID and column name placeholders
-                    if placeholder in text:
-                        text = text.replace(placeholder, info["name"])
-                    if alt_placeholder in text:
-                        text = text.replace(alt_placeholder, info["name"])
+                    self.text = self.text.replace(placeholder, self.pdf_name)
+                    self.text = self.text.replace(alt_placeholder, self.pdf_name)
 
             # Handle multiple images (images data type)
             if info["data_type"] == "images" and info["value"]:
@@ -771,50 +1268,83 @@ def process_text_with_media(
                             f"{{{{{col_id}[{idx}]}}}}",
                         ]
                         for ph in indexed_patterns:
-                            if ph in text:
+                            if ph in self.text:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
-                                text = text.replace(ph, marker)
+                                self.text = self.text.replace(ph, marker)
                                 image_counter += 1
 
                     # Handle full array syntax: {{column}} - include ALL images
                     placeholder = create_placeholder(col_id)
                     alt_placeholder = create_placeholder(info["name"])
                     for ph in [placeholder, alt_placeholder]:
-                        if ph in text:
+                        if ph in self.text:
                             # Create markers for ALL images in array
                             all_markers = ""
                             for img_url in images_list:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
                                 all_markers += marker
                                 image_counter += 1
-                            text = text.replace(ph, all_markers)
+                            self.text = self.text.replace(ph, all_markers)
                 except json.JSONDecodeError:
-                    logger.warning(f"Failed to parse images array for column {col_id}")
+                    logger.warning(
+                        "Failed to parse images array for column %s",
+                        col_id,
+                    )
 
-        # Debug: Log the context keys and template for troubleshooting
-        logger.debug(f"Template text (first 500 chars): {text[:500]}")
-        logger.debug(f"Context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.debug(f"Context[{key}] is dict with keys: {list(value.keys())}")
+        self.text = sanitize_uuids_in_template(self.text)
 
-        # IMPORTANT: Sanitize UUID placeholders BEFORE Jinja2 rendering
-        # UUIDs contain hyphens which Jinja2 interprets as subtraction operators
-        # e.g., {{a1b2c3d4-e5f6-...}} is parsed as "a1b2c3d4 - e5f6 - ..." (subtraction)
-        # We replace hyphens with underscores to make valid Jinja2 identifiers
-        text = sanitize_uuids_in_template(text)
-        logger.debug(f"Template after UUID sanitization: {text[:500]}")
 
+def _message_texts(messages):
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            yield content
+        elif isinstance(content, list):
+            yield from (item["text"] for item in content if "text" in item)
+
+
+def _prepare_named_texts(messages, column_info, context, image_counter):
+    """Validate the exact templates that will be rendered after media substitution."""
+    from tfc.utils.named_field_template import validate_named_fields
+
+    prepared = {}
+    for text in _message_texts(messages):
+        if text not in prepared:
+            part = _PreparedText(text)
+            part.prepare(column_info, image_counter)
+            try:
+                validate_named_fields(part.text, context)
+            except (KeyError, ValueError) as error:
+                raise TemplateRenderError(type(error).__name__) from None
+            prepared[text] = part
+    return prepared
+
+
+def process_text_with_media(
+    text,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
+):
+    """Process text content, handling both templates and media placeholders."""
+    part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
+    try:
+        if prepared_texts is None:
+            part.prepare(column_info, image_counter)
         # Render template using multi-format renderer
         # Map frontend format names to backend constants
         effective_format = template_format
@@ -822,25 +1352,26 @@ def process_text_with_media(
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
             processed_text = render_template(
-                text, context, template_format=effective_format
+                part.text,
+                context,
+                template_format=effective_format,
             )
-        except Exception as render_error:
-            logger.exception(
-                f"Template rendering failed: {render_error}. Template: {text[:200]}..."
-            )
-            # Re-raise to see full error - template syntax issue
+        except PromptRenderLimitError:
             raise
+        except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
+            if template_format != TEMPLATE_FORMAT_FSTRING:
+                # Jinja2 and Mustache text that does not parse is sent as written.
+                raise
+            raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         if re.search(uuid_pattern, processed_text, re.IGNORECASE):
-            logger.warning(
-                f"Found unreplaced UUID placeholders in processed text: {processed_text}"
-            )
+            logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
                 uuid_pattern, "", processed_text, flags=re.IGNORECASE
             )
         # Process media markers and create segments
-        if image_markers:
-            return process_media_markers(processed_text, image_markers, model_name)
+        if part.image_markers:
+            return process_media_markers(processed_text, part.image_markers, model_name)
         else:
             response = []
             # No media, just return processed text
@@ -849,15 +1380,15 @@ def process_text_with_media(
             else:
                 response.extend([{"type": "text", "text": ""}])
 
-            if is_pdf:
+            if part.pdf_url:
                 response.append(
                     handle_media(
                         {
                             "type": "pdf_url",
                             "pdf_url": {
-                                "url": pdf_url,
-                                "pdf_name": pdf_name,
-                                "file_name": pdf_name,
+                                "url": part.pdf_url,
+                                "pdf_name": part.pdf_name,
+                                "file_name": part.pdf_name,
                             },
                         },
                         model_name,
@@ -865,24 +1396,24 @@ def process_text_with_media(
                 )
 
             return response
-    except ValueError as e:
-        logger.exception(f"Error VALUEERROR text with media: {e}")
-        raise e
-    except Exception as e:
-        logger.exception(f"Error processing text with media: {e}")
-        logger.exception(f"Template text: {text[:200]}...")
-        logger.exception(f"Context keys: {list(context.keys())}")
-        # Fallback to original text
-        response = [{"type": "text", "text": text}]
-        if is_pdf:
+    except PromptRenderLimitError:
+        raise
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format media recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("text_media_processing_failed", category=type(error).__name__)
+        response = [{"type": "text", "text": part.text}]
+        if part.pdf_url:
             response.append(
                 handle_media(
                     {
                         "type": "pdf_url",
                         "pdf_url": {
-                            "url": pdf_url,
-                            "pdf_name": pdf_name,
-                            "file_name": pdf_name,
+                            "url": part.pdf_url,
+                            "pdf_name": part.pdf_name,
+                            "file_name": part.pdf_name,
                         },
                     },
                     model_name,
@@ -1090,14 +1621,10 @@ class LitellmAPIView(CreateAPIView):
         )
         if not dataset:
             return self._gm.not_found("Dataset not found")
-        # Retrieve tools based on the IDs from the validated data
-        tool_ids = _extract_tool_ids(validated_data.get("tools"))
-        tools = Tools.objects.filter(
-            _request_workspace_filter(request),
-            id__in=tool_ids,
-            organization=organization,
-            deleted=False,
-        )
+        try:
+            tools = _resolve_tools_for_request(request, validated_data.get("tools"))
+        except ValueError as e:
+            return self._gm.bad_request(str(e))
 
         # Use transaction to ensure atomicity
         with transaction.atomic():
@@ -1501,7 +2028,11 @@ class RunPrompts:
                 )
                 value_info["reason"] = value_info.get("data", {}).get("response")
 
-            except Exception as e:
+            except TemplateRenderError as error:
+                response = str(error)
+                value_info = {"reason": response}
+                status = CellStatus.ERROR.value
+            except Exception as e:  # noqa: BLE001 - record row execution failures
                 logger.exception(
                     "RunPrompts_process_row_error",
                     run_prompt_id=str(self.run_prompt_id),
@@ -1766,6 +2297,11 @@ class AddRunPromptColumnView(APIView):
                     "Please select a supported model."
                 )
 
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+
             output_format = config.get("output_format")
             messages = config.get("messages", [])
             if output_format != "audio":
@@ -1811,13 +2347,8 @@ class AddRunPromptColumnView(APIView):
                     dataset.column_order = column_order
                     dataset.save()
 
-                # Handle tools if provided in config
-                tools = config.get("tools", [])
                 if tools:
-                    tool_ids = [tool.get("id") for tool in tools if "id" in tool]
-                    if tool_ids:
-                        tools_queryset = Tools.objects.filter(id__in=tool_ids)
-                        run_prompter.tools.set(tools_queryset)
+                    run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
 
@@ -1914,13 +2445,11 @@ class PreviewRunPromptColumnView(APIView):
             if not rows:
                 return self._gm.bad_request(get_error_message("ROW_INDICES_NOT_EXIST"))
 
-            # Process tools if provided in config
-            tools_config = []
-            if config.get("tools"):
-                tool_ids = [tool.get("id") for tool in config["tools"] if "id" in tool]
-                if tool_ids:
-                    tools = Tools.objects.filter(id__in=tool_ids)
-                    tools_config = [tool.as_openai_tool() for tool in tools]
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+            tools_config = [tool.as_openai_tool() for tool in tools]
 
             rf = config.get("response_format")
             if rf and not isinstance(rf, dict):
@@ -1949,7 +2478,7 @@ class PreviewRunPromptColumnView(APIView):
             )
 
             responses = []
-            value_infos = {"metadata": {"usage": {}, "cost": {}}}
+            value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
             for row in rows:
                 try:
                     output_format = config.get("output_format", "string")
@@ -2008,8 +2537,7 @@ class PreviewRunPromptColumnView(APIView):
                         remaining_rows=remaining_rows,
                     )
                     responses.extend(
-                        [f"Error: {missing_provider_key_message(exc.provider)}"]
-                        * remaining_rows
+                        [f"Error: {provider_key_error_message(exc)}"] * remaining_rows
                     )
                     break
                 except Exception as e:
@@ -2081,6 +2609,11 @@ class EditRunPromptColumnView(APIView):
             # Verify column is a run prompt column
             if column.source != SourceChoices.RUN_PROMPT.value:
                 return self._gm.bad_request(get_error_message("COLUMN_IS_IN_VALID"))
+
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             # Lock the RunPrompter row to prevent race conditions
             # Use of=('self',) to avoid issues with nullable foreign keys causing outer joins
@@ -2154,16 +2687,7 @@ class EditRunPromptColumnView(APIView):
                     "run_prompt_config", run_prompter.run_prompt_config
                 )
 
-                # Handle tools update - first clear existing tools
-                run_prompter.tools.clear()
-
-                # Handle tools update if provided
-                tools = config.get("tools")
-                if tools:
-                    tool_ids = [tool.get("id") for tool in tools if "id" in tool]
-                    if tool_ids:
-                        tools_queryset = Tools.objects.filter(id__in=tool_ids)
-                        run_prompter.tools.set(tools_queryset)
+                run_prompter.tools.set(tools)
 
                 run_prompter.save()
 
@@ -2457,6 +2981,29 @@ class LiteLLMModelListView(APIView):
 
     @validated_request(
         query_serializer=ModelListQuerySerializer,
+        # DRF pagination reads the raw query string and owns page validation.
+        manual_parameters=[
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_query_param,
+                openapi.IN_QUERY,
+                description="1-based page number. The URL also accepts `last`.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+                default=1,
+            ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
+        ],
         responses={
             200: ModelListResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,

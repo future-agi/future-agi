@@ -18,6 +18,13 @@ BOUNDED_SPAN_EXPORT_PAGE_SIZE = 20
 BOUNDED_SESSION_EXPORT_PAGE_SIZE = 20
 
 
+def escape_csv_formula(value: Any) -> Any:
+    """Prefix a text cell that a spreadsheet would read as a formula."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_TRIGGERS):
+        return "'" + value
+    return value
+
+
 def _format_csv_cell(value: Any) -> Any:
     if value is None:
         return ""
@@ -31,9 +38,27 @@ def _format_csv_cell(value: Any) -> Any:
             separators=(",", ":"),
             sort_keys=isinstance(value, dict),
         )
-    if isinstance(value, str) and value.startswith(_CSV_FORMULA_TRIGGERS):
-        return "'" + value
-    return value
+    return escape_csv_formula(value)
+
+
+def _legacy_total_exceeds_rows(metadata: Mapping[str, Any], row_count: int) -> bool:
+    """Whether a page without the bounded contract counted more rows.
+
+    A legacy fallback page publishes only ``total_rows``. Without this check a
+    population larger than the exported page would end with no marker.
+    """
+
+    if any(
+        key in metadata
+        for key in ("has_more", "total_rows_is_lower_bound", "query_complete")
+    ):
+        return False
+    total_rows = metadata.get("total_rows")
+    return (
+        isinstance(total_rows, int)
+        and not isinstance(total_rows, bool)
+        and total_rows > row_count
+    )
 
 
 def bounded_page_csv_response(
@@ -59,6 +84,7 @@ def bounded_page_csv_response(
         read_metadata.get("has_more")
         or read_metadata.get("total_rows_is_lower_bound")
         or read_metadata.get("query_complete") is False
+        or _legacy_total_exceeds_rows(read_metadata, len(page_rows))
     )
     inexact_candidates = bool(
         read_metadata.get("query_exact") is False

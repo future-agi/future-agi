@@ -88,6 +88,32 @@ func TestUsage_AliasesPreserveDetailsAndExtras(t *testing.T) {
 	}
 }
 
+func TestUsageCacheCreationRoundTrip(t *testing.T) {
+	const raw = `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":2,"provider_count":3}}`
+	var u Usage
+	if err := json.Unmarshal([]byte(raw), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.CacheCreation == nil || u.CacheCreation.OneHourTokens != 2 {
+		t.Fatal("missing one-hour count for accounting")
+	}
+	encoded, err := json.Marshal(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	var breakdown map[string]int
+	if err := json.Unmarshal(fields["cache_creation"], &breakdown); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["cache_creation_input_tokens"]) != "0" || len(breakdown) != 2 || breakdown["ephemeral_1h_input_tokens"] != 2 || breakdown["provider_count"] != 3 {
+		t.Fatalf("changed cache fields: %s", encoded)
+	}
+}
+
 func TestUsage_InvalidAliases(t *testing.T) {
 	for _, raw := range []string{`{"input_tokens":"7"}`, `{"output_tokens":1.5}`, `{"input_tokens":9223372036854775808}`, `{"output_tokens":{}}`, `{"input_tokens":`} {
 		var u Usage

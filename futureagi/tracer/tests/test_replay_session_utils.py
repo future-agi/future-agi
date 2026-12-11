@@ -22,6 +22,8 @@ from tracer.utils.replay_session import (
     get_transcripts,
 )
 
+_PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+
 
 @pytest.mark.unit
 class TestBuildTraceQuery:
@@ -607,6 +609,29 @@ class TestGetTranscriptsFromTraceQuery:
 
         assert len(result[str(trace_id)]) == 1
 
+    def test_simulator_lookup_is_pinned_to_the_rows_project(self):
+        """The same trace id can exist in another project; the simulator
+        lookup reads only the project of the trace row it answers for."""
+        trace_id = uuid.uuid4()
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = [
+            {
+                "id": trace_id,
+                "input": "Hello",
+                "output": "Hi",
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+        ]
+
+        with patch(
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+            return_value=set(),
+        ) as lookup:
+            _get_transcripts_from_trace_query(mock_queryset)
+
+        assert "project_id" in mock_queryset.values.call_args.args
+        lookup.assert_called_once_with(_PROJECT_ID, [str(trace_id)])
+
 
 @pytest.mark.unit
 class TestGetTranscriptsFromSessionQuery:
@@ -624,6 +649,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Turn 1 input",
                 "output": "Turn 1 output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": uuid.uuid4(),
@@ -631,6 +657,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Turn 2 input",
                 "output": "Turn 2 output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -670,6 +697,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "S1 Input",
                 "output": "S1 Output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": uuid.uuid4(),
@@ -677,6 +705,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "S2 Input",
                 "output": "S2 Output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -727,6 +756,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Late",
                 "output": "Late out",
                 "created_at": datetime(2025, 1, 2, tzinfo=None),
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": trace_id_early,
@@ -734,6 +764,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Early",
                 "output": "Early out",
                 "created_at": datetime(2025, 1, 1, tzinfo=None),
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -764,6 +795,130 @@ class TestGetTranscriptsFromSessionQuery:
         turns = result[str(session_id)]
         assert turns[0]["input"] == "Early"
         assert turns[1]["input"] == "Late"
+
+    @staticmethod
+    def _run_ordering(trace_rows, root_starts):
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = trace_rows
+        mock_reader = MagicMock()
+        mock_reader.per_trace_root_span_start_times.return_value = root_starts
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
+        ):
+            result = _get_transcripts_from_session_query(mock_queryset)
+        return result, mock_reader.per_trace_root_span_start_times
+
+    def test_root_span_read_is_pinned_to_the_traces_project(self):
+        """The same trace id can exist in another project, whose earlier root
+        span would decide this session's order; the CH read is pinned to the
+        project of the (tenant-filtered) trace rows, and its times win over
+        ``created_at``. The live-CH half (a foreign earlier root does not
+        decide) is in test_span_reader_tenancy_ch25.py."""
+        session_id, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": name,
+                "output": "out",
+                "created_at": created,
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+            for tid, name, created in (
+                (second, "Second", datetime(2025, 1, 1)),
+                (first, "First", datetime(2025, 1, 2)),
+            )
+        ]
+
+        result, read = self._run_ordering(
+            trace_rows,
+            {str(first): datetime(2025, 1, 3), str(second): datetime(2025, 1, 4)},
+        )
+
+        read.assert_called_once_with(
+            [str(second), str(first)], project_ids=[_PROJECT_ID]
+        )
+        assert [t["input"] for t in result[str(session_id)]] == ["First", "Second"]
+
+    def test_rows_without_a_project_skip_the_unscoped_read(self):
+        """No project to pin: no CH read at all (an empty ``project_ids``
+        reads every project); order falls back to ``created_at``."""
+        session_id, early, late = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": name,
+                "output": "out",
+                "created_at": created,
+                "project_id": None,
+            }
+            for tid, name, created in (
+                (late, "Late", datetime(2025, 1, 2)),
+                (early, "Early", datetime(2025, 1, 1)),
+            )
+        ]
+
+        result, read = self._run_ordering(trace_rows, {})
+
+        read.assert_not_called()
+        assert [t["input"] for t in result[str(session_id)]] == ["Early", "Late"]
+
+    def test_simulator_lookup_is_pinned_per_project(self):
+        """The simulator lookup runs once per project, over that project's own
+        trace rows; a row without a project is not looked up at all."""
+        other_project = "22222222-2222-4222-8222-222222222222"
+        session_id = uuid.uuid4()
+        own_a, own_b, other, unowned = (uuid.uuid4() for _ in range(4))
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": "in",
+                "output": "out",
+                "created_at": datetime(2025, 1, 1),
+                "project_id": project,
+            }
+            for tid, project in (
+                (own_a, uuid.UUID(_PROJECT_ID)),
+                (other, uuid.UUID(other_project)),
+                (own_b, uuid.UUID(_PROJECT_ID)),
+                (unowned, None),
+            )
+        ]
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = trace_rows
+        mock_reader = MagicMock()
+        mock_reader.per_trace_root_span_start_times.return_value = {}
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ) as lookup,
+        ):
+            _get_transcripts_from_session_query(mock_queryset)
+
+        calls = sorted((c.args[0], sorted(c.args[1])) for c in lookup.call_args_list)
+        assert calls == [
+            (_PROJECT_ID, sorted([str(own_a), str(own_b)])),
+            (other_project, [str(other)]),
+        ]
 
 
 # A vapi call payload as the collector stores it: a JSON string in the CH
@@ -836,12 +991,20 @@ class TestVoiceRawLogFromClickHouse:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
         trace_query = MagicMock()
-        trace_query.values_list.return_value.first.return_value = span.trace_id
+        trace_query.values_list.return_value.first.return_value = (
+            span.trace_id,
+            span.project_id,
+        )
 
         with patch(
             "tracer.services.clickhouse.v2.get_reader", return_value=mock_reader
         ):
-            return _extract_voice_trace_original_config(trace_query)
+            config = _extract_voice_trace_original_config(trace_query)
+        # The span read is pinned to the trace's own project.
+        mock_reader.list_by_trace.assert_called_once_with(
+            span.trace_id, project_id=str(span.project_id)
+        )
+        return config
 
     def test_original_config_reads_a_json_string_raw_log(self):
         span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
@@ -855,6 +1018,20 @@ class TestVoiceRawLogFromClickHouse:
         assert config["first_message"] == "Hello, how can I help?"
         assert config["contact_number"] == "+15550100001"
         assert config["model"] == "gpt-4o"
+
+    def test_a_redacted_caller_number_is_no_contact_number(self):
+        # A redacting project stores the caller's number as a token; with no
+        # phoneNumber object there is no number to replay.
+        raw_log = {
+            key: value for key, value in _VAPI_RAW_LOG.items() if key != "phoneNumber"
+        }
+        raw_log["customer"] = {"number": "<PHONE_NUMBER>"}
+        span = _ch_conversation_span(json.dumps(raw_log))
+
+        config = self._read_first_span_config(span)
+
+        assert config is not None
+        assert config["contact_number"] == ""
 
     def test_unparseable_raw_log_has_no_config(self):
         span = _ch_conversation_span("{not json")

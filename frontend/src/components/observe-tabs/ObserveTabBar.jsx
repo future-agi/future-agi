@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Divider } from "@mui/material";
+import { Box, ButtonBase, Divider, Typography } from "@mui/material";
 import {
   DndContext,
   closestCenter,
@@ -24,8 +24,9 @@ import {
 } from "src/api/project/saved-views";
 import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
-import { useSearchParams } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -37,6 +38,13 @@ import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import {
+  HUB_TABS,
+  defaultHubTab,
+  hubPath,
+} from "src/sections/insights-hub/insightsHubLinks";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 
 // Fixed default tabs — matches backend DEFAULT_TABS
 const FIXED_TABS = [
@@ -141,7 +149,18 @@ const ObserveTabBar = ({
   }, [projectSource]);
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  // With the insightsHub flag on, "Insights ↗" opens this project in the hub,
+  // on the tab the hub opens for it (Ask for voice projects, which have no
+  // Reports). It is marked when that tab's feature is denied.
+  const insightsHubEnabled = useInsightsHubEnabled();
+  const hubLinkTab = defaultHubTab(projectSource);
+  const hubLinkLocked =
+    hubLinkTab === HUB_TABS.REPORTS ? insightsDenied : instantEvalDenied;
   const { user } = useAuthContext();
+  const { canEdit } = useObserveProjectPermissions();
+  const showCreateView =
+    canEdit && canSaveView && !["insights", "query"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
     (v) => v.tab_type !== "imagine",
@@ -353,22 +372,26 @@ const ObserveTabBar = ({
 
   return (
     <Box
+      data-observe-tab-bar
       sx={{
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        flexWrap: "wrap",
         minHeight: 36,
-        gap: 1,
+        columnGap: 1,
+        rowGap: 0.75,
       }}
     >
       {/* ── Left: Tabs ── */}
       <Box
+        data-observe-tabs-group
         sx={{
           display: "flex",
           alignItems: "center",
           gap: "4px",
-          flex: 1,
-          minWidth: 0,
+          flex: "1 1 auto",
+          maxWidth: "100%",
         }}
       >
         {/* Fixed tabs — always pinned */}
@@ -379,6 +402,9 @@ const ObserveTabBar = ({
             alignItems: "center",
             gap: "4px",
             flexShrink: 0,
+            maxWidth: "100%",
+            overflowX: "auto",
+            overflowY: "hidden",
           }}
         >
           {visibleFixedTabs.map((tab) => (
@@ -397,6 +423,64 @@ const ObserveTabBar = ({
               }
             />
           ))}
+          {/* A link, not a tab: it leaves Observe for the Insights hub. Its
+              own name keeps it apart from the Insights tab. Like a tab, it
+              carries the Enterprise mark when it opens onto an upgrade gate. */}
+          {insightsHubEnabled && (
+            <CustomTooltip
+              show
+              title={
+                hubLinkLocked
+                  ? "Enterprise feature · Open in Insights hub"
+                  : "Open in Insights hub"
+              }
+              placement="bottom"
+              arrow
+              size="small"
+              type="black"
+            >
+              <ButtonBase
+                component={RouterLink}
+                to={hubPath(projectId, hubLinkTab)}
+                aria-label={
+                  hubLinkLocked
+                    ? "Open in Insights hub, Enterprise feature"
+                    : "Open in Insights hub"
+                }
+                data-insights-hub-link
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.5,
+                  height: 26,
+                  px: "5px",
+                  borderRadius: "4px",
+                  color: "text.secondary",
+                  transition: "background-color 100ms",
+                  "&:hover": {
+                    bgcolor: "background.neutral",
+                    color: "text.primary",
+                  },
+                }}
+              >
+                <Typography
+                  component="span"
+                  variant="s1"
+                  sx={{
+                    fontWeight: 500,
+                    // The same typeface as the Insights tab beside it (FixedTab).
+                    fontFamily: "'IBM Plex Sans', sans-serif",
+                    color: "inherit",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Insights
+                </Typography>
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                {hubLinkLocked && <EnterpriseMark compact />}
+              </ButtonBase>
+            </CustomTooltip>
+          )}
         </Box>
 
         {/* Divider between fixed and custom tabs */}
@@ -461,7 +545,7 @@ const ObserveTabBar = ({
         {/* Create view button — pinned after scrollable area. Insights, Query and
             pages without a list (canSaveView false) have no list config to
             save as a view. */}
-        {canSaveView && !["insights", "query"].includes(activeTab) && (
+        {showCreateView && (
           <CustomTooltip
             show
             title="Create new view"
@@ -499,12 +583,27 @@ const ObserveTabBar = ({
 
       {/* ── Right: Toolbar portal target + renderRight fallback ── */}
       <Box
-        sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}
+        data-observe-toolbar-group
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 1,
+          flexShrink: 0,
+          ml: "auto",
+          maxWidth: "100%",
+        }}
       >
         {/* Portal target — ObserveToolbar renders into this */}
         <Box
           id="observe-toolbar-slot"
-          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1,
+            maxWidth: "100%",
+          }}
         />
         {renderRight}
       </Box>
@@ -512,7 +611,7 @@ const ObserveTabBar = ({
       {/* Save View Popover — inline, anchored to "+" button */}
       <SaveViewPopover
         anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
+        open={showCreateView && Boolean(saveViewAnchor)}
         onClose={() => setSaveViewAnchor(null)}
         onSave={handleSaveViewConfirm}
         isLoading={isSavingView}

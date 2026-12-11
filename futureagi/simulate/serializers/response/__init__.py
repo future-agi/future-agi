@@ -11,7 +11,6 @@ from .agent_definition import (
 from .agent_version import (
     AgentVersionActivateResponseSerializer,
     AgentVersionCreateResponseSerializer,
-    AgentVersionDeleteResponseSerializer,
     AgentVersionListResponseSerializer,
     AgentVersionResponseSerializer,
     AgentVersionRestoreResponseSerializer,
@@ -36,6 +35,7 @@ from .run_test import (
 from .run_test_evals import (
     AddEvalConfigsResponseSerializer,
     DeleteEvalConfigResponseSerializer,
+    EvalBindingSummarySerializer,
     EvalConfigResponseSerializer,
     EvalConfigUpdateResponseSerializer,
     EvalErrorResponseSerializer,
@@ -76,6 +76,7 @@ __all__ = [
     "AddEvalConfigsResponseSerializer",
     "EvalConfigUpdateResponseSerializer",
     "DeleteEvalConfigResponseSerializer",
+    "EvalBindingSummarySerializer",
     "EvalTemplateSummarySerializer",
     "EvalSummaryResponseSerializer",
     "EvalSummaryComparisonResponseSerializer",
@@ -93,7 +94,6 @@ __all__ = [
     "AgentVersionListResponseSerializer",
     "AgentVersionCreateResponseSerializer",
     "AgentVersionActivateResponseSerializer",
-    "AgentVersionDeleteResponseSerializer",
     "AgentVersionRestoreResponseSerializer",
     "ScenarioResponseSerializer",
     "ScenarioListResponseSerializer",

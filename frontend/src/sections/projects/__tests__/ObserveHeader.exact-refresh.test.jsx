@@ -15,10 +15,18 @@ const h = vi.hoisted(() => ({
   setStorage: vi.fn(),
   observeId: "project-1",
   pathname: "/dashboard/observe/project-1/llm-tracing",
+  configureProps: null,
+  projectDetail: null,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
+  keepPreviousData: (prev) => prev,
   useMutation: h.useMutation,
+  useQuery: () => ({
+    data: { items: [], total: 0 },
+    isLoading: false,
+    isError: false,
+  }),
   useQueryClient: () => ({ invalidateQueries: h.invalidateQueries }),
 }));
 
@@ -36,8 +44,12 @@ vi.mock("src/routes/hooks/use-url-state", () => ({
   useUrlState: (_key, initial) => [initial, vi.fn()],
 }));
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ authenticated: true, role: "Owner" }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
-  useGetProjectDetails: () => ({ data: null }),
+  projectDetailQueryKey: (id) => ["project-detail", id],
+  useGetProjectDetails: () => ({ data: h.projectDetail }),
 }));
 vi.mock("../LLMTracing/common", () => ({
   useProjectList: () => ({ data: [], isLoading: false }),
@@ -76,7 +88,10 @@ vi.mock("../SharedComponents", () => {
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({
-  default: () => null,
+  default: (props) => {
+    h.configureProps = props;
+    return null;
+  },
 }));
 vi.mock("src/components/FormSearchField/FormSearchField", () => ({
   default: () => null,
@@ -90,9 +105,11 @@ const renderHeader = (refreshData = vi.fn()) => {
 describe("ObserveHeader exact aggregation refresh state", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.useMutation.mockReturnValue({ mutate: vi.fn(), isPending: false });
     h.getStorage.mockReturnValue(false);
     h.observeId = "project-1";
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = null;
   });
 
   afterEach(() => vi.useRealTimers());
@@ -169,6 +186,45 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
   });
 
+  it("does not dispatch a duplicate refresh when the owner handled it", () => {
+    const refreshData = renderHeader(vi.fn(() => true));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("dispatches the refresh when the owner refreshed rows in place", () => {
+    renderHeader(vi.fn(() => false));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refresh).toHaveBeenCalledOnce();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("refreshes rows in place after a project settings save", () => {
+    const refreshData = renderHeader();
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    h.configureProps.refreshGrid();
+
+    expect(refreshData).toHaveBeenCalledWith({ inPlace: true });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
   const setAggregationRefreshing = (sourceId, refreshing) => {
     window.dispatchEvent(
       new CustomEvent("observe-aggregation-refresh-state", {
@@ -197,7 +253,10 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     });
     expect(rowsOnly).toBeEnabled();
     fireEvent.click(rowsOnly);
-    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(refreshData).toHaveBeenCalledWith({
+      includeAggregations: false,
+      listOnly: true,
+    });
     expect(listRefresh).toHaveBeenCalledOnce();
     expect(aggregationRefresh).not.toHaveBeenCalled();
 
@@ -299,5 +358,32 @@ describe("ObserveHeader exact aggregation refresh state", () => {
         name: "Exact CSV export is temporarily unavailable",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows Agent: not linked · Link an agent in the header when the project has no linked agent", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: null,
+    };
+    renderHeader();
+
+    expect(screen.getByText("Agent: not linked")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Link an agent" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the linked agent link in the header when linked_agent is present", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: { id: "agent-42", name: "Billing Bot" },
+    };
+    renderHeader();
+
+    expect(
+      screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
+    ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
   });
 });

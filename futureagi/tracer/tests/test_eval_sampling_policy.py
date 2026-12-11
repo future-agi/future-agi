@@ -171,7 +171,7 @@ def test_query_bounds_scope_remap_and_parameterized_attributes():
     )
     with patch(
         "tracer.selectors.eval_tasks.row_resolver._build_sample_query",
-        return_value=("SELECT id FROM scoped_test_ids", {}),
+        return_value=("SELECT trace_id, id FROM scoped_test_ids", {}),
     ):
         sql, params = SamplingQuery(task, clean, "version", NOW).members()
     assert "contact' OR" not in sql
@@ -180,7 +180,13 @@ def test_query_bounds_scope_remap_and_parameterized_attributes():
     assert "s.start_time >= %(sp_start)s AND s.start_time < %(sp_end)s" in sql
     assert "created_at < %(sp_snapshot)s" in sql
     assert "fromUnixTimestamp64Nano(toInt64(_version), 'UTC')" in sql
-    assert "source_arrival < %(sp_snapshot)s" in sql
+    assert (
+        "PREWHERE project_id = %(sp_project)s AND trace_id IN ("
+        "SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s AND toStartOfHour"
+        in sql
+    )
+    assert "_version < %(sp_snapshot_ns)s" in sql
+    assert "updated_at < %(sp_snapshot)s" in sql
     assert "trace_session_id_remap" in sql and "end_user_id_remap" in sql
     assert "GROUP BY any_id" in sql  # many-old-to-one-new cannot fan out
     assert "min(r.rule_index)" in sql  # overlap belongs to first matching stratum
@@ -1336,3 +1342,134 @@ def test_session_candidate_resolution_is_full_window_bounded_and_watermarked():
         SamplingQuery(task, clean, "v", NOW).live_session_rows(
             [str(i) for i in range(1001)]
         )
+
+
+@pytest.mark.parametrize("marker", [None, "legacy", "overflow-v2", 1, True])
+def test_attribute_semantics_is_optional_but_closed_to_unknown_versions(marker):
+    with pytest.raises(InvalidSamplingPolicy, match="attribute_semantics"):
+        validate_policy(policy(attribute_semantics=marker), now=NOW)
+
+
+def test_null_quota_only_identifies_present_non_scalar_in_marked_cohort():
+    import json
+
+    def with_cell(present, value, **fields):
+        cell = json.dumps(["default", [json.dumps([present, value])]])
+        return policy(group_by=[{"key": "k"}], cell_quotas={cell: 1}, **fields)
+
+    marker = {"attribute_semantics": "overflow-v1"}
+    for present, value, fields in [(1, None, {}), (0, None, marker), (1, [], marker)]:
+        with pytest.raises(InvalidSamplingPolicy, match="Cell quota identities"):
+            validate_policy(with_cell(present, value, **fields), now=NOW)
+    assert validate_policy(with_cell(1, None, **marker), now=NOW)["cell_quotas"]
+    clean = validate_policy(with_cell(0, ""), now=NOW)
+    assert "attribute_semantics" not in clean
+    context = {"row_type": "spans", "project_id": PROJECT, "filters": {}}
+    assert policy_version(clean, **context) != policy_version(
+        {**clean, **marker}, **context
+    )
+
+
+def test_legacy_attribute_compiler_retains_exact_bound_sql_text_and_order():
+    query = SamplingQuery(_spans_task(), validate_policy(policy(), now=NOW), "v", NOW)
+    key = 'k."x"'
+    assert query.attribute({"key": key}) == (
+        "(mapContains(s.attrs_string, %(sp_value_1)s) OR mapContains(s.attrs_number, %(sp_value_1)s) OR mapContains(s.attrs_bool, %(sp_value_1)s) OR JSONHas(toJSONString(s.attributes_extra), %(sp_value_1)s))",
+        "multiIf(mapContains(s.attrs_string, %(sp_value_1)s), s.attrs_string[%(sp_value_1)s], mapContains(s.attrs_number, %(sp_value_1)s), toString(s.attrs_number[%(sp_value_1)s]), mapContains(s.attrs_bool, %(sp_value_1)s), if(s.attrs_bool[%(sp_value_1)s], 'true', 'false'), JSON_VALUE(toJSONString(s.attributes_extra), %(sp_value_2)s))",
+    )
+    assert query.params["sp_value_1"] == key
+    assert query.params["sp_value_2"] == '$."k.\\"x\\""'
+
+
+def test_overflow_compile_shares_bound_key_between_projection_and_candidate_seed():
+    key = 'input.value."part"'
+    clean = validate_policy(
+        policy(
+            attribute_semantics="overflow-v1",
+            sampling_unit="attribute",
+            unit_attribute={"key": key},
+            group_by=[{"key": key}],
+            strata=[
+                {
+                    "name": "match",
+                    "filters": [
+                        {"key": key, "op": "in", "values": [False, "", 42]},
+                        {"key": key, "op": "not_in", "values": ["null"]},
+                        {"key": key, "op": "exists"},
+                        {"key": "other", "op": "missing"},
+                    ],
+                }
+            ],
+        ),
+        now=NOW,
+    )
+    sql, params = SamplingQuery(_spans_task(), clean, "v", NOW).rows(
+        unit_ids=["attribute:x"]
+    )
+    assert key not in sql and list(params.values()).count(key) == 1
+    projected = sql.split("projected AS (", 1)[1].split("), rows AS (", 1)[0]
+    for suffix in "trhekv":
+        assert projected.count(f" AS sa_1_{suffix}") == 1
+    assert "sa_2_" not in sql
+    assert "sa_1_e AND sa_1_k AND (sa_1_v IN" in projected
+    assert "sa_1_e AND NOT (sa_1_k AND (sa_1_v IN" in projected
+    assert "JSONHas(toString(s.attributes_extra)" in projected
+    assert "if(sa_1_e AND NOT sa_1_k, '[1,null]'" in projected
+    seed = sql.split("%(sp_member_attribute_ids)s", 1)[0].rsplit(" WHERE ", 1)[-1]
+    assert "JSONExtractRaw(toString(attributes_extra)" in seed
+    assert "sa_" not in seed and "s." not in seed
+    # The same aliases from a fresh statement; no cross-request or hash-order slots.
+    assert (sql, params) == SamplingQuery(_spans_task(), clean, "v", NOW).rows(
+        unit_ids=["attribute:x"]
+    )
+
+
+@pytest.mark.parametrize("source", ["resource", "metadata"])
+def test_other_attribute_sources_keep_exact_legacy_statements(source):
+    ref = {"source": source, "key": "k"}
+    p = policy(
+        group_by=[ref], strata=[{"name": "x", "filters": [{**ref, "values": [False]}]}]
+    )
+
+    def compile_one(value):
+        return SamplingQuery(
+            _spans_task(), validate_policy(value, now=NOW), "same", NOW
+        ).preview()
+
+    assert compile_one(p) == compile_one({**p, "attribute_semantics": "overflow-v1"})
+
+
+@pytest.mark.parametrize(
+    "stripped,allowed", [(True, False), (False, False), (True, True)]
+)
+def test_rendered_budget_counts_escaped_utf8_and_fails_before_dispatch(
+    stripped, allowed
+):
+    from unittest.mock import Mock
+
+    from tracer.services.eval_tasks.sampling.errors import SamplingStatementTooLarge
+    from tracer.services.eval_tasks.sampling.query import (
+        rendered_statement_bytes,
+        stream_query,
+    )
+
+    limit = 262144 if stripped and not allowed else 2097152
+    sql = "SELECT %(x)s, %(x)s, '%%'"
+    value = "é'" * (limit // 8 + 1)
+    params = {"x": value}
+    assert rendered_statement_bytes(sql, params) == len(b"SELECT '', '', '%'") + 8 * (
+        limit // 8 + 1
+    )
+    client = Mock(
+        server_enforced_readonly=stripped,
+        allow_query_settings_with_server_readonly=allowed,
+    )
+    with patch(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        return_value=client,
+    ):
+        with pytest.raises(SamplingStatementTooLarge, match="rendered byte budget"):
+            list(
+                stream_query(sql, params, policy={"attribute_semantics": "overflow-v1"})
+            )
+    client.execute_read_block_stream.assert_not_called()

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID
 
 from django.db.models import Manager, QuerySet
@@ -31,6 +31,10 @@ from tracer.services.eval_tasks.sampling.preview_guard import (
     PreviewGuardUnavailable,
     PreviewThrottled,
     preview_slot,
+)
+from tracer.services.eval_tasks.sampling.semantics import (
+    resolve_attribute_semantics,
+    scoped_edit_filters,
 )
 from tracer.services.eval_tasks.sampling.service import (
     SamplingPreviewTooLarge,
@@ -84,6 +88,10 @@ def _error(message: str, status_code: int, **headers):
     )
 
 
+class _ReadQueryPostMarker(Protocol):
+    _read_query_post: bool
+
+
 class SamplingPreviewMixin:
     _gm: GeneralMethods
 
@@ -111,9 +119,12 @@ class SamplingPreviewMixin:
 
             from tracer.models.observation_span import EvalLogger
 
-            if EvalLogger.objects.filter(
-                eval_task_id=str(serializer.instance.id)
-            ).exists():
+            if (
+                EvalLogger.objects.filter(
+                    eval_task_id=str(serializer.instance.id)
+                ).exists()
+                or serializer.instance.sampling_cohorts.exists()
+            ):
                 raise ValidationError(
                     {
                         "sampling_policy": "Sampling population changes require Delete & rerun through update_eval_task, or duplicate the task to preserve prior results."
@@ -164,7 +175,45 @@ class SamplingPreviewMixin:
             filters = policy_task_filters(filters)
         except (FilterPrincipalContextError, InvalidSamplingPolicy) as exc:
             return self._gm.bad_request(str(exc))
-        filters["project_id"] = str(project.id)
+        stored = None
+        if "task" in data:
+            stored = (
+                self._scope_eval_task_queryset(EvalTask.objects)
+                .filter(pk=data["task"], project_id=project.id)
+                .select_related("project")
+                .first()
+            )
+            if stored is None:
+                return self._gm.bad_request("Eval task not found in this project.")
+            if data.get("filters") is None:
+                # On a named edit, omission (like PATCH) keeps exact DB values.
+                # Never run a user-relative preview under someone else's binding.
+                try:
+                    original = policy_task_filters(stored.filters)
+                    filters = bind_request_my_annotations_principal(request, original)
+                except (FilterPrincipalContextError, InvalidSamplingPolicy) as exc:
+                    return self._gm.bad_request(str(exc))
+                if filters != original:
+                    return self._gm.bad_request(
+                        "Re-select the annotation filter for the current user."
+                    )
+            if str(filters.get("project_id", project.id)) != str(project.id):
+                return self._gm.bad_request(
+                    "Filters must belong to the selected project."
+                )
+            filters = scoped_edit_filters(stored, project.id, filters)
+        else:
+            filters["project_id"] = str(project.id)
+        try:
+            policy = resolve_attribute_semantics(
+                data["sampling_policy"],
+                stored=stored,
+                project=project,
+                row_type=data["row_type"],
+                filters=filters,
+            )
+        except InvalidSamplingPolicy as exc:
+            return self._gm.bad_request(str(exc))
         task = EvalTask(
             project=project,
             row_type=data["row_type"],
@@ -172,7 +221,7 @@ class SamplingPreviewMixin:
             if data["sampling_policy"]["mode"] == "live"
             else "historical",
             filters=filters,
-            sampling_policy=data["sampling_policy"],
+            sampling_policy=policy,
         )
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
@@ -202,6 +251,10 @@ class SamplingPreviewMixin:
                 return _error(_UNAVAILABLE, 503)
             return _error("Sampling preview failed unexpectedly.", 500)
         return self._gm.success_response(result)
+
+    # Preview does not save a task. DRF's @action returns the function itself,
+    # so auth can read this application-specific marker on the routed handler.
+    cast(_ReadQueryPostMarker, sampling_preview)._read_query_post = True
 
     @action(
         detail=False,

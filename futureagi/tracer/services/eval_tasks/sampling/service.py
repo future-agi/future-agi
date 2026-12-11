@@ -18,9 +18,11 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from heapq import merge
+from itertools import groupby, islice
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.db import transaction
@@ -31,6 +33,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.selectors.eval_tasks.row_resolver import EvalTaskSelectionRejected
+from tracer.services.eval_tasks.running_task import InactiveTask, locked_running_task
 from tracer.services.eval_tasks.sampling import stats
 from tracer.services.eval_tasks.sampling.errors import (
     SamplingFilterRejected,
@@ -39,6 +42,7 @@ from tracer.services.eval_tasks.sampling.errors import (
     SamplingReconcileBusy,
 )
 from tracer.services.eval_tasks.sampling.policy import (
+    ATTRIBUTE_SEMANTICS,
     InvalidSamplingPolicy,
     parse_time,
     policy_version,
@@ -48,6 +52,8 @@ from tracer.services.eval_tasks.sampling.policy import (
     validate_policy,
 )
 from tracer.services.eval_tasks.sampling.query import (
+    BATCH_SIZE,
+    READ_SETTINGS,
     SamplingQuery,
     live_scan_windows,
     sampling_clock,
@@ -56,6 +62,9 @@ from tracer.services.eval_tasks.sampling.query import (
 from tracer.services.eval_tasks.sampling.witnesses import TraceWitnessReader
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    from tracer.models.observation_span import EvalLogger
     from tracer.services.eval_tasks.reconciler import ReconcileResult
 
 logger = logging.getLogger(__name__)
@@ -142,6 +151,8 @@ def member_metadata(
     member: EvalSamplingMember, policy: dict, version: str, *, frozen_at: datetime
 ) -> dict:
     metadata = _member_metadata(member, policy, version, frozen_at=frozen_at)
+    if ATTRIBUTE_SEMANTICS in policy:
+        metadata[ATTRIBUTE_SEMANTICS] = policy[ATTRIBUTE_SEMANTICS]
     if policy.get("coordination", "independent") != "independent":
         # Results of coordinated policies share one random number per unit,
         # so their inclusion events are dependent across tasks: say so.
@@ -260,6 +271,7 @@ def preview_policy(
     precision = preview_precision(cells)
     return {
         "policy_version": version,
+        ATTRIBUTE_SEMANTICS: policy.get(ATTRIBUTE_SEMANTICS, "legacy"),
         "sampling_unit": policy["sampling_unit"],
         "window": policy["window"],
         "preview_window": query.scan_window,
@@ -293,7 +305,16 @@ class _Fence:
     edited, raises before it writes anything else.
     """
 
-    def __init__(self, task_id, revision: str, cohort_id, token: uuid.UUID) -> None:
+    def __init__(
+        self,
+        task_id,
+        revision: str,
+        cohort_id,
+        token: uuid.UUID,
+        *,
+        require_running: bool,
+    ) -> None:
+        self.require_running = require_running
         self.task_id, self.revision = task_id, revision
         self.cohort_id, self.token = cohort_id, token
 
@@ -305,7 +326,7 @@ class _Fence:
         )
 
         with transaction.atomic():
-            task = _locked_task(self.task_id)
+            task = _locked_task(self.task_id, require_running=self.require_running)
             if _task_revision(task) != self.revision:
                 raise EvalTaskRevisionChanged(
                     "Evaluation task changed while its sampling pass was running."
@@ -319,15 +340,30 @@ class _Fence:
                 )
             yield task
 
-    def release(self) -> None:
-        EvalSamplingCohort.objects.filter(
-            pk=self.cohort_id, lease_token=self.token
-        ).update(lease_token=None, lease_expires_at=None)
+    def finish(self, *, discard_incomplete: bool = False) -> None:
+        # Failure cleanup and lease release are writes too. If pause/delete
+        # won, leave the token to expire; the next active holder can take over.
+        needs_lock = self.require_running or discard_incomplete
+        with transaction.atomic() if needs_lock else nullcontext():
+            if self.require_running:
+                try:
+                    locked_running_task(self.task_id)
+                except InactiveTask:
+                    return
+            owned = EvalSamplingCohort.objects.filter(
+                pk=self.cohort_id, lease_token=self.token
+            )
+            if discard_incomplete:
+                owned.filter(complete=False).delete()
+            else:
+                owned.update(lease_token=None, lease_expires_at=None)
 
 
-def _locked_task(task_id) -> EvalTask:
+def _locked_task(task_id, *, require_running: bool = False) -> EvalTask:
     task = (
-        EvalTask.objects.select_for_update(of=("self",))
+        locked_running_task(task_id)
+        if require_running
+        else EvalTask.objects.select_for_update(of=("self",))
         .select_related("project")
         .get(pk=task_id)
     )
@@ -352,24 +388,38 @@ def _live_row_blocks(
     floor: datetime | None,
     windows: list[dict],
 ) -> Iterator[list[tuple]]:
-    for window in windows:
-        query = SamplingQuery(task, policy, version, now, scan_window=window)
-        statement = (
-            query.live_session_candidates(floor)
-            if task.row_type == "sessions"
-            else query.rows(arrival_floor=floor)
+    if task.row_type != "sessions":
+        for window in windows:
+            query = SamplingQuery(task, policy, version, now, scan_window=window)
+            yield from stream_query(*query.rows(arrival_floor=floor))
+        return
+
+    page_size = min(BATCH_SIZE, cast(int, READ_SETTINGS["max_result_rows"]))
+
+    def daily_ids(window: dict) -> Iterator[str]:
+        after = None
+        while True:
+            query = SamplingQuery(task, policy, version, now, scan_window=window)
+            read = stream_query(
+                *query.live_session_candidates(floor, limit=page_size, after=after)
+            )
+            # Finish the read before yielding so only one daily stream is open.
+            page = [str(row[0]) for block in read for row in block]
+            if not page:
+                return
+            if after is not None and page[0] <= after:
+                raise ValueError("Session discovery must advance in ID order.")
+            yield from page
+            if len(page) < page_size:
+                return
+            after = page[-1]
+
+    ordered = merge(*(daily_ids(window) for window in windows))
+    unique = (session_id for session_id, _ in groupby(ordered))
+    while ids := list(islice(unique, page_size)):
+        yield from stream_query(
+            *SamplingQuery(task, policy, version, now).live_session_rows(ids)
         )
-        for block in stream_query(*statement):
-            if task.row_type == "sessions":
-                # Daily rows are only discovery witnesses. Their user/custom
-                # unit can differ from the session's canonical earliest root.
-                yield from stream_query(
-                    *SamplingQuery(task, policy, version, now).live_session_rows(
-                        [str(row[0]) for row in block]
-                    )
-                )
-            else:
-                yield block
 
 
 def prepare_live_members(
@@ -509,14 +559,14 @@ def _await_closed_settle(task: EvalTask) -> datetime:
 
 
 def _acquire(
-    task_id, now: datetime
+    task_id, now: datetime, *, require_running: bool = False
 ) -> tuple[EvalTask, dict, str, EvalSamplingCohort, bool, _Fence]:
     """Short locked snapshot: policy, revision, cohort and its lease."""
     from tracer.services.eval_tasks.reconciler import _task_revision
 
     token = uuid.uuid4()
     with transaction.atomic():
-        task = _locked_task(task_id)
+        task = _locked_task(task_id, require_running=require_running)
         policy, version = task_policy(task, now=now)
         margin = closed_settle_margin() if policy["mode"] == "closed" else timedelta(0)
         context = {
@@ -563,7 +613,13 @@ def _acquire(
             cohort.save(update_fields=["frozen_at"])
             fresh = True
         cohort.refresh_from_db()
-        fence = _Fence(task.pk, _task_revision(task), cohort.pk, token)
+        fence = _Fence(
+            task.pk,
+            _task_revision(task),
+            cohort.pk,
+            token,
+            require_running=require_running,
+        )
     return task, policy, version, cohort, fresh, fence
 
 
@@ -604,32 +660,71 @@ def _freeze_closed(
         # own it. If even that cleanup fails, the cohort stays uncertified and
         # the next lease holder discards it before freezing.
         try:
-            with transaction.atomic():
-                EvalSamplingCohort.objects.filter(
-                    pk=cohort.pk, lease_token=fence.token, complete=False
-                ).delete()
+            fence.finish(discard_incomplete=True)
         except Exception:
             logger.warning("sampling.freeze_cleanup_failed", exc_info=True)
         raise
 
 
-def reconcile_policy(task: EvalTask) -> ReconcileResult:
+def _retire_pending_pages(results: QuerySet[EvalLogger], *, write: WriteScope) -> int:
+    """Retire bounded pages under the task/revision/lease fence.
+
+    Each page locks eval rows before retiring their issue memberships. Commit
+    before taking the next page's eval locks, preserving the retirement lock
+    order without loading a whole backlog or retaining issue locks across pages.
+    """
+    from tracer.services.eval_tasks.recalculate import drop_pending_entries
+
+    results = results.using("default")
+    remaining = results
+    dropped = 0
+    while True:
+        with write():
+            ids = list(
+                remaining.select_for_update(of=("self",))
+                .order_by("pk")
+                .values_list("pk", flat=True)[:BATCH_SIZE]
+            )
+            if not ids:
+                return dropped
+            dropped += drop_pending_entries(results.filter(pk__in=ids).order_by("pk"))
+            # A busy Recalculate journal is deliberately skipped. Advance even
+            # then so the pass finishes and the next reconcile can retry it.
+            remaining = results.filter(pk__gt=ids[-1])
+
+
+def reconcile_policy(
+    task: EvalTask, *, require_running: bool = False
+) -> ReconcileResult:
     from tracer.models.observation_span import EvalEntryStatus, EvalLogger
     from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
-    from tracer.services.eval_tasks.entries import materialize_pending
-    from tracer.services.eval_tasks.recalculate import drop_pending_entries
+    from tracer.services.eval_tasks.entries import (
+        materialize_pending,
+        tallying_materialize,
+    )
     from tracer.services.eval_tasks.reconciler import (
         ReconcileResult,
         _continuous_requires_full_reclassification,
-        _live_count,
         _requeue_and_drop,
         _stamp_reclassified_revision,
+        log_continuous_pass,
     )
     from tracer.services.eval_tasks.sampling.pending import revalidate_pending
 
+    started = time.monotonic()
     now = _await_closed_settle(task)
-    task, policy, version, cohort, fresh, fence = _acquire(task.pk, now)
+    task, policy, version, cohort, fresh, fence = _acquire(
+        task.pk, now, require_running=require_running
+    )
     try:
+        logger.info(
+            "sampling.attribute_semantics",
+            extra={
+                "task_id": str(task.pk),
+                "cohort_id": str(cohort.pk),
+                ATTRIBUTE_SEMANTICS: policy.get(ATTRIBUTE_SEMANTICS, "legacy"),
+            },
+        )
         if policy["mode"] == "closed" and not cohort.complete:
             _freeze_closed(task, policy, version, cohort, fence)
         with fence.write() as locked:
@@ -640,7 +735,6 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
                 or _continuous_requires_full_reclassification(locked)
             )
             floor = None if full else locked.continuous_cursor
-            before = _live_count(locked)
             stale = EvalLogger.objects.filter(
                 eval_task_id=str(locked.id), status=EvalEntryStatus.PENDING
             ).filter(
@@ -650,9 +744,9 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
                 )
                 | ~Q(output_metadata___task_selection__sampling__policy_version=version)
             )
-            # A dropped Recalculate replacement puts its previous result back,
-            # as on every other reconciler drop path.
-            result = ReconcileResult(dropped=drop_pending_entries(stale))
+        result = ReconcileResult(
+            dropped=_retire_pending_pages(stale, write=fence.write)
+        )
         witnesses = TraceWitnessReader(task)
         live_windows = (
             prepare_live_members(
@@ -661,6 +755,8 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
             if policy["mode"] == "live"
             else None
         )
+        candidate_count = 0
+        matched_count = 0
         for block in iter_selected_row_blocks(
             task, policy, version, cohort, now, floor, live_windows=live_windows
         ):
@@ -681,8 +777,10 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
                     metadata[identity] = member_metadata(
                         member, policy, version, frozen_at=cohort.frozen_at
                     )
+            candidate_count += len(candidates)
+            matched_count += len(metadata)
             trace_witnesses = witnesses.read(metadata.keys())
-            with fence.write() as locked:
+            with fence.write() as locked, tallying_materialize() as tally:
                 if trace_witnesses:
                     materialize_pending(
                         locked,
@@ -701,18 +799,20 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
                 )
             result.requeued += requeued
             result.dropped += dropped
-        with fence.write() as locked:
-            current_evals = locked.evals.values_list("id", flat=True)
-            result.dropped += drop_pending_entries(
-                EvalLogger.objects.filter(
-                    eval_task_id=str(locked.id), status=EvalEntryStatus.PENDING
-                ).exclude(custom_eval_config_id__in=current_evals)
-            )
+            result.skipped += tally.skipped
+            result.created += tally.sampled_created
+        result.dropped += _retire_pending_pages(
+            EvalLogger.objects.filter(
+                eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+            ).exclude(
+                custom_eval_config_id__in=task.evals.values_list("id", flat=True)
+            ),
+            write=fence.write,
+        )
         result.dropped += revalidate_pending(
             task, policy, version, cohort, sampling_clock(), page_write=fence.write
         )
         with fence.write() as locked:
-            result.created = _live_count(locked) - before + result.dropped
             if locked.run_type == RunType.CONTINUOUS:
                 from tracer.services.eval_tasks.cursor_policy import (
                     CONTINUOUS_CURSOR_OVERLAP,
@@ -724,10 +824,21 @@ def reconcile_policy(task: EvalTask) -> ReconcileResult:
                     Q(continuous_cursor__isnull=True) | Q(continuous_cursor__lt=parked)
                 ).update(continuous_cursor=parked)
             _stamp_reclassified_revision(locked)
+        # After the commit, so the line describes work that is durable.
+        log_continuous_pass(
+            task,
+            candidates=candidate_count,
+            matched=matched_count,
+            result=result,
+            window_floor=floor,
+            covered_through=now,
+            started=started,
+            sampled=True,
+        )
         return result
     finally:
         try:
-            fence.release()
+            fence.finish()
         except Exception:
             # The lease expires on its own; never mask the pass's outcome.
             logger.warning("sampling.lease_release_failed", exc_info=True)

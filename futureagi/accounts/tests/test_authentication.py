@@ -61,7 +61,7 @@ class TestLoginAPI:
         """Login fails with email that doesn't exist and returns LOGIN_INVALID_CREDENTIALS."""
         response = api_client.post(
             "/accounts/token/",
-            # Use futureagi email to bypass recaptcha
+            # reCAPTCHA is disabled in tests (no RECAPTCHA_SECRET_KEY)
             {"email": "nonexistent@futureagi.com", "password": "anypassword"},
             format="json",
         )
@@ -93,11 +93,7 @@ class TestLoginAPI:
 @pytest.mark.integration
 @pytest.mark.api
 class TestTokenRefreshAPI:
-    """Tests for /accounts/token/refresh/ endpoint.
-
-    Note: The refresh endpoint has recaptcha verification.
-    Use localhost_bypass=True (only works in DEBUG mode) to skip it in tests.
-    """
+    """Tests for /accounts/token/refresh/ with a verified reCAPTCHA response."""
 
     @pytest.fixture(autouse=True)
     def _mock_recaptcha(self):

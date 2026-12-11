@@ -5,19 +5,25 @@ import shlex
 import subprocess
 import sys
 import tarfile
-from types import SimpleNamespace
+import threading
+from datetime import timedelta
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.db import connections
+from django.utils import timezone
 from minio.error import S3Error
 from structlog.testing import capture_logs
 
 from simulate.models import (
+    CallExecution,
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessScenario,
+    TestExecution,
 )
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.harness_capacity import SandboxCapacity
@@ -26,8 +32,11 @@ from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    VersionPicks,
     create_selected_harness_run,
     register_attempt,
+    rerun_calls_in_run,
+    resume_run,
 )
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
@@ -44,7 +53,10 @@ from simulate.tests.test_harness_versioning_backfill import (
 )
 from simulate.tests.test_harness_versioning_record import _authoring, _scenario
 from simulate.tests.test_harness_versioning_runs import _run
-from simulate.tests.test_hosted_harness_gateway import _Daytona
+from simulate.tests.test_hosted_harness_gateway import (
+    _Daytona,
+    assert_only_the_entrypoints_are_harness_steps,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -112,6 +124,10 @@ def _environment(user, workspace, key, storage, *, body=None):
     backfill_environment(environment.id)
     environment.refresh_from_db()
     assert environment.assembled_bundle_id is not None
+    # Its build proved every case on this pair, so a run sends them.
+    from simulate.tests.harness_validation import prove_pair
+
+    prove_pair(environment)
     return environment
 
 
@@ -447,6 +463,70 @@ class TestRunCreate:
         assert error.value.message.startswith(f"{_key(NAMES[0])} grades no sub-goal")
         assert _run(environment, [_key(NAMES[1])], key="r2").assembled_bundle_id
 
+    def test_a_worker_only_scenario_is_refused_and_task_plus_worker_is_accepted(
+        self, user, workspace, storage
+    ):
+        body = _graded_authoring(
+            {
+                NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}],
+                NAMES[1]: [
+                    {"name": "refunded", "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ],
+            }
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-only", storage, body=body
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-only",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+        assert _run(environment, [_key(NAMES[1])], key="r-mixed").assembled_bundle_id
+
+    def test_a_worker_only_environment_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessEnvironmentVersion
+
+        body = _graded_authoring(
+            {NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-env", storage, body=body
+        )
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={"sub_goals": [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-env",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+
     def test_a_scenario_without_sub_goals_is_not_refused(
         self, user, workspace, storage
     ):
@@ -489,6 +569,34 @@ class TestRunCreate:
 
 
 class TestLaunchHit:
+    def test_a_bundle_run_replays_its_pins_without_certifying_or_authoring_egress(
+        self, user, workspace, storage, gateway, monkeypatch
+    ):
+        environment = _environment(user, workspace, "bundle-run-pins", storage)
+        environment.payload["metadata"].update(
+            provided_bundle=True, provided_bundle_recorded=True
+        )
+        environment.save(update_fields=["payload"])
+        run = _run(environment)
+        pinned_environment_id = run.environment_version_id
+        pinned_suite_id = run.suite_version_id
+        # Move the default after creating the run: its recorded picks still win.
+        _move_defaults(environment)
+        assert environment.environment_version_id != pinned_environment_id
+        with patch(
+            "simulate.services.hosted_harness_gateway._with_certify_egress"
+        ) as egress:
+            _launch(gateway, run)
+        egress.assert_not_called()
+        assert "provided_bundle" not in run.payload["metadata"]
+        assert run.environment_version_id == pinned_environment_id
+        assert run.suite_version_id == pinned_suite_id
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        assert "--certify-only" not in _command(gateway)
+        assert "/work/certify-job.json" not in gateway.client.sandbox.fs.uploads
+        replayed = _files(gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"])
+        assert json.loads(replayed["environment-bundle/manifest.json"]) == MANIFEST
+
     def test_the_cached_bundle_is_replayed_after_a_source_check(
         self, user, workspace, storage, gateway
     ):
@@ -503,6 +611,12 @@ class TestLaunchHit:
         copy = "cp -a /work/authoring/environment-bundle /work/bundle"
         assert check in command and SOURCE_DIGEST in command
         assert command.index(check) < command.index(copy)
+        # The source check is a step of its own, without the means to run customer processes.
+        steps = gateway.client.sandbox.process.session_request.steps
+        checking = [step for step in steps if check in step.command]
+        assert len(checking) == 1 and not checking[0].harness
+        assert len([step for step in steps if step.harness]) == 2
+        assert_only_the_entrypoints_are_harness_steps(steps)
         assert "sys.exit(78)" in command
         assert "--certify-only" not in command
         assert "/work/certify-job.json" not in gateway.client.sandbox.fs.uploads
@@ -516,6 +630,30 @@ class TestLaunchHit:
         assert "generic-harness/certification.json" in files
         assert f"scenarios/{NAMES[0]}/scenario.json" in files
         assert run.bundle_digest == BUNDLE_DIGEST
+
+    def test_an_extend_runs_after_authoring_without_the_grant(
+        self, user, workspace, storage, gateway
+    ):
+        environment = _environment(user, workspace, "asm-launch-extend", storage)
+        run = _run(environment)
+        payload = dict(run.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "scenario_extend": {"target_count": 3, "guidance": ["add a refund case"]},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+        run.refresh_from_db()
+
+        _launch(gateway, run)
+
+        # The scenarios CLI, its sub-agents and their tools hold no means to start another user.
+        steps = gateway.client.sandbox.process.session_request.steps
+        extend = [
+            step for step in steps if "fi.alk.harness.cli scenarios" in step.command
+        ]
+        assert len(extend) == 1 and not extend[0].harness
+        assert steps.index(extend[0]) == 1
+        assert_only_the_entrypoints_are_harness_steps(steps)
 
     def test_a_second_run_reuses_the_assembled_archive(
         self, user, workspace, storage, monkeypatch
@@ -681,6 +819,117 @@ class TestLaunchHit:
         assert "outcome" not in run.payload["metadata"]["assembly"]
 
 
+CAST = json.dumps(
+    {"actors": [{"id": "alex_vance", "name": "Alex Vance", "channel": "chat_message"}]}
+)
+
+
+class TestCast:
+    """A bundle sealed before its environment listed actors is certified again, never replayed without them."""
+
+    @pytest.mark.parametrize(
+        "sealed, outcome",
+        [({}, "miss"), ({"environment-bundle/actors.json": CAST}, "hit")],
+        ids=["sealed before the cast", "sealed with the cast"],
+    )
+    def test_a_cached_bundle_is_replayed_only_with_its_environment_s_actors(
+        self, user, workspace, storage, settings, sealed, outcome
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            f"asm-cast-{outcome}",
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST, **sealed}),
+        )
+        run = _run(environment)
+
+        assert assembly.prepare_launch(run).outcome == outcome
+        assert (_row(environment).state == "ready") == (outcome == "hit")
+
+    def test_an_environment_without_actors_replays_its_bundle_as_before(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-cast-none", storage)
+
+        assert assembly.prepare_launch(_run(environment)).hit
+
+    def _uncast(self, user, workspace, storage, settings, key):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        return _environment(
+            user,
+            workspace,
+            key,
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST}),
+        )
+
+    def test_a_bundle_is_certified_again_once_per_cast_even_when_its_new_seal_still_lacks_it(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._uncast(user, workspace, storage, settings, "asm-cast-twice")
+        first = _run(environment, key="r1")
+        assert not assembly.prepare_launch(first).hit
+        attempt = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        # The new seal has no actors.json either.
+        HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
+        assert _row(environment).state == "ready"
+
+        assert assembly.prepare_launch(_run(environment, key="r2")).hit
+
+    def test_of_two_launches_on_one_row_only_one_certifies_it_again(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._uncast(user, workspace, storage, settings, "asm-cast-race")
+        seen_by_one, seen_by_other = _row(environment), _row(environment)
+
+        one, other = _run(environment, key="r1"), _run(environment, key="r2")
+        assert assembly._recertify(seen_by_one, "sha256:cast", one) is True
+        assert assembly._recertify(seen_by_other, "sha256:cast", other) is False
+
+    def test_with_certifying_off_a_bundle_sealed_before_the_cast_is_replayed_and_kept(
+        self, user, workspace, storage
+    ):
+        environment = _environment(
+            user,
+            workspace,
+            "asm-cast-off",
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST}),
+        )
+
+        run = _run(environment)
+        assert assembly.prepare_launch(run).hit
+        assert _row(environment).state == "ready"
+        # Replayed without the environment's actors: said on the run.
+        assert run.payload["metadata"]["assembly"]["notice"] == assembly.WITHOUT_ACTORS
+
+    def test_a_bundle_sealed_with_the_cast_is_opened_once(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            "asm-cast-once",
+            storage,
+            body=_sealed_authoring(
+                **{"actors.json": CAST, "environment-bundle/actors.json": CAST}
+            ),
+        )
+        assert assembly.prepare_launch(_run(environment, key="r1")).hit
+
+        with patch.object(assembly, "_cached_files") as opened:
+            assert assembly.prepare_launch(_run(environment, key="r2")).hit
+
+        opened.assert_not_called()
+
+
 class TestTodaysPath:
     def _unassembled(self, setup, user, workspace, storage, settings):
         key = f"asm-today-{setup}"
@@ -734,14 +983,18 @@ class TestTodaysPath:
         }
         assert uploads["/work/authoring.tar.gz"] == storage.objects[default_pair]
         assert run.payload["metadata"]["authoring_object_key"] == default_pair
-        assert set(gateway.client.params.allowed_domains) == set(
-            gateway_module._resolved_egress_domains(
+        # A simulation-only code run also reaches the package indexes it installs from.
+        assert set(gateway.client.params.allowed_domains) == {
+            *gateway_module._resolved_egress_domains(
                 run.payload,
                 {},
                 {"AGENTCC_BASE_URL": "https://gateway.example.test"},
                 "platform.example.com",
-            )
-        )
+                browser_sites=(),
+            ),
+            "pypi.org",
+            "files.pythonhosted.org",
+        }
 
 
 class TestLaunchFailure:
@@ -809,6 +1062,155 @@ class TestLaunchMiss:
             gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"]
             == (storage.objects[default_pair])
         )
+
+    @pytest.mark.parametrize(
+        "sealed, outcome",
+        [({}, "miss"), ({"environment-bundle/actors.json": CAST}, "miss_fallback")],
+        ids=["sealed before the cast", "sealed with the cast"],
+    )
+    def test_a_default_pair_miss_whose_seal_predates_the_cast_certifies_with_it(
+        self, sealed, outcome, user, workspace, storage, gateway, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            f"asm-fallback-cast-{outcome}",
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST, **sealed}),
+        )
+        _uncache(environment)
+        run = _run(environment)
+
+        with capture_logs() as logs:
+            _launch(gateway, run)
+
+        outcomes = [one["outcome"] for one in logs if "outcome" in one]
+        assert outcome in outcomes
+        # Certified in the run's own sandbox, with the cast, instead of replaying a seal without it.
+        assert ("--certify-only" in _command(gateway)) == (outcome == "miss")
+
+    def _castless(self, user, workspace, storage, settings, key):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            key,
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST}),
+        )
+        _uncache(environment)
+        return environment
+
+    def test_a_certify_for_the_cast_that_failed_is_claimed_again_by_the_next_launch(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._castless(
+            user, workspace, storage, settings, "asm-cast-retry"
+        )
+        first = _run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+
+        assembly.mark_failed(first, {"message": "the certify did not pass"})
+        assert _row(environment).certificate is None
+
+        assert assembly.prepare_launch(_run(environment, key="r2")).outcome == "miss"
+
+    def test_a_launch_that_replays_a_build_without_the_cast_says_so_on_the_run(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._castless(
+            user, workspace, storage, settings, "asm-cast-lost"
+        )
+        certifying = _run(environment, key="r0")
+        cast = assembly._cast(certifying.environment_version)
+        # Another launch is certifying this row for the cast: this one replays the build it has.
+        assert assembly._claim_cast(_row(environment), cast, certifying)
+        run = _run(environment, key="r1")
+
+        assert assembly.prepare_launch(run) is None
+        run.refresh_from_db()
+        assert run.payload["metadata"]["assembly"]["notice"] == assembly.WITHOUT_ACTORS
+
+    @pytest.mark.parametrize(
+        "cached", [True, False], ids=["cached bundle", "default-pair miss"]
+    )
+    def test_with_certifying_off_a_build_without_the_cast_is_read_once_per_cast(
+        self, cached, user, workspace, storage, settings, monkeypatch
+    ):
+        environment = _environment(
+            user,
+            workspace,
+            f"asm-cast-read-once-{cached}",
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST}),
+        )
+        if not cached:
+            _uncache(environment)
+        reads = []
+        real_get = archives.get_archive
+        monkeypatch.setattr(
+            archives, "get_archive", lambda key: (reads.append(key), real_get(key))[1]
+        )
+
+        first, second = _run(environment, key="r1"), _run(environment, key="r2")
+        checked = (
+            _row(environment).object_key
+            if cached
+            else first.payload["metadata"]["authoring_object_key"]
+        )
+        read_by = []
+        for run in (first, second):
+            before = reads.count(checked)
+            assembly.prepare_launch(run)
+            read_by.append(reads.count(checked) - before)
+            run.refresh_from_db()
+            assert (
+                run.payload["metadata"]["assembly"]["notice"] == assembly.WITHOUT_ACTORS
+            )
+
+        # The first launch reads it (a cached one also once more, to compose the run's archive); the next never does.
+        assert read_by[0] >= 1 and read_by[1] == 0
+
+    def test_of_two_misses_on_one_row_only_one_certifies_it_for_the_cast(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            "asm-fallback-cast-race",
+            storage,
+            body=_sealed_authoring(**{"actors.json": CAST}),
+        )
+        _uncache(environment)
+        seen_by_one, seen_by_other = _row(environment), _row(environment)
+        one, other = _run(environment, key="r1"), _run(environment, key="r2")
+
+        assert assembly._claim_cast(seen_by_one, "sha256:cast", one) is True
+        assert assembly._claim_cast(seen_by_other, "sha256:cast", other) is False
+
+    @pytest.mark.parametrize("ended", ["failed", "canceled"])
+    def test_a_certify_for_the_cast_whose_run_ended_without_marking_the_row_is_claimed_again(
+        self, ended, user, workspace, storage, settings
+    ):
+        """The certifying run failed on the platform's side (or was canceled), so nothing marked the row failed: its
+        claim lapses with it, and the next default launch certifies again instead of replaying the build without the
+        environment's actors."""
+        environment = self._castless(
+            user, workspace, storage, settings, f"asm-cast-ended-{ended}"
+        )
+        first = _run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        assert _row(environment).certificate["claimed_by"] == str(first.id)
+        HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(state=ended)
+
+        later = _run(environment, key="r2")
+
+        assert assembly.prepare_launch(later).outcome == "miss"
+        assert _row(environment).certificate["claimed_by"] == str(later.id)
+        later.refresh_from_db()
+        assert "notice" not in later.payload["metadata"]["assembly"]
 
     def test_certifying_is_off_so_other_pins_cannot_run(self, user, workspace, storage):
         environment = _environment(user, workspace, "asm-fallback-pinned", storage)
@@ -879,7 +1281,7 @@ class TestLaunchMiss:
             "python -m "
             "fi.alk.harness.hosted_authoring_entrypoint /work/certify-job.json "
             "--source /work/source --output /work/authoring --certify-only "
-            "--bundle-output /work/bundle "
+            f"--bundle-output /work/bundle{assembly.AGENT_DOCUMENT_FLAG} "
             "&& rm -rf /work/authoring/environment-bundle "
             "&& cp -a /work/bundle /work/authoring/environment-bundle && "
             "python -m fi.alk.harness.hosted_entrypoint /work/job.json"
@@ -939,7 +1341,19 @@ class TestLaunchMiss:
 
         assert attempt.state == HostedHarnessAttempt.State.RUNNING
         command = _command(gateway)
-        assert "--certify-only --bundle-output /work/bundle " in command
+        assert (
+            f"--certify-only --bundle-output /work/bundle{assembly.AGENT_DOCUMENT_FLAG}"
+            in command
+        )
+        # Certify is an entrypoint too: it runs the suite's customer processes, so it is a harness
+        # step, and the copies around it are not.
+        steps = gateway.client.sandbox.process.session_request.steps
+        harness = [step.command for step in steps if step.harness]
+        assert len(harness) == 3 and "--certify-only" in harness[1]
+        assert [step.command for step in steps if not step.harness] == [
+            step.command for step in assembly.certify_steps() if not step.harness
+        ]
+        assert_only_the_entrypoints_are_harness_steps(steps)
         assert "--target-secrets" not in command
         assert "--provider-profile-cache" not in command
         uploads = gateway.client.sandbox.fs.uploads
@@ -964,6 +1378,423 @@ class TestLaunchMiss:
         assert gateway.client.params is None
         assert run.state == HostedHarnessJob.State.FAILED
         assert run.failure["code"] == "bundle_cache_miss_egress"
+
+    def test_a_cache_hit_run_reaches_the_package_indexes_but_not_the_source_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install", storage)
+        run = _run(environment)
+        assert run.payload["source"]["kind"] == "github"
+        assert run.payload["metadata"]["simulation_only"] is True
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+        packages = {"pypi.org", "files.pythonhosted.org"}
+        sources = {
+            "github.com",
+            "codeload.github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+        }
+        assert packages <= set(gateway.client.params.allowed_domains)
+        assert packages <= set(dispatched["metadata"]["egress_allowed_hosts"])
+        assert not sources & set(gateway.client.params.allowed_domains)
+        assert not sources & set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    def test_a_cache_miss_run_keeps_the_authoring_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-miss-install", storage)
+        _uncache(environment)
+        run = _off_defaults(_run(environment))
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "miss"
+        assert {"github.com", "pypi.org", "files.pythonhosted.org"} <= set(
+            gateway.client.params.allowed_domains
+        )
+
+    def test_a_cache_miss_run_takes_the_authoring_hosts_not_the_package_index_setting(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-miss-mirror", storage)
+        _uncache(environment)
+        run = _off_defaults(_run(environment))
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "miss"
+        allowed = set(gateway.client.params.allowed_domains)
+        assert {"github.com", "pypi.org"} <= allowed
+        assert "pkgs.example-mirror.test" not in allowed
+
+    def test_too_many_egress_domains_for_the_package_install_fail_the_run(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install-cap", storage)
+        run = _run(environment)
+        own = gateway_module._resolved_egress_domains(
+            run.payload,
+            {},
+            {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+            "platform.example.com",
+            browser_sites=(),
+        )
+        # The run's own domains fit; adding the two package hosts does not.
+        gateway.client.max_egress_domains = len(own) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert attempt.terminal_failure["domain"] == "environment"
+        assert gateway.client.params is None
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "agent_install_egress"
+
+    @staticmethod
+    def _own_domains(run):
+        return gateway_module._resolved_egress_domains(
+            run.payload,
+            {},
+            {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+            "platform.example.com",
+            browser_sites=(),
+        )
+
+    def test_a_trainer_policy_run_gains_the_package_hosts_and_keeps_models_closed(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-policy", storage)
+        run = _run(environment)
+        payload = dict(run.payload)
+        payload["agent"] = {
+            **payload["agent"],
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "vault-openai",
+                    "purpose": "target_provider",
+                }
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+        run.refresh_from_db()
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+            lambda _self, _job: {"OPENAI_API_KEY": "sk-test"},
+        )
+        monkeypatch.setattr(
+            "simulate.services.rl_runs.policy_launch",
+            lambda _job: ("https://trainer.example.test/v1", "trainer-key", "header"),
+        )
+        monkeypatch.setattr(
+            "simulate.services.rl_runs.policy_model", lambda _job: "policy-model"
+        )
+
+        _launch(gateway, run)
+
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"pypi.org", "files.pythonhosted.org"} <= domains
+        assert "trainer.example.test" in domains
+        assert "api.openai.com" not in domains
+
+    def test_the_package_index_setting_replaces_the_default_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-hit-mirror", storage)
+        run = _run(environment)
+
+        _launch(gateway, run)
+
+        dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+        for reached in (
+            set(gateway.client.params.allowed_domains),
+            set(dispatched["metadata"]["egress_allowed_hosts"]),
+        ):
+            assert "pkgs.example-mirror.test" in reached
+            assert not {"pypi.org", "files.pythonhosted.org"} & reached
+
+    @pytest.mark.parametrize(
+        "configured, expected",
+        [
+            (None, ["pypi.org", "files.pythonhosted.org"]),
+            ("pkgs.example-mirror.test", []),
+            (42, []),
+            ([], []),
+            (["*.com"], []),
+            (["*"], []),
+            (["pkgs.*.test"], []),
+            (["10.0.0.5"], []),
+            (["127.0.0.1", 7, ""], []),
+            (["pypi.org,10.0.0.5"], []),
+            (["pypi.org:443"], []),
+            (["https://pypi.org"], []),
+            (["pypi.org/simple"], []),
+            (["a" * 64 + ".org"], []),
+            (["-bad.org"], []),
+            (["0x7f.0.0.1"], []),
+            (["0177.0.0.1"], []),
+            (["127.000.000.001"], []),
+            (["mirror-1.example.test"], ["mirror-1.example.test"]),
+            (["Pkgs.Example-Mirror.test."], ["pkgs.example-mirror.test"]),
+            (
+                ("a.example-mirror.test", "a.example-mirror.test", "b.example.test"),
+                ["a.example-mirror.test", "b.example.test"],
+            ),
+            (
+                ["*.com", "pkgs.example-mirror.test", "10.0.0.5"],
+                ["pkgs.example-mirror.test"],
+            ),
+        ],
+    )
+    def test_the_package_index_setting_keeps_only_public_concrete_hosts(
+        self, settings, configured, expected
+    ):
+        # None leaves the setting undefined, as a deployment that does not set it.
+        if configured is not None:
+            settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
+
+        assert gateway_module._package_install_egress_domains() == expected
+
+    @pytest.mark.parametrize(
+        "configured, dropped", [(["10.0.0.5", "*.com"], 2), ([], 0)]
+    )
+    def test_a_configured_override_with_no_valid_host_fails_the_install(
+        self, settings, configured, dropped
+    ):
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
+
+        with capture_logs() as logs, pytest.raises(HostedHarnessError) as raised:
+            gateway_module._with_package_install_egress(
+                {"api.example.test"}, max_domains=5
+            )
+
+        assert raised.value.code == "agent_install_egress"
+        (entry,) = [
+            one for one in logs if one["event"] == "package_egress_override_empty"
+        ]
+        assert entry["dropped"] == dropped
+        assert "10.0.0.5" not in str(logs) and "*.com" not in str(logs)
+
+    @pytest.mark.parametrize("configured", [[], ["10.0.0.5"]])
+    def test_a_run_with_an_empty_override_fails_with_agent_install_egress(
+        self, user, workspace, storage, gateway, settings, configured
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = configured
+        environment = _environment(user, workspace, "asm-hit-empty-override", storage)
+        run = _run(environment)
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert gateway.client.params is None
+        assert run.state == HostedHarnessJob.State.FAILED
+
+    def _export_stubs(self, settings, monkeypatch):
+        """A live export for the run: every producer it reads, recording its calls."""
+        calls = {"hidden": [], "key": []}
+        # The launch resolves its snapshot to the client's runtime name.
+        snapshot = "alk-hosted-v1"
+        settings.ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS = [snapshot]
+        settings.ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS = [snapshot]
+        monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.com")
+        agent = SimpleNamespace(id="agent-1", workspace="w1")
+        monkeypatch.setattr(
+            gateway_module, "_bound_agent_definition", lambda _job, _payload: agent
+        )
+        summary = ModuleType("simulate.services.agent_setup")
+        summary.launched_agent_summary = lambda _id, *, agent_version_id: (
+            SimpleNamespace(kind="source", instrumentation="none")
+        )
+        monkeypatch.setitem(sys.modules, "simulate.services.agent_setup", summary)
+
+        def ensure_simulation_project(bound):
+            calls["hidden"].append(bound.id)
+            return SimpleNamespace(workspace_id="w1", name="fi-simulation-agent-1")
+
+        monkeypatch.setattr(
+            "tracer.services.simulation_project.ensure_simulation_project",
+            ensure_simulation_project,
+        )
+        ingest = ModuleType("tracer.services.collector_ingest")
+
+        def get_or_create_export_credentials(
+            *, organization_id, workspace_id, agent_definition_id
+        ):
+            calls["key"].append(agent_definition_id)
+            return SimpleNamespace(api_key="api-key", secret_key="secret", enabled=True)
+
+        ingest.get_or_create_export_credentials = get_or_create_export_credentials
+        monkeypatch.setitem(sys.modules, "tracer.services.collector_ingest", ingest)
+        return calls
+
+    def test_a_run_that_fails_for_its_package_hosts_plans_no_export(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-doomed", storage)
+        run = _run(environment)
+        calls = self._export_stubs(settings, monkeypatch)
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert gateway.client.params is None
+        assert calls == {"hidden": [], "key": []}
+
+    def test_an_export_past_the_cap_is_dropped_and_the_package_hosts_stay(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-drop", storage)
+        run = _run(environment)
+        calls = self._export_stubs(settings, monkeypatch)
+        # The run's domains plus the two package hosts fill the cap; the collector
+        # host would be one more.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 2
+
+        with capture_logs() as logs:
+            attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not attempt.terminal_failure
+        assert run.state != HostedHarnessJob.State.FAILED
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"pypi.org", "files.pythonhosted.org"} <= domains
+        assert "collector.example.com" not in domains
+        assert len(domains) == gateway.client.max_egress_domains
+        (dropped,) = [
+            one for one in logs if one["event"] == "observability_export_unavailable"
+        ]
+        assert dropped["reason"] == "egress_cap"
+        assert calls["hidden"] == ["agent-1"]
+
+    def test_a_dropped_package_index_entry_is_counted_and_never_named(self, settings):
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = [
+            "*.com",
+            "10.0.0.5",
+            "pkgs.example-mirror.test",
+        ]
+
+        with capture_logs() as logs:
+            hosts = gateway_module._package_install_egress_domains()
+
+        assert hosts == ["pkgs.example-mirror.test"]
+        (entry,) = [
+            one
+            for one in logs
+            if one["event"] == "package_egress_override_entries_dropped"
+        ]
+        assert entry["dropped"] == 2
+        assert "10.0.0.5" not in str(logs) and "*.com" not in str(logs)
+
+    def test_a_code_agent_release_run_keeps_the_authoring_hosts_not_the_index_setting(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        from simulate.services import harness_releases
+
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.ALK_HOSTED_PACKAGE_EGRESS_DOMAINS = ["pkgs.example-mirror.test"]
+        environment = _environment(user, workspace, "asm-release-code", storage)
+        run = _run(environment)
+        payload = dict(run.payload)
+        payload["metadata"] = {
+            **payload["metadata"],
+            "code_agent": {"runtime": {"language": "python"}},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+        run.refresh_from_db()
+        assert run.payload["source"]["kind"] == "github"
+        assert run.payload["metadata"]["simulation_only"] is True
+        frozen = ("frozen-image", "sha256:" + "f" * 64)
+        monkeypatch.setattr(
+            "simulate.services.harness_capacity.configured_capacity",
+            lambda _payload: SandboxCapacity("frozen", 2, 4096, 10, 1, *frozen),
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "release_launch_for",
+            lambda _job: harness_releases.ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={"llm": {"provider": "vertex", "model": "m"}},
+                runtime={"image_name": frozen[0], "image_digest": frozen[1]},
+            ),
+        )
+        monkeypatch.setattr(gateway_module, "_platform_simulator_material", lambda: {})
+
+        _launch(gateway, run)
+
+        domains = set(gateway.client.params.allowed_domains)
+        assert {"github.com", "pypi.org", "files.pythonhosted.org"} <= domains
+        assert "pkgs.example-mirror.test" not in domains
+
+    def test_an_unrestricted_provider_takes_no_package_hosts_and_no_cap(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+        environment = _environment(user, workspace, "asm-hit-unrestricted", storage)
+        run = _run(environment)
+        # The run's own domains fit; adding the two package hosts would not.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not attempt.terminal_failure
+        assert run.state != HostedHarnessJob.State.FAILED
+        assert gateway.client.params.unrestricted_egress is True
+        assert not {"pypi.org", "files.pythonhosted.org"} & set(
+            gateway.client.params.allowed_domains
+        )
+
+    def test_the_package_hosts_are_in_the_list_before_the_export_is_planned(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-export", storage)
+        run = _run(environment)
+        # The run's domains plus the two package hosts fit the cap exactly.
+        gateway.client.max_egress_domains = len(self._own_domains(run)) + 2
+        planned = []
+        original = gateway_module._plan_observability_export
+
+        def spy(job, payload, **kwargs):
+            planned.append(set(kwargs["allowed_domains"]))
+            return original(job, payload, **kwargs)
+
+        monkeypatch.setattr(gateway_module, "_plan_observability_export", spy)
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert run.state != HostedHarnessJob.State.FAILED
+        (seen,) = planned
+        assert {"pypi.org", "files.pythonhosted.org"} <= seen
+        assert len(seen) == gateway.client.max_egress_domains
+        assert {"pypi.org", "files.pythonhosted.org"} <= set(
+            gateway.client.params.allowed_domains
+        )
 
 
 class TestOverlay:
@@ -1541,3 +2372,582 @@ class TestRerun:
         run = HostedHarnessJob.no_workspace_objects.get(id=result["job"]["job_id"])
         assert run.environment_version_id == environment.environment_version_id
         assert "rerun_of" not in run.payload["metadata"]
+
+
+def test_certify_is_today_s_command_with_only_its_entrypoint_a_harness_step():
+    """Joined, the certify steps are byte for byte the command a provider that cannot isolate runs."""
+    assert assembly.certify_command() == (
+        "if [ -f /work/authoring/scenarios.json ]; then "
+        f"cp /work/authoring/scenarios.json {assembly.SUITE_INDEX_PATH}; fi && "
+        "python -m fi.alk.harness.hosted_authoring_entrypoint "
+        f"{assembly.CERTIFY_JOB_PATH} --source /work/source --output /work/authoring "
+        f"--certify-only --bundle-output /work/bundle{assembly.AGENT_DOCUMENT_FLAG} "
+        "&& rm -rf /work/authoring/environment-bundle "
+        "&& cp -a /work/bundle /work/authoring/environment-bundle"
+    )
+    assert [step.harness for step in assembly.certify_steps()] == [
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+class TestSingleFlightCertification:
+    def _uncertified_runs(self, user, workspace, storage, settings, prefix, count=3):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, prefix, storage)
+        _uncache(environment)
+        runs = [
+            _off_defaults(_run(environment, key=f"repeat-{idx}"))
+            for idx in range(1, count + 1)
+        ]
+        assert len({run.assembled_bundle_id for run in runs}) == 1
+        return environment, runs
+
+    def test_three_concurrent_check_runs_certify_once_and_siblings_reuse_cache(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2, r3) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-three"
+        )
+        acquire_calls = []
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            lambda _self, job: (
+                acquire_calls.append(job.id),
+                (_empty_source_archive(), ""),
+            )[1],
+        )
+
+        attempt1 = _launch(gateway, r1)
+        assert "--certify-only" in _command(gateway)
+        assert _row(environment).certificate[assembly.CERTIFY_CLAIM_KEY][
+            "job_id"
+        ] == str(r1.id)
+        assert acquire_calls == [r1.id]
+
+        # Siblings 2 and 3 defer before acquiring source or starting sandboxes.
+        for sibling in (r2, r3):
+            with pytest.raises(assembly.CertifyWaitRequired) as wait:
+                _launch(gateway, sibling)
+            assert wait.value.leader_job_id == str(r1.id)
+            assert wait.value.bundle_id == str(r1.assembled_bundle_id)
+            assert wait.value.wait_seconds == assembly.certify_wait_seconds()
+            sibling.refresh_from_db()
+            assert not sibling.attempts.exists()
+            assert "outcome" not in sibling.payload["metadata"]["assembly"]
+        assert acquire_calls == [r1.id]
+
+        # Leader self-reentry succeeds and does not deadlock against its own claim.
+        reentered = assembly.prepare_launch(r1)
+        assert reentered is not None and reentered.outcome == "miss"
+
+        # Leader finishes certification and fills the shared bundle cache.
+        HostedHarnessGateway._sync_authoring_progress(attempt1, _fill_sandbox())
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.READY
+        assert assembly.CERTIFY_CLAIM_KEY not in (row.certificate or {})
+
+        # Siblings immediately hit the certified cache (certify=False) and keep all repeats intact.
+        for sibling in (r2, r3):
+            gateway.client = _Daytona()
+            attempt = _launch(gateway, sibling)
+            assert attempt.state == HostedHarnessAttempt.State.RUNNING
+            assert sibling.payload["metadata"]["assembly"]["outcome"] == "hit"
+            command = _command(gateway)
+            assert "--certify-only" not in command
+            assert "cp -a /work/authoring/environment-bundle /work/bundle" in command
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_threads_race_select_exactly_one_certify_leader(
+        self, user, workspace, storage, settings
+    ):
+        _environment_job, runs = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-race", count=3
+        )
+        barrier = threading.Barrier(len(runs))
+        results: list[tuple[str, str, str | None]] = []
+        lock = threading.Lock()
+
+        def worker(run_id):
+            try:
+                job = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+                barrier.wait(timeout=10)
+                try:
+                    plan = assembly.prepare_launch(job)
+                    entry = (
+                        "miss" if plan and not plan.hit else "other",
+                        str(run_id),
+                        None,
+                    )
+                except assembly.CertifyWaitRequired as exc:
+                    entry = ("wait", str(run_id), exc.leader_job_id)
+                with lock:
+                    results.append(entry)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=worker, args=(run.id,)) for run in runs]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+            assert not thread.is_alive()
+
+        leaders = [run_id for status, run_id, _ in results if status == "miss"]
+        waiters = [
+            (run_id, leader_id)
+            for status, run_id, leader_id in results
+            if status == "wait"
+        ]
+        assert len(leaders) == 1
+        assert len(waiters) == 2
+        assert {leader_id for _, leader_id in waiters} == {leaders[0]}
+
+    def test_leader_certify_failure_makes_waiting_siblings_fail_fast_without_sandbox(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2, r3) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-cert-fail"
+        )
+        attempt1 = _launch(gateway, r1)
+        with pytest.raises(assembly.CertifyWaitRequired):
+            _launch(gateway, r2)
+
+        _exit_78(gateway, monkeypatch)
+        gateway.reconcile_completed(attempt1)
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.FAILED
+
+        for sibling in (r2, r3):
+            gateway.client = _Daytona()
+            attempt = _launch(gateway, sibling)
+            assert gateway.client.params is None
+            assert (
+                attempt.terminal_failure["code"]
+                == "authoring_runtime_validation_failed"
+            )
+            assert attempt.terminal_failure["domain"] == "environment"
+            assert attempt.terminal_failure["stage"] == "validating_environment"
+            assert sibling.state == HostedHarnessJob.State.FAILED
+            assert sibling.failure["code"] == "authoring_runtime_validation_failed"
+
+        # A brand-new run created after the failure resets FAILED -> PENDING and certifies again.
+        r4 = _off_defaults(_run(environment, key="repeat-4"))
+        assert _row(environment).state == HarnessAssembledBundle.State.PENDING
+        plan4 = assembly.prepare_launch(r4)
+        assert plan4 is not None and plan4.outcome == "miss"
+
+    @pytest.mark.parametrize(
+        "recovery_mode",
+        ["failed", "canceled", "retry_wait", "cancel_requested", "ttl_expired"],
+    )
+    def test_leader_crash_cancel_or_expiry_allows_sibling_takeover(
+        self, recovery_mode, user, workspace, storage, settings
+    ):
+        environment, (r1, r2, r3) = self._uncertified_runs(
+            user, workspace, storage, settings, f"asm-sf-takeover-{recovery_mode}"
+        )
+        assert assembly.prepare_launch(r1).outcome == "miss"
+        with pytest.raises(assembly.CertifyWaitRequired) as wait:
+            assembly.prepare_launch(r2)
+        assert wait.value.leader_job_id == str(r1.id)
+
+        if recovery_mode in {"failed", "canceled", "retry_wait"}:
+            HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
+                state=recovery_mode
+            )
+        elif recovery_mode == "cancel_requested":
+            HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
+                cancel_requested_at=timezone.now()
+            )
+        else:
+            row = _row(environment)
+            expired_at = (timezone.now() - timedelta(seconds=1)).isoformat()
+            cert = dict(row.certificate)
+            cert[assembly.CERTIFY_CLAIM_KEY] = {
+                **cert[assembly.CERTIFY_CLAIM_KEY],
+                "expires_at": expired_at,
+            }
+            HarnessAssembledBundle._base_manager.filter(id=row.id).update(
+                certificate=cert
+            )
+
+        plan2 = assembly.prepare_launch(r2)
+        assert plan2 is not None and plan2.outcome == "miss"
+        assert _row(environment).certificate[assembly.CERTIFY_CLAIM_KEY][
+            "job_id"
+        ] == str(r2.id)
+
+        with pytest.raises(assembly.CertifyWaitRequired) as wait3:
+            assembly.prepare_launch(r3)
+        assert wait3.value.leader_job_id == str(r2.id)
+
+    def test_launch_error_pack_failure_and_heartbeat_manage_claim_lifecycle(
+        self, user, workspace, storage, gateway, settings
+    ):
+        environment, (r1, r2, r3) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-lifecycle"
+        )
+        # 1. Pre-sandbox launch error releases claim immediately so r2 can take over.
+        settings.ALK_HOSTED_AUTHORING_EGRESS_DOMAINS = [
+            f"pkg{idx}.example.com" for idx in range(25)
+        ]
+        _launch(gateway, r1)
+        assert r1.state == HostedHarnessJob.State.FAILED
+        assert _row(environment).certificate is None
+
+        settings.ALK_HOSTED_AUTHORING_EGRESS_DOMAINS = []
+        gateway.client = _Daytona()
+        attempt2 = _launch(gateway, r2)
+        row = _row(environment)
+        # Backdate expires_at slightly, then verify polling while still certifying renews it.
+        old_expiry = (timezone.now() + timedelta(seconds=60)).isoformat()
+        cert = dict(row.certificate)
+        cert[assembly.CERTIFY_CLAIM_KEY] = {
+            **cert[assembly.CERTIFY_CLAIM_KEY],
+            "expires_at": old_expiry,
+        }
+        HarnessAssembledBundle._base_manager.filter(id=row.id).update(certificate=cert)
+        pending_sandbox = SimpleNamespace(
+            fs=SimpleNamespace(
+                download_file=lambda *_a, **_kw: (_ for _ in ()).throw(
+                    FileNotFoundError()
+                )
+            ),
+            process=SimpleNamespace(
+                exec=lambda *_a, **_kw: SimpleNamespace(exit_code=0)
+            ),
+        )
+        HostedHarnessGateway._sync_authoring_progress(attempt2, pending_sandbox)
+        renewed_expiry = _row(environment).certificate[assembly.CERTIFY_CLAIM_KEY][
+            "expires_at"
+        ]
+        assert renewed_expiry > old_expiry
+
+        # 2. Permanent pack_failed releases the single-flight claim so r3 does not wait until TTL.
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt2, _fill_sandbox(exit_code=2)
+        )
+        assert _row(environment).certificate is None
+        plan3 = assembly.prepare_launch(r3)
+        assert plan3 is not None and plan3.outcome == "miss"
+
+    def test_different_candidates_certify_in_parallel_without_blocking(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-sf-parallel-cands", storage)
+        definition = environment.agent_version.agent_definition
+        base_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+
+        def make_candidate(tag):
+            version = _agent_version(definition)
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                organization=environment.organization,
+                agent_definition=definition,
+                agent_version=version,
+                preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+                source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                source={"kind": "archive", "archive_artifact_id": f"cand-{tag}"},
+                agent_payload=base_runtime.agent_payload,
+                prompt_hash=f"sha256:{tag}" + "0" * (64 - len(tag)),
+                hash=f"sha256:{tag}" + "1" * (64 - len(tag)),
+            )
+            return version
+
+        cand_a = make_candidate("aaaa")
+        cand_b = make_candidate("bbbb")
+        picks_a = VersionPicks(
+            agent_version_id=cand_a.id,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        )
+        picks_b = VersionPicks(
+            agent_version_id=cand_b.id,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        )
+        a1, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[_key(NAMES[0])],
+            trials=1,
+            idempotency_key="cand-a-r1",
+            picks=picks_a,
+        )
+        a2, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[_key(NAMES[0])],
+            trials=1,
+            idempotency_key="cand-a-r2",
+            picks=picks_a,
+        )
+        b1, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[_key(NAMES[0])],
+            trials=1,
+            idempotency_key="cand-b-r1",
+            picks=picks_b,
+        )
+        b2, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[_key(NAMES[0])],
+            trials=1,
+            idempotency_key="cand-b-r2",
+            picks=picks_b,
+        )
+        assert a1.assembled_bundle_id == a2.assembled_bundle_id
+        assert b1.assembled_bundle_id == b2.assembled_bundle_id
+        assert a1.assembled_bundle_id != b1.assembled_bundle_id
+
+        # Candidate A and Candidate B both claim and certify concurrently without blocking each other.
+        assert assembly.prepare_launch(a1).outcome == "miss"
+        assert assembly.prepare_launch(b1).outcome == "miss"
+
+        # Each candidate's own sibling waits on its own candidate's leader.
+        with pytest.raises(assembly.CertifyWaitRequired) as wait_a:
+            assembly.prepare_launch(a2)
+        assert wait_a.value.leader_job_id == str(a1.id)
+        with pytest.raises(assembly.CertifyWaitRequired) as wait_b:
+            assembly.prepare_launch(b2)
+        assert wait_b.value.leader_job_id == str(b1.id)
+
+    def test_leader_retry_upgrades_to_hit_after_sibling_fills_cache(
+        self, user, workspace, storage, settings
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-retry-upgrade", count=2
+        )
+        assert assembly.prepare_launch(r1).outcome == "miss"
+        # Simulate r1 entering RETRY_WAIT and releasing its claim.
+        HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
+            state=HostedHarnessJob.State.RETRY_WAIT
+        )
+        assembly.release_certify_claim(r1)
+
+        # r2 takes over and fills the bundle cache.
+        assert assembly.prepare_launch(r2).outcome == "miss"
+        attempt2 = register_attempt(
+            r2.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        r2.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt2, _fill_sandbox())
+        assert _row(environment).state == HarnessAssembledBundle.State.READY
+
+        # When r1 retries, it upgrades from memoised miss to a cache hit instead of recertifying.
+        r1.refresh_from_db()
+        upgraded = assembly.prepare_launch(r1)
+        assert upgraded is not None and upgraded.hit is True
+        r1.refresh_from_db()
+        assert r1.payload["metadata"]["assembly"]["outcome"] == "hit"
+
+    def test_rerun_calls_in_run_resets_failed_bundle_for_sibling_and_leader(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-rerun-failed", count=2
+        )
+        attempt1 = _launch(gateway, r1)
+        _exit_78(gateway, monkeypatch)
+        gateway.reconcile_completed(attempt1)
+        HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
+            state=HostedHarnessJob.State.FAILED
+        )
+        TestExecution.no_workspace_objects.filter(id=r1.test_execution_id).update(
+            status=TestExecution.ExecutionStatus.FAILED
+        )
+        assert _row(environment).state == HarnessAssembledBundle.State.FAILED
+
+        # Sibling r2 initially fails fast without starting a sandbox.
+        gateway.client = _Daytona()
+        _launch(gateway, r2)
+        assert r2.state == HostedHarnessJob.State.FAILED
+        assert gateway.client.params is None
+
+        # Re-running r2's calls resets the FAILED bundle back to PENDING so r2 can certify.
+        r2_calls = list(
+            CallExecution.no_workspace_objects.filter(
+                test_execution_id=r2.test_execution_id
+            ).values_list("id", flat=True)
+        )
+        assert r2_calls
+        with (
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        ):
+            rerun_calls_in_run(r2.test_execution, r2_calls)
+
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.PENDING
+        assert row.error is None
+        r2.refresh_from_db()
+        gateway.client = _Daytona()
+        rerun_attempt = _launch(gateway, r2)
+        assert rerun_attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert "--certify-only" in _command(gateway)
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.PENDING
+        assert row.certificate[assembly.CERTIFY_CLAIM_KEY]["job_id"] == str(r2.id)
+
+        # Now fail r2 too, and verify re-running r1 also resets FAILED -> PENDING with a valid claim.
+        _exit_78(gateway, monkeypatch)
+        gateway.reconcile_completed(rerun_attempt)
+        assert _row(environment).state == HarnessAssembledBundle.State.FAILED
+        r1_calls = list(
+            CallExecution.no_workspace_objects.filter(
+                test_execution_id=r1.test_execution_id
+            ).values_list("id", flat=True)
+        )
+        with (
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        ):
+            rerun_calls_in_run(r1.test_execution, r1_calls)
+        r1.refresh_from_db()
+        assert _row(environment).state == HarnessAssembledBundle.State.PENDING
+        assert assembly.prepare_launch(r1).outcome == "miss"
+        assert assembly.renew_certify_claim(r1) is True
+        assert assembly.release_certify_claim(r1) is True
+
+    def test_resume_run_resets_failed_bundle_and_allows_recertification(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-resume-failed", count=2
+        )
+        attempt1 = _launch(gateway, r1)
+        _exit_78(gateway, monkeypatch)
+        gateway.reconcile_completed(attempt1)
+        assert _row(environment).state == HarnessAssembledBundle.State.FAILED
+
+        gateway.client = _Daytona()
+        _launch(gateway, r2)
+        assert r2.state == HostedHarnessJob.State.FAILED
+        assert gateway.client.params is None
+
+        with (
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        ):
+            resumed_calls = resume_run(r2.test_execution, user=user)
+
+        assert resumed_calls
+        assert _row(environment).state == HarnessAssembledBundle.State.PENDING
+        r2.refresh_from_db()
+        gateway.client = _Daytona()
+        attempt2 = _launch(gateway, r2)
+        assert attempt2.state == HostedHarnessAttempt.State.RUNNING
+        assert "--certify-only" in _command(gateway)
+
+    def test_claim_certify_resets_failed_row_on_self_reentry(
+        self, user, workspace, storage, settings
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-self-reentry-failed", count=2
+        )
+        assert assembly.prepare_launch(r1).outcome == "miss"
+        assembly.mark_failed(r1, {"message": "agent failed check"})
+        assert _row(environment).state == HarnessAssembledBundle.State.FAILED
+
+        # Self-reentry resets FAILED -> PENDING under the row lock before storing certify_claim.
+        plan = assembly.prepare_launch(r1)
+        assert plan is not None and plan.outcome == "miss"
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.PENDING
+        assert row.error is None
+        assert row.certificate[assembly.CERTIFY_CLAIM_KEY]["job_id"] == str(r1.id)
+        assert assembly.renew_certify_claim(r1) is True
+        with pytest.raises(assembly.CertifyWaitRequired) as wait:
+            assembly.prepare_launch(r2)
+        assert wait.value.leader_job_id == str(r1.id)
+        assert assembly.release_certify_claim(r1) is True
+        assert _row(environment).certificate is None
+
+    def test_superseded_sandbox_cleanup_preserves_live_attempt_two_claim(
+        self, user, workspace, storage, gateway, settings
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-superseded", count=2
+        )
+        attempt1 = _launch(gateway, r1)
+        assert attempt1.provider_ref
+        # Simulate worker restart during provisioning: attempt 1 is left unfinished, then
+        # attempt 2 supersedes attempt 1 while r1 still owns the active certification claim.
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt1.id).update(
+            state=HostedHarnessAttempt.State.PROVISIONING
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
+            state=HostedHarnessJob.State.PROVISIONING
+        )
+        attempt2 = register_attempt(
+            r1.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        attempt1.refresh_from_db()
+        assert attempt1.state == HostedHarnessAttempt.State.SUPERSEDED
+        assert attempt2.attempt_number == 2
+
+        gateway._delete_and_record(attempt1)
+
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.PENDING
+        assert row.certificate[assembly.CERTIFY_CLAIM_KEY]["job_id"] == str(r1.id)
+        with pytest.raises(assembly.CertifyWaitRequired) as wait:
+            assembly.prepare_launch(r2)
+        assert wait.value.leader_job_id == str(r1.id)
+
+    def test_stale_leader_mark_failed_does_not_wipe_new_leaders_active_claim(
+        self, user, workspace, storage, settings
+    ):
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-stale-mark-failed", count=2
+        )
+        assert assembly.prepare_launch(r1).outcome == "miss"
+        # Expire r1's lease so r2 takes over certification.
+        row = _row(environment)
+        cert = dict(row.certificate)
+        cert[assembly.CERTIFY_CLAIM_KEY] = {
+            **cert[assembly.CERTIFY_CLAIM_KEY],
+            "expires_at": (timezone.now() - timedelta(seconds=5)).isoformat(),
+        }
+        HarnessAssembledBundle._base_manager.filter(id=row.id).update(certificate=cert)
+        assert assembly.prepare_launch(r2).outcome == "miss"
+        assert _row(environment).certificate[assembly.CERTIFY_CLAIM_KEY][
+            "job_id"
+        ] == str(r2.id)
+
+        # Late exit-78 from stale r1 must not mark FAILED or wipe r2's active claim.
+        assembly.mark_failed(r1, {"message": "stale leader exit 78"})
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.PENDING
+        assert row.error is None
+        assert row.certificate[assembly.CERTIFY_CLAIM_KEY]["job_id"] == str(r2.id)
+
+    def test_launch_renews_certify_claim_after_sandbox_create_and_before_return(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        _environment_job, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-launch-renew", count=1
+        )
+        renewed: list[str] = []
+        real_renew = assembly.renew_certify_claim
+
+        def track_renew(job):
+            renewed.append(str(job.id))
+            return real_renew(job)
+
+        monkeypatch.setattr(assembly, "renew_certify_claim", track_renew)
+        _launch(gateway, r1)
+
+        assert renewed == [str(r1.id), str(r1.id)]

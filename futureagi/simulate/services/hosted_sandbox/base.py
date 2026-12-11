@@ -21,11 +21,32 @@ class SandboxLaunchSpec:
 
 
 @dataclass(frozen=True)
+class SandboxCommandStep:
+    """One step of a session command. A harness step is an agent-learning-kit entrypoint that
+    runs each customer process as its own OS user; only a harness step may hold the means."""
+
+    command: str
+    harness: bool = False
+
+
+@dataclass(frozen=True)
 class SandboxCommandRequest:
     command: str
     env: dict[str, str] | None = None
     run_async: bool = False
     suppress_input_echo: bool = False
+    # The command's steps, when its customer processes should run as their own OS users where the
+    # provider and its image can; a provider that cannot runs ``command``, the steps joined by &&.
+    steps: tuple[SandboxCommandStep, ...] = ()
+    require_isolation: bool = False
+
+    def __post_init__(self) -> None:
+        if self.require_isolation and not self.steps:
+            raise ValueError("require_isolation needs steps")
+        if self.steps and self.command != " && ".join(
+            step.command for step in self.steps
+        ):
+            raise ValueError("a command with steps must be its steps joined by &&")
 
 
 @dataclass(frozen=True)
@@ -73,6 +94,13 @@ class SandboxFileNotFoundError(SandboxProviderError):
 
 class SandboxConflictError(SandboxProviderError):
     pass
+
+
+SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
+
+
+class SandboxIsolationUnavailable(RuntimeError):
+    """Raised when a command requires OS process isolation that the sandbox cannot provide."""
 
 
 class SandboxProviderConfigurationError(SandboxProviderError):

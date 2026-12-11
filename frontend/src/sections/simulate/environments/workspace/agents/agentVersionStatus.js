@@ -3,7 +3,11 @@ import {
   VERSIONS_COPY,
 } from "../workspace.constants";
 
-export const named = (version) => version?.label || VERSIONS_COPY.unlabelled;
+// A version as it reads wherever it is listed, picked or saved: its number, then its name when it has one.
+export const named = (version) =>
+  [version?.label || VERSIONS_COPY.unlabelled, version?.name]
+    .filter(Boolean)
+    .join(" · ");
 
 // Why a version whose check passed is not this environment's default.
 export const activationText = (version) => {
@@ -17,4 +21,25 @@ export const activationText = (version) => {
   )
     return null;
   return COPY.activation[code] || COPY.activationOther(code);
+};
+
+// Names the version's source reads but its credentials lack.
+export const missingRequired = (version) => {
+  const required = version?.requiredVariableNames;
+  if (!Array.isArray(required)) return [];
+  const have = new Set(version.credentialNames || []);
+  return required.filter((name) => !have.has(name));
+};
+
+// Names the version's last check found missing.
+export const checkMissing = (version) => {
+  const report = version?.preflightReport;
+  if (!report) return [];
+  const checks = Array.isArray(report.checks) ? report.checks : [];
+  return [
+    ...checks
+      .filter((check) => check?.status === "failed")
+      .flatMap((check) => check.missing || []),
+    ...(Array.isArray(report.missing) ? report.missing : []),
+  ].map(String);
 };

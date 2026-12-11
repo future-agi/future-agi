@@ -1,6 +1,5 @@
 import json
 
-from django.db.models import Q
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
@@ -20,28 +19,33 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
+    parse_filter_list_payload,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_CHOICES,
+    SIMULATION_FILTER_EXCLUDE,
+)
 from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.request_authority import project_queryset_for_request
 
 
 class TraceSerializer(serializers.ModelSerializer):
-    project = serializers.PrimaryKeyRelatedField(
-        queryset=Project.objects.all(), many=False
-    )
+    project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.none())
     project_version = serializers.PrimaryKeyRelatedField(
-        queryset=ProjectVersion.objects.all(),
+        queryset=ProjectVersion.objects.none(),
         many=False,
         required=False,
         allow_null=True,
     )
     session = serializers.PrimaryKeyRelatedField(
-        queryset=TraceSession.objects.all(),
+        queryset=TraceSession.objects.none(),
         many=False,
         required=False,
         allow_null=True,
@@ -65,62 +69,14 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        if not request:
-            return
-
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
-        if not organization:
-            return
-
-        project_scope = Q(organization=organization)
-        related_project_scope = Q(project__organization=organization)
-        workspace = getattr(request, "workspace", None)
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                project_scope &= (
-                    Q(workspace=workspace)
-                    | Q(
-                        workspace__is_default=True, workspace__organization=organization
-                    )
-                    | Q(workspace__isnull=True)
-                )
-                related_project_scope &= (
-                    Q(project__workspace=workspace)
-                    | Q(
-                        project__workspace__is_default=True,
-                        project__workspace__organization=organization,
-                    )
-                    | Q(project__workspace__isnull=True)
-                )
-            else:
-                project_scope &= Q(workspace=workspace)
-                related_project_scope &= Q(project__workspace=workspace)
-
-        project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
-
-        project_version_manager = getattr(
-            ProjectVersion, "no_workspace_objects", ProjectVersion.objects
-        )
-        self.fields["project_version"].queryset = project_version_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
-
-        trace_session_manager = getattr(
-            TraceSession, "no_workspace_objects", TraceSession.objects
-        )
-        self.fields["session"].queryset = trace_session_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
+        # References resolve only within the projects the request can read now;
+        # without a request they resolve to nothing.
+        projects = project_queryset_for_request(self.context.get("request"))
+        self.fields["project"].queryset = projects.using("default")
+        versions = ProjectVersion.no_workspace_objects.using("default")
+        sessions = TraceSession.no_workspace_objects.using("default")
+        self.fields["project_version"].queryset = versions.filter(project__in=projects)
+        self.fields["session"].queryset = sessions.filter(project__in=projects)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -145,6 +101,7 @@ class TraceSerializer(serializers.ModelSerializer):
                 {"session": "Session must belong to the selected project."}
             )
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
 
@@ -216,6 +173,7 @@ class TraceListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListQuerySerializer(StrictInputSerializer):
+    include_skill_links = serializers.BooleanField(required=False)
     sort_params = SortParamListQueryParamField(required=False, default=list)
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
@@ -254,6 +212,16 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
         ),
     )
     interval = serializers.CharField(required=False, allow_blank=True)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        default=SIMULATION_FILTER_EXCLUDE,
+        help_text=(
+            "Controls visibility of marked simulated traces: 'exclude' (default) "
+            "hides simulated traces from Tracing, 'only' shows only simulated "
+            "traces (Simulation view), and 'include' returns both."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -278,10 +246,40 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
             from tracer.services.clickhouse.query_builders.trace_usage import (
                 USAGE_COLUMNS,
             )
+            from tracer.services.clickhouse.runtime_cohorts import (
+                LATENCY_DESC,
+                latency_cohort_token,
+            )
             from tracer.services.clickhouse.v2.query_builders.observe_usage import (
                 usage_column,
             )
 
+            if attrs["sort_params"] == LATENCY_DESC:
+                if (
+                    not attrs.get("project_id")
+                    or any(
+                        attrs.get(k)
+                        for k in (
+                            "project_version_id",
+                            "session_id",
+                            "cursor",
+                            "cursor_mode",
+                        )
+                    )
+                    or parse_filter_list_payload(self.initial_data["sort_params"])
+                    != LATENCY_DESC
+                    or not latency_cohort_token(attrs["sort_params"], attrs["filters"])
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "sort_params": (
+                                "Slowest-first ordering requires a dated Runtime cohort in one project and numbered pages."
+                            )
+                        }
+                    )
+                return validate_cursor_exclusivity(
+                    self, attrs, page_field="page_number"
+                )
             if (
                 not attrs.get("project_id")
                 or attrs.get("project_version_id")
@@ -308,6 +306,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListMetadataSerializer(serializers.Serializer):
+    skill_links_exist = serializers.BooleanField(required=False)
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
@@ -563,6 +562,14 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         required=False, default=30, min_value=1, max_value=500
     )
     remove_simulation_calls = serializers.BooleanField(required=False, default=False)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated calls ('exclude', 'include', or "
+            "'only'). When set, takes precedence over remove_simulation_calls."
+        ),
+    )
     cursor = serializers.CharField(
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
@@ -889,6 +896,7 @@ class TraceObserveIndexQuerySerializer(StrictInputSerializer):
 
 
 class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
+    split_by = serializers.ChoiceField(choices=("skill_version",), required=False)
     observe_type = serializers.ChoiceField(
         choices=["trace", "voice"],
         required=False,
@@ -907,9 +915,46 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "exactly as list_voice_calls' remove_simulation_calls does."
         ),
     )
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated traces/calls in graph counts "
+            "('exclude', 'include', or 'only'). Defaults to 'exclude' for "
+            "trace/span graphs and 'include' for voice graphs (preserving "
+            "remove_simulation_calls). Takes precedence over "
+            "remove_simulation_calls when set."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if attrs.get("split_by"):
+            from datetime import timedelta
+
+            from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+            from tracer.services.clickhouse.query_builders.filters import (
+                is_skill_filter,
+            )
+            from tracer.services.clickhouse.skill_graph import METRICS
+
+            window = BaseQueryBuilder.analyze_bounded_datetime_filters(attrs["filters"])
+            if window.end - window.start > timedelta(days=90, microseconds=1):
+                raise serializers.ValidationError(
+                    {"split_by": "Choose a window of at most 90 days."}
+                )
+            config = attrs["req_data_config"]
+            if (
+                attrs.get("observe_type") != "trace"
+                or config.get("type") != "SYSTEM_METRIC"
+                or str(config.get("id", "")).lower() not in METRICS
+                or not any(is_skill_filter(item) for item in attrs["filters"])
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "split_by": "Requires a supported trace system metric and SKILL filter."
+                    }
+                )
         is_voice = attrs.get("observe_type") == "voice"
         if attrs.get("remove_simulation_calls") and not is_voice:
             raise serializers.ValidationError(
@@ -959,10 +1004,29 @@ class TraceAgentGraphEdgeSerializer(serializers.Serializer):
     is_aggregate = serializers.BooleanField(required=False)
 
 
+class TraceAgentGraphPathEdgeSerializer(serializers.Serializer):
+    """Observed sibling-order transition; usage metrics stay on ``edges``."""
+
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    target = serializers.CharField()
+    transition_count = serializers.IntegerField(min_value=0)
+    trace_count = serializers.IntegerField(min_value=0, allow_null=True)
+    trace_count_exact = serializers.BooleanField(required=False)
+    is_self_loop = serializers.BooleanField()
+    is_aggregate = serializers.BooleanField(required=False)
+    ordering_basis = serializers.ChoiceField(choices=("observed_start_order",))
+
+
 class TraceAgentGraphResultSerializer(serializers.Serializer):
     nodes = TraceAgentGraphNodeSerializer(many=True)
     edges = TraceAgentGraphEdgeSerializer(many=True)
-    path_edges = TraceAgentGraphEdgeSerializer(many=True)
+    path_edges = TraceAgentGraphPathEdgeSerializer(many=True)
+    # Absent on the pending envelope, which is never a computed snapshot.
+    path_ordering_basis = serializers.ChoiceField(
+        choices=("observed_start_order",),
+        required=False,
+        help_text="How path_edges were ordered; set on every computed graph.",
+    )
     graph_collapsed = serializers.BooleanField(required=False)
     graph_node_limit = serializers.IntegerField(required=False, min_value=1)
     omitted_node_count = serializers.IntegerField(required=False, min_value=0)

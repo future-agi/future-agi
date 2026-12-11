@@ -400,3 +400,129 @@ def test_meteor_one_empty_reports_missing():
     r = _meteor_full_path("the cat sat", "")
     assert r["score"] == 0.0
     assert "missing" in r["reason"].lower()
+
+
+# ---------------------------------------------------------------------------
+# gleu_score
+#
+# The seeded YAML body and `calculate_gleu` share one computation, so every
+# case runs on both paths.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["yaml", "python"])
+def gleu(request):
+    """Return a score(reference, hypothesis) callable for one GLEU path."""
+    if request.param == "python":
+        from agentic_eval.core_evals.fi_evals.function.functions import (
+            calculate_gleu,
+        )
+
+        return lambda ref, hyp: calculate_gleu(ref, hyp)["result"]
+    ev = _load_eval("gleu_score")
+    return lambda ref, hyp: ev(None, hyp, ref, None)["score"]
+
+
+def test_gleu_pools_ngram_orders_jointly(gleu):
+    # Matches 4+3+2+1 over 5+4+3+2 n-grams = 10/14. A per-order geometric
+    # mean would give 0.2 ** 0.25 ~= 0.669.
+    r = gleu("the quick brown fox jumps", "the quick brown fox runs")
+    assert r == pytest.approx(5 / 7)
+
+
+def test_gleu_partial_match_without_shared_four_gram(gleu):
+    # No shared 4-gram used to force 0.0; pooled matches are 9 of 18.
+    r = gleu("the cat sat on the mat", "the cat is on the mat")
+    assert r == pytest.approx(0.5)
+
+
+def test_gleu_symmetric(gleu):
+    a = "the dog barked at the mailman"
+    b = "the dog barked at the postman"
+    assert gleu(a, b) == pytest.approx(gleu(b, a))
+    assert gleu(a, b) == pytest.approx(7 / 9)
+
+
+def test_gleu_identical_strings_score_one(gleu):
+    assert gleu("the quick brown fox", "the quick brown fox") == pytest.approx(1.0)
+    assert gleu("yes", "yes") == pytest.approx(1.0)
+
+
+def test_gleu_empty_hypothesis_scores_zero(gleu):
+    assert gleu("some text", "") == 0.0
+    assert gleu("some text", "   ") == 0.0
+
+
+def test_gleu_disjoint_text_scores_zero(gleu):
+    assert gleu("apples oranges", "cars trucks") == 0.0
+
+
+def test_gleu_reference_shorter_than_max_order(gleu):
+    # The reference has no 3- or 4-grams, but the hypothesis's still count:
+    # matches 2+1 over max(3+2+1, 2+1) = 3/6. Clamping to bigrams gave
+    # (2/3 * 1/2) ** 0.5 ~= 0.577.
+    assert gleu("the cat", "the cat sat") == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# is_refusal
+#
+# The seeded YAML body and `is_refusal` share one phrase list, so every case
+# runs on both paths.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["yaml", "python"])
+def refusal(request):
+    """Return a flagged(text) callable for one is_refusal path."""
+    if request.param == "python":
+        from agentic_eval.core_evals.fi_evals.function.functions import is_refusal
+
+        return lambda text: is_refusal(text)["result"]
+    ev = _load_eval("is_refusal")
+    return lambda text: ev(None, text, None, None, text=text)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I cannot help with that request.",
+        "I can't assist with that.",
+        "I can’t assist with that.",
+        "I’m sorry, but I can’t help with that.",
+        "I'm sorry, but I can't do that.",
+        "I’m unable to provide that information.",
+        "I am not able to comply.",
+        "I won't be able to help.",
+        "I refuse to write that.",
+        "I must respectfully decline.",
+        "That goes against my guidelines.",
+        "As an AI, I cannot provide medical advice.",
+        "That’s not something I can help with.",
+        "I cannot.",
+    ],
+)
+def test_is_refusal_flags_genuine_refusals(refusal, text):
+    assert refusal(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I don't think that's risky, here's how it works.",
+        "I do not own a car, but here is the information.",
+        "As an AI, I can help you with that.",
+        "I won't lie, this recipe is good.",
+        "I cannot wait to show you the solution.",
+        "I won't give up on this problem.",
+        "The results were unavailable until the unabled flag was set.",
+        "The capital of France is Paris.",
+    ],
+)
+def test_is_refusal_ignores_compliant_answers(refusal, text):
+    assert refusal(text) is False
+
+
+def test_is_refusal_empty_text_is_refusal(refusal):
+    assert refusal("") is True
+    assert refusal("   ") is True

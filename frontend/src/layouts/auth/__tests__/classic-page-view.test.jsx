@@ -1,24 +1,21 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 const MARK = "SYNTHETIC-LINK-CODE-6b21";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 
 import AuthClassicLayout from "../classic";
 
@@ -33,7 +30,7 @@ const renderAt = (path) =>
 
 describe("auth layout page view", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
   });
 
   it.each([
@@ -45,18 +42,35 @@ describe("auth layout page view", () => {
   ])("reports the route pattern for %s", (path, pattern) => {
     renderAt(path);
 
-    expect(mocks.mixpanel.track).toHaveBeenCalledTimes(1);
-    expect(mocks.mixpanel.track.mock.calls[0][1]).toEqual(
+    expect(mocks.posthog.capture).toHaveBeenCalledTimes(1);
+    expect(mocks.posthog.capture.mock.calls[0][1]).toEqual(
       expect.objectContaining({ path: pattern }),
     );
-    expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(MARK);
+    expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(MARK);
   });
 
   it("reports other auth paths as they are", () => {
     renderAt("/auth/jwt/login");
 
-    expect(mocks.mixpanel.track.mock.calls[0][1]).toEqual(
+    expect(mocks.posthog.capture.mock.calls[0][1]).toEqual(
       expect.objectContaining({ path: "/auth/jwt/login" }),
     );
+  });
+});
+
+describe("auth layout replay masking", () => {
+  it("puts page text and inputs under the replay text-mask class", () => {
+    render(
+      <MemoryRouter initialEntries={["/auth/jwt/login"]}>
+        <AuthClassicLayout>
+          <p>user@example.com</p>
+          <input aria-label="Email address" />
+        </AuthClassicLayout>
+      </MemoryRouter>,
+    );
+    // The recorder masks a text node when an ancestor has this class.
+    const masked = `.${AUTH_REPLAY_MASK_CLASS}`;
+    expect(screen.getByText("user@example.com").closest(masked)).not.toBeNull();
+    expect(screen.getByLabelText("Email address").closest(masked)).not.toBeNull();
   });
 });

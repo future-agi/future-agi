@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import structlog
+from django.db import DataError, transaction
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -14,12 +15,33 @@ logger = structlog.get_logger(__name__)
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
 
 
+def _monitor_only(entry):
+    """True when every guardrail result is a Monitor-mode key-policy match.
+
+    The gateway flags a request guardrail_triggered when a Monitor (log only)
+    key policy matched, so the request log shows it. Nothing was blocked,
+    redacted or warned: such a request must not raise guardrail.triggered.
+    """
+    results = entry.get("guardrail_results")
+    if not isinstance(results, list) or not results:
+        return False
+    return all(
+        isinstance(result, dict) and result.get("mode") == "monitor"
+        for result in results
+    )
+
+
+def _guardrail_enforced(entry):
+    """A guardrail acted on the request (not only a Monitor-mode match)."""
+    return bool(entry.get("guardrail_triggered", False)) and not _monitor_only(entry)
+
+
 def _event_types(entry):
     """The events a log entry raises, for webhooks and email alerts alike."""
     events = ["request.completed"]
     if bool(entry.get("is_error", False)) or int(entry.get("status_code", 0)) >= 400:
         events.append("error.occurred")
-    if entry.get("guardrail_triggered"):
+    if _guardrail_enforced(entry):
         events.append("guardrail.triggered")
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         events.append("budget.exceeded")
@@ -56,7 +78,6 @@ def _dispatch_webhook_events(org, logs):
             bool(entry.get("is_error", False))
             or int(entry.get("status_code", 0)) >= 400
         )
-        guardrail_triggered = bool(entry.get("guardrail_triggered", False))
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -75,7 +96,12 @@ def _dispatch_webhook_events(org, logs):
             "is_error": is_error,
             "error_message": entry.get("error_message", ""),
             "cache_hit": bool(entry.get("cache_hit", False)),
-            "guardrail_triggered": guardrail_triggered,
+            # The stored request log, its API and filter, CSV export, analytics
+            # and the Datadog export all read the gateway's flag, which is set
+            # for Monitor matches too; the payload reports the same value and
+            # says separately whether the match was Monitor-only.
+            "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
+            "guardrail_monitored": _monitor_only(entry),
             "cost": float(entry.get("cost", 0) or 0),
         }
 
@@ -340,6 +366,55 @@ def ingest_request_logs(logs):
     return sum(_ingest_org_logs(org, entries) for org, entries in batches)
 
 
+def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+    """Save a batch of request logs; a row the database refuses drops alone.
+
+    The batch is saved in one insert. If the database refuses a value in it
+    (a field longer than its column, a number out of range, an unsupported
+    character in JSON), the rows are saved one at a time instead, and only the
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
+    """
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                objects, ignore_conflicts=True
+            )
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_log_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(objects),
+            **_database_error_fields(exc),
+        )
+
+    for obj in objects:
+        try:
+            with transaction.atomic():
+                AgentccRequestLog.no_workspace_objects.bulk_create(
+                    [obj], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_log_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
+
+
 def _ingest_org_logs(org, logs):
     objects = []
     entries = []
@@ -394,9 +469,7 @@ def _ingest_org_logs(org, logs):
             )
 
     if objects:
-        AgentccRequestLog.no_workspace_objects.bulk_create(
-            objects, ignore_conflicts=True
-        )
+        _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
         # only the rows saved now go on to webhooks and metering.

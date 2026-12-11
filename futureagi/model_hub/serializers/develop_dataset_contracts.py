@@ -52,6 +52,20 @@ class DatasetListItemSerializer(serializers.Serializer):
     derived_datasets = serializers.IntegerField()
     created_at = serializers.CharField()
     dataset_type = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # A class attribute named ``source`` would shadow Field.source, so the
+        # field is added here, after dataset_type.
+        fields: dict[str, serializers.Field] = {}
+        for name, field in super().get_fields().items():
+            if name == "updated_at":
+                fields["source"] = serializers.CharField(
+                    help_text="Where the dataset came from: build, sdk, observe, "
+                    "demo, experiment_snapshot, scenario, knowledge_base or graph."
+                )
+            fields[name] = field
+        return fields
 
 
 class DatasetListQuerySerializer(_StrictSerializer):
@@ -416,6 +430,14 @@ class ProviderStatusItemSerializer(serializers.Serializer):
     logo_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     type = serializers.CharField()
     id = serializers.UUIDField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected the saved key; null once it is "
+            "accepted or replaced, or when no key is saved."
+        ),
+    )
 
 
 class ProviderStatusResultSerializer(serializers.Serializer):

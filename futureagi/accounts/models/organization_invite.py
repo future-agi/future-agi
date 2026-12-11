@@ -57,6 +57,18 @@ class OrganizationInvite(BaseModel):
 
     message = models.TextField(blank=True, default="")
 
+    # The account that accepted this invite. Set by every path that marks an
+    # invite accepted; null for an invite accepted before this field existed,
+    # and once that account is deleted. ``target_email`` names only an address,
+    # which a later account may reuse.
+    accepted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
     class Meta:
         db_table = "accounts_organization_invite"
         ordering = ("-created_at",)
@@ -103,44 +115,76 @@ class OrganizationInvite(BaseModel):
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
-        if self.is_expired:
-            raise ValueError("This invite has expired.")
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
+            # Lock order, as on every member-changing path: the account row,
+            # then this invite, then the membership rows written below. A role
+            # update that rewrites this invite takes the same order, so the two
+            # wait on each other instead of deadlocking. Re-read the invite
+            # under its lock so a level, access or status changed since it was
+            # loaded is the one applied.
+            user.lock_row()
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self.refresh_from_db(
+                fields=[
+                    "status",
+                    "level",
+                    "workspace_access",
+                    "invited_by",
+                    "created_at",
+                ]
+            )
+            if self.status != InviteStatus.PENDING:
+                raise ValueError("This invite is no longer pending.")
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
+
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint
             # intact, which would cause IntegrityError with objects manager.
-            org_membership, created = (
-                OrganizationMembership.all_objects.update_or_create(
-                    user=user,
-                    organization=self.organization,
-                    defaults={
-                        "level": self.level,
-                        "role": Level.to_org_string(self.level),
-                        "invited_by": self.invited_by,
-                        "is_active": True,
-                        "deleted": False,
-                        "deleted_at": None,
-                    },
-                )
+            # A tombstone and a live row can coexist (the unique constraint
+            # covers live rows only), so pick the row explicitly: the live
+            # one, else the newest tombstone, else a new row. A tombstone is
+            # never revived while a live row exists. Two first accepts for the
+            # same person cannot both create a row: the account lock above
+            # makes the second wait, and its read then finds the first's row.
+            org_membership = (
+                OrganizationMembership.all_objects.select_for_update()
+                .filter(user=user, organization=self.organization)
+                .order_by("deleted", "-updated_at")
+                .first()
             )
+            if org_membership is None:
+                org_membership = OrganizationMembership(
+                    user=user, organization=self.organization
+                )
+            org_membership.level = self.level
+            org_membership.role = Level.to_org_string(self.level)
+            org_membership.invited_by = self.invited_by
+            org_membership.is_active = True
+            org_membership.deleted = False
+            org_membership.deleted_at = None
+            org_membership.save()
 
             # 2. Create workspace memberships
             for ws_entry in self.workspace_access:
                 ws_id = ws_entry.get("workspace_id")
                 ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
                 try:
-                    workspace = Workspace.objects.get(
+                    workspace = Workspace._base_manager.get(
                         id=ws_id, organization=self.organization
                     )
                 except Workspace.DoesNotExist:
                     continue  # workspace deleted between invite and accept
 
-                WorkspaceMembership.all_objects.update_or_create(
+                # _base_manager skips the request-workspace filter. all_objects
+                # still hides a row in another workspace, then insert hits the
+                # unique constraint and the accept 500s.
+                WorkspaceMembership._base_manager.update_or_create(
                     workspace=workspace,
                     user=user,
                     defaults={
@@ -157,9 +201,10 @@ class OrganizationInvite(BaseModel):
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted
+            # 4. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
-            self.save(update_fields=["status"])
+            self.accepted_by = user
+            self.save(update_fields=["status", "accepted_by"])
 
     # ------------------------------------------------------------------
     # Helpers

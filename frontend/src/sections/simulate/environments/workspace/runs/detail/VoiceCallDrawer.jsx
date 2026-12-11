@@ -1,8 +1,7 @@
 import PropTypes from "prop-types";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Box,
-  CircularProgress,
   IconButton,
   Stack,
   Typography,
@@ -13,18 +12,40 @@ import {
   callTranscript,
   useCallExecutionV3Detail,
   useCallTraces,
+  useHasWorkers,
   withScoringStatus,
 } from "src/api/simulate-environments/runDetail";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
+import useVoiceAudioStore from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
+import { useTrialSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { errorTurnsOf } from "src/sections/simulate/components/logs";
+import AgentLogsPane from "./AgentLogsPane";
 import CallTracesPanel from "./CallTracesPanel";
-import { CALL_TRACES_COPY } from "./callTraces.constants";
+import AttemptSelect from "./AttemptSelect";
+import CallWorkersPanel from "./CallWorkersPanel";
+import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
+import { OutcomeReason } from "./chatDrawerCells";
+import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
+import {
+  CALL_TRACES_COPY,
+  CALL_WORKERS_COPY,
+  ownsArrowKeys,
+} from "./callTraces.constants";
+import TrialChangesPanel from "./TrialChangesPanel";
+import {
+  TRIAL_CHANGES_COPY,
+  TRIAL_UNDER_WAY,
+  hasSharedRecords,
+} from "./trialChanges.constants";
+import { openingTab } from "./participants/stepLink";
 
 // The annotate / queue / dataset / tags actions need project + annotation
 // context this embedded drawer doesn't wire; hide them rather than leave dead
 // menu items (Download still works from the payload alone).
 const HIDDEN_VOICE_ACTIONS = ["annotate", "queue", "dataset", "tags"];
 
-// A minimal centred pane for the pre-hydrate / error states. Carries its own
+// A minimal centred pane for the error state. Carries its own
 // close (the outer drawer's only other escape is a backdrop click).
 function StatePane({ children, onClose }) {
   return (
@@ -70,11 +91,18 @@ export default function VoiceCallDrawer({
   hasNext = false,
   traceOpen = false,
   onTracePanelMountedChange,
+  trials = null,
+  onPickTrial,
+  onOpenTrial,
+  openingId = null,
+  wide = false,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
     !!task.id,
   );
+  // A trial opened by id shows as loading until it replaces this call.
+  const switching = Boolean(openingId) && openingId !== task.id;
 
   const voiceData = useMemo(
     () =>
@@ -88,39 +116,215 @@ export default function VoiceCallDrawer({
               data.evaluations,
             ),
             transcript: callTranscript(data),
+            ended_reason:
+              task.status === "error" && task.outcomeReason
+                ? task.outcomeReason
+                : data.ended_reason,
             module: "simulate",
             origin: "simulate",
           }
         : null,
-    [data],
+    [data, task.status, task.outcomeReason],
   );
 
   const callTraces = useCallTraces(executionId, task.id);
-  const leftPanelTabs = useMemo(
-    () => [
+  const hasWorkers = useHasWorkers(task.id, task.status);
+  // Held here because the panel unmounts while the next call's detail loads.
+  const [chosenTab, setChosenTab] = useState(openingTab);
+  const seekTo = useVoiceAudioStore((state) => state.seekTo);
+  const [openStep, setOpenStep] = useState(null);
+  const [logFocus, setLogFocus] = useState(null);
+  // Forgotten on another call, so stepping to it and back does not reopen the trace.
+  const [traceCallId, setTraceCallId] = useState(task.id);
+  // An earlier attempt's id, or null for the call itself; forgotten on another call.
+  const [chosenAttempt, setAttempt] = useState(null);
+  if (traceCallId !== task.id) {
+    setTraceCallId(task.id);
+    setOpenStep(null);
+    setAttempt(null);
+    setLogFocus(null);
+  }
+  const isTrialLive =
+    LIVE_CALL_STATUSES.has(task.executionStatus) ||
+    TRIAL_UNDER_WAY.has(task.status);
+  const trialFailed = task.status === "error" || task.status === "failed";
+  const isLogsTab = chosenTab === "logs";
+  const trialLogQuery = useTrialSandboxLogs(task?.id, {
+    enabled: Boolean(task?.id && (isLogsTab || trialFailed)),
+    live: Boolean(isTrialLive && isLogsTab),
+  });
+  const trialLog = trialLogQuery?.log ?? trialLogQuery?.data ?? null;
+  const trialLogLoading = Boolean(trialLogQuery?.isLoading);
+  const trialLogError = trialLogQuery?.error ?? null;
+  const downloadTrialLog = trialLogQuery?.download;
+  const loadMoreTrialLog = trialLogQuery?.hasMore
+    ? trialLogQuery.loadMore
+    : undefined;
+  const trialLogLoadingMore = Boolean(trialLogQuery?.loadingMore);
+  const errorTurns = useMemo(
+    () => (trialLog ? errorTurnsOf(trialLog) : {}),
+    [trialLog],
+  );
+  const showLogsTab = Boolean(task?.id);
+  const openLogLine = useCallback((lineId) => {
+    setLogFocus(lineId || null);
+    setChosenTab("logs");
+  }, []);
+  // Only an attempt of the call shown: a choice made on the previous call is never read against this one's detail.
+  const chosen =
+    traceCallId === task.id
+      ? data?.earlier_attempts?.find((one) => one.attempt === chosenAttempt)
+      : undefined;
+  const attempt = chosen ? chosenAttempt : null;
+  // Stays on Participants while the next call's record is unread; a call known to have none has no tab.
+  // An earlier attempt's record is read on its own, whatever the latest attempt kept.
+  const showWorkers =
+    hasWorkers ||
+    (hasWorkers === undefined && chosenTab === "workers") ||
+    Boolean(attempt);
+  const trialState = chosen ? chosen.trial_state : data?.trial_state ?? null;
+  const leftPanelTabs = useMemo(() => {
+    // Participants and World state are kept per attempt: each says which attempt it shows.
+    const attemptSelect = data?.earlier_attempts?.length ? (
+      <Box sx={{ px: 2, pt: 1 }}>
+        <AttemptSelect
+          attemptNumber={data?.attempt_number}
+          earlierAttempts={data?.earlier_attempts}
+          value={attempt}
+          onChange={setAttempt}
+        />
+      </Box>
+    ) : null;
+    return [
       {
         label: CALL_TRACES_COPY.tab,
         value: "traces",
         icon: "solar:chart-square-linear",
         content: (
           <CallTracesPanel
+            key={task.id}
             traces={callTraces.traces}
             projectId={callTraces.projectId}
             testExecutionId={executionId}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
             onMountedChange={onTracePanelMountedChange}
+            openTrace={openStep}
           />
         ),
       },
-    ],
-    [
-      callTraces.projectId,
-      callTraces.isError,
-      callTraces.traces,
-      executionId,
-      onTracePanelMountedChange,
-    ],
-  );
+      ...(showLogsTab
+        ? [
+            {
+              label: "Agent logs",
+              value: "logs",
+              icon: "solar:document-text-linear",
+              content: (
+                <AgentLogsPane
+                  trialLog={trialLog}
+                  focusLineId={logFocus}
+                  padded={false}
+                  loading={trialLogLoading}
+                  error={trialLogError}
+                  onRetry={trialLogQuery?.refetch}
+                  retrying={Boolean(trialLogQuery?.isFetching)}
+                  onDownload={trialLog ? downloadTrialLog : undefined}
+                  onLoadMore={loadMoreTrialLog}
+                  loadingMore={trialLogLoadingMore}
+                />
+              ),
+            },
+          ]
+        : []),
+      ...(showWorkers
+        ? [
+            {
+              label: CALL_WORKERS_COPY.tab,
+              value: "workers",
+              icon: "solar:users-group-two-rounded-linear",
+              keepMounted: true,
+              content: (
+                <Box {...ownsArrowKeys} sx={{ outline: "none" }}>
+                  {attemptSelect}
+                  <CallWorkersPanel
+                    key={`${task.id}:${attempt ?? "latest"}`}
+                    attempt={attempt}
+                    callExecutionId={task.id}
+                    testExecutionId={executionId}
+                    scenarioKey={task.sourceScenarioKey ?? null}
+                    onOpenTrial={onOpenTrial}
+                    callStatus={task.status}
+                    callerName={task.persona}
+                    // The call detail serves the recording's start as `start_time`.
+                    callStartedAt={data?.start_time ?? null}
+                    onShowInTranscript={({ at }) => {
+                      if (at != null) seekTo(at);
+                      setChosenTab("transcript");
+                    }}
+                    traceIds={callTraces.traces.map((trace) => trace.traceId)}
+                    onOpenTrace={(traceId, spanId) => {
+                      setOpenStep({ traceId, spanId });
+                      setChosenTab("traces");
+                    }}
+                  />
+                </Box>
+              ),
+            },
+          ]
+        : []),
+      // The World state view shows when the call detail says actors are on; with them off, only a call's shared
+      // records show there.
+      ...(data?.actors_enabled === true || hasSharedRecords(trialState)
+        ? [
+            {
+              label: TRIAL_CHANGES_COPY.tab,
+              value: "world_changes",
+              icon: "solar:global-linear",
+              content: (
+                <>
+                  {attemptSelect}
+                  <TrialChangesPanel
+                    trialState={trialState}
+                    underWay={!attempt && TRIAL_UNDER_WAY.has(task.status)}
+                    sharedOnly={data?.actors_enabled !== true}
+                  />
+                </>
+              ),
+            },
+          ]
+        : []),
+    ];
+  }, [
+    task.id,
+    task.status,
+    task.persona,
+    task.sourceScenarioKey,
+    onOpenTrial,
+    seekTo,
+    showWorkers,
+    data,
+    attempt,
+    trialState,
+    callTraces.projectId,
+    callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
+    callTraces.traces,
+    executionId,
+    onTracePanelMountedChange,
+    openStep,
+    showLogsTab,
+    trialLog,
+    logFocus,
+    trialLogLoading,
+    trialLogError,
+    downloadTrialLog,
+    loadMoreTrialLog,
+    trialLogLoadingMore,
+  ]);
 
   if (isError) {
     return (
@@ -137,42 +341,80 @@ export default function VoiceCallDrawer({
     );
   }
 
-  if (!voiceData) {
-    return (
-      <StatePane onClose={onClose}>
-        <CircularProgress size={22} />
-      </StatePane>
-    );
-  }
-
   return (
-    <Box sx={{ height: "100%", display: "flex" }}>
-      <VoiceDetailDrawerV2
-        data={voiceData}
-        onClose={onClose}
-        scenarioId={data?.scenario_id}
-        isLoading={isPending}
-        hiddenActionIds={HIDDEN_VOICE_ACTIONS}
-        // Checklist and Graph have no data behind them on an environment run yet.
-        hidePathTabs
-        // Fix with Falcon isn't wired into the environment flow yet.
-        showFixWithFalcon={false}
-        // Annotation isn't either: no Annotations tab, so no "Add Label" to a
-        // dead end.
-        hideAnnotationTab
-        leftPanelTabs={leftPanelTabs}
-        // The product header defaults both arrows to enabled, so always pass
-        // real values.
-        onPrev={onPrev}
-        onNext={onNext}
-        hasPrev={hasPrev && !traceOpen}
-        hasNext={hasNext && !traceOpen}
-      />
+    <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+      {task.outcomeReason || data?.processing_skipped ? (
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
+          <OutcomeReason reason={task.outcomeReason} />
+          <OutcomeReason
+            reason={
+              data?.processing_skipped ? data.processing_skip_reason : null
+            }
+          />
+        </Box>
+      ) : null}
+      <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <VoiceDetailDrawerV2
+          // Before the detail lands, the drawer draws its own skeleton under this call's header.
+          data={voiceData ?? { id: task.id }}
+          onClose={onClose}
+          wide={wide}
+          headerLeading={
+            <>
+              <TrialPicker
+                trials={trials}
+                currentId={switching ? openingId : task.id}
+                onPick={onPickTrial}
+              />
+              <CallHeadline task={task} />
+            </>
+          }
+          scenarioId={data?.scenario_id}
+          isLoading={isPending || switching}
+          hiddenActionIds={HIDDEN_VOICE_ACTIONS}
+          // Checklist and Graph have no data behind them on an environment run yet.
+          hidePathTabs
+          // Fix with Falcon isn't wired into the environment flow yet.
+          showFixWithFalcon={false}
+          // Annotation isn't either: no Annotations tab, so no "Add Label" to a
+          // dead end.
+          hideAnnotationTab
+          leftPanelTabs={leftPanelTabs}
+          leftPanelTab={chosenTab}
+          onLeftPanelTabChange={(value) => {
+            setOpenStep(null);
+            setChosenTab(value);
+          }}
+          errorTurns={errorTurns}
+          onOpenLogLine={openLogLine}
+          // The product header defaults both arrows to enabled, so always pass
+          // real values.
+          onPrev={onPrev}
+          onNext={onNext}
+          hasPrev={hasPrev && !traceOpen}
+          hasNext={hasNext && !traceOpen}
+        />
+      </Box>
     </Box>
   );
 }
 VoiceCallDrawer.propTypes = {
-  task: PropTypes.shape({ id: PropTypes.string }).isRequired,
+  // Trials of this call's scenario, for the picker in the header.
+  trials: PropTypes.arrayOf(PropTypes.object),
+  onPickTrial: PropTypes.func,
+  openingId: PropTypes.string,
+  onOpenTrial: PropTypes.func,
+  // A multi-agent call opens wider, with more room on the left.
+  wide: PropTypes.bool,
+  task: PropTypes.shape({
+    id: PropTypes.string,
+    status: PropTypes.string,
+    executionStatus: PropTypes.string,
+    outcomeReason: PropTypes.string,
+    persona: PropTypes.string,
+    sourceScenarioKey: PropTypes.string,
+  }).isRequired,
   executionId: PropTypes.string,
   onClose: PropTypes.func,
   onPrev: PropTypes.func,

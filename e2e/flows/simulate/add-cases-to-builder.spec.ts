@@ -163,10 +163,10 @@ async function stubRunApi(page: Page, executionId: string) {
   return seen;
 }
 
-test('SIM-E2E-009: a run with too few failing cases to fix sends the builder a request for more like them', {
+test('SIM-E2E-099: a run with too few failing cases to fix sends the builder a request for more like them', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-009', area: 'simulate',
+    id: 'SIM-E2E-099', area: 'simulate',
     userGoal: 'A developer whose run has too few failing cases to start a fix sends the builder a request for more cases like them',
     steps: ['open a finished run of the environment with 2 failing cases', 'open Debug failures', 'press Run Epoch',
             'read the launch form footer', 'press Add cases with the builder', 'read the confirmation',

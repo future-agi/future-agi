@@ -39,11 +39,13 @@ def _activity_thread_kwargs(queue_name: str) -> dict[str, list]:
     return {}
 
 
-def _worker_interceptors(queue_name: str) -> list:
+def _worker_interceptors(queue_name: str, pool_interceptor=None) -> list:
     """Every queue maps a missing ffmpeg to a non-retryable failure; some
-    queues also run each activity on its own thread."""
+    queues also run each activity on its own thread. The activity-pool
+    interceptor, when given, comes first so admission runs before the rest."""
 
     return [
+        *([pool_interceptor] if pool_interceptor is not None else []),
         MediaToolActivityInterceptor(),
         *_activity_thread_kwargs(queue_name).get("interceptors", []),
     ]
@@ -106,6 +108,49 @@ async def _wait_for_namespace(client, shutdown_event, log, *, retry_seconds=5):
         except TimeoutError:
             pass
     return False
+
+
+# Upper bound on the exit-time analytics flush. Well below the pod's 30 s
+# grace margin after the graceful drain, so a slow or unreachable PostHog
+# cannot hold the worker until it is SIGKILLed and reported as 137.
+_ANALYTICS_FLUSH_TIMEOUT_SECONDS = 10.0
+
+
+def _flush_product_analytics(log) -> None:
+    """Send the product events the PostHog client still has queued.
+
+    The command ends with ``os._exit``, which skips atexit handlers, so
+    nothing else sends the client's queue before the process ends. Imported
+    here, not at module load, so importing the command has no analytics side
+    effects.
+
+    Never raises and never holds exit for more than
+    ``_ANALYTICS_FLUSH_TIMEOUT_SECONDS``: the flush runs on a daemon thread,
+    and a flush that fails or is still running at the deadline is logged and
+    the worker exits anyway (events not yet sent by then are lost).
+    """
+    timeout = _ANALYTICS_FLUSH_TIMEOUT_SECONDS
+    errors: list[Exception] = []
+
+    def flush() -> None:
+        try:
+            from analytics.posthog_util import posthog_tracker
+
+            posthog_tracker.shutdown()
+        except Exception as e:  # noqa: BLE001 - analytics must never block exit
+            errors.append(e)
+
+    flusher = threading.Thread(
+        target=flush,
+        name="product-analytics-flush",
+        daemon=True,
+    )
+    flusher.start()
+    flusher.join(timeout)
+    if flusher.is_alive():
+        log.warning("product_analytics_flush_timed_out", timeout_seconds=timeout)
+    elif errors:
+        log.warning("product_analytics_flush_failed", error=str(errors[0]))
 
 
 def disable_litellm_logging_worker() -> None:
@@ -358,6 +403,21 @@ class Command(BaseCommand):
             if not await _wait_for_namespace(client, shutdown_event, log):
                 return
 
+            # Eval work gets threads no other activity can take, and the
+            # background sweeps get capped pools (see activity_pools).
+            # TEMPORAL_ACTIVITY_POOLS_ENABLED=false keeps the stock executor
+            # and adds no interceptor. Never fatal: a worker without pools
+            # still drains every queue, as it did before them.
+            pool_interceptor = None
+            try:
+                from tfc.temporal.common import activity_pools
+
+                pool_interceptor = activity_pools.install_from_env(
+                    asyncio.get_running_loop()
+                )
+            except Exception:
+                log.exception("activity_pools_unavailable")
+
             # Send reload signal to dispatcher if enabled
             if reload_dispatcher:
                 try:
@@ -415,7 +475,9 @@ class Command(BaseCommand):
                     "max_heartbeat_throttle_interval": timedelta(seconds=5),
                 }
                 kwargs.update(_workflow_cache_kwargs(queue_name))
-                kwargs["interceptors"] = _worker_interceptors(queue_name)
+                kwargs["interceptors"] = _worker_interceptors(
+                    queue_name, pool_interceptor
+                )
 
                 # Resource-based tuning is disabled by default due to a known
                 # bug where workers stop polling queues.
@@ -485,5 +547,12 @@ class Command(BaseCommand):
             active_threads = [t.name for t in threading.enumerate() if t.is_alive()]
             log.info("shutdown_threads", active_threads=active_threads)
 
-            # Force exit to avoid hanging on any remaining threads
-            os._exit(exit_code)
+            # os._exit skips atexit handlers, including the PostHog client's,
+            # so send its queued product events first (time-bounded). Nothing
+            # raised while flushing (for example a second SIGTERM reaching the
+            # handler on the closed runner) may skip the forced exit below.
+            try:
+                _flush_product_analytics(log)
+            finally:
+                # Force exit to avoid hanging on any remaining threads
+                os._exit(exit_code)

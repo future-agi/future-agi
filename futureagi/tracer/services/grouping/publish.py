@@ -629,7 +629,8 @@ def _hard_safe(
         raise GroupingConflict("hard issue exclusion forbids membership")
 
 
-def _recount(state: TraceGroupingIssueState) -> None:
+def _recount(state: TraceGroupingIssueState, *, structural: bool = False) -> None:
+
     cluster = state.cluster
     memberships = ErrorClusterTraces.no_workspace_objects.filter(
         Q(
@@ -676,6 +677,9 @@ def _recount(state: TraceGroupingIssueState) -> None:
             "updated_at",
         ]
     )
+    from tracer.services.feed_escalation import request_evaluation
+
+    request_evaluation(cluster.pk, structural=structural)
 
 
 def _new_issue(
@@ -741,6 +745,7 @@ def _assign(
         raise GroupingConflict("finding has another active membership")
     if finding.cluster_id not in {None, state.cluster_id}:
         raise GroupingConflict("finding is owned by another issue")
+    job = finding.report.job
     junction, _ = ErrorClusterTraces.no_workspace_objects.get_or_create(
         cluster=state.cluster,
         finding=finding,
@@ -748,6 +753,10 @@ def _assign(
             "trace_id": finding.report.trace_id,
             "span_id": None,
             "trace_session_id": None,
+            "occurred_at": job.root_end_time if job else None,
+            "occurrence_time_source": "omega_root_end"
+            if job and job.root_end_time
+            else "",
         },
     )
     if (
@@ -1258,17 +1267,45 @@ def publish_grouping(
                 membership[command["issue_id"]] = combined
                 if sampled and state.cluster.status == FeedIssueStatus.RESOLVED:
                     # Recurrence changes workflow, not the reviewed issue identity.
-                    state.cluster.status = FeedIssueStatus.FOR_REVIEW
-                    state.cluster.save(update_fields=["status", "updated_at"])
+                    reopened_at = timezone.now()
+                    state.cluster.status = FeedIssueStatus.REOPENED
+                    state.cluster.status_origin = "system"
+                    state.cluster.status_revision += 1
+                    state.cluster.status_changed_at = reopened_at
+                    state.cluster.status_changed_by = None
+                    if state.cluster.escalation_state:
+                        state.cluster.escalation_state = {
+                            key: value
+                            for key, value in state.cluster.escalation_state.items()
+                            if key
+                            not in {
+                                "reason",
+                                "progress",
+                                "shadow_status",
+                                "live_frozen_baseline",
+                                "evaluation_error",
+                            }
+                        }
+                    state.cluster.save(
+                        update_fields=[
+                            "status",
+                            "status_origin",
+                            "status_revision",
+                            "status_changed_at",
+                            "status_changed_by",
+                            "escalation_state",
+                            "updated_at",
+                        ]
+                    )
                     state.protected = True
                     reopened_issues.append(
                         {
                             "issue_id": str(state.cluster_id),
                             "from_status": FeedIssueStatus.RESOLVED,
-                            "to_status": FeedIssueStatus.FOR_REVIEW,
+                            "to_status": FeedIssueStatus.REOPENED,
                             "reason": "new_occurrence",
                             "occurrence_ids": ids,
-                            "reopened_at": timezone.now().isoformat(),
+                            "reopened_at": reopened_at.isoformat(),
                         }
                     )
                 state.membership_revision += 1
@@ -1660,7 +1697,20 @@ def publish_grouping(
             state = TraceGroupingIssueState.no_workspace_objects.select_related(
                 "cluster"
             ).get(cluster_id=_uuid(key, "issue ID"))
-            _recount(state)
+            structural = any(
+                command["type"] in {"merge", "split", "remove"}
+                and (
+                    key == command.get("issue_id")
+                    or key in command.get("source_issue_ids", [])
+                    or key == new_ids.get(command.get("temporary_id"))
+                    or any(
+                        key == new_ids.get(part.get("temporary_id"))
+                        for part in command.get("parts", [])
+                    )
+                )
+                for command in commands
+            )
+            _recount(state, structural=structural)
             from tracer.services.grouping.severity import enqueue_severity
 
             enqueue_severity(issue=state, attempt=attempt)

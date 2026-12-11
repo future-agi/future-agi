@@ -15,8 +15,18 @@ from simulate.models import (
     CallTranscript,
     TestExecution,
 )
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
+from simulate.services.call_provider import call_agent_provider
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
+    call_recordings_kept,
+    withhold_call_recordings,
+    withhold_every_url,
+    without_urls,
+)
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -25,6 +35,142 @@ from tracer.serializers.filters import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Serializer context key a call's serializer hands its snapshots: whether the
+# call's run keeps recordings, so a snapshot need not look it up again.
+CALL_RECORDINGS_KEPT_CONTEXT_KEY = "_call_recordings_kept"
+
+# Serializer context key set once asking whether a run keeps recordings has
+# failed: the rest of the response is served without them, and not asked again.
+_RECORDINGS_KEPT_FAILED_CONTEXT_KEY = "_recordings_kept_failed"
+
+# The fields of a served call that hold its recordings, provider data and
+# metadata. Where the call's run keeps no recordings, every URL in them is
+# left out too.
+_CALL_URL_FIELDS = (
+    "recording_url",
+    "stereo_recording_url",
+    "call_metadata",
+    "provider_call_data",
+)
+
+# The members an error-localizer finding is known to have, and of those the
+# one that names the audio it was found in (its playback URL, times and
+# words).
+_ERROR_FINDING_KEYS = frozenset(
+    {
+        "rank",
+        "unit_key",
+        "reason",
+        "improvement",
+        "rank_reason",
+        "weight",
+        "orgSen",
+        "orgSegment",
+        "orgPatch",
+    }
+)
+_ERROR_FINDING_SOURCE_KEYS = frozenset({"orgSegment"})
+
+
+def _recordings_kept_in_context(serializer, call) -> bool:
+    """Whether the call's run is known to keep recordings, asked through the
+    memo in the serializer's context.
+
+    A list serializer's children share their root's context, so a page asks
+    once per run test however many rows it has. Only an answer of ``True``
+    keeps them. No call to ask about, any other answer, or a lookup that
+    fails or runs out of time reads ``False``; a failed lookup is logged by
+    its type only and is not asked again for the rest of the context.
+    """
+    context = serializer.context
+    if not isinstance(context, dict):
+        context = {}
+    if call is None or context.get(_RECORDINGS_KEPT_FAILED_CONTEXT_KEY):
+        return False
+    memo = context.setdefault(RECORDINGS_KEPT_CONTEXT_KEY, {})
+    try:
+        return call_recordings_kept(call, memo) is True
+    except Exception as exc:
+        context[_RECORDINGS_KEPT_FAILED_CONTEXT_KEY] = True
+        logger.warning("recordings_kept_lookup_failed", error_type=type(exc).__name__)
+        return False
+
+
+def _emptied(value):
+    """An empty value of the same kind: ``{}``, ``[]`` or ``""``, else ``None``."""
+    if isinstance(value, dict):
+        return {}
+    if isinstance(value, (list, tuple)):
+        return []
+    if isinstance(value, str):
+        return ""
+    return None
+
+
+def _withheld_error_analysis(analysis):
+    """An error-localizer analysis as served on a call without recordings.
+
+    Its known shape is a dict of finding lists, each finding a dict of the
+    members in ``_ERROR_FINDING_KEYS``. Such an analysis is served with each
+    finding's ``orgSegment`` left out and every URL in the rest cut out
+    (``without_urls``). An analysis of any other shape is not served at all
+    (``None``).
+    """
+    if not isinstance(analysis, dict):
+        return None
+    findings = {}
+    for key, entries in analysis.items():
+        if not isinstance(entries, list):
+            return None
+        served = []
+        for entry in entries:
+            if not isinstance(entry, dict) or not set(entry) <= _ERROR_FINDING_KEYS:
+                return None
+            served.append(
+                {
+                    name: value
+                    for name, value in entry.items()
+                    if name not in _ERROR_FINDING_SOURCE_KEYS
+                }
+            )
+        findings[key] = served
+    return without_urls(findings)
+
+
+def _withheld_error_localizer_state(state):
+    """An error-localizer task, or the state an eval metric merges from one,
+    as served on a call without recordings.
+
+    ``input_data`` reads empty, ``error_analysis`` is served as
+    ``_withheld_error_analysis`` serves it, and every URL in each other value
+    is cut out (``without_urls``). Anything not a dict is not served
+    (``None``).
+    """
+    if not isinstance(state, dict):
+        return None
+    withheld = {}
+    for key, value in state.items():
+        if key == "input_data":
+            withheld[key] = _emptied(value)
+        elif key == "error_analysis":
+            withheld[key] = _withheld_error_analysis(value)
+        else:
+            withheld[key] = without_urls(value)
+    return withheld
+
+
+def _withheld_error_localizer_tasks(tasks) -> list:
+    """``error_localizer_tasks`` as served on a call without recordings: each
+    task as ``_withheld_error_localizer_state`` serves it. Anything not a
+    list of tasks reads empty."""
+    if not isinstance(tasks, list):
+        return []
+    return [
+        _withheld_error_localizer_state(task)
+        for task in tasks
+        if isinstance(task, dict)
+    ]
 
 
 class JsonArrayQueryParamField(serializers.CharField):
@@ -72,12 +218,20 @@ class CallTranscriptSerializer(serializers.ModelSerializer):
 
     start_time_seconds = serializers.SerializerMethodField()
     end_time_seconds = serializers.SerializerMethodField()
+    speaker_name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
+    actor_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
 
     class Meta:
         model = CallTranscript
         fields = [
             "id",
             "speaker_role",
+            "speaker_name",
+            "actor_id",
             "content",
             "start_time_ms",
             "start_time_seconds",
@@ -204,6 +358,24 @@ class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
             "conversation_metrics_data",
         ]
         read_only_fields = ["id", "snapshot_timestamp"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A snapshot is a copy of its call: where the call's run is not known
+        # to keep recordings, it serves none either, no URL in any of its
+        # fields, and no recording as available. The call's serializer passes
+        # its own answer; on its own, the snapshot's call is asked.
+        kept = self.context.get(CALL_RECORDINGS_KEPT_CONTEXT_KEY)
+        if kept is None:
+            kept = _recordings_kept_in_context(
+                self, getattr(instance, "call_execution", None)
+            )
+        if kept is not True:
+            withhold_call_recordings(data)
+            withhold_every_url(data)
+            if "recording_available" in data:
+                data["recording_available"] = False
+        return data
 
 
 class CallExecutionEvalMetricSerializer(serializers.Serializer):
@@ -462,6 +634,19 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "timestamp"]
 
+    def _recordings_kept(self, obj) -> bool:
+        return _recordings_kept_in_context(self, obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Where the call's run is not known to keep recordings, ``audio_url``
+        # and ``recordings`` read empty and no recording URL of the call (its
+        # own fields, provider data and metadata) is served in any other
+        # field, its rerun snapshots included.
+        if not self._recordings_kept(instance):
+            withhold_call_recordings(data, call_recording_source(instance))
+        return data
+
     def get_source_scenario_key(self, obj):
         return (obj.call_metadata or {}).get("harness_scenario_key")
 
@@ -501,6 +686,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         With a stereo URL, ``stereo_channels`` names the role on each channel.
         """
         if not self.context.get("detail_mode", True):
+            return {}
+
+        # Asked before any track is read, so the provider fallback below
+        # never fetches one for a run that keeps no recordings.
+        if not self._recordings_kept(obj):
             return {}
 
         simulation_call_type = getattr(obj, "simulation_call_type", None)
@@ -610,35 +800,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return recordings or {}
 
     def get_provider(self, obj):
-        """Return the provider that produced this call's stored provider payload.
-
-        The agent definition can be Vapi while the executed call payload is
-        stored under another provider key (for example LiveKit web/SIP flows).
-        The drawer uses this value for both the chip and provider-specific
-        metrics rendering, so prefer the actual payload key when available.
-        """
-        provider_data = getattr(obj, "provider_call_data", None)
-        if isinstance(provider_data, dict):
-            for provider in (
-                ProviderChoices.VAPI.value,
-                ProviderChoices.RETELL.value,
-                ProviderChoices.LIVEKIT.value,
-                ProviderChoices.ELEVEN_LABS.value,
-                ProviderChoices.OTHERS.value,
-            ):
-                if isinstance(provider_data.get(provider), dict) and provider_data.get(
-                    provider
-                ):
-                    return provider
-
-            for provider, payload in provider_data.items():
-                if isinstance(payload, dict) and payload:
-                    return provider
-
-        try:
-            return obj.test_execution.agent_definition.provider
-        except (AttributeError, Exception):
-            return None
+        return call_agent_provider(obj)
 
     def get_call_type(self, obj):
         """
@@ -703,19 +865,44 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         agent_type = agent_definition.agent_type if agent_definition else None
         return agent_type == "text" or run_test.source_type == "prompt"
 
+    def _has_visual_evidence(self, obj):
+        """Return True when the call carries browser/desktop visual replay artifacts."""
+        meta = getattr(obj, "call_metadata", None)
+        if not isinstance(meta, dict):
+            return False
+        visual = meta.get("alk_visual_artifacts")
+        return isinstance(visual, dict) and bool(visual)
+
     def get_duration(self, obj):
-        """Calculate duration in seconds from started_at and completed_at, or from chat messages for chat agents"""
+        """Calculate duration in seconds from duration_seconds / timestamps, or chat messages for chat agents."""
         # Handle grouped/flattened data
         if isinstance(obj, dict):
             duration = obj.get("duration_seconds")
             return round(duration, 2) if duration is not None else None
+
+        # Browser/desktop visual trials record transcripts in a single batch at ingestion, so
+        # message-timestamp diffs collapse to ~0s; prefer explicit duration_seconds or wall-clock delta.
+        if self._has_visual_evidence(obj):
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
+            started = getattr(obj, "started_at", None)
+            ended = getattr(obj, "ended_at", None) or getattr(obj, "completed_at", None)
+            if started and ended:
+                return round(max(0.0, (ended - started).total_seconds()), 2)
+            return None
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
-                return round(duration_delta.total_seconds(), 2)
+                seconds = round(duration_delta.total_seconds(), 2)
+                if seconds > 0 or getattr(obj, "duration_seconds", None) in (None, 0):
+                    return seconds
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
             return None
 
         # For voice agents, use duration_seconds field
@@ -758,19 +945,25 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         # Filter out transcripts with 'unknown' speaker role
         if hasattr(obj, "transcripts"):
-            filtered_transcripts = obj.transcripts.exclude(
-                speaker_role=CallTranscript.SpeakerRole.UNKNOWN
+            filtered_transcripts = with_speakers(
+                obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
             call_metadata = getattr(obj, "call_metadata", None) or {}
             offset = call_metadata.get("recording_offset_ms", 0)
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
+            rows = CallTranscriptSerializer(
+                filtered_transcripts,
+                many=True,
+                context={"recording_offset_ms": offset},
+            ).data
+            # Pending calls commonly have neither transcripts nor provider data.
+            # Resolve only when there are roles to align; nonempty transcripts
+            # still diagnose missing/unsupported provider metadata.
+            if not rows:
+                return []
             return SpeakerRoleResolver.align_transcript_rows(
-                CallTranscriptSerializer(
-                    filtered_transcripts,
-                    many=True,
-                    context={"recording_offset_ms": offset},
-                ).data,
+                rows,
                 provider=SpeakerRoleResolver.detect_provider(
                     getattr(obj, "provider_call_data", None)
                 ),
@@ -985,10 +1178,16 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             state_by_eval_config = get_error_localizer_state_by_eval_config(
                 call_execution_id, enabled_eval_config_ids, workspace
             )
+            # The merged task state is served as the call's other fields are:
+            # where its run is not known to keep recordings, without them.
+            kept = self._recordings_kept(obj) if state_by_eval_config else True
             for eval_config_id, el_state in state_by_eval_config.items():
                 metric = metrics.get(eval_config_id)
                 if metric:
-                    metric.update(el_state)
+                    if kept:
+                        metric.update(el_state)
+                    else:
+                        metric.update(_withheld_error_localizer_state(el_state) or {})
 
         return metrics
 
@@ -1207,17 +1406,22 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                     rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
                 ).order_by("-snapshot_timestamp")
 
-            # Serialize the snapshots
-            snapshot_serializer = CallExecutionSnapshotSerializer(snapshots, many=True)
+            # Serialize the snapshots, with this call's answer on recordings,
+            # so no snapshot looks it up again.
+            snapshot_serializer = CallExecutionSnapshotSerializer(
+                snapshots,
+                many=True,
+                context={CALL_RECORDINGS_KEPT_CONTEXT_KEY: self._recordings_kept(obj)},
+            )
             return snapshot_serializer.data
 
         except Exception as e:
-            # Log error but don't fail the serializer
-            import logging
-
-            logger = logging.getLogger(__name__)
+            # Logged by its type only; the snapshots are left out rather than
+            # failing the serializer.
             logger.error(
-                f"Error fetching rerun snapshots for call execution {obj_id}: {str(e)}"
+                "rerun_snapshots_unavailable",
+                call_execution_id=str(getattr(obj, "id", "") or ""),
+                error_type=type(e).__name__,
             )
             return []
 
@@ -1407,12 +1611,19 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
     # same name.
     completed_calls = serializers.IntegerField(
         read_only=True,
+        help_text="Number of non-deleted calls with status completed.",
+    )
+    scenario_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
         help_text=(
-            "Calls with status completed, counted like every other KPI here: "
-            "soft-deleted calls included. The run-level add's 202 counts live "
-            "calls only, so the two can differ for a run with a deleted call "
-            "(TH-8057)."
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). "
+            "Null for a native run, whose scenarios are the run's own."
         ),
+    )
+    started_at = serializers.DateTimeField(
+        read_only=True,
+        help_text="When this run started (not when its run test was made).",
     )
     avg_score = serializers.FloatField(read_only=True)
     avg_response = serializers.FloatField(read_only=True)
@@ -1442,6 +1653,32 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
     avg_turn_count = serializers.FloatField(read_only=True)
     avg_csat_score = serializers.FloatField(read_only=True)
     failed_calls = serializers.IntegerField(read_only=True)
+    debug_failures_connected_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Connected calls as Debug failures counts them: per call and live "
+            "calls only. Null until the run finishes. Unlike connected_calls, it "
+            "counts a completed chat on a voice run and skips a deleted call."
+        ),
+    )
+    failing_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Calls whose outcome is failed or error, excluding hosted harness errors "
+            "not attributed to the agent. Null until the run finishes. Unlike "
+            "failed_calls, it counts a completed call that failed its evals."
+        ),
+    )
+    has_debug_failures_analysis = serializers.BooleanField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Whether the run has a Debug failures analysis the optimiser-analysis "
+            "read returns, in any status. Null until the run finishes."
+        ),
+    )
     total_duration = serializers.FloatField(read_only=True)
 
 
@@ -1568,23 +1805,46 @@ class CallExecutionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Where the call's run is not known to keep recordings, its recording
+        # fields read empty, its provider data and metadata hold no URL, and
+        # its error-localizer tasks are served without their sources. Only
+        # the response is changed; the call itself is left as it is.
+        if not _recordings_kept_in_context(self, instance):
+            withhold_call_recordings(data)
+            for field in _CALL_URL_FIELDS:
+                if field in data:
+                    data[field] = without_urls(data[field])
+            if "error_localizer_tasks" in data:
+                data["error_localizer_tasks"] = _withheld_error_localizer_tasks(
+                    data["error_localizer_tasks"]
+                )
+        return data
+
     def get_transcripts(self, obj):
         """Get transcripts excluding those with 'unknown' role"""
         # Filter out transcripts with 'unknown' speaker role
         if hasattr(obj, "transcripts"):
-            filtered_transcripts = obj.transcripts.exclude(
-                speaker_role=CallTranscript.SpeakerRole.UNKNOWN
+            filtered_transcripts = with_speakers(
+                obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
             call_metadata = getattr(obj, "call_metadata", None) or {}
             offset = call_metadata.get("recording_offset_ms", 0)
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
+            rows = CallTranscriptSerializer(
+                filtered_transcripts,
+                many=True,
+                context={"recording_offset_ms": offset},
+            ).data
+            # Pending calls commonly have neither transcripts nor provider data.
+            # Resolve only when there are roles to align; nonempty transcripts
+            # still diagnose missing/unsupported provider metadata.
+            if not rows:
+                return []
             return SpeakerRoleResolver.align_transcript_rows(
-                CallTranscriptSerializer(
-                    filtered_transcripts,
-                    many=True,
-                    context={"recording_offset_ms": offset},
-                ).data,
+                rows,
                 provider=SpeakerRoleResolver.detect_provider(
                     getattr(obj, "provider_call_data", None)
                 ),
@@ -1616,6 +1876,7 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             serialize_error_localizer_task,
         )
 
+        obj_id = None
         try:
             # Handle both model instances and dictionaries (from grouping)
             if hasattr(obj, "id"):
@@ -1633,12 +1894,11 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             )
             return [serialize_error_localizer_task(task) for task in tasks]
         except Exception as e:
-            # Log error but don't fail the serializer
-            import logging
-
-            logger = logging.getLogger(__name__)
+            # Log the error type only, and don't fail the serializer.
             logger.error(
-                f"Error fetching error localizer tasks for call execution {obj.id}: {str(e)}"
+                "error_localizer_tasks_unavailable",
+                call_execution_id=str(obj_id) if obj_id else None,
+                error_type=type(e).__name__,
             )
             return []
 
@@ -1882,6 +2142,29 @@ class DebugAnalysisSummarySerializer(serializers.Serializer):
     unanalyzed_call_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+class DebugAnalysisCostSerializer(serializers.Serializer):
+    """Read-only credit preview or settled spend for Debug failures."""
+
+    status = serializers.ChoiceField(choices=("estimated", "actual", "unavailable"))
+    credits = serializers.FloatField(allow_null=True)
+    credits_max = serializers.FloatField(allow_null=True)
+    calls_count = serializers.IntegerField(min_value=0)
+    already_run = serializers.BooleanField()
+
+
+class DebugAnalysisScoringWarningSerializer(serializers.Serializer):
+    """Heuristic notice when Omega flags unrecovered issues on calls whose
+    checks passed while tool-call checks are turned off."""
+
+    kind = serializers.ChoiceField(choices=("tool_evaluation_disabled",))
+    affected_call_ids = serializers.ListField(child=serializers.UUIDField())
+    affected_call_count = serializers.IntegerField(min_value=1)
+    affected_goals = serializers.ListField(child=serializers.CharField())
+    message = serializers.CharField()
+    estimated_regrade_credits = serializers.FloatField(allow_null=True)
+    regrade_call_count = serializers.IntegerField(min_value=0)
+
+
 class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField()
     status = serializers.ChoiceField(
@@ -1892,9 +2175,11 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     error_message = serializers.CharField(allow_null=True)
     report = DebugAnalysisReportSerializer(allow_null=True)
     findings = DebugAnalysisFindingSerializer(many=True)
+    cost = DebugAnalysisCostSerializer()
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 
 class TestExecutionDebugAnalysisErrorSerializer(serializers.Serializer):

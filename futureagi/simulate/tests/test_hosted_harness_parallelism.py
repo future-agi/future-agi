@@ -18,11 +18,20 @@ from datetime import UTC, datetime
 
 import pytest
 from django.test import override_settings
+from django.utils import timezone
 
-from simulate.models import HostedHarnessEvent, HostedHarnessJob, HostedHarnessReceipt
+from simulate.models import (
+    HostedHarnessAttempt,
+    HostedHarnessEvent,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+)
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.services.harness_provider import serialize_job
 from simulate.services.hosted_harness import (
+    RERUN_EXECUTION_KEYS,
+    HostedHarnessError,
+    begin_scenarios,
     canonical_digest,
     clamp_parallelism,
     create_hosted_job,
@@ -605,6 +614,151 @@ def test_e2b_create_time_admission_uses_template_build_id():
         assert "parallelism_clamped" not in serializer.validated_data["metadata"]
 
 
+_E2B_REBUDGET: dict[str, object] = {
+    "HOSTED_SANDBOX_PROVIDER": "e2b",
+    "ALK_E2B_TEMPLATE_REFERENCE": "tpl:build-1",
+    "ALK_E2B_TEMPLATE_BUILD_ID": "build-1",
+    "ALK_E2B_TEMPLATE_CPU_UNITS": 4,
+    "ALK_E2B_TEMPLATE_MEMORY_MB": 8192,
+    "ALK_E2B_TEMPLATE_DISK_GB": 10,
+    "HARNESS_RESOURCE_PROFILES": [],
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": ["build-1"],
+    "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": 3600,
+    "ALK_DAYTONA_DOCKERFILE": "",
+}
+
+
+def _run_job(
+    organization,
+    key: str,
+    *,
+    executions: int = 20,
+    stored: int = 1800,
+    metadata: dict[str, object] | None = None,
+):
+    payload = _payload(parallelism=4, scenario_count=executions)
+    payload["runtime"].update(cpu_units=4, memory_mb=8192, max_duration_seconds=stored)
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **(job.payload.get("metadata") or {}),
+            **(metadata or {"simulation_only": True}),
+        },
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    return job
+
+
+@pytest.mark.django_db
+def test_launch_keeps_the_budget_when_admitted_slots_match_submit(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=True,
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+    ):
+        job = _run_job(organization, "rebudget-match")
+        capability = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert capability.admitted_parallelism == 4
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
+@pytest.mark.django_db
+def test_launch_raises_the_budget_when_fewer_slots_are_admitted(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+    ):
+        job = _run_job(organization, "rebudget-raise")
+        now = timezone.now()
+        capability = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert capability.admitted_parallelism == 1
+    assert job.payload["runtime"]["max_duration_seconds"] == 7200
+    assert abs((job.deadline_at - now).total_seconds() - (3600 + 7200)) < 60
+
+
+@pytest.mark.django_db
+def test_launch_refuses_a_run_that_no_longer_fits_the_sandbox_lifetime(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        job = _run_job(organization, "rebudget-refuse")
+        with pytest.raises(HostedHarnessError) as refused:
+            register_attempt(
+                job.id,
+                endpoint_base_url="https://platform.example",
+                snapshot_digest="build-1",
+            )
+
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "10 executions" in refused.value.message
+    assert HostedHarnessAttempt.no_workspace_objects.filter(job=job).count() == 0
+    job.refresh_from_db()
+    assert job.current_attempt_number == 0
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+    assert "parallelism_clamped" not in job.payload["metadata"]
+
+
+@pytest.mark.django_db
+def test_launch_rebudget_skips_jobs_that_are_not_simulation_runs(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        job = _run_job(organization, "rebudget-non-sim", metadata={"name": "build"})
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
+@pytest.mark.django_db
+def test_in_run_rerun_is_budgeted_on_its_own_calls(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=1800,
+    ):
+        job = _run_job(
+            organization,
+            "rebudget-in-run-rerun",
+            metadata={
+                "simulation_only": True,
+                "execution_manifest": [{"execution_key": f"e{i}"} for i in range(20)],
+                RERUN_EXECUTION_KEYS: ["e0", "e1"],
+            },
+        )
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
 # ── Create-time serializer belt + surfacing (C4 §5/§6/§7) ───────────────────
 
 
@@ -780,6 +934,7 @@ def _preflight(payload):
 
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
     # The advisory under test is the parallelism echo; source scanning and the
@@ -1049,3 +1204,65 @@ def test_preflight_keeps_parallel_input_available_when_larger_profile_is_qualifi
     assert response.data["parallelism_enabled"] is True
     response = _preflight(_payload(parallelism=4, scenario_count=10))
     assert response.data["effective_parallelism"] == 4
+
+
+@pytest.mark.django_db
+def test_a_run_s_trials_are_counted_by_their_execution_keys(organization):
+    from simulate.models import HostedHarnessExecution, HostedHarnessScenario
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(parallelism=4, scenario_count=2),
+        idempotency_key="execution-counts",
+    )
+    first = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    provision_scenarios(
+        first.attempt,
+        {
+            "operation": "provision",
+            "name": "Execution counts",
+            "personas": [
+                {"scenario_key": f"scenario-{i}", "name": f"Caller {i}"}
+                for i in range(1, 3)
+            ],
+        },
+    )
+    first.attempt.job.refresh_from_db()
+    begin_scenarios(
+        first.attempt,
+        {
+            "operation": "begin",
+            "run_test_id": str(first.attempt.job.run_test_id),
+            "scenario_keys": ["scenario-1", "scenario-2"],
+        },
+    )
+    # Each trial runs as an execution with its own hashed key, which its events and receipt name, and its call hangs
+    # off the execution, not the authored scenario.
+    for index, registration in enumerate(
+        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
+            "scenario_key"
+        )
+    ):
+        call = registration.call_execution
+        HostedHarnessScenario.no_workspace_objects.filter(id=registration.id).update(
+            call_execution=None
+        )
+        HostedHarnessExecution.no_workspace_objects.create(
+            job=job,
+            source_scenario=registration,
+            execution_key=f"9f2c{index}e1a",
+            trial_index=0,
+            call_execution=call,
+        )
+        HostedHarnessEvent.no_workspace_objects.create(
+            attempt=first.attempt,
+            event_id=f"started-{index}",
+            sequence=index + 1,
+            stage="running",
+            event_type="scenario_started",
+            payload={"scenario_key": f"9f2c{index}e1a"},
+            digest="sha256:" + "a" * 64,
+            emitted_at=datetime.now(UTC),
+        )
+
+    assert serialize_job(job)["status"]["active_scenarios"] == 2
