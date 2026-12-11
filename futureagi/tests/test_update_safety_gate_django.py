@@ -1583,19 +1583,7 @@ class Migration(migrations.Migration):
         ("event", models.ForeignKey("fixed_label.Event", models.CASCADE)),
     ])]
 """
-        inline = """    operations += [
-        migrations.RemoveField("eventlink", "event"),
-        migrations.AddField("eventlink", "event",
-                            models.ForeignKey("fixed_label.Event", models.CASCADE)),
-    ]
-"""
-        enable = """    operations += [
-        migrations.AlterField("eventlink", "event", models.ForeignKey(
-            "fixed_label.Event", models.CASCADE, db_constraint=enabled))
-        for enabled in (False, True)
-    ]
-"""
-        _, created = self.load_candidate("0003_event_link", source)
+        self.load_candidate("0003_event_link", source)
         for suffix, drop in (
             ("field", 'migrations.RemoveField("eventlink", "event")'),
             ("model", 'migrations.DeleteModel("EventLink")'),
@@ -1609,28 +1597,49 @@ class Migration(migrations.Migration):
     operations = [{drop}]
 """,
                 )
-                with self.assertRaisesRegex(gate.GateError, "constraint.*hot_events"):
-                    gate.lint_migrations(
-                        loader, [created, relative], self.root, REGISTRY
-                    )
-            for creation, extra in (
-                ("queued", ""),
-                ("inline", inline),
-                ("alter", enable),
+                # Only the drop migration is linted, so the creation's own
+                # parent lock in 0003 cannot stand in for the drop's row.
+                with self.assertRaisesRegex(
+                    gate.GateError, f"0004_drop_{suffix}.*constraint.*hot_events"
+                ):
+                    gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+        # Within one migration the creation also reports its parent lock, so
+        # each drop step is checked on its own.
+        for drop in (
+            migrations.RemoveField("eventlink", "event"),
+            migrations.DeleteModel("EventLink"),
+        ):
+            kind = type(drop).__name__
+            installed = [("postgres:hot_events", "constraint", kind)]
+            for creation, changes, expected in (
+                ("queued", [], []),
+                (
+                    "inline",
+                    [
+                        migrations.RemoveField("eventlink", "event"),
+                        migrations.AddField("eventlink", "event", self.event_fk()),
+                    ],
+                    installed,
+                ),
+                (
+                    "alter",
+                    [
+                        migrations.AlterField(
+                            "eventlink", "event", self.event_fk(db_constraint=enabled)
+                        )
+                        for enabled in (False, True)
+                    ],
+                    installed,
+                ),
             ):
-                with self.subTest(drop=suffix, creation=creation):
-                    loader, relative = self.load_candidate(
-                        f"0003_drop_{suffix}_{creation}",
-                        source + extra + f"    operations += [{drop}]\n",
+                with self.subTest(drop=kind, creation=creation):
+                    steps = self.migration_steps(
+                        self.new_event_link(event=self.event_fk()), *changes, drop
                     )
-                    args = (loader, [relative], self.root, REGISTRY)
-                    if creation != "queued":
-                        with self.assertRaisesRegex(
-                            gate.GateError, "constraint.*hot_events"
-                        ):
-                            gate.lint_migrations(*args)
-                    else:
-                        self.assertEqual(gate.lint_migrations(*args), [])
+                    self.assertEqual(steps[-1], expected)
+                    if creation == "inline":
+                        # Removing the still-queued FK reports no parent.
+                        self.assertEqual(steps[1], [])
 
     def migration_steps(self, *operations, registry=REGISTRY):
         state = self.state.clone()
