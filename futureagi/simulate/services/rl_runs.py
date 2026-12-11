@@ -191,7 +191,9 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
-    return named[0]
+    lock = named[0]
+    rl_sessions.verify_lock_pin(request, lock)
+    return lock
 
 
 def _key_id(request) -> str | None:

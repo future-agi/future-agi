@@ -4558,7 +4558,7 @@ def _coerce_numeric_filter_operand(
             )
         try:
             result = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise InvalidMetricCombinationError(
                 f"'{column}' holds numbers, so '{public_operator}' needs a "
                 "numeric value."

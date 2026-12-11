@@ -111,6 +111,7 @@ from simulate.temporal.client import (
     cancel_hosted_harness_gateway_workflow,
     start_agent_fix_issue_workflow,
 )
+from simulate.utils.websocket_notifications import schedule_issue_epoch_update
 from tracer.models.trace_error_analysis import TraceErrorGroup
 
 logger = structlog.get_logger(__name__)
@@ -290,6 +291,7 @@ def create_issue_job(
             launch={"diagnosis_override": clean_override} if clean_override else None,
             created_by=user,
         )
+        schedule_issue_epoch_update(job)
         if pending:
             start_drafting(
                 evidence_import,
@@ -675,6 +677,7 @@ def _run(
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
+        schedule_issue_epoch_update(locked)
         job_id = str(locked.id)
         transaction.on_commit(lambda: dispatch_run(run))
         transaction.on_commit(lambda: _start_workflow(job_id))
@@ -824,6 +827,7 @@ def advance_issue_job(job_id: str) -> bool:
             return True
         job.fix_run = fix_run
         job.save(update_fields=["fix_run", "updated_at"])
+        schedule_issue_epoch_update(job)
     logger.info("agent_fix_issue_job_launched", job=job_id, fix_run=str(fix_run.id))
     return True
 
@@ -838,6 +842,7 @@ def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
 def _set_ending(job: AgentFixIssueJob, ending: IssueJobEnding) -> None:
     job.ending = ending.model_dump()
     job.save(update_fields=["ending", "updated_at"])
+    schedule_issue_epoch_update(job)
     job_id = job.id
     transaction.on_commit(lambda: notify_issue_job_ended(job_id))
     logger.info("agent_fix_issue_job_ended", job=str(job.id), code=ending.code)
