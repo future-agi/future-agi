@@ -1579,14 +1579,17 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
                 normalized = str(mode).strip().lower()
                 return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
 
+        entitlement_model: Any = None
         try:
             from ee.usage.models.usage import PlanEntitlement
-        except ImportError:
-            PlanEntitlement = None
 
-        if PlanEntitlement is not None:
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            pass
+
+        if entitlement_model is not None:
             ent = (
-                PlanEntitlement.objects.filter(
+                entitlement_model.objects.filter(
                     organization_id=org_id,
                     feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
                     deleted=False,

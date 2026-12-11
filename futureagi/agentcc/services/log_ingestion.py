@@ -3,6 +3,7 @@ import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
 from django.db import DataError, transaction
@@ -458,14 +459,17 @@ def _gateway_log_storage_mode(org) -> str:
                     return normalized
                 return "off"
 
+        entitlement_model: Any = None
         try:
             from ee.usage.models.usage import PlanEntitlement
-        except ImportError:
-            PlanEntitlement = None
 
-        if PlanEntitlement is not None:
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            pass
+
+        if entitlement_model is not None:
             ent = (
-                PlanEntitlement.objects.filter(
+                entitlement_model.objects.filter(
                     organization=org,
                     feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
                     deleted=False,

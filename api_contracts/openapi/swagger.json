@@ -11697,7 +11697,7 @@
         "/agentcc/guardrail-feedback/summary/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_summary",
-                "description": "Aggregate feedback stats per check_name.",
+                "description": "Aggregate feedback stats per check_name: one answer per\n(request log, check, reviewer), the reviewer's latest.",
                 "parameters": [
                     {
                         "name": "page",
@@ -11784,7 +11784,7 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Change a saved answer: its feedback and comment only, and only by\nthe reviewer who gave it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -126143,6 +126143,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126152,6 +126153,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126161,6 +126163,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126170,6 +126173,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126179,6 +126183,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126188,6 +126193,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126197,6 +126203,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126206,6 +126213,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126215,6 +126223,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126224,6 +126233,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126233,6 +126243,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126242,6 +126253,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126251,6 +126263,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
@@ -126259,7 +126272,8 @@
                     "title": "Model database",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object"
+                        "type": "object",
+                        "x-nullable": true
                     }
                 },
                 "model_map": {
@@ -126267,6 +126281,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
+                        "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }

@@ -15476,7 +15476,8 @@ export const getAgentccGuardrailFeedbackSummaryUrl = (
 };
 
 /**
- * Aggregate feedback stats per check_name.
+ * Aggregate feedback stats per check_name: one answer per
+(request log, check, reviewer), the reviewer's latest.
  */
 export const agentccGuardrailFeedbackSummary = async (
   params?: AgentccGuardrailFeedbackSummaryParams,
@@ -15562,7 +15563,8 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Change a saved answer: its feedback and comment only, and only by
+the reviewer who gave it.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,

@@ -965,7 +965,7 @@ def _has_secret_value(value: object) -> bool:
 
 def _mask_guardrail_node(node: object) -> object:
     if isinstance(node, dict):
-        masked = {}
+        masked: dict[object, object] = {}
         for key, item in node.items():
             if _is_guardrail_secret_key(key) and _has_secret_value(item):
                 if isinstance(item, dict):
