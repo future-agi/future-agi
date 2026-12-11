@@ -5,6 +5,7 @@ from django.db.models import (
     Case,
     IntegerField,
     Prefetch,
+    Q,
     Value,
     When,
 )
@@ -695,24 +696,31 @@ class GraphViewSet(ModelViewSet):
     @action(detail=True, methods=["get"], url_path="referenceable-graphs")
     def referenceable_graphs(self, request, pk=None):
         """
-        Returns non-template graphs whose non-draft versions (active or inactive)
-        can be used as `ref_graph_version` without creating a cycle.
+        Returns graphs in the caller's scope and system templates whose
+        non-draft versions (active or inactive) can be used as
+        `ref_graph_version` without creating a cycle.
 
         Filters:
-        - Same organization (and workspace, if present)
+        - System templates and graphs in the same organization and workspace
         - Excludes the current graph
         - Excludes graphs with only draft versions
         - Excludes graphs that would create a reference cycle
         """
         try:
             current_graph = self.get_object()
-            organization = request.organization
-            workspace = request.workspace
+            organization_id = getattr(request.organization, "id", None)
+            workspace_id = getattr(request.workspace, "id", None)
+
+            scope = Q(is_template=True)
+            if not current_graph.is_template and organization_id is not None:
+                scope |= Q(
+                    is_template=False,
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                )
 
             candidate_graphs = (
-                Graph.no_workspace_objects.filter(
-                    organization=organization, is_template=False
-                )
+                Graph.no_workspace_objects.filter(scope)
                 .exclude(id=current_graph.id)
                 .prefetch_related(
                     Prefetch(
@@ -724,9 +732,6 @@ class GraphViewSet(ModelViewSet):
                     )
                 )
             )
-
-            if workspace:
-                candidate_graphs = candidate_graphs.filter(workspace=workspace)
 
             result = []
             valid_candidates = []
@@ -774,7 +779,7 @@ class GraphViewSet(ModelViewSet):
                         "id": candidate.id,
                         "name": candidate.name,
                         "description": candidate.description,
-                        "is_template": False,
+                        "is_template": candidate.is_template,
                         "versions": versions_data,
                     }
                 )
