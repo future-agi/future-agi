@@ -36,7 +36,9 @@ import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
+  candidateNumber,
   endingBroke,
+  checkRunHref,
   endingLabel,
   endingSentence,
   endingSpent,
@@ -44,6 +46,7 @@ import {
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
+  ranVariations,
   winnerOf,
 } from "./fixRunView";
 
@@ -72,7 +75,7 @@ export function FinishedActions({ fix, onReview }) {
           endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
           onClick={() => onReview(winner.id)}
         >
-          {`Review Candidate ${winner.attempt}`}
+          {`Review Candidate ${candidateNumber(winner, fix.candidates)}`}
         </Button>
       )}
       <ShipButton fix={fix} />
@@ -93,7 +96,7 @@ FinishedActions.propTypes = {
 const TABS_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
-  mb: 2,
+  mb: 1.5,
 };
 
 const TABS = [
@@ -137,10 +140,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
   const [deciding, setDeciding] = useState(false);
   const { canRun } = useSimulationAccess();
   const tried = (fix.candidates || []).length > 0;
-  const line = { typography: "s2", color: "text.secondary" };
+  const line = { typography: "s1", color: "text.secondary" };
   return (
     <Box data-testid="what-to-try-next">
-      <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
         What to try next
       </Typography>
       <Stack spacing={0.5}>
@@ -273,23 +276,28 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
 
 function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
+  const showGuidance = ranVariations(fix) && Boolean(fix.failure?.message);
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
-  const run = fix.check_runs?.find((check) => check.label === "variations");
-  const href =
-    fix.environment_id && run?.run_id && run.test_execution_id
-      ? paths.dashboard.simulate.environments.execution(
-          fix.environment_id,
-          run.run_id,
-          run.test_execution_id,
-        )
-      : null;
-  if (!kept.length && !href) return null;
+  const href = checkRunHref(fix, "variations");
+  if (!showGuidance && !kept.length && !href) return null;
   return (
     <>
+      {showGuidance && (
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            mb: kept.length || href ? 1 : 0,
+          }}
+          data-testid="too-few-variations-guidance"
+        >
+          Add more failing scenarios to the environment or run again.
+        </Typography>
+      )}
       {kept.length > 0 && (
         <>
-          <Typography component="h3" sx={{ typography: "s2", fontWeight: 600 }}>
+          <Typography component="h3" sx={{ typography: "s1", fontWeight: 500 }}>
             Kept variations
           </Typography>
           <Box
@@ -297,7 +305,7 @@ function variationEvidence(fix, backTo) {
             sx={{
               my: 0.5,
               pl: 2.5,
-              typography: "s2",
+              typography: "s1",
               overflowWrap: "anywhere",
             }}
           >
@@ -314,7 +322,7 @@ function variationEvidence(fix, backTo) {
           component={RouterLink}
           href={href}
           state={{ backTo }}
-          sx={{ typography: "s2" }}
+          sx={{ typography: "s1" }}
         >
           Open variations run
         </Link>
@@ -345,6 +353,9 @@ export default function FixFinishedView({
   const noSafe =
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
+  const hasDiagnosis = Boolean(
+    fix.diagnosis && ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
+  );
   const infraEnded =
     fix.state === "failed" &&
     (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
@@ -384,6 +395,7 @@ export default function FixFinishedView({
           primary={endingPrimary(fix, launch, openVerify, canRun)}
           fixLog={infraEnded ? resolvedLog : null}
           onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
+          diagnosis={hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null}
         >
           {noSafe ? (
             <>
@@ -395,13 +407,13 @@ export default function FixFinishedView({
           )}
         </EpochEnding>
       )}
-      <FinishedDiagnosis fix={fix} />
+      {!ending && <FinishedDiagnosis fix={fix} />}
       {flaky.length > 0 && (
         <Box data-testid="flaky-protected" sx={{ mb: 2 }}>
           {flaky.map((line) => (
             <Typography
               key={line}
-              sx={{ typography: "s2", color: "text.secondary" }}
+              sx={{ typography: "s1", color: "text.secondary" }}
             >
               {line}
             </Typography>
@@ -426,12 +438,12 @@ export default function FixFinishedView({
             <CandidatesTable key={fix.id} fix={fix} />
             {/* Every candidate's target pass rate, until the design's
                 All measurements view replaces it. */}
-            <Box sx={{ mt: 2 }}>
+            <Box sx={{ mt: 3 }}>
               <TrialChart candidates={trials} finished />
             </Box>
           </>
         ) : (
-          <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+          <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
             No candidates ran.
           </Typography>
         )

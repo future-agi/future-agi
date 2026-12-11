@@ -21,6 +21,8 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    withholds_workspace_rows,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -140,6 +142,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
@@ -976,6 +981,9 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
@@ -991,6 +999,9 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads none here either.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return Q()
         if getattr(workspace, "is_default", False):
             return (
