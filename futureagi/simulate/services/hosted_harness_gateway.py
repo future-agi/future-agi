@@ -6035,15 +6035,26 @@ class HostedHarnessGateway:
         except _LaunchCancelled:
             # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
             # handle without mutating job or attempt state so retry attempt #2 stays clean.
+            deleted = False
             if sandbox is not None:
                 try:
                     self.client.delete(sandbox, timeout=120, wait=True)
+                    deleted = True
+                except SandboxNotFoundError:
+                    deleted = True
                 except Exception:  # noqa: BLE001 - best-effort cleanup on cancellation
                     logger.warning(
                         "could not delete cancelled launch sandbox attempt=%s",
                         attempt.id,
                         exc_info=True,
                     )
+            if deleted:
+                now = timezone.now()
+                HostedHarnessAttempt.no_workspace_objects.filter(
+                    id=attempt.id, cleanup_verified_at__isnull=True
+                ).update(cleanup_verified_at=now, updated_at=now)
+                attempt.cleanup_verified_at = now
+            _release_remote_browser_semaphore_best_effort(job)
             forget_attempt_redaction_values(attempt.id)
             raise
         except Exception as exc:

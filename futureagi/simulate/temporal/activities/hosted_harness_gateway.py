@@ -57,8 +57,8 @@ async def launch_hosted_harness_job(
             close_old_connections()
 
     async def _watch_cancel() -> None:
-        # asgiref SyncToAsync swallows CancelledError until the worker thread exits,
-        # so watch Temporal's native cancellation event to trip cancel_event immediately.
+        # Trip cancel_event from Temporal's cancellation event as well as CancelledError
+        # / finally below so the worker thread stops even if task cancellation wins first.
         await activity.wait_for_cancelled()
         cancel_event.set()
 
@@ -72,7 +72,12 @@ async def launch_hosted_harness_job(
                 watcher = asyncio.create_task(_watch_cancel())
             try:
                 attempt_id = await _run_db(_launch)
+            except asyncio.CancelledError:
+                cancel_event.set()
+                raise
             finally:
+                if in_temporal_activity and activity.is_cancelled():
+                    cancel_event.set()
                 if watcher is not None:
                     watcher.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -127,6 +132,9 @@ async def record_hosted_harness_launch_failure(
         release_certify_claim_best_effort,
     )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
+    from simulate.services.hosted_harness_gateway import (
+        _release_remote_browser_semaphore_best_effort,
+    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
@@ -169,6 +177,7 @@ async def record_hosted_harness_launch_failure(
                 ),
             ).update(error_message=job.failure["message"])
         release_certify_claim_best_effort(job)
+        _release_remote_browser_semaphore_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 

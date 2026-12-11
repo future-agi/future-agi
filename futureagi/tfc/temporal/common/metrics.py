@@ -55,7 +55,7 @@ def build_temporal_runtime(bind_address: str | None) -> Runtime | None:
                 )
             )
         )
-    except Exception as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         log.error(
             "temporal_metrics_prometheus_bind_failed",
             bind_address=address,
