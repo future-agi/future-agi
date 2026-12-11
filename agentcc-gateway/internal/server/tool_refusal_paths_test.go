@@ -305,12 +305,15 @@ func TestTranslatedToolRefusalsReturnHTTP400BeforeDispatch(t *testing.T) {
 	t.Cleanup(up.Close)
 	srv, _ := newResponsesBridgeServerWith(t, bridgeServerOptions{configure: func(cfg *config.Config) {
 		cfg.Providers["cohere"] = config.ProviderConfig{APIFormat: "cohere", BaseURL: "http://cohere.internal", APIKey: "fake", Models: []string{"command-r"}, DialContext: up.DialContext}
+		cfg.Providers["google"] = config.ProviderConfig{APIFormat: "google", BaseURL: "http://google.internal", APIKey: "fake", Models: []string{"gemini-3.7-flash"}, DialContext: up.DialContext}
 	}})
-	for _, tc := range []struct{ path, body, reason string }{
-		{"/v1beta/models/command-r:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object"}}]}],"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}`, "tool_choice"},
-		{"/v1/messages", `{"model":"command-r","max_tokens":32,"messages":[{"role":"user","content":"Hi"}],"tool_choice":{"type":"private-choice-label"}}`, "unsupported tool_choice"},
+	for _, tc := range []struct{ name, path, body, reason string }{
+		{"genai-stream-cohere", "/v1beta/models/command-r:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object"}}]}],"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}`, "tool_choice"},
+		{"messages-unknown-choice", "/v1/messages", `{"model":"command-r","max_tokens":32,"messages":[{"role":"user","content":"Hi"}],"tool_choice":{"type":"private-choice-label"}}`, "unsupported tool_choice"},
+		{"messages-gemini-null-parallel-flag", "/v1/messages", `{"model":"gemini-3.7-flash","max_tokens":32,"messages":[{"role":"user","content":"Hi"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":{"type":"any","disable_parallel_tool_use":null}}`, "tool_choice flag must be a boolean"},
+		{"messages-gemini-string-parallel-flag", "/v1/messages", `{"model":"gemini-3.7-flash","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"Hi"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":{"type":"any","disable_parallel_tool_use":"private-choice-label"}}`, "tool_choice flag must be a boolean"},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("anthropic-version", "2023-06-01")

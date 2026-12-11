@@ -102,12 +102,12 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		}
 		drops = append(drops, tcDrops...)
 		var policy struct {
-			DisableParallelToolUse bool `json:"disable_parallel_tool_use"`
+			DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
 		}
 		if err := json.Unmarshal(req.ToolChoice, &policy); err != nil {
 			return nil, nil, fmt.Errorf("anthropic: tool_choice: %w", err)
 		}
-		if policy.DisableParallelToolUse {
+		if bool(policy.DisableParallelToolUse) {
 			falseValue := false
 			out.ParallelToolCalls = &falseValue
 		}

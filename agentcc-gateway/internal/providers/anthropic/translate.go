@@ -480,9 +480,9 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	// Anthropic-native forms, sent by older SDKs: {"type":"auto"}, {"type":"none"},
 	// {"type":"any"} (required) and {"type":"tool","name":"X"}.
 	var obj struct {
-		Type                   string `json:"type"`
-		Name                   string `json:"name"`
-		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
 		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
@@ -506,14 +506,14 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 		}
 	case "tool":
 		if obj.Name != "" {
-			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 		}
 	case "auto":
-		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	case "none":
 		return &anthropicToolChoice{Type: "none"}, nil
 	case "any":
-		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	}
 
 	// Never drop an unrecognised choice: that would turn a forced tool call into an optional one.

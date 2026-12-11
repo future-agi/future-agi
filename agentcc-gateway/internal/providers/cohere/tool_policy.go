@@ -17,6 +17,7 @@ const (
 	msgToolChoiceNoTools     = "tool_choice requires at least one declared function tool"
 	msgToolChoiceModel       = "cohere cannot enforce a required or named tool_choice on this model"
 	msgToolChoiceUndeclared  = "tool_choice names a function that is not declared in tools"
+	msgToolFunctionUnnamed   = "function tool declaration requires a non-empty name"
 )
 
 // toolPolicySupport is what the Cohere v2 chat API can carry: tool_choice
@@ -39,6 +40,11 @@ var toolPolicySupport = common.ToolPolicySupport{
 // the functions the model may call. Any shape that
 // cannot be honoured is refused with a 400 before any upstream work.
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	for _, t := range req.Tools {
+		if t.Type == "function" && strings.TrimSpace(t.Function.Name) == "" {
+			return nil, models.ErrToolRefusal("invalid_tool_policy", msgToolFunctionUnnamed)
+		}
+	}
 	work := *req
 	mode, name, singleCall, ok := parseToolChoice(req.ToolChoice)
 	switch {

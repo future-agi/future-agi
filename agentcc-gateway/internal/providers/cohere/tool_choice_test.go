@@ -495,3 +495,65 @@ func TestTranslateRequest_ToolChoiceNeedsTools(t *testing.T) {
 		t.Errorf("tool_choice without tools = %q, want empty", got)
 	}
 }
+
+// An explicit type:"function" declaration missing its name must be refused
+// locally even under automatic tool choice, rather than silently stripped to an
+// ordinary text request. Named declarations that omit "type" remain valid.
+func TestToolChoice_ExplicitFunctionWithoutNameIsRefused(t *testing.T) {
+	malformedCases := []struct {
+		name   string
+		tools  string
+		choice string
+	}{
+		{"empty name with auto", `[{"type":"function","function":{"name":"","parameters":{"type":"object"}}}]`, `"auto"`},
+		{"empty name with absent choice", `[{"type":"function","function":{"name":""}}]`, ``},
+		{"missing function object with auto", `[{"type":"function"}]`, `"auto"`},
+		{"whitespace name with auto", `[{"type":"function","function":{"name":"   "}}]`, `"auto"`},
+	}
+	for _, tc := range malformedCases {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, _ := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequest(t, tc.tools, tc.choice, ``)
+				err := sendToolChoice(p, req, stream)
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want *models.APIError", err)
+				}
+				if apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_policy" || !apiErr.IsToolRefusal() || !routing.IsGatewayToolRefusal(err) {
+					t.Errorf("got status %d code %q refusal=%v routing=%v, want marked 400 invalid_tool_policy", apiErr.Status, apiErr.Code, apiErr.IsToolRefusal(), routing.IsGatewayToolRefusal(err))
+				}
+				if calls.Load() != 0 {
+					t.Errorf("malformed function declaration reached upstream %d time(s)", calls.Load())
+				}
+			})
+		}
+	}
+
+	const typeless = `[{"function":{"name":"get_time","parameters":{"type":"object"}}}]`
+	for _, stream := range []bool{false, true} {
+		name := "typeless named function with auto"
+		if stream {
+			name += "/stream"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv, calls, body := toolChoiceServer(t)
+			p := newTestProvider(t, srv.URL)
+			req := toolChoiceRequest(t, typeless, `"auto"`, ``)
+			if err := sendToolChoice(p, req, stream); err != nil {
+				t.Fatalf("request failed: %v", err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("upstream calls = %d, want 1", calls.Load())
+			}
+			if sent := body.Load().(string); !strings.Contains(sent, `"name":"get_time"`) {
+				t.Errorf("upstream body = %s, want get_time tool declared", sent)
+			}
+		})
+	}
+}

@@ -1980,7 +1980,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return err
 		}
 
-		chunk, err := waitForFirstStreamChunk(callCtx, candidateChunks, candidateErrCh)
+		chunk, candidateErrCh, err := waitForFirstStreamChunkWithErrCh(callCtx, candidateChunks, candidateErrCh)
 		if err != nil {
 			h.recordProviderOutcome(callCtx, callProvider, time.Since(start), err)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
@@ -2337,6 +2337,30 @@ func (h *Handlers) buildStreamingMetadataChunk(rc *models.RequestContext, stream
 }
 
 func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
+	first, _, err := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
+	return first, err
+}
+
+// waitForFirstStreamChunkWithErrCh waits for the first chunk or a startup error.
+// If an error is observed while a chunk is already buffered on chunks, the
+// stream has produced output: it returns that chunk, an error channel still
+// carrying any saved terminal error, and a nil startup error so the caller
+// forwards and accounts for the queued output before reporting the error.
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	select {
+	case chunk, ok := <-chunks:
+		if !ok {
+			// A provider sends its error before it closes chunks, and
+			// sends none once ctx is done; see closedStreamError.
+			if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
+				return nil, errCh, outcome.err
+			}
+			return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+		}
+		return &chunk, errCh, nil
+	default:
+	}
+
 	for {
 		select {
 		case chunk, ok := <-chunks:
@@ -2344,21 +2368,31 @@ func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChu
 				// A provider sends its error before it closes chunks, and
 				// sends none once ctx is done; see closedStreamError.
 				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
-					return nil, outcome.err
+					return nil, errCh, outcome.err
 				}
-				return nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
 			}
-			return &chunk, nil
+			return &chunk, errCh, nil
 		case err, ok := <-errCh:
 			if !ok {
 				errCh = nil
 				continue
 			}
 			if err != nil {
-				return nil, err
+				select {
+				case chunk, ok := <-chunks:
+					if ok {
+						saved := make(chan error, 1)
+						saved <- err
+						close(saved)
+						return &chunk, saved, nil
+					}
+				default:
+				}
+				return nil, errCh, err
 			}
 		case <-ctx.Done():
-			return nil, closedStreamOutcome(ctx, errCh).err
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
 		}
 	}
 }

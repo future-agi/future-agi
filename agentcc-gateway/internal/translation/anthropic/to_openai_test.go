@@ -528,3 +528,54 @@ func TestRequestToCanonical_InvalidJSON(t *testing.T) {
 		t.Error("expected error for invalid JSON")
 	}
 }
+
+func TestRequestToCanonical_RejectsNonBooleanDisableParallelToolUse(t *testing.T) {
+	const marker = "zq9-private-flag-label"
+	for _, tc := range []struct {
+		name   string
+		choice string
+	}{
+		{"any with null", `{"type":"any","disable_parallel_tool_use":null}`},
+		{"auto with null", `{"type":"auto","disable_parallel_tool_use":null}`},
+		{"tool with null", `{"type":"tool","name":"lookup","disable_parallel_tool_use":null}`},
+		{"any with string", `{"type":"any","disable_parallel_tool_use":"` + marker + `"}`},
+		{"tool with number", `{"type":"tool","name":"lookup","disable_parallel_tool_use":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gemini-3.7-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"name":"lookup","input_schema":{"type":"object"}}],` +
+				`"tool_choice":` + tc.choice + `}`)
+			_, _, err := tr.RequestToCanonical(body)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.choice)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error echoed caller text: %q", err.Error())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name         string
+		choice       string
+		wantParallel *bool
+	}{
+		{"null tool_choice", `null`, nil},
+		{"omitted flag", `{"type":"any"}`, nil},
+		{"false flag", `{"type":"any","disable_parallel_tool_use":false}`, nil},
+		{"true flag", `{"type":"any","disable_parallel_tool_use":true}`, func() *bool { b := false; return &b }()},
+	} {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gemini-3.7-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"name":"lookup","input_schema":{"type":"object"}}],` +
+				`"tool_choice":` + tc.choice + `}`)
+			req, _, err := tr.RequestToCanonical(body)
+			if err != nil {
+				t.Fatalf("unexpected error for %s: %v", tc.choice, err)
+			}
+			if (req.ParallelToolCalls == nil) != (tc.wantParallel == nil) || (tc.wantParallel != nil && *req.ParallelToolCalls != *tc.wantParallel) {
+				t.Errorf("parallel_tool_calls = %v, want %v", req.ParallelToolCalls, tc.wantParallel)
+			}
+		})
+	}
+}
