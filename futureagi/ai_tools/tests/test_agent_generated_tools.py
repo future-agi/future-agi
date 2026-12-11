@@ -25,8 +25,19 @@ from mcp_server.api_executor import (
     executor,
 )
 from mcp_server.generated_registry import registry
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.tests.test_agent_edit_environment_owned import (
+    TAKEN,
+    _connect_with,
+    _linked_to,
+    _new_agent_with,
+    _observe_project,
+    _other_agent,
+    _owned_by,
+    _poller,
+    _uploads_connect,
+)
 from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services import observability_switch
@@ -43,6 +54,7 @@ from tracer.tests.test_observability_switch import (
 
 REFUSAL_CODE = "observability_prerequisite_missing"
 PROJECT_ERROR = "observability project could not be created"
+MANAGED = "An environment manages this agent; change it from there"
 
 
 @pytest.fixture
@@ -96,6 +108,27 @@ def _agent_with_version(organization, workspace, **fields):
         description="first",
         commit_message="first",
         status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    return agent
+
+
+def _environment_agent(organization, workspace, **fields):
+    """An agent an environment made, as its version's runtime records."""
+    agent = _agent(organization, workspace, **fields)
+    version = agent.create_version(
+        description="first",
+        commit_message="first",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=version,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + "e" * 64,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+        agent_payload={"definition_owner": "environment"},
     )
     return agent
 
@@ -312,6 +345,27 @@ class TestUpdateAgentTool:
         assert ProviderCredentials.no_workspace_objects.count() == credentials
         assert _created() == created
 
+    def test_an_agent_an_environment_manages_is_a_validation_error(
+        self, mcp, organization, workspace
+    ):
+        # catches: the environment's refusal reaching the model as an internal
+        # error, as if the tool broke, instead of a refusal it can act on
+        agent = _environment_agent(organization, workspace, agent_name="Before")
+        arguments = {"agent_id": str(agent.id), "agent_name": "After"}
+
+        result = _result("update_agent", arguments, mcp)
+        # The route answers 409, which the status table alone calls internal.
+        with pytest.raises(APIExecutionError) as caught:
+            _body("update_agent", arguments, mcp)
+
+        assert caught.value.status_code == 409
+        assert result.is_error
+        assert result.error_code == error_codes.VALIDATION_ERROR
+        assert MANAGED in result.content
+        assert result.data["code"] == "managed_by_environment"
+        assert result.data["message"] == MANAGED
+        assert _stored_agent(agent).agent_name == "Before"
+
     def test_project_error_writes_nothing(self, mcp, organization, workspace):
         # catches: the edit's column writes surviving a failed project creation
         agent = _agent_with_version(organization, workspace, agent_name="Before")
@@ -345,3 +399,47 @@ class TestUpdateAgentTool:
         assert stored.observability_provider_id is None
         assert ProviderCredentials.no_workspace_objects.count() == credentials
         assert _created() == created
+
+
+# ---------------------------------------------------------------------------
+# The production project of an agent an environment made
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("tool", ["create_agent", "update_agent", "connect_agent"])
+def test_a_tool_taking_the_project_of_an_agent_an_environment_made_is_refused(
+    mcp, organization, workspace, settings, monkeypatch, tool
+):
+    # catches: a tool giving another agent the production project of an agent
+    # only its environment changes, even with confirm_move
+    _uploads_connect(settings, monkeypatch)
+    holder = _agent(organization, workspace, agent_name="support")
+    version = holder.create_version("Initial", "First version", status="active")
+    _owned_by(version, "environment")
+    first = _observe_project(holder, "first-project")
+    # Its poller is off, so only the environment's ownership keeps the project.
+    poller = _linked_to(holder, first, enabled=False)
+    other = _other_agent(holder)
+    move = {"production_project_id": str(first.id), "confirm_move": True}
+    arguments = {
+        "create_agent": _new_agent_with(**move),
+        "update_agent": {"agent_id": str(other.id), **move},
+        "connect_agent": _connect_with(**move),
+    }[tool]
+    agents = AgentDefinition.no_workspace_objects.count()
+    created = _created()
+
+    with pytest.raises(APIExecutionError) as caught:
+        _body(tool, arguments, mcp)
+
+    assert caught.value.status_code == 409
+    body = caught.value.data
+    assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
+    assert _poller(poller) == (first.id, False, False)
+    stored = _stored_agent(holder)
+    assert stored.production_project_id == first.id
+    assert stored.observability_provider_id == poller.id
+    assert _stored_agent(other).production_project_id is None
+    assert AgentDefinition.no_workspace_objects.count() == agents
+    assert _created() == created
