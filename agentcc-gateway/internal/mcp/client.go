@@ -3,12 +3,55 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// rpcFailureError records a JSON-RPC error returned by an upstream MCP server.
+type rpcFailureError struct {
+	method  string
+	code    int
+	message string
+}
+
+func (e *rpcFailureError) Error() string {
+	return fmt.Sprintf("%s error: %s", e.method, e.message)
+}
+
+// upstreamLogAttrs formats an upstream MCP failure for operator logs: HTTP
+// status failures log class and status rather than whole upstream bodies, and
+// any logged error text passes through full RedactSecrets.
+func upstreamLogAttrs(err error) []any {
+	if err == nil {
+		return nil
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return []any{
+			"error_class", "http_status",
+			"status", statusErr.statusCode,
+			"error", fmt.Sprintf("http %d", statusErr.statusCode),
+		}
+	}
+	var rpcErr *rpcFailureError
+	if errors.As(err, &rpcErr) {
+		return []any{
+			"error_class", "rpc_error",
+			"rpc_code", rpcErr.code,
+			"error", models.RedactSecrets(rpcErr.Error()),
+		}
+	}
+	return []any{
+		"error_class", "transport",
+		"error", models.RedactSecrets(err.Error()),
+	}
+}
 
 // Client manages a connection to a single upstream MCP server.
 type Client struct {
@@ -108,7 +151,7 @@ func (c *Client) connectLocked(ctx context.Context) (err error) {
 		return fmt.Errorf("initialize: %w", err)
 	}
 	if resp.Error != nil {
-		return fmt.Errorf("initialize error: %s", resp.Error.Message)
+		return &rpcFailureError{method: "initialize", code: resp.Error.Code, message: resp.Error.Message}
 	}
 
 	// Send initialized notification.
@@ -117,7 +160,7 @@ func (c *Client) connectLocked(ctx context.Context) (err error) {
 		Method:  MethodInitialized,
 	}
 	if _, err := transport.Send(ctx, notif); err != nil {
-		slog.Warn("failed to send initialized notification", "server", c.serverID, "error", err)
+		slog.Warn("failed to send initialized notification", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 
 	// Stage discovery in this handshake. A rejected replacement must not
@@ -127,15 +170,15 @@ func (c *Client) connectLocked(ctx context.Context) (err error) {
 	var prompts ListPromptsResult
 	toolsErr := discover(ctx, transport, `2`, MethodToolsList, &tools)
 	if toolsErr != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", toolsErr)
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(toolsErr)...)...)
 	}
 	resourcesErr := discover(ctx, transport, `3`, MethodResourcesList, &resources)
 	if resourcesErr != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", resourcesErr)
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(resourcesErr)...)...)
 	}
 	promptsErr := discover(ctx, transport, `4`, MethodPromptsList, &prompts)
 	if promptsErr != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", promptsErr)
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(promptsErr)...)...)
 	}
 
 	// Missing optional discovery methods are fine; an expired stdio startup
@@ -181,7 +224,7 @@ func discover(ctx context.Context, transport Transport, id, method string, resul
 		return fmt.Errorf("%s: %w", method, err)
 	}
 	if resp.Error != nil {
-		return fmt.Errorf("%s error: %s", method, resp.Error.Message)
+		return &rpcFailureError{method: method, code: resp.Error.Code, message: resp.Error.Message}
 	}
 	return json.Unmarshal(resp.Result, result)
 }
@@ -402,7 +445,7 @@ func (c *Client) healthLoop(transport Transport) {
 
 		if err != nil {
 			failures++
-			slog.Warn("mcp ping failed", "server", c.serverID, "failures", failures, "error", err)
+			slog.Warn("mcp ping failed", append([]any{"server", c.serverID, "failures", failures}, upstreamLogAttrs(err)...)...)
 			if failures >= 3 {
 				c.reconnect(transport)
 				return
@@ -443,7 +486,7 @@ func (c *Client) reconnect(previous Transport) {
 		if err == nil {
 			return
 		}
-		slog.Warn("mcp reconnect failed", "server", c.serverID, "error", err)
+		slog.Warn("mcp reconnect failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 		backoff = min(backoff*2, maxBackoff)
 	}
 }

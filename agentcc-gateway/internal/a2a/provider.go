@@ -3,12 +3,47 @@ package a2a
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// upstreamFailureDetail is the fixed error detail returned to callers when an
+// upstream A2A agent fails; diagnostic detail goes only to the redacted log.
+const upstreamFailureDetail = "upstream server error"
+
+// upstreamLogAttrs formats an upstream A2A failure for operator logs: HTTP
+// status failures log class and status rather than whole upstream bodies, and
+// any logged error text passes through full RedactSecrets.
+func upstreamLogAttrs(err error) []any {
+	if err == nil {
+		return nil
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return []any{
+			"error_class", "http_status",
+			"status", statusErr.statusCode,
+			"error", fmt.Sprintf("a2a http %d", statusErr.statusCode),
+		}
+	}
+	var rpcErr *rpcFailureError
+	if errors.As(err, &rpcErr) {
+		return []any{
+			"error_class", "rpc_error",
+			"rpc_code", rpcErr.code,
+			"error", models.RedactSecrets(rpcErr.Error()),
+		}
+	}
+	return []any{
+		"error_class", "transport",
+		"error", models.RedactSecrets(err.Error()),
+	}
+}
 
 // Provider implements the providers.Provider interface for A2A agents.
 // Requests with model "a2a/<agent-name>" are forwarded to the named agent
@@ -52,7 +87,8 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 	task, err := client.SendMessage(ctx, msg)
 	if err != nil {
-		return nil, fmt.Errorf("a2a provider: send to %q: %w", agentName, err)
+		slog.Error("a2a provider request failed", append([]any{"agent", agentName}, upstreamLogAttrs(err)...)...)
+		return nil, fmt.Errorf("a2a provider: send to %q: %s", agentName, upstreamFailureDetail)
 	}
 
 	if task.Status.State == TaskStatusFailed {
@@ -60,7 +96,13 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if len(task.Status.Message) > 0 {
 			errMsg = task.Status.Message[0].Text
 		}
-		return nil, fmt.Errorf("a2a provider: agent %q failed: %s", agentName, errMsg)
+		slog.Error("a2a provider task failed",
+			"agent", agentName,
+			"task_id", task.ID,
+			"error_class", "task_failed",
+			"error", models.RedactSecrets(errMsg),
+		)
+		return nil, fmt.Errorf("a2a provider: agent %q failed: %s", agentName, upstreamFailureDetail)
 	}
 
 	// Convert A2A task back to OpenAI ChatCompletionResponse.
