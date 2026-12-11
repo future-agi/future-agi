@@ -296,6 +296,46 @@ describe("previewed document addresses in the configured Sentry callbacks", () =
     close();
   });
 
+  it("replaces an address sent as noted whole, a quote in its query too", () => {
+    const options = sentryOptions();
+    const address =
+      "https://files.example.test/doc/quote.pdf?name=o'brien&token=t1";
+    const close = linkEvents.notePreviewedDocument(address);
+    const span = options.beforeSendSpan({
+      op: "http.client",
+      description: `GET ${address}`,
+      data: { url: address },
+    });
+    const event = options.beforeSend({
+      message: `Preview failed for ${address} after 3 tries`,
+    });
+    close();
+    expect(span.description).toBe(`GET ${marker}`);
+    expect(span.data.url).toBe(marker);
+    expect(event.message).toBe(`Preview failed for ${marker} after 3 tries`);
+    for (const value of [span, event]) {
+      expect(JSON.stringify(value)).not.toContain("brien");
+      expect(JSON.stringify(value)).not.toContain("t1");
+    }
+  });
+
+  it("matches a relative address as it resolved when noted", () => {
+    const origin = window.location.origin;
+    window.history.replaceState(null, "", "/first/page");
+    const close = linkEvents.notePreviewedDocument("doc/rel.pdf?version=n4");
+    // The page moves on, and the pattern is rebuilt.
+    window.history.replaceState(null, "", "/second/page");
+    linkEvents.notePreviewedDocument(
+      "https://files.example.test/doc/rebuild.pdf?version=n5",
+    )();
+    const noted = `${origin}/first/doc/rel.pdf?version=n4`;
+    expect(linkEvents.withoutDocumentAddresses({ url: noted })).toEqual({
+      url: marker,
+    });
+    close();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("keeps a signed previewed address's signature out", () => {
     const signature = "sigval-core-9";
     const signed = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=s9`;
@@ -345,13 +385,34 @@ describe("addresses the document preview does not record", () => {
     });
   });
 
-  it("does not record an address longer than 2048 characters", () => {
+  it("does not record an address whose forms are all over 2048 characters", () => {
     const options = sentryOptions();
-    const long = `https://files.example.test/doc/${"a".repeat(2048)}.pdf?version=l1`;
+    const long = `https://files.example.test/doc/${"a".repeat(2048)}.pdf`;
     expect(linkEvents.notePreviewedDocument(long)).toBeUndefined();
     expect(options.beforeSendSpan({ description: long })).toEqual({
       description: long,
     });
+  });
+
+  it("records only the short forms of an address over 2048 characters", () => {
+    const options = sentryOptions();
+    // A presigned-style address: a short path and a long query, here of
+    // parameters no earlier URL filter removes.
+    const path = "https://files.example.test/doc/big.pdf";
+    const longQuery = `?v=${"p".repeat(3000)}`;
+    const close = linkEvents.notePreviewedDocument(`${path}${longQuery}`);
+    expect(close).toBeTypeOf("function");
+    const span = options.beforeSendSpan({
+      op: "http.client",
+      description: `GET ${path}`,
+      data: { url: `${path}?version=b1`, "http.query": longQuery },
+    });
+    close();
+    expect(span.description).toBe(`GET ${marker}`);
+    expect(span.data.url).toBe(marker);
+    // The whole address and its query are over 2048 characters, so neither
+    // is recorded: the query on its own is sent as it is.
+    expect(span.data["http.query"]).toBe(longQuery);
   });
 
   it("records an address that cannot be percent-encoded without throwing", () => {

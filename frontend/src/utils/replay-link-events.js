@@ -182,34 +182,22 @@ const OFFICE_VIEWER_URL = new RegExp(
 // only to filter: they are never sent, logged, stored or attached to an
 // event.
 export const KEEP_CLOSED_PREVIEWS = 20;
-// Only http:, https: and blob: addresses from MIN_RECORDED_LENGTH to
-// MAX_RECORDED_LENGTH characters are recorded; a data: URL never is. A query
-// or fragment shorter than MIN_RECORDED_LENGTH is not matched on its own, so
-// that a short value does not replace unrelated text.
+// Only http:, https: and blob: addresses of at least MIN_RECORDED_LENGTH
+// characters are recorded; a data: URL never is. Each form of an address
+// (below) is recorded only from MIN_RECORDED_LENGTH to MAX_FORM_LENGTH
+// characters, so a short value does not replace unrelated text, and a very
+// long address still has its shorter forms recorded.
 const MIN_RECORDED_LENGTH = 8;
-const MAX_RECORDED_LENGTH = 2048;
+const MAX_FORM_LENGTH = 2048;
 const RECORDED_PROTOCOLS = new Set(["http:", "https:", "blob:"]);
 
+// The number of open previews of each address, the addresses of the closed
+// previews kept (oldest first), and each of those addresses' forms, worked
+// out once, when the address was noted.
 const openPreviews = new Map();
 const closedPreviews = [];
+const formsByAddress = new Map();
 let recordedAddresses = null;
-
-const resolve = (address) => new URL(address, globalThis.location?.href);
-
-const isRecordable = (address) => {
-  if (
-    typeof address !== "string" ||
-    address.length < MIN_RECORDED_LENGTH ||
-    address.length > MAX_RECORDED_LENGTH
-  ) {
-    return false;
-  }
-  try {
-    return RECORDED_PROTOCOLS.has(resolve(address).protocol);
-  } catch {
-    return false;
-  }
-};
 
 // The value percent-encoded once, or null when it cannot be (a lone
 // surrogate); the other forms of the address are still matched.
@@ -221,62 +209,89 @@ const encodedOnce = (value) => {
   }
 };
 
-// Each way an address can be written in what Sentry sends.
-// - bare: an http(s) address without its query and fragment, as a network
-//   span names it, and percent-encoded once. It matches with any query or
-//   fragment after it, so the address still matches once an earlier filter
-//   has removed some of its parameters (a signature, say), but not when the
-//   path goes on: a longer path is another document.
-// - whole: the address as written and as the browser resolves it (pdf.js
-//   fetches the resolved URL), each also percent-encoded once. These match
-//   unless a letter, digit, "/", "." or one of "~+=-_" follows.
+// Each way an address can be written in what Sentry sends, resolved against
+// the page once, when the address is noted (pdf.js fetches the resolved
+// URL); null when the address is not recorded.
+// - whole: the address as written and as resolved, each also
+//   percent-encoded once. These match unless a letter, digit, "/", "." or
+//   one of "~+=-_" follows, and are tried first, so an address sent as it
+//   was noted is replaced whole, whatever characters its query holds.
+// - bare: an http(s) address without its query and fragment, as written and
+//   as resolved (as a network span names it), each also percent-encoded
+//   once. It matches with any query or fragment after it, up to the next
+//   space (or, encoded, the end of the parameter value), so the address
+//   still matches once an earlier filter has removed some of its parameters
+//   (a signature, say); but not when the path goes on: a longer path is
+//   another document.
 // - query: the address's query and its fragment on their own, as http.query
 //   and http.fragment hold them, matched only where the value ends (at the
 //   end of the text, a space, a quote or a closing bracket).
 function addressForms(address) {
+  if (typeof address !== "string" || address.length < MIN_RECORDED_LENGTH) {
+    return null;
+  }
+  const url = new URL(address, globalThis.location?.href);
+  if (!RECORDED_PROTOCOLS.has(url.protocol)) return null;
+  const whole = new Set([address, url.href]);
   const bare = new Set();
   const encodedBare = new Set();
-  const whole = new Set([address]);
   const query = new Set();
-  const url = resolve(address);
-  whole.add(url.href);
   if (/^https?:$/.test(url.protocol)) {
     if (url.pathname.length > 1) {
-      const path = `${url.protocol}//${url.host}${url.pathname}`;
-      bare.add(path);
-      encodedBare.add(encodedOnce(path));
+      const written = address.split(/[?#]/, 1)[0];
+      const resolved = `${url.protocol}//${url.host}${url.pathname}`;
+      for (const path of [written, resolved]) {
+        bare.add(path);
+        encodedBare.add(encodedOnce(path));
+      }
     }
     query.add(url.search);
     query.add(url.hash);
   }
   for (const form of [...whole]) whole.add(encodedOnce(form));
-  const usable = (forms, min = 1) =>
-    [...forms].filter((form) => form && form.length >= min);
-  return {
+  const usable = (forms) =>
+    [...forms].filter(
+      (form) =>
+        form &&
+        form.length >= MIN_RECORDED_LENGTH &&
+        form.length <= MAX_FORM_LENGTH,
+    );
+  const found = {
     bare: usable(bare),
     encodedBare: usable(encodedBare),
-    whole: usable(whole),
-    query: usable(query, MIN_RECORDED_LENGTH),
+    query: usable(query),
   };
+  // A whole form that is also a bare form (an address with no query or
+  // fragment) is left to the bare forms, which also take a query after it.
+  found.whole = usable(whole).filter(
+    (form) => !found.bare.includes(form) && !found.encodedBare.includes(form),
+  );
+  return Object.values(found).some((forms) => forms.length) ? found : null;
 }
 
 // What may follow each kind of form. A value ends at the end of the text, a
 // space, a quote or a closing bracket, and inside a parameter value also at
-// "&"; a bare form may first take a query or fragment, plain or encoded.
+// "&". A bare form may first take a query or fragment: plain, up to the next
+// space; encoded, up to the end of the parameter value (encodeURIComponent
+// leaves "'" as it is, so a quote does not end it).
 const ENDS = `(?=$|[\\s"'<>,;)\\]}])`;
 const ENDS_IN_PARAM = `(?=$|[\\s"'<>,;)\\]}&])`;
-const AFTER_BARE = `(?:[?#][^\\s"'<>]*)?${ENDS}`;
-const AFTER_ENCODED_BARE = `(?:(?:%3[Ff]|%23)[^\\s"'<>&]*)?${ENDS_IN_PARAM}`;
 const AFTER_WHOLE = "(?![\\w~+=/.-])";
+const AFTER_BARE = `(?:[?#]\\S*)?${ENDS}`;
+const AFTER_ENCODED_BARE = `(?:(?:%3[Ff]|%23)[^\\s"<>&]*)?${ENDS_IN_PARAM}`;
 
-// One pattern for every recorded address, the longest form first in each
-// kind. If it cannot be built, the previous pattern stays in use.
+// One pattern for every recorded address: whole forms first, then bare
+// forms, then queries and fragments, the longest form first in each kind.
+// Forms of addresses no longer open or kept are forgotten. If the pattern
+// cannot be built, the previous one stays in use.
 function recordAddresses() {
   try {
-    const forms = { bare: [], encodedBare: [], whole: [], query: [] };
-    const addresses = new Set([...openPreviews.keys(), ...closedPreviews]);
-    for (const address of addresses) {
-      const found = addressForms(address);
+    const live = new Set([...openPreviews.keys(), ...closedPreviews]);
+    for (const address of [...formsByAddress.keys()]) {
+      if (!live.has(address)) formsByAddress.delete(address);
+    }
+    const forms = { whole: [], bare: [], encodedBare: [], query: [] };
+    for (const found of formsByAddress.values()) {
       for (const kind of Object.keys(forms)) forms[kind].push(...found[kind]);
     }
     const group = (kind, after) => {
@@ -287,9 +302,9 @@ function recordAddresses() {
       return [`(?:${longestFirst.map(escapeRegExp).join("|")})${after}`];
     };
     const pattern = [
+      ...group("whole", AFTER_WHOLE),
       ...group("bare", AFTER_BARE),
       ...group("encodedBare", AFTER_ENCODED_BARE),
-      ...group("whole", AFTER_WHOLE),
       ...group("query", ENDS),
     ].join("|");
     recordedAddresses = pattern ? new RegExp(pattern, "g") : null;
@@ -299,12 +314,22 @@ function recordAddresses() {
 }
 
 /**
- * Records the address of a document whose preview has opened. Returns the
- * function to call when the preview closes, or nothing for an address that
- * is not recorded (see above). Shaped for a React effect; never throws.
+ * Records the address of a document whose preview has opened, with its
+ * forms worked out now, against the page as it is. Returns the function to
+ * call when the preview closes, or nothing for an address that is not
+ * recorded (see above). Shaped for a React effect; never throws.
  */
 export function notePreviewedDocument(address) {
-  if (!isRecordable(address)) return undefined;
+  if (!formsByAddress.has(address)) {
+    let found = null;
+    try {
+      found = addressForms(address);
+    } catch {
+      // An address that does not resolve is not recorded.
+    }
+    if (!found) return undefined;
+    formsByAddress.set(address, found);
+  }
   openPreviews.set(address, (openPreviews.get(address) ?? 0) + 1);
   recordAddresses();
   let closed = false;
