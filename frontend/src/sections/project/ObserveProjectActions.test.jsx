@@ -135,6 +135,8 @@ describe("Observe project settings", () => {
     const update = screen.getByRole("button", { name: "update-project" });
     expect(update).toBeDisabled();
     fireEvent.click(update);
+    // The form validates before it submits; let that finish before checking.
+    await act(async () => {});
     expect(state.mutate).not.toHaveBeenCalled();
   });
 
