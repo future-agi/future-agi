@@ -4336,21 +4336,25 @@ def check_creation_credentials(
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
     met_by_config = names_met_by_config(agent)
+    required = sorted(
+        {
+            str(item["environment_name"])
+            for item in readiness["report"]["requirements"]
+            if item.get("required")
+        }
+        - met_by_config
+    )
     choices = user_env_choices(
         [
             [name for option in choice.get("options") or () for name in option]
             for choice in readiness["report"].get("credential_choices") or ()
             if choice.get("id") == "model_provider"
-        ]
+        ],
+        required,
     )
-    required = {
-        str(item["environment_name"])
-        for item in readiness["report"]["requirements"]
-        if item.get("required")
-    } - {name for names in choices for name in names}
     return CreationCheck(
         report=report,
-        required_variable_names=sorted(required - met_by_config),
+        required_variable_names=required,
         required_variable_choices=choices or None,
     )
 

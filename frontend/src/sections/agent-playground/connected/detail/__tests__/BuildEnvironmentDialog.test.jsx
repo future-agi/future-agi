@@ -1319,6 +1319,12 @@ describe("BuildEnvironmentDialog", () => {
           source: { kind: "github", repository: "acme/agent" },
         },
       ];
+      savedVersions["v1"] = {
+        id: "v1",
+        label: "v1",
+        isActive: true,
+        check: status,
+      };
     };
 
     const mountWith = (status) => {

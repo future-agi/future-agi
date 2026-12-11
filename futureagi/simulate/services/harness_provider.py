@@ -2735,9 +2735,9 @@ def _environment_agent_maker(
         )
     )
 
-    if check.required_variable_names is not None and (
+    if (
         form_required_names or form_required_choices
-    ):
+    ) and check.required_variable_names is not None:
         required = sorted({*check.required_variable_names, *form_required_names})
         check = CreationCheck(
             report=check.report,

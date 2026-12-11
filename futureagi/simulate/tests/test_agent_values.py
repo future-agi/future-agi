@@ -1075,6 +1075,7 @@ def test_a_new_version_keeps_its_parents_choices(auth_client, agent, production)
     HarnessAgentVersionRuntime.objects.filter(
         agent_version_id=first["version"]["id"]
     ).update(required_variable_choices=[CHOICE])
+    _passed(first["version"]["id"])
 
     second = _set(auth_client, agent, secret_values={"OTHER": "o"})
 
