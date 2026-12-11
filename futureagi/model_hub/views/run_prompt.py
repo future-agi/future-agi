@@ -418,10 +418,29 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
+
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                from model_hub.utils.provider_key_probe import (
+                    ProviderKeyValidationError,
+                    validate_provider_api_key,
+                )
+
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
 
             # First try to get the existing key saved at exactly this scope. A
             # workspace save never touches the organization-level key (NULL
@@ -496,6 +515,18 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        if (
+            replaces_saved_key(request.data)
+            and not validated_data.get("config_json")
+            and validated_data.get("key")
+        ):
+            from model_hub.utils.provider_key_probe import validate_provider_api_key
+
+            validate_provider_api_key(
+                validated_data.get("provider") or instance.provider,
+                validated_data["key"],
+            )
         self.perform_update(serializer)
         return Response(serializer.data)
 
@@ -522,6 +553,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -535,6 +572,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     def destroy(self, request, *args, **kwargs):
         """

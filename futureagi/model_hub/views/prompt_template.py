@@ -2173,20 +2173,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
+                    from model_hub.utils.run_prompt_errors import (
+                        classify_safe_provider_error,
+                    )
+
+                    safe_error = classify_safe_provider_error(e) or str(e)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
                             version=execution.template_version,
-                            error=str(e),
+                            error=safe_error,
                             result_index=i,
                             num_results=max_len,
                         )
                     if run_index is not None:
                         # Update specific index with error
-                        responses[i] = str(e)
+                        responses[i] = safe_error
                     else:
                         # Append error for all indices
-                        responses.append(str(e))
+                        responses.append(safe_error)
                     execution.output = responses
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
