@@ -1127,24 +1127,29 @@ export const dashboardRoutes = (
       path: "evaluations",
       children: [
         {
-          index: true,
           element: <Evals />,
+          children: [
+            {
+              index: true,
+              element: null,
+            },
+            {
+              path: "create",
+              element: <EvalCreate />,
+            },
+            {
+              path: "create/:draftId",
+              element: <EvalCreate />,
+            },
+            {
+              path: ":evalId",
+              element: <EvalDetail />,
+            },
+          ],
         },
         {
           path: "usage",
           element: <EvalsUsage />,
-        },
-        {
-          path: "create",
-          element: <EvalCreate />,
-        },
-        {
-          path: "create/:draftId",
-          element: <EvalCreate />,
-        },
-        {
-          path: ":evalId",
-          element: <EvalDetail />,
         },
         {
           path: "groups",
