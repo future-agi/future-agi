@@ -953,9 +953,7 @@ def test_the_eval_that_changed_reads_as_a_measurement_change():
 def test_an_eval_change_landed_with_another_change_is_still_the_verdict():
     tone = eval_event(ONSET - 3 * HOUR)
     prompt = lanes.event("prompt", "v2", ONSET - 3 * HOUR, "Prompt v2", "x")
-    result = explain.explain(
-        change(), sources(), [prompt, tone], eval_config_id=CONFIG
-    )
+    result = explain.explain(change(), sources(), [prompt, tone], eval_config_id=CONFIG)
     assert result["verdict"]["kind"] == explain.EVAL_CHANGED
     assert states(result)["prompt"] == explain.NOT_TESTED
 

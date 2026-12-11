@@ -680,9 +680,7 @@ def test_no_grid_without_the_other_lane_or_a_shared_day():
 def test_the_sides_name_what_each_group_ran_on_the_candidate_lane():
     both = "openai/gpt-4o, openai/gpt-5"
     cells = [
-        cell(
-            DAY1, True, 35, 15, side_levels=[("openai/gpt-5", 40, 0), (both, 10, 0)]
-        ),
+        cell(DAY1, True, 35, 15, side_levels=[("openai/gpt-5", 40, 0), (both, 10, 0)]),
         cell(
             DAY1,
             False,

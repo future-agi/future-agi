@@ -580,8 +580,7 @@ def test_runs_pair_only_within_one_day_and_cell(ch):
 def hashes(client, traces):
     """Each trace id's cityHash64, as ClickHouse computes it."""
     rows = client.execute(
-        "SELECT trace, cityHash64(trace) FROM"
-        " (SELECT arrayJoin(%(traces)s) AS trace)",
+        "SELECT trace, cityHash64(trace) FROM (SELECT arrayJoin(%(traces)s) AS trace)",
         {"traces": list(traces)},
     )
     return dict(rows)

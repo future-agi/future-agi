@@ -1163,7 +1163,9 @@ def test_no_example_pair_is_recorded_on_the_request_span(settings, path):
     middleware = OTelContextMiddleware(lambda req: response)
     middleware._capture_request(span, request)
     middleware._capture_response(span, request, response, 1.0)
-    recorded = {call.args[0]: call.args[1] for call in span.set_attribute.call_args_list}
+    recorded = {
+        call.args[0]: call.args[1] for call in span.set_attribute.call_args_list
+    }
     assert "http.response.body" not in recorded
     assert "Where is my refund" not in str(recorded)
     # Another route's response is still recorded, as a control.

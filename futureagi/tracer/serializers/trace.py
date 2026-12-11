@@ -424,7 +424,9 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
 class TraceEvalNamesQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     eval_id = serializers.UUIDField(required=False)
-    name = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
 
 
 class TraceEvalOptionSerializer(serializers.Serializer):

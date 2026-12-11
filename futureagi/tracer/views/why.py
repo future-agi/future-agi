@@ -1987,7 +1987,7 @@ class WhyExplanationExpectedView(InsightsLicenseRequired, APIView):
             201: WhyExpectedMarkerResponseSerializer,
             429: ApiErrorResponseSerializer,
             **ERROR_RESPONSES,
-        }
+        },
     )
     @primary_required
     @transaction.atomic

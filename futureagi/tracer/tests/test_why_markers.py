@@ -603,7 +603,9 @@ def test_a_marker_needs_a_time_in_range_a_name_and_text_metadata(
     ):
         # json.dumps escapes lone surrogates (\ud800) as ASCII, as a real client
         # would send them; the test client's own encoder cannot encode them.
-        response = client.post(MARKERS, json.dumps(bad), content_type="application/json")
+        response = client.post(
+            MARKERS, json.dumps(bad), content_type="application/json"
+        )
         assert response.status_code == status.HTTP_400_BAD_REQUEST, bad
     assert not _rows(observe_project).exists()
 

@@ -145,7 +145,9 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"config": "The configuration and run_config must be objects."}
                 )
-            attrs["config"] = normalize_eval_runtime_config(eval_template.config, config)
+            attrs["config"] = normalize_eval_runtime_config(
+                eval_template.config, config
+            )
         return attrs
 
 

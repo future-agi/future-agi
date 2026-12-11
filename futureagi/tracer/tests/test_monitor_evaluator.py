@@ -71,7 +71,9 @@ def test_missing_eval_config_raises_config_error_at_builder(
 
 
 @pytest.mark.parametrize("output", ["float", "bogus"])
-def test_unsupported_eval_output_raises_config_error(user_alert_monitor, output) -> None:
+def test_unsupported_eval_output_raises_config_error(
+    user_alert_monitor, output
+) -> None:
     user_alert_monitor.metric_type = "evaluation_metrics"
     user_alert_monitor.metric = "22222222-2222-2222-2222-222222222222"
     user_alert_monitor.save()

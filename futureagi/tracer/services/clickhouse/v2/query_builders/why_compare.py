@@ -70,8 +70,7 @@ _SPAN_KEY = (
 # the earliest start, then the span id, as the runtime metrics pick it.
 _ROOT = "(latest_parent_span_id IS NULL OR latest_parent_span_id = '')"
 _ROOT_ORDER = (
-    "tuple(latest_start_time, latest_id, latest_observation_type, "
-    "latest_service_name)"
+    "tuple(latest_start_time, latest_id, latest_observation_type, latest_service_name)"
 )
 
 
@@ -117,7 +116,7 @@ def _trace_spans(start) -> str:
     return f"""
         SELECT trace_id, toStartOfDay(min(latest_start_time), 'UTC') AS first_day,
             {_RAN},
-            {_hourly('latest_start_time', "100 * (latest_status = 'ERROR')")} AS span_hours,
+            {_hourly("latest_start_time", "100 * (latest_status = 'ERROR')")} AS span_hours,
             toFloat64(countIf(latest_status = 'ERROR')) AS errored,
             toFloat64(count()) AS span_n, sum(latest_cost) AS cost_sum,
             toFloat64(argMinIf(latest_latency_ms, {_ROOT_ORDER}, {_ROOT}))
@@ -213,7 +212,7 @@ def _eval_traces(output) -> str:
                     toString(assumeNotNull(trace_id))) AS trace,
                 isNull(trace_id) AS session_row,
                 toStartOfDay(min(created_at), 'UTC') AS day,
-                {_hourly('created_at', 'item')} AS eval_hours,
+                {_hourly("created_at", "item")} AS eval_hours,
                 sum(item) AS total, toFloat64(count()) AS items
             FROM (
                 SELECT id, trace_id, created_at, {item} AS item,

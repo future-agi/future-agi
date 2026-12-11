@@ -416,8 +416,7 @@ def test_eval_rows_take_a_trace_value_sent_before_the_windows(ch, settings):
 def test_cost_reads_traces_with_their_cost_and_tokens_per_window(ch):
     # Both versions of each span are stored, so only the read keeps the newest.
     stored = (
-        "SELECT id, count() FROM spans"
-        " WHERE id IN ('c3-tool', 'c1-redo') GROUP BY id"
+        "SELECT id, count() FROM spans WHERE id IN ('c3-tool', 'c1-redo') GROUP BY id"
     )
     assert dict(ch.execute(stored)) == {"c3-tool": 2, "c1-redo": 2}
     found = cost_read(ch, COST_PROJECT)

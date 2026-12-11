@@ -1964,7 +1964,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="both candidate identities and their versions read one authorized project",
         ),
         "cost_factors_query": filed(
-            PROJECT_SET, why="the cost split reads spans for the same authorized project"
+            PROJECT_SET,
+            why="the cost split reads spans for the same authorized project",
         ),
         "eval_segments_query": filed(
             PROJECT_SET,

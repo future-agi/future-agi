@@ -323,8 +323,7 @@ def _baseline_source(compare: dict, change: dict, bucket: str) -> dict:
     after = (change.get("sides") or {}).get("after") or {}
     if after.get("start") and _at(after["start"]) > _at(compare["at"]):
         word += (
-            f". The {bucket} it landed in holds time from both sides, "
-            "so it is left out"
+            f". The {bucket} it landed in holds time from both sides, so it is left out"
         )
     if _short_sides(change):
         word += ". Too few points to compare the two sides yet"
@@ -999,15 +998,19 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     truth, recovered_at = judge(
         explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
     )
-    completed = _open().filter(id=explanation.id, stage=SAVE).update(
-        status=COMPLETED,
-        stage=DONE,
-        progress={"step": len(STAGES), "steps": len(STAGES)},
-        snapshot_at=now,
-        truth_status=truth,
-        truth_checked_at=now,
-        recovered_at=recovered_at,
-        updated_at=now,
+    completed = (
+        _open()
+        .filter(id=explanation.id, stage=SAVE)
+        .update(
+            status=COMPLETED,
+            stage=DONE,
+            progress={"step": len(STAGES), "steps": len(STAGES)},
+            snapshot_at=now,
+            truth_status=truth,
+            truth_checked_at=now,
+            recovered_at=recovered_at,
+            updated_at=now,
+        )
     )
     if not completed:
         raise Stopped

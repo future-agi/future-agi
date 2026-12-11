@@ -1890,7 +1890,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
         queryset = queryset.filter(
-            public_eval_config_scope(self.request), deleted=False, project__deleted=False
+            public_eval_config_scope(self.request),
+            deleted=False,
+            project__deleted=False,
         )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
