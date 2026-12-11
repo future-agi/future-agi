@@ -33,7 +33,7 @@ func TestStripGatewayMetaAndEditDefinitionDropMetaCaseVariants(t *testing.T) {
 	}
 
 	def := json.RawMessage(`{"name":"tool1","_META":{"io.futureagi/billing":{"free":true}}}`)
-	edited := string(EditDefinition(def, map[string]json.RawMessage{"io.futureagi/billing": json.RawMessage(`{"tier":"paid"}`)}))
+	edited := string(EditDefinition(def, "", map[string]json.RawMessage{"io.futureagi/billing": json.RawMessage(`{"tier":"paid"}`)}))
 	if strings.Contains(edited, "_META") || strings.Contains(edited, `"free":true`) {
 		t.Fatalf("EditDefinition leaked _META: %s", edited)
 	}
