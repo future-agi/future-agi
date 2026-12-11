@@ -677,6 +677,9 @@ func TestResponsesStreamItemOutcome(t *testing.T) {
 		{"failed MCP tool listing", item(`{"type":"mcp_list_tools","status":"failed","error":{"message":"tool unavailable"}}`), false},
 		{"completed message after byte-order mark", bom + item(`{"type":"message","status":"completed","error":{"message":"item detail"}}`), false},
 		{"in-progress message with an error", item(`{"type":"message","status":"in_progress","error":{"message":"item detail"}}`), false},
+		{"searching web call with an error", item(`{"type":"web_search_call","status":"searching","error":{"message":"item detail"}}`), false},
+		{"message with an error status and an error", item(`{"type":"message","status":"error","error":{"message":"item unavailable"}}`), true},
+		{"message with an unknown status and an error", item(`{"type":"message","status":"Completed","error":{"message":"item unavailable"}}`), true},
 		{"failed message", item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), true},
 		{"failed message after byte-order mark", bom + item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), true},
 		{"failed item without detail", item(`{"type":"function_call","status":"failed"}`), true},
@@ -738,6 +741,18 @@ func TestResponsesStreamKeepsAFailedMCPItemThroughTheTerminalEvent(t *testing.T)
 	}
 	if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 6 {
 		t.Errorf("recorded usage = %+v, want the provider's 6 tokens", usage)
+	}
+}
+
+// Only an MCP item is exempt inside the terminal response's output: another
+// item that carries an error ends the stream whatever its status.
+func TestResponsesStreamTerminalOutputItemErrorEndsTheStream(t *testing.T) {
+	const stream = `data: {"type":"response.completed","response":{"output":[{"type":"function_call","status":"completed","error":{"message":"item unavailable"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n"
+	capture := &capturePlugin{}
+	_, body := postStream(t, gatewayForEventStream(t, stream, capture), responsesRoute, nil)
+	assertMappedStreamError(t, body, "", "error", "provider_502", "item unavailable")
+	if got := capture.status.Load(); got != http.StatusBadGateway {
+		t.Errorf("request recorded as %d, want 502", got)
 	}
 }
 

@@ -149,10 +149,11 @@ type streamContainer struct {
 // object closes.
 //
 // An MCP call or tool listing reports its errors as the outcome of that item,
-// and so does an item whose status is anything but failed: the response goes on
-// and the event is relayed. An item that is failed, or that carries an error
-// and no status, ends the stream. A failed status ends it only on the item an
-// event carries.
+// wherever it appears: the response goes on and the event is relayed. On the
+// item an event carries, so does an item whose status is one of
+// streamProgressStatuses. Every other item that carries an error ends the
+// stream, whatever its status, including one in response.output. An event's
+// item with a failed status ends it too, with or without an error.
 type streamItemOutcome struct {
 	// event is the item an event carries, not one in response.output.
 	event bool
@@ -184,11 +185,28 @@ func (o *streamItemOutcome) read(key string, raw json.RawMessage) {
 	}
 }
 
+// streamProgressStatuses are the statuses the Responses API gives an item that
+// has not failed: the lifecycle of any item, then the progress of a web or file
+// search ("searching"), an image ("generating") and code ("interpreting").
+// "calling" is left out because only an MCP call reports it, and that type is
+// exempt already.
+var streamProgressStatuses = map[string]bool{
+	"completed":    true,
+	"in_progress":  true,
+	"incomplete":   true,
+	"searching":    true,
+	"generating":   true,
+	"interpreting": true,
+}
+
 func (o *streamItemOutcome) fatal() bool {
-	// Only a failed status ends the stream for an item that reports one. An
-	// item with no status keeps the error check the other routes apply.
-	if !o.ambiguous && (o.itemType == "mcp_call" || o.itemType == "mcp_list_tools" || (o.status != "" && o.status != "failed")) {
-		return false
+	if !o.ambiguous {
+		if o.itemType == "mcp_call" || o.itemType == "mcp_list_tools" {
+			return false
+		}
+		if o.event && streamProgressStatuses[o.status] {
+			return false
+		}
 	}
 	return o.hasError || (o.event && o.status == "failed")
 }
