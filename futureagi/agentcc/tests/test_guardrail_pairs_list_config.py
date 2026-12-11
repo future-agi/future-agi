@@ -514,10 +514,9 @@ class TestLegacyPairsListNeverEchoedOrPushed:
             ["api_key", ENCRYPTED_SENTINEL],
             ["project_id", "proj-keep"],
         ]
-        assert (
-            already_active_resp.json()["result"]["guardrails"]["rules"][0]["config"]
-            == [["api_key", ENCRYPTED_SENTINEL], ["project_id", "proj-keep"]]
-        )
+        assert already_active_resp.json()["result"]["guardrails"]["rules"][0][
+            "config"
+        ] == [["api_key", ENCRYPTED_SENTINEL], ["project_id", "proj-keep"]]
         assert activate_bad_resp.status_code == status.HTTP_400_BAD_REQUEST
         assert SYNTHETIC_SECRET not in activate_bad_resp.content.decode()
         v2.refresh_from_db()
