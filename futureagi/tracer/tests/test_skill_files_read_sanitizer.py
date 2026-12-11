@@ -39,7 +39,10 @@ from tracer.utils.skill_files_read import (
     ORDINAL_KEY,
     RESERVED_KEY_MESSAGE,
     UNMANAGED_COUNT_KEY,
+    events_as_sent,
+    file_attributes_as_sent,
     nonspan_attributes,
+    nonspan_attributes_as_sent,
     reserved_keys,
     sanitize_skill_files_read,
     stored_events,
@@ -231,7 +234,27 @@ def test_only_contract_values_reach_storage(path):
         assert "fi.skill.files_read.path" not in attrs
 
 
-def test_single_span_conversion_keeps_only_contract_values():
+ORG = "11111111-1111-4111-8111-111111111111"
+
+
+def _convert_one(span, project):
+    """The single-span converter, which looks the project up itself."""
+    with (
+        patch("tracer.utils.otel.get_or_create_project", return_value=project),
+        patch("tracer.utils.otel.get_or_create_project_version", return_value=None),
+    ):
+        return convert_otel_span_to_observation_span(span, organization_id=ORG)
+
+
+def _convert_batched(span, project):
+    """The batch converter, given the projects its caller looked up."""
+    return _convert_single_span(span, {("test", ORG, "observe"): project}, {}, ORG)
+
+
+@pytest.mark.parametrize(
+    "convert", [_convert_one, _convert_batched], ids=["single", "batch"]
+)
+def test_single_span_conversion_keeps_only_contract_values(convert):
     # A text-form batch is not evidence even though it decodes to a valid one,
     # and a JSON value that decodes into the namespace is checked again.
     attributes = {
@@ -258,14 +281,8 @@ def test_single_span_conversion_keeps_only_contract_values():
     project = SimpleNamespace(
         id="44444444-4444-4444-8444-444444444444", trace_type="observe"
     )
-    with (
-        patch("tracer.utils.otel.get_or_create_project", return_value=project),
-        patch("tracer.utils.otel.get_or_create_project_version", return_value=None),
-        patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0),
-    ):
-        converted = convert_otel_span_to_observation_span(
-            span, organization_id="11111111-1111-4111-8111-111111111111"
-        )
+    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
+        converted = convert(span, project)
     row = converted["observation_span"]
     assert row["resource_attributes"] == {"normal": "kept"}
     assert row["span_events"] == [{"name": "read", "attributes": {"normal": "kept"}}]
@@ -286,6 +303,100 @@ def test_doubly_encoded_rows_are_read_like_the_call_link_resolver():
     assert nonspan_attributes(quoted) == {"kept": "value"}
     merged = merge_span_attributes({}, {}, {}, {"eval_attributes": quoted})
     assert merged == {"eval_attributes": expected}
+
+
+@pytest.mark.parametrize(
+    "check", [file_attributes_as_sent, nonspan_attributes_as_sent, events_as_sent]
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"kept": "value", "eval_attributes": json.dumps({"kept": "value"})},
+        json.dumps({"kept": "value"}),
+        [{"name": "read", "attributes": json.dumps({"kept": "value"})}],
+        json.dumps([{"name": "read", "attributes": {"kept": "value"}}]),
+        "not json",
+        '{"kept": "val',
+        json.dumps(json.dumps(json.dumps({"kept": "value"}))),
+        [1],
+        7,
+    ],
+)
+def test_bulk_checks_return_a_value_without_evidence_as_sent(check, value):
+    assert check(value) is value
+
+
+# Values that do not read as an attributes dict and name the namespace: text cut
+# short (dotted and expanded keys), text quoted more times than the checks
+# decode, and text or a value holding a list.
+UNREAD_ATTRIBUTES = [
+    '{"fi.skill.files_read.path": "' + PATHS[0],
+    '{"fi": {"skill": {"files_read": {"path": "' + PATHS[0],
+    json.dumps(json.dumps(json.dumps({"fi.skill.files_read.path": PATHS[0]}))),
+    json.dumps([{"fi.skill.files_read.path": PATHS[0]}]),
+    [{"fi.skill.files_read.path": PATHS[0]}],
+]
+
+
+@pytest.mark.parametrize("value", UNREAD_ATTRIBUTES)
+def test_bulk_checks_store_unread_attributes_naming_the_namespace_empty(value):
+    assert file_attributes_as_sent(value) == {}
+    assert nonspan_attributes_as_sent(value) == {}
+    legacy = {"kept": "value", "eval_attributes": value}
+    assert file_attributes_as_sent(legacy) == {"kept": "value", "eval_attributes": {}}
+    events = [{"name": "read", "attributes": value}]
+    cleaned = [{"name": "read", "attributes": {}}]
+    assert events_as_sent(events) == cleaned
+    assert events_as_sent(json.dumps(events)) == json.dumps(cleaned)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '[{"name": "read", "attributes": {"fi.skill.files_read.path": "' + PATHS[0],
+        json.dumps(json.dumps([{"attributes": {"fi.skill.files_read.path": "x"}}])),
+        json.dumps({"fi.skill.files_read.path": PATHS[0]}),
+        {"fi.skill.files_read.path": PATHS[0]},
+    ],
+)
+def test_bulk_checks_store_unread_events_naming_the_namespace_empty(value):
+    assert events_as_sent(value) == []
+
+
+def test_bulk_checks_write_text_naming_the_namespace_again():
+    # A repeated key: the text holds both copies, its reading only the last.
+    path = json.dumps({"files_read": {"path": PATHS[0]}})
+    hidden = '{"fi": {"skill": ' + path + '}, "fi": 1}'
+    assert file_attributes_as_sent(hidden) == '{"fi": 1}'
+    assert nonspan_attributes_as_sent(hidden) == '{"fi": 1}'
+    assert events_as_sent([{"attributes": hidden}]) == [{"attributes": '{"fi": 1}'}]
+    attributes = json.dumps({"fi.skill.files_read.path": PATHS[0]})
+    events = '[{"name": "read", "attributes": ' + attributes + ', "attributes": {}}]'
+    assert events_as_sent(events) == '[{"name": "read", "attributes": {}}]'
+    # Text that only mentions the namespace keeps what it reads as.
+    mention = '{"note":"files_read"}'
+    assert nonspan_attributes_as_sent(mention) == json.dumps(json.loads(mention))
+
+
+def test_bulk_checks_keep_text_as_text_when_evidence_goes():
+    sent = {"kept": "café", "fi.skill.files_read.path": PATHS[0], ORDINAL_KEY: [1]}
+    kept = {"kept": "café"}
+    allowed = {**kept, ORDINAL_KEY: [1]}
+    text = json.dumps(kept, ensure_ascii=False)
+    allowed_text = json.dumps(allowed, ensure_ascii=False)
+    assert file_attributes_as_sent(json.dumps(sent)) == allowed_text
+    assert file_attributes_as_sent(sent) == allowed
+    legacy = {"eval_attributes": json.dumps(sent)}
+    assert file_attributes_as_sent(legacy) == {"eval_attributes": allowed_text}
+    assert nonspan_attributes_as_sent(json.dumps(sent)) == text
+    assert nonspan_attributes_as_sent(json.dumps(json.dumps(sent))) == text
+    other = {"name": "other", "attributes": json.dumps({"n": 1})}
+    events = [{"name": "read", "attributes": json.dumps(sent)}, other]
+    cleaned = [{"name": "read", "attributes": text}, other]
+    assert events_as_sent(events) == cleaned
+    assert events_as_sent(events)[1] is other
+    encoded = json.dumps(cleaned, ensure_ascii=False)
+    assert events_as_sent(json.dumps(events)) == encoded
 
 
 @pytest.mark.django_db

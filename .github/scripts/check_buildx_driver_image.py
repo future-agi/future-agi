@@ -44,7 +44,9 @@ LITERAL_BLOCKS = {"|", "|-", "|+"}
 # `key: |`, `- run: >-`, `- |`: a block scalar starts, and its lines are text.
 BLOCK_START = re.compile(r"^(?P<lead>\s*(?:-\s+)*)(?P<key>[^\s#][^#]*?:\s+)?[|>][-+1-9]*\s*(?:#.*)?$")
 KEY = re.compile(r"""^(?P<key>[A-Za-z0-9_-]+|"[^"]*"|'[^']*')\s*:(?:\s+(?P<value>.*))?$""")
-STEPS = re.compile(r"^\s*(?:-\s+)?steps\s*:\s*(?:#.*)?$")
+# `steps:` or `steps: &name`: the list an anchor names is checked where it is
+# written; a job that reuses it with `steps: *name` runs the same checked steps.
+STEPS = re.compile(r"^\s*(?:-\s+)?steps\s*:\s*(?:&[\w-]+\s*)?(?:#.*)?$")
 BUILDX_ANYWHERE = re.compile(r"(?<![\w./-])docker/setup-buildx-action@", re.IGNORECASE)
 
 
