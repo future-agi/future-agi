@@ -1343,9 +1343,11 @@ class EvaluationRunner:
         """Create new column or update existing one"""
 
         if self.is_only_eval and self.replace_column_id and not new_column:
+            # Preserve existing cell values and value_infos across a full re-run
+            # so prior scores survive if re-evaluation fails mid-run.
             Cell.objects.filter(
                 column__id=self.replace_column_id, deleted=False
-            ).update(value=None, status=CellStatus.RUNNING.value, value_infos=None)
+            ).update(status=CellStatus.RUNNING.value)
             return Column.objects.get(id=self.replace_column_id)
 
         # Use select_for_update to prevent race conditions when multiple async tasks
@@ -3440,7 +3442,11 @@ class EvaluationRunner:
         }
 
         bulk_update_or_create_cells(
-            rows.values_list("id", flat=True), column.id, dataset.id, cell_data
+            rows.values_list("id", flat=True),
+            column.id,
+            dataset.id,
+            cell_data,
+            preserve_existing_value=True,
         )
         mappings = self.user_eval_metric.config.get("mapping")
 
@@ -3510,12 +3516,38 @@ class EvaluationRunner:
                                 f"Error: {error_msg}"
                             ),
                         }
-                        Cell.objects.filter(
-                            column=column, row=row, dataset=dataset, deleted=False
-                        ).update(
-                            status=CellStatus.ERROR.value,
-                            value=json.dumps(error_value),
+                        from model_hub.utils.eval_cell_status import (
+                            merge_error_value_infos,
+                            prior_score_value,
                         )
+
+                        existing_cell = Cell.objects.filter(
+                            column=column, row=row, dataset=dataset, deleted=False
+                        ).first()
+                        preserved = (
+                            prior_score_value(existing_cell)
+                            if existing_cell is not None
+                            else None
+                        )
+                        if preserved is not None and existing_cell is not None:
+                            merged_infos = merge_error_value_infos(
+                                existing_cell.value_infos,
+                                error_value,
+                                preserved_value=preserved,
+                            )
+                            Cell.objects.filter(id=existing_cell.id).update(
+                                status=CellStatus.ERROR.value,
+                                value=preserved,
+                                value_infos=merged_infos,
+                            )
+                        else:
+                            Cell.objects.filter(
+                                column=column, row=row, dataset=dataset, deleted=False
+                            ).update(
+                                status=CellStatus.ERROR.value,
+                                value=json.dumps(error_value),
+                                value_infos=json.dumps(error_value),
+                            )
                         # Also update reason cell to ERROR. Always-on for
                         # experiments; respect legacy flag for datasets.
                         if (

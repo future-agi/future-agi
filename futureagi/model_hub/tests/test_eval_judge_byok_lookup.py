@@ -291,3 +291,79 @@ def test_deterministic_levenshtein_eval_scores_without_api_keys(monkeypatch):
     first = result.eval_results[0]
     assert first["failure"] is False
     assert float(first["metrics"][0]["value"]) == pytest.approx(1.0)
+
+
+def test_openai_branch_passes_dict_custom_model_api_key_and_base_url(monkeypatch):
+    captured_sync = {}
+    captured_async = {}
+
+    class _FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured_sync.update(kwargs)
+
+    class _FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured_async.update(kwargs)
+
+    from agentic_eval.core.llm import llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OpenAI", _FakeOpenAI)
+    monkeypatch.setattr(llm_mod, "AsyncOpenAI", _FakeAsyncOpenAI)
+
+    instance = llm_mod.LLM(
+        provider="openai",
+        model="custom-openai-judge",
+        api_key={
+            "api_key": "sk-custom-judge-key",
+            "api_base": "https://custom-llm.example.test/v1",
+        },
+    )
+    assert instance.llm_client is not None
+    assert captured_sync == {
+        "api_key": "sk-custom-judge-key",
+        "base_url": "https://custom-llm.example.test/v1",
+    }
+    assert captured_async == {
+        "api_key": "sk-custom-judge-key",
+        "base_url": "https://custom-llm.example.test/v1",
+    }
+
+
+@pytest.mark.django_db
+def test_eval_playground_missing_key_names_ai_gateway_providers(
+    monkeypatch, api_client, user, organization, workspace
+):
+    from unittest.mock import MagicMock
+
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from model_hub.models.evals_metric import EvalTemplate
+
+    template = EvalTemplate.objects.create(
+        name="byok-playground-missing-key-test",
+        organization=organization,
+        workspace=workspace,
+        config={"eval_type_id": "Tone", "required_keys": ["output"]},
+    )
+
+    monkeypatch.setattr(
+        "model_hub.views.separate_evals.run_eval",
+        MagicMock(side_effect=MissingProviderKeyError("openrouter")),
+    )
+    api_client.force_authenticate(user=user)
+    resp = api_client.post(
+        "/model-hub/eval-playground/",
+        {
+            "eval_template_id": str(template.id),
+            "inputs": {"output": "hello"},
+            "model_name": "openrouter/openai/gpt-4o-mini",
+        },
+        format="json",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert resp.status_code == 400
+    body_text = str(resp.json())
+    assert "AI Gateway > Providers" in body_text
+    assert "Please retry." not in body_text

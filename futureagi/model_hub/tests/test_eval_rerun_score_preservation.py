@@ -249,3 +249,87 @@ def test_merge_error_value_infos_keeps_previous_scores_history():
     assert merged["preserved_value"] == "0.88"
     assert merged["reason"] == "Key rejected"
     assert merged["previous_scores"] == [{"value": "0.88"}]
+
+
+@pytest.mark.django_db
+def test_db_backed_full_rerun_preserves_prior_scores_on_running_and_failure(
+    organization, workspace, user
+):
+    """DB-backed regression (no runner/update_cell stubs) proving full re-run
+    does not wipe prior cell values in _create_or_update_column or bulk RUNNING
+    transitions, and preserves prior scores when per-row evaluation fails."""
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"rerun-preserve-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    eval_col = Column.objects.create(
+        name="Answer Similarity",
+        dataset=dataset,
+        data_type="text",
+        source="eval",
+    )
+    rows = [Row.objects.create(dataset=dataset, order=i) for i in range(5)]
+    initial_scores = ["0.91", "0.85", "0.77", "0.95", "0.82"]
+    for row, score in zip(rows, initial_scores, strict=True):
+        Cell.objects.create(
+            dataset=dataset,
+            column=eval_col,
+            row=row,
+            value=score,
+            status=CellStatus.PASS.value,
+            value_infos=json.dumps({"score": score}),
+        )
+
+    # 1. Full re-run _create_or_update_column marks RUNNING without nulling values.
+    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner.is_only_eval = True
+    runner.replace_column_id = eval_col.id
+    returned_col = runner._create_or_update_column(dataset, {}, new_column=False)
+    assert returned_col.id == eval_col.id
+
+    for row, score in zip(rows, initial_scores, strict=True):
+        cell = Cell.objects.get(dataset=dataset, column=eval_col, row=row)
+        assert cell.status == CellStatus.RUNNING.value
+        assert cell.value == score
+        assert cell.value_infos is not None
+
+    # 2. Bulk RUNNING write with preserve_existing_value=True keeps prior scores intact.
+    bulk_update_or_create_cells(
+        [r.id for r in rows],
+        eval_col.id,
+        dataset.id,
+        {
+            "value_infos": json.dumps({}),
+            "value": "",
+            "status": CellStatus.RUNNING.value,
+        },
+        preserve_existing_value=True,
+    )
+    for row, score in zip(rows, initial_scores, strict=True):
+        cell = Cell.objects.get(dataset=dataset, column=eval_col, row=row)
+        assert cell.status == CellStatus.RUNNING.value
+        assert cell.value == score
+
+    # 3. Forced error write preserves prior scores and records readable error in value_infos.
+    bulk_update_or_create_cells(
+        [r.id for r in rows],
+        eval_col.id,
+        dataset.id,
+        {
+            "value_infos": json.dumps({"reason": "Provider rate limit exceeded"}),
+            "value": "Provider rate limit exceeded",
+            "status": CellStatus.ERROR.value,
+        },
+        preserve_existing_value=True,
+    )
+    for row, score in zip(rows, initial_scores, strict=True):
+        cell = Cell.objects.get(dataset=dataset, column=eval_col, row=row)
+        assert cell.status == CellStatus.ERROR.value
+        assert cell.value == score
+        infos = json.loads(cell.value_infos)
+        assert infos["preserved_value"] == score
+        assert "Provider rate limit exceeded" in infos["reason"]

@@ -300,3 +300,130 @@ def test_async_eval_threads_on_evaluation_created_callback():
     assert created_records == [eval_row.id]
     assert str(items[0]["eval_id"]) == str(eval_row.id)
     start_workflow.assert_called_once_with(evaluation_id=str(eval_row.id))
+
+
+@pytest.mark.django_db
+def test_new_eval_api_composite_sync_and_poll_return_structured_children(
+    api_client, user, organization, workspace
+):
+    """Unmocked API test: POST /sdk/api/v1/new-eval/ on a real DB composite eval
+    (with deterministic function children) returns aggregate score and
+    data.children in both sync response and async poll."""
+    from tfc.constants.status import StatusChoices
+
+    from accounts.models.user import OrgApiKey
+    from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+    from sdk.models.evaluations import Evaluation
+    from sdk.utils.evaluations import _run_eval
+
+    child_a = EvalTemplate.objects.create(
+        name=f"comp-child-lev-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        config={
+            "eval_type_id": "LevenshteinSimilarity",
+            "function_eval": True,
+            "required_keys": ["output", "expected"],
+            "output": "score",
+        },
+    )
+    child_b = EvalTemplate.objects.create(
+        name=f"comp-child-contains-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        config={
+            "eval_type_id": "Contains",
+            "function_eval": True,
+            "required_keys": ["output"],
+            "params": {"keyword": "hello"},
+            "output": "boolean",
+        },
+    )
+    parent = EvalTemplate.objects.create(
+        name=f"comp-parent-api-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_type="weighted_average",
+        config={"output": "score"},
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent, child=child_a, weight=1.0, order=0
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent, child=child_b, weight=1.0, order=1
+    )
+
+    api_key = OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        type="system",
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=api_key.api_key,
+        HTTP_X_SECRET_KEY=api_key.secret_key,
+    )
+
+    # 1. Sync POST /sdk/api/v1/new-eval/
+    sync_resp = api_client.post(
+        "/sdk/api/v1/new-eval/",
+        {
+            "eval_name": parent.name,
+            "inputs": {"output": "hello world", "expected": "hello world"},
+            "is_async": False,
+        },
+        format="json",
+    )
+    assert sync_resp.status_code == 200, sync_resp.content
+    sync_body = sync_resp.json()
+    eval_entry = sync_body["result"][0]["evaluations"][0]
+    assert eval_entry["name"] == parent.name
+    assert "data" in eval_entry
+    assert isinstance(eval_entry["data"].get("children"), list)
+    assert len(eval_entry["data"]["children"]) == 2
+
+    # 2. Poll GET /sdk/api/v1/new-eval/?eval_id=<id> returns data.children too.
+    eval_id = eval_entry["eval_id"]
+    assert eval_id is not None
+    poll_resp = api_client.get(
+        "/sdk/api/v1/new-eval/",
+        {"eval_id": str(eval_id)},
+    )
+    assert poll_resp.status_code == 200, poll_resp.content
+    poll_result = poll_resp.json()["result"]["result"]
+    assert poll_result["name"] == parent.name
+    assert "data" in poll_result
+    assert isinstance(poll_result["data"].get("children"), list)
+    assert len(poll_result["data"]["children"]) == 2
+
+    # 3. Async path: _run_eval produces data.children and persists it on Evaluation.
+    async_raw = _run_eval(
+        eval_template=parent,
+        inputs={"output": "hello world", "expected": "hello world"},
+        model=None,
+        user=user,
+        workspace=workspace,
+        eval_config={},
+        organization=organization,
+    )
+    async_row = Evaluation.objects.create(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        eval_template=parent,
+        input_data={"output": "hello world", "expected": "hello world"},
+        data=async_raw.get("data"),
+        reason=async_raw.get("reason"),
+        runtime=async_raw.get("runtime", 0),
+        output_type=async_raw.get("output"),
+        value=async_raw.get("value"),
+        status=StatusChoices.COMPLETED,
+    )
+    async_poll = api_client.get(
+        "/sdk/api/v1/new-eval/",
+        {"eval_id": str(async_row.id)},
+    )
+    assert async_poll.status_code == 200, async_poll.content
+    async_poll_result = async_poll.json()["result"]["result"]
+    assert len(async_poll_result["data"]["children"]) == 2

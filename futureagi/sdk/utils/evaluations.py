@@ -658,6 +658,9 @@ def _format_standalone_eval_result(
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    data = eval_result.get("data")
+    if isinstance(data, dict) and "children" in data:
+        result["data"] = data
     if skipped_step is not None:
         result[SKIPPED_STEP_KEY] = skipped_step
 

@@ -8271,15 +8271,20 @@ class EvalPlayGroundAPIView(APIView):
                 if jev_error is not None:
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
+                # template rather than the exception text, pointing to AI Gateway
+                # > Providers as well as Settings > AI Providers.
+                msg = exc.user_message.replace(
+                    "in settings.",
+                    "in AI Gateway > Providers or Settings > AI Providers.",
+                )
+                return self._gm.bad_request(msg)
             except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
                 from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
 
                 if isinstance(exc, ProviderKeyMissingError):
                     return self._gm.bad_request(
                         f"No API key configured for provider '{exc.provider}'. "
-                        "Add a key in Settings > AI Providers or AI Gateway > Providers."
+                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
                     )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
@@ -8297,13 +8302,22 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
+                status_code = getattr(exc, "status_code", None)
+                if status_code in (401, 403):
+                    return self._gm.bad_request(
+                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+                    )
+                if status_code == 429:
+                    return self._gm.bad_request(
+                        "Provider rate limit or quota exceeded. Check your provider account and retry."
+                    )
                 logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
                     exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
+                    "Evaluation could not be completed. Please check your provider key and model configuration."
                 )
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
