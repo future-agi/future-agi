@@ -508,8 +508,10 @@ def _install_span_redaction(pool: Any, method: str, url: str, parent: Any) -> No
         _redact_once()
         return orig_get_timeout(*args, **kwargs)
 
-    setattr(pool, "is_same_host", _wrapped_is_same_host)
-    setattr(pool, "_get_timeout", _wrapped_get_timeout)
+    # Typed Any so the instance-level overrides are plain attribute writes.
+    hooked: Any = pool
+    hooked.is_same_host = _wrapped_is_same_host
+    hooked._get_timeout = _wrapped_get_timeout
 
 
 def _exchange(
