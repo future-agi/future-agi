@@ -31,7 +31,9 @@ from .test_rline_ingestion_watermark import (
 def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothing(
     auth_client, organization, workspace, user
 ):
-    assert connections["default"].vendor == "postgresql", "Requires PostgreSQL row locks"
+    assert connections["default"].vendor == "postgresql", (
+        "Requires PostgreSQL row locks"
+    )
     connection = _connection(organization, workspace, user, "posthog")
     before = {
         "unrelated": {"preserved": True},
@@ -45,12 +47,20 @@ def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothin
     connection.status = ConnectionStatus.ERROR
     connection.status_message = "Synthetic prior failure"
     connection.backfill_completed = False
-    connection.save(update_fields=[
-        "sync_cursor", "status", "status_message", "backfill_completed",
-    ])
+    connection.save(
+        update_fields=[
+            "sync_cursor",
+            "status",
+            "status_message",
+            "backfill_completed",
+        ]
+    )
     row = _row(
-        organization, "acknowledged-once", T0 - timedelta(seconds=30),
-        T0 - timedelta(minutes=2), row_id=1,
+        organization,
+        "acknowledged-once",
+        T0 - timedelta(seconds=30),
+        T0 - timedelta(minutes=2),
+        row_id=1,
     )
     sending, release, edit_read, edit_done = Event(), Event(), Event(), Event()
     pids, observed = {}, {}
@@ -83,10 +93,13 @@ def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothin
         sync_integration_connection(str(connection.id), retry=True)
 
     def edit():
-        responses.append(auth_client.patch(
-            f"/integrations/connections/{connection.id}/",
-            {"display_name": "Renamed during export"}, format="json",
-        ))
+        responses.append(
+            auth_client.patch(
+                f"/integrations/connections/{connection.id}/",
+                {"display_name": "Renamed during export"},
+                format="json",
+            )
+        )
 
     def run(action, done=None):
         close_old_connections()
@@ -105,7 +118,9 @@ def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothin
     service.export_events.side_effect = send
     with (
         patch(f"{ACTIVITIES}.datetime", wraps=datetime) as clock,
-        patch("integrations.services.base.get_integration_service", return_value=service),
+        patch(
+            "integrations.services.base.get_integration_service", return_value=service
+        ),
         patch.object(IntegrationConnectionViewSet, "get_object", get_object),
     ):
         clock.now.return_value = T0
@@ -157,7 +172,10 @@ def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothin
     assert connection.last_synced_at == T0
     assert connection.total_traces_synced == 1
     assert connection.backfill_completed is True
-    assert (connection.status, connection.status_message) == (ConnectionStatus.ACTIVE, "")
+    assert (connection.status, connection.status_message) == (
+        ConnectionStatus.ACTIVE,
+        "",
+    )
     assert _ids(delivered) == ["acknowledged-once"]
     first_log = SyncLog.objects.get(connection=connection)
     assert (first_log.status, first_log.traces_created) == (SyncStatus.SUCCESS, 1)
@@ -168,7 +186,11 @@ def test_edit_waiting_for_success_preserves_watermark_and_next_sync_sends_nothin
     next_service.export_events.assert_not_called()
     assert connection.sync_cursor == acknowledged
     assert connection.total_traces_synced == 1
-    assert list(SyncLog.objects.filter(connection=connection).order_by("started_at")
-                .values_list("status", flat=True)) == [
-        SyncStatus.SUCCESS, SyncStatus.NO_NEW_DATA,
+    assert list(
+        SyncLog.objects.filter(connection=connection)
+        .order_by("started_at")
+        .values_list("status", flat=True)
+    ) == [
+        SyncStatus.SUCCESS,
+        SyncStatus.NO_NEW_DATA,
     ]

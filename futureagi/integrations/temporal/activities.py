@@ -62,9 +62,7 @@ _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
 
-def _trace_to_store(
-    full_trace: dict, redact: bool, project_pk: object = None
-) -> dict:
+def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
     """The fetched trace as it is stored: its redacted copy when *redact* is on.
 
     Raises ``PIIScrubError``, which never carries a value, when the engines are
@@ -74,6 +72,7 @@ def _trace_to_store(
     if not redact:
         return full_trace
     return redact_langfuse_traces([full_trace], project_pk)[0]
+
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:
     """Whether this run keeps the sync window for traces that failed redaction.
@@ -94,6 +93,7 @@ def _hold_for_redaction(connection, redaction_failed: int) -> bool:
         cursor[_REDACTION_HELD_RUNS_KEY] = held + 1
     connection.sync_cursor = cursor
     return hold
+
 
 def _redaction_failure_message(
     redaction_failed: int, backfill_redaction_failed: int, *, skipped: bool
@@ -118,6 +118,7 @@ def _redaction_failure_message(
         )
     return " ".join(parts)
 
+
 def _heartbeat_sync_claim(connection_id) -> None:
     """Move ``updated_at`` of a row this run holds as SYNCING to now.
 
@@ -138,6 +139,7 @@ def _heartbeat_sync_claim(connection_id) -> None:
             exc_info=True,
         )
 
+
 class _SyncHeartbeat:
     """Keeps a running sync's row fresh for the poller's stale-claim check."""
 
@@ -152,6 +154,7 @@ class _SyncHeartbeat:
     def beat_if_due(self) -> None:
         if time.monotonic() - self._last_beat >= _SYNC_HEARTBEAT_SECONDS:
             self.beat()
+
 
 def _release_error_notified_at(conn, notified_at):
     """Give back a stamp whose email was not sent, so a later pass retries.
@@ -194,6 +197,7 @@ def poll_active_integrations():
         Q(last_synced_at__isnull=True)
         | Q(last_synced_at__lte=now - timedelta(seconds=60))
     )
+
     def dispatch(conn, **kwargs):
         try:
             sync_integration_connection.delay(str(conn.id), **kwargs)
@@ -809,7 +813,9 @@ def _sync_export_integration(connection, *, retry=False):
     # second success. The transaction releases ownership even on worker loss.
     with transaction.atomic():
         connection = (
-            IntegrationConnection.no_workspace_objects.select_for_update(skip_locked=True)
+            IntegrationConnection.no_workspace_objects.select_for_update(
+                skip_locked=True
+            )
             .filter(pk=connection.pk, deleted=False)
             .first()
         )
@@ -1094,7 +1100,9 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
 
         result = service.export_logs(credentials, dd_logs)
         if result.get("sent", 0) != len(dd_logs):
-            raise RuntimeError("Destination did not acknowledge the complete log batch.")
+            raise RuntimeError(
+                "Destination did not acknowledge the complete log batch."
+            )
         total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
         _heartbeat_sync_claim(connection.id)
@@ -1233,7 +1241,9 @@ def _get_export_queryset(connection, sync_from, sync_to):
         qs = qs.filter(_after_request_log_watermark(cursor))
     else:
         qs = qs.filter(created_at__gte=cursor.get("from", sync_from))
-    qs, watermark = _bound_export_queryset(_scope_to_connection_workspace(qs, connection))
+    qs, watermark = _bound_export_queryset(
+        _scope_to_connection_workspace(qs, connection)
+    )
     if not cursor.get("created_at") and not connection.last_synced_at:
         # Pre-existing rows outside the chosen start are intentionally excluded,
         # not deferred to the next sync. Include them in this acknowledgement
@@ -1282,7 +1292,9 @@ def _batch_export(qs, transform_fn, send_fn, batch_size=500, *, watermark):
         payload = [transform_fn(log) for log in batch]
         result = send_fn(payload)
         if result.get("sent", 0) != len(payload):
-            raise RuntimeError("Destination did not acknowledge the complete log batch.")
+            raise RuntimeError(
+                "Destination did not acknowledge the complete log batch."
+            )
         total_sent += len(payload)
         qs = qs.filter(_after_request_log_watermark(_request_log_watermark(batch[-1])))
 

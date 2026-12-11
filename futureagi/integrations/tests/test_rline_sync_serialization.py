@@ -45,8 +45,11 @@ def test_concurrent_success_cannot_replay_or_overwrite_a_newer_watermark(
     connection.save(update_fields=["sync_cursor"])
     stale = IntegrationConnection.no_workspace_objects.get(pk=connection.pk)
     first = _row(
-        organization, "first", T0 - timedelta(seconds=30),
-        T0 - timedelta(minutes=2), row_id=1,
+        organization,
+        "first",
+        T0 - timedelta(seconds=30),
+        T0 - timedelta(minutes=2),
+        row_id=1,
     )
     sending = Event()
     release = Event()
@@ -69,7 +72,9 @@ def test_concurrent_success_cannot_replay_or_overwrite_a_newer_watermark(
         service.export_events.side_effect = send
         service.export_logs.side_effect = send
         service.publish_logs.side_effect = send
-        service.export_metrics.side_effect = lambda credentials, series: {"sent": len(series)}
+        service.export_metrics.side_effect = lambda credentials, series: {
+            "sent": len(series)
+        }
         return service
 
     def run(done=None):
@@ -85,24 +90,35 @@ def test_concurrent_success_cannot_replay_or_overwrite_a_newer_watermark(
                 done.set()
 
     slow = Thread(target=run, name="rline-slow", daemon=True)
-    contender = Thread(target=run, args=(contender_done,), name="rline-contender", daemon=True)
+    contender = Thread(
+        target=run, args=(contender_done,), name="rline-contender", daemon=True
+    )
     with (
         patch(f"{ACTIVITIES}.datetime", wraps=datetime) as clock,
-        patch("integrations.services.base.get_integration_service", side_effect=service_for),
+        patch(
+            "integrations.services.base.get_integration_service",
+            side_effect=service_for,
+        ),
     ):
         clock.now.return_value = T0
         slow.start()
         try:
             assert sending.wait(15), "first export never reached its destination"
             newer = _row(
-                organization, "newer",
-                first.created_at if position == "same_time" else T0 - timedelta(seconds=20),
-                T0 - timedelta(minutes=3), row_id=2,
+                organization,
+                "newer",
+                first.created_at
+                if position == "same_time"
+                else T0 - timedelta(seconds=20),
+                T0 - timedelta(minutes=3),
+                row_id=2,
             )
             # On RED this job delivers first+newer and acknowledges newer while
             # the older first-only export is still awaiting its successful reply.
             contender.start()
-            assert contender_done.wait(15), "overlapping dispatch should yield to its owner"
+            assert contender_done.wait(15), (
+                "overlapping dispatch should yield to its owner"
+            )
             connection.refresh_from_db()
             observed = connection.sync_cursor["request_logs"].copy()
         finally:
@@ -114,7 +130,10 @@ def test_concurrent_success_cannot_replay_or_overwrite_a_newer_watermark(
         assert not failures, failures
         connection.refresh_from_db()
         saved = connection.sync_cursor["request_logs"]
-        assert (saved["created_at"], saved["id"]) >= (observed["created_at"], observed["id"])
+        assert (saved["created_at"], saved["id"]) >= (
+            observed["created_at"],
+            observed["id"],
+        )
 
         # A previously fetched instance must never supply the next delivery
         # cursor: reload it under ownership before deciding what to send.
@@ -126,9 +145,14 @@ def test_concurrent_success_cannot_replay_or_overwrite_a_newer_watermark(
     assert len(_ids(delivered)) == len(set(_ids(delivered)))
     assert connection.total_traces_synced == 2
     assert connection.sync_cursor["request_logs"]["id"] == str(newer.id)
-    assert connection.sync_cursor["request_logs"]["created_at"] == newer.created_at.isoformat()
+    assert (
+        connection.sync_cursor["request_logs"]["created_at"]
+        == newer.created_at.isoformat()
+    )
     assert connection.sync_cursor["unrelated"] == {"preserved": True}
-    statuses = list(SyncLog.objects.filter(connection=connection).values_list("status", flat=True))
+    statuses = list(
+        SyncLog.objects.filter(connection=connection).values_list("status", flat=True)
+    )
     assert statuses.count(SyncStatus.SUCCESS) == 2
     assert statuses.count(SyncStatus.NO_NEW_DATA) == 1
     assert len(statuses) == 3

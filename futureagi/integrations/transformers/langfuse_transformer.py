@@ -42,9 +42,7 @@ def _fallback_dimension_value(value: Any) -> str:
     return text[:_MAX_DIMENSION_LEN]
 
 
-dimension_value = getattr(
-    _ch_adapter_mod, "dimension_value", _fallback_dimension_value
-)
+dimension_value = getattr(_ch_adapter_mod, "dimension_value", _fallback_dimension_value)
 
 # Langfuse observation type -> FutureAGI observation_type
 OBSERVATION_TYPE_MAP = {

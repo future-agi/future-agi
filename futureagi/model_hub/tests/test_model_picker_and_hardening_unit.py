@@ -147,9 +147,7 @@ def test_prompt_actor_context_and_event_suppression():
         assert current_actor() is None
         assert current_actor_kind() == "system_key"
 
-    sys_req = SimpleNamespace(
-        user=user, org_api_key=SimpleNamespace(type="system")
-    )
+    sys_req = SimpleNamespace(user=user, org_api_key=SimpleNamespace(type="system"))
     assert request_actor(sys_req) is NO_PERSON
     normal_req = SimpleNamespace(user=user, org_api_key=None)
     assert request_actor(normal_req) is user

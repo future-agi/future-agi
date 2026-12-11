@@ -77,6 +77,7 @@ def _classify_single_provider_error(error):
         provider_key_error_message,
         unavailable_model_message,
     )
+
     try:
         from model_hub.services.model_route import ModelRouteError
     except ImportError:
@@ -188,6 +189,4 @@ def get_run_prompt_error_message(error, *, phase=None):
     typed_copy = classify_safe_provider_error(error)
     if typed_copy is not None:
         return typed_copy
-    return (
-        "Unable to run prompt. Please try again or contact support if the problem persists."
-    )
+    return "Unable to run prompt. Please try again or contact support if the problem persists."

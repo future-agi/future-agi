@@ -224,7 +224,11 @@ def _extract_model_hub_credential(
     decrypted: dict[str, Any],
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Convert a decrypted gateway credential dict into ``(plain_key, config_json)``."""
-    extra = cred.extra_config if isinstance(getattr(cred, "extra_config", None), dict) else {}
+    extra = (
+        cred.extra_config
+        if isinstance(getattr(cred, "extra_config", None), dict)
+        else {}
+    )
 
     if provider == "bedrock":
         access_key = (
@@ -646,7 +650,9 @@ def get_discovered_models_snapshot(
             if known_pricing:
                 entry["pricing"] = known_pricing
             entries.append(entry)
-        provider_counts[mh_provider] = provider_counts.get(mh_provider, 0) + added_for_cred
+        provider_counts[mh_provider] = (
+            provider_counts.get(mh_provider, 0) + added_for_cred
+        )
         if (explicit_auth and added_for_cred > 0) or (
             provider_counts[mh_provider] >= AUTHORITATIVE_DISCOVERY_MIN_MODELS
         ):
@@ -662,7 +668,9 @@ def get_discovered_models_snapshot(
 
     for native in native_rows:
         raw_provider = str(getattr(native, "provider", "") or "").strip().lower()
-        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(raw_provider, raw_provider)
+        mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(
+            raw_provider, raw_provider
+        )
         models_list, explicit_auth = _extract_models_list_from_api_key(native)
         if mh_provider and models_list:
             _collect(mh_provider, models_list, explicit_auth)

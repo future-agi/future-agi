@@ -27,13 +27,24 @@ def _create(auth_client, option="all", *, fail=True):
         "sync_interval_seconds": 300,
     }
     if option == "from_date":
-        payload["backfill_from_date"] = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+        payload["backfill_from_date"] = (
+            datetime.now(UTC) - timedelta(days=2)
+        ).isoformat()
     with (
-        patch("integrations.views.integration_connection.get_integration_service", return_value=service),
-        patch(f"{ACTIVITIES}.start_backfill_workflow",
-              side_effect=RuntimeError("synthetic-private-dispatch-detail") if fail else None) as dispatch,
+        patch(
+            "integrations.views.integration_connection.get_integration_service",
+            return_value=service,
+        ),
+        patch(
+            f"{ACTIVITIES}.start_backfill_workflow",
+            side_effect=RuntimeError("synthetic-private-dispatch-detail")
+            if fail
+            else None,
+        ) as dispatch,
     ):
-        response = auth_client.post(URL, data=json.dumps(payload), content_type="application/json")
+        response = auth_client.post(
+            URL, data=json.dumps(payload), content_type="application/json"
+        )
     assert response.status_code == 201, response.json()
     body = response.json()
     body = body.get("result", body)
@@ -44,7 +55,9 @@ def _create(auth_client, option="all", *, fail=True):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("option", ["all", "from_date"])
-def test_dispatch_failure_returns_201_with_recoverable_actionable_state(auth_client, option):
+def test_dispatch_failure_returns_201_with_recoverable_actionable_state(
+    auth_client, option
+):
     connection, body = _create(auth_client, option)
     assert connection.status == ConnectionStatus.ERROR
     assert body["status"] == ConnectionStatus.ERROR
@@ -88,7 +101,9 @@ def test_sync_now_accepts_a_connection_with_no_dispatched_task(auth_client):
     connection, _ = _create(auth_client)
     with patch(f"{ACTIVITIES}.sync_integration_connection") as sync:
         response = auth_client.post(
-            f"{URL}{connection.id}/sync_now/", data="{}", content_type="application/json"
+            f"{URL}{connection.id}/sync_now/",
+            data="{}",
+            content_type="application/json",
         )
     assert response.status_code == 200, response.json()
     sync.delay.assert_called_once_with(str(connection.id), retry=True)
@@ -100,14 +115,26 @@ def test_retry_finishes_the_preserved_initial_backfill(auth_client, organization
 
     connection, _ = _create(auth_client, "from_date")
     requested_from = connection.backfill_from
-    AgentccRequestLog.no_workspace_objects.bulk_create([AgentccRequestLog(
-        organization=organization, workspace=None, request_id="historical-request",
-        model="synthetic", provider="openai", status_code=200,
-        started_at=datetime.now(UTC) - timedelta(days=1),
-    )])
+    AgentccRequestLog.no_workspace_objects.bulk_create(
+        [
+            AgentccRequestLog(
+                organization=organization,
+                workspace=None,
+                request_id="historical-request",
+                model="synthetic",
+                provider="openai",
+                status_code=200,
+                started_at=datetime.now(UTC) - timedelta(days=1),
+            )
+        ]
+    )
     service = MagicMock()
-    service.export_events.side_effect = lambda host, credentials, events: {"sent": len(events)}
-    with patch("integrations.services.base.get_integration_service", return_value=service):
+    service.export_events.side_effect = lambda host, credentials, events: {
+        "sent": len(events)
+    }
+    with patch(
+        "integrations.services.base.get_integration_service", return_value=service
+    ):
         sync_integration_connection(str(connection.id), retry=True)
     connection.refresh_from_db()
     assert connection.status == ConnectionStatus.ACTIVE
@@ -123,7 +150,9 @@ def test_successfully_dispatched_backfill_still_blocks_duplicate_sync_now(auth_c
     assert body["status"] == ConnectionStatus.BACKFILLING
     with patch(f"{ACTIVITIES}.sync_integration_connection") as sync:
         response = auth_client.post(
-            f"{URL}{connection.id}/sync_now/", data="{}", content_type="application/json"
+            f"{URL}{connection.id}/sync_now/",
+            data="{}",
+            content_type="application/json",
         )
     assert response.status_code == 409
     sync.delay.assert_not_called()

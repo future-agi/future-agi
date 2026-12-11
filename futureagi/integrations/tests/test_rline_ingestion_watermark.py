@@ -56,7 +56,9 @@ def _row(organization, name, created_at, started_at, *, row_id=None, **fields):
     (row,) = AgentccRequestLog.no_workspace_objects.bulk_create(
         [AgentccRequestLog(**values)]
     )
-    AgentccRequestLog.no_workspace_objects.filter(pk=row.pk).update(created_at=created_at)
+    AgentccRequestLog.no_workspace_objects.filter(pk=row.pk).update(
+        created_at=created_at
+    )
     row.refresh_from_db()
     return row
 
@@ -77,10 +79,14 @@ def _sync(connection, now, *, failure=None, on_send=None):
     service.export_events.side_effect = send
     service.export_logs.side_effect = send
     service.publish_logs.side_effect = send
-    service.export_metrics.side_effect = lambda credentials, series: {"sent": len(series)}
+    service.export_metrics.side_effect = lambda credentials, series: {
+        "sent": len(series)
+    }
     with (
         patch(f"{ACTIVITIES}.datetime", wraps=datetime) as clock,
-        patch("integrations.services.base.get_integration_service", return_value=service),
+        patch(
+            "integrations.services.base.get_integration_service", return_value=service
+        ),
     ):
         clock.now.return_value = now
         sync_integration_connection(str(connection.id), retry=True)
@@ -89,22 +95,37 @@ def _sync(connection, now, *, failure=None, on_send=None):
 
 
 def _ids(payloads):
-    return [
-        p.get("properties", p.get("attributes", p))["request_id"] for p in payloads
-    ]
+    return [p.get("properties", p.get("attributes", p))["request_id"] for p in payloads]
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("platform", PLATFORMS)
-def test_late_completion_is_delivered_next_sync_once(organization, workspace, user, platform):
+def test_late_completion_is_delivered_next_sync_once(
+    organization, workspace, user, platform
+):
     connection = _connection(organization, workspace, user, platform)
-    _row(organization, "already-sent", T0 - timedelta(seconds=30), T0 - timedelta(seconds=40))
+    _row(
+        organization,
+        "already-sent",
+        T0 - timedelta(seconds=30),
+        T0 - timedelta(seconds=40),
+    )
     sent, _ = _sync(connection, T0)
     assert _ids(sent) == ["already-sent"]
 
     # This request started before the previous export and finished after it.
-    _row(organization, "late-stream", T0 + timedelta(seconds=30), T0 - timedelta(minutes=2))
-    _row(organization, "fresh-control", T0 + timedelta(minutes=1), T0 + timedelta(minutes=1))
+    _row(
+        organization,
+        "late-stream",
+        T0 + timedelta(seconds=30),
+        T0 - timedelta(minutes=2),
+    )
+    _row(
+        organization,
+        "fresh-control",
+        T0 + timedelta(minutes=1),
+        T0 + timedelta(minutes=1),
+    )
     sent, _ = _sync(connection, T0 + timedelta(minutes=5))
     assert _ids(sent) == ["late-stream", "fresh-control"]
     assert _sync(connection, T0 + timedelta(minutes=10))[0] == []
@@ -121,7 +142,12 @@ def test_arrival_during_export_is_not_acknowledged_by_that_export(
     _row(organization, "first", T0 - timedelta(seconds=30), T0 - timedelta(seconds=40))
 
     def arrive():
-        _row(organization, "arrived-during-send", T0 + timedelta(seconds=1), T0 - timedelta(minutes=3))
+        _row(
+            organization,
+            "arrived-during-send",
+            T0 + timedelta(seconds=1),
+            T0 - timedelta(minutes=3),
+        )
 
     sent, _ = _sync(connection, T0, on_send=arrive)
     assert _ids(sent) == ["first"]
@@ -141,7 +167,12 @@ def test_empty_sync_does_not_move_ingestion_floor_or_lose_a_late_request(
     connection.save(update_fields=["last_synced_at", "backfill_completed"])
     assert _sync(connection, T0)[0] == []
     assert _sync(connection, T0 + timedelta(minutes=5))[0] == []
-    _row(organization, "late-after-empty", T0 + timedelta(minutes=6), T0 - timedelta(minutes=2))
+    _row(
+        organization,
+        "late-after-empty",
+        T0 + timedelta(minutes=6),
+        T0 - timedelta(minutes=2),
+    )
     sent, _ = _sync(connection, T0 + timedelta(minutes=10))
     assert _ids(sent) == ["late-after-empty"]
     assert _sync(connection, T0 + timedelta(minutes=15))[0] == []
@@ -153,12 +184,21 @@ def test_failed_delivery_keeps_watermark_and_retries_the_same_rows(
     organization, workspace, user, platform
 ):
     connection = _connection(organization, workspace, user, platform)
-    _row(organization, "delivered", T0 - timedelta(seconds=30), T0 - timedelta(seconds=40))
+    _row(
+        organization,
+        "delivered",
+        T0 - timedelta(seconds=30),
+        T0 - timedelta(seconds=40),
+    )
     _sync(connection, T0)
     before = connection.sync_cursor.copy()
     last_success = connection.last_synced_at
-    _row(organization, "retry-me", T0 + timedelta(seconds=30), T0 - timedelta(minutes=2))
-    _sync(connection, T0 + timedelta(minutes=5), failure=RuntimeError("synthetic refusal"))
+    _row(
+        organization, "retry-me", T0 + timedelta(seconds=30), T0 - timedelta(minutes=2)
+    )
+    _sync(
+        connection, T0 + timedelta(minutes=5), failure=RuntimeError("synthetic refusal")
+    )
     assert connection.status == ConnectionStatus.ERROR
     assert connection.sync_cursor == before
     assert connection.last_synced_at == last_success
@@ -175,8 +215,11 @@ def test_equal_ingestion_times_use_stable_id_and_preserve_other_cursor_keys(
     stamp = T0 - timedelta(seconds=30)
     connection.sync_cursor = {
         "unrelated": {"preserved": True},
-        "request_logs": {"from": (T0 - timedelta(minutes=5)).isoformat(),
-                         "created_at": stamp.isoformat(), "id": str(UUID(int=2))},
+        "request_logs": {
+            "from": (T0 - timedelta(minutes=5)).isoformat(),
+            "created_at": stamp.isoformat(),
+            "id": str(UUID(int=2)),
+        },
     }
     connection.save(update_fields=["sync_cursor"])
     for i in [3, 1, 2]:
@@ -195,15 +238,23 @@ def test_equal_ingestion_times_across_batch_boundary_are_delivered_once(
     organization, workspace, user, platform
 ):
     connection = _connection(organization, workspace, user, platform)
-    rows = [AgentccRequestLog(
-        id=UUID(int=i), organization=organization, workspace=None,
-        request_id=f"batch-{i}", model="synthetic", provider="openai", status_code=200,
-        started_at=T0 - timedelta(minutes=2),
-    ) for i in range(501, 0, -1)]
+    rows = [
+        AgentccRequestLog(
+            id=UUID(int=i),
+            organization=organization,
+            workspace=None,
+            request_id=f"batch-{i}",
+            model="synthetic",
+            provider="openai",
+            status_code=200,
+            started_at=T0 - timedelta(minutes=2),
+        )
+        for i in range(501, 0, -1)
+    ]
     AgentccRequestLog.no_workspace_objects.bulk_create(rows)
-    AgentccRequestLog.no_workspace_objects.filter(
-        organization=organization
-    ).update(created_at=T0 - timedelta(seconds=30))
+    AgentccRequestLog.no_workspace_objects.filter(organization=organization).update(
+        created_at=T0 - timedelta(seconds=30)
+    )
     sent, _ = _sync(connection, T0)
     assert _ids(sent) == [f"batch-{i}" for i in range(1, 502)]
     assert _sync(connection, T0 + timedelta(minutes=5))[0] == []
@@ -235,10 +286,15 @@ def test_pre_window_arrival_after_bound_capture_waits_for_next_sync(
             if arrived is None:
                 # Simulate a transaction whose created_at is before sync_to,
                 # but which commits just after the upper-bound SELECT.
-                created = stamp if arrival == "same_time" else stamp + timedelta(seconds=1)
+                created = (
+                    stamp if arrival == "same_time" else stamp + timedelta(seconds=1)
+                )
                 arrived = _row(
-                    organization, "committed-after-capture", created,
-                    T0 - timedelta(minutes=2), row_id=2,
+                    organization,
+                    "committed-after-capture",
+                    created,
+                    T0 - timedelta(minutes=2),
+                    row_id=2,
                 )
         return last
 
@@ -257,7 +313,9 @@ def test_pre_window_arrival_after_bound_capture_waits_for_next_sync(
     if platform == "datadog":
         if first:
             series = service.export_metrics.call_args.args[1]
-            requests = next(s for s in series if s["metric"] == "agentcc.gateway.requests")
+            requests = next(
+                s for s in series if s["metric"] == "agentcc.gateway.requests"
+            )
             assert requests["points"][0]["value"] == 1
         else:
             service.export_metrics.assert_not_called()
@@ -277,7 +335,12 @@ def test_datadog_late_logs_keep_event_dates_and_respect_intake_age(
 ):
     connection = _connection(organization, workspace, user, "datadog")
     assert _sync(connection, T0)[0] == []
-    late = _row(organization, "within-intake", T0 + timedelta(seconds=10), T0 - timedelta(hours=2))
+    late = _row(
+        organization,
+        "within-intake",
+        T0 + timedelta(seconds=10),
+        T0 - timedelta(hours=2),
+    )
     _row(organization, "too-old", T0 + timedelta(seconds=20), T0 - timedelta(hours=20))
     sent, service = _sync(connection, T0 + timedelta(minutes=5))
     assert _ids(sent) == ["within-intake"]

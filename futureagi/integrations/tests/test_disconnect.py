@@ -63,7 +63,9 @@ class TestIntegrationDisconnectAPI:
             "integrations.services.slack_service.slack_api",
             return_value={"ok": True, "revoked": True},
         ) as slack_api:
-            with TestCase.captureOnCommitCallbacks(using=alias, execute=True) as callbacks:
+            with TestCase.captureOnCommitCallbacks(
+                using=alias, execute=True
+            ) as callbacks:
                 response = auth_client.delete(
                     f"/integrations/connections/{slack_connection.pk}/"
                 )
@@ -73,7 +75,9 @@ class TestIntegrationDisconnectAPI:
                 _assert_disconnected(slack_connection)
 
             assert len(callbacks) == 1
-            slack_api.assert_called_once_with("auth.revoke", slack_bot_token, payload={})
+            slack_api.assert_called_once_with(
+                "auth.revoke", slack_bot_token, payload={}
+            )
             _assert_disconnected(slack_connection)
 
     @pytest.mark.parametrize("failure", ["exception", "not_revoked"])
@@ -89,8 +93,12 @@ class TestIntegrationDisconnectAPI:
             ) as slack_api,
         ):
             if failure == "exception":
-                slack_api.side_effect = RuntimeError(f"Transport failed: {slack_bot_token}")
-            with TestCase.captureOnCommitCallbacks(using=alias, execute=True) as callbacks:
+                slack_api.side_effect = RuntimeError(
+                    f"Transport failed: {slack_bot_token}"
+                )
+            with TestCase.captureOnCommitCallbacks(
+                using=alias, execute=True
+            ) as callbacks:
                 response = auth_client.delete(
                     f"/integrations/connections/{slack_connection.pk}/"
                 )
@@ -100,7 +108,9 @@ class TestIntegrationDisconnectAPI:
                 _assert_disconnected(slack_connection)
 
             assert len(callbacks) == 1
-            slack_api.assert_called_once_with("auth.revoke", slack_bot_token, payload={})
+            slack_api.assert_called_once_with(
+                "auth.revoke", slack_bot_token, payload={}
+            )
             _assert_disconnected(slack_connection)
 
         revocation_records = [
@@ -111,7 +121,9 @@ class TestIntegrationDisconnectAPI:
         assert len(revocation_records) == 1
         assert revocation_records[0].provider == IntegrationPlatform.SLACK
         assert revocation_records[0].status == "REVOCATION_FAILED"
-        assert slack_bot_token not in repr([record.__dict__ for record in caplog.records])
+        assert slack_bot_token not in repr(
+            [record.__dict__ for record in caplog.records]
+        )
         assert slack_bot_token not in response.content.decode()
 
     def test_rolled_back_slack_delete_keeps_credentials_and_never_revokes(
@@ -120,7 +132,9 @@ class TestIntegrationDisconnectAPI:
         alias = router.db_for_write(IntegrationConnection)
         original_credentials = bytes(slack_connection.encrypted_credentials)
         with patch("integrations.services.slack_service.slack_api") as slack_api:
-            with TestCase.captureOnCommitCallbacks(using=alias, execute=True) as callbacks:
+            with TestCase.captureOnCommitCallbacks(
+                using=alias, execute=True
+            ) as callbacks:
                 with transaction.atomic(using=alias):
                     response = auth_client.delete(
                         f"/integrations/connections/{slack_connection.pk}/"
@@ -133,7 +147,9 @@ class TestIntegrationDisconnectAPI:
             assert callbacks == []
             slack_api.assert_not_called()
 
-        stored = IntegrationConnection.all_objects.using(alias).get(pk=slack_connection.pk)
+        stored = IntegrationConnection.all_objects.using(alias).get(
+            pk=slack_connection.pk
+        )
         assert stored.deleted is False
         assert stored.deleted_at is None
         assert bytes(stored.encrypted_credentials) == original_credentials

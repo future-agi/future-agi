@@ -84,9 +84,11 @@ def _credentials_are_unreadable(encrypted_blob) -> bool:
         return True
     return False
 
+
 SYNC_IN_PROGRESS_MESSAGE = (
     "Connection is already syncing. Please wait for the current sync to complete."
 )
+
 
 def _release_sync_claim(connection, previous_status, claimed_at) -> None:
     """Undo ``_claim_for_sync`` when no workflow was started for the claim.
@@ -98,6 +100,7 @@ def _release_sync_claim(connection, previous_status, claimed_at) -> None:
     IntegrationConnection.no_workspace_objects.filter(
         pk=connection.pk, status=ConnectionStatus.SYNCING, updated_at=claimed_at
     ).update(status=previous_status, updated_at=datetime.now(UTC))
+
 
 logger = structlog.get_logger(__name__)
 
@@ -231,9 +234,11 @@ def _resolve_host_url(service, host_url) -> str:
             resolved = normalized
     return resolved
 
+
 BACKFILL_START_FAILED_MESSAGE = (
     "Could not start the initial sync. Use Sync Now to retry."
 )
+
 
 def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
     """Start the connection's sync workflow and build the Sync Now response.
