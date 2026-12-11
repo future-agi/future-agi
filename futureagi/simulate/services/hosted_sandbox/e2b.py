@@ -99,6 +99,56 @@ class E2BProcess:
     _ISOLATION_MARKER = "/opt/alk/process-isolation"
     # What that harness holds: start a declared user, then stop and remove what it owns.
     _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+    # Atomic no-follow exit-file writer: walks parent directories with O_NOFOLLOW,
+    # creates a fresh 0600 file, transfers ownership on the open fd, then replaces
+    # the exit path via renameat so a guest-planted link is never followed.
+    _WRITE_EXIT_FILE_SCRIPT = "\n".join(
+        (
+            "import os, pwd, secrets, sys",
+            "path, code, user = sys.argv[1], sys.argv[2], sys.argv[3]",
+            'parts = [p for p in path.split("/") if p]',
+            'if not path.startswith("/") or not parts:',
+            '    raise ValueError("invalid exit path")',
+            'if any(p in (".", "..") for p in parts):',
+            '    raise ValueError("invalid exit path")',
+            "name = parts.pop()",
+            "dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
+            'dfd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)',
+            "try:",
+            "    for p in parts:",
+            "        nxt = os.open(p, dflags, dir_fd=dfd)",
+            "        os.close(dfd)",
+            "        dfd = nxt",
+            '    tmp = f".{name}.{secrets.token_hex(8)}.tmp"',
+            "    fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
+            "    fd = os.open(tmp, fflags, 0o600, dir_fd=dfd)",
+            "    replaced = False",
+            "    try:",
+            "        try:",
+            "            os.fchmod(fd, 0o600)",
+            "            data = code.encode()",
+            "            while data:",
+            "                written = os.write(fd, data)",
+            "                if written <= 0:",
+            '                    raise OSError("short write")',
+            "                data = data[written:]",
+            "            if os.geteuid() == 0:",
+            "                pw = pwd.getpwnam(user)",
+            "                os.fchown(fd, pw.pw_uid, pw.pw_gid)",
+            "        finally:",
+            "            os.close(fd)",
+            "        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)",
+            "        replaced = True",
+            "    finally:",
+            "        if not replaced:",
+            "            try:",
+            "                os.unlink(tmp, dir_fd=dfd)",
+            "            except OSError:",
+            "                pass",
+            "finally:",
+            "    os.close(dfd)",
+        )
+    )
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -196,13 +246,21 @@ class E2BProcess:
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
 
+    @classmethod
+    def _write_exit_file_command(cls, exit_path: str, os_user: str) -> str:
+        return (
+            f"python3 -I -c {shlex.quote(cls._WRITE_EXIT_FILE_SCRIPT)} "
+            f'{shlex.quote(exit_path)} "$_futureagi_code" {shlex.quote(os_user)}'
+        )
+
     def _isolated_command(
         self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
     ) -> str:
-        """The root shell of an isolated session. It only wraps each step: every step runs as the
-        sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
-        locks /work down first, since it can hold files a declared user owns, and writes the exit
-        file, so a step that could not even start still ends with its code."""
+        """The root shell of an isolated session. It only wraps each step: every step
+        runs as the sandbox user, and only a harness step holds the capabilities and
+        asks for isolation. Root locks /work down first, since it can hold files a
+        declared user owns, and writes the exit file without following links, so a
+        step that could not even start still ends with its code."""
         name = self._os_user
         user = shlex.quote(name)
         caps = self._ISOLATION_CAPABILITIES
@@ -221,14 +279,14 @@ class E2BProcess:
             )
 
         chain = " && ".join(drop(step) for step in steps)
-        log, exit_file = shlex.quote(log_path), shlex.quote(exit_path)
+        log = shlex.quote(log_path)
+        write_exit = self._write_exit_file_command(exit_path, name)
         return (
             f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
             f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
             f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
             "_futureagi_code=$?; "
-            f"printf '%s' \"$_futureagi_code\" > {exit_file}; "
-            f"chown {user}:{user} {exit_file}; "
+            f"{write_exit}; "
             'exit "$_futureagi_code"'
         )
 
