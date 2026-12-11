@@ -1,4 +1,6 @@
 import structlog
+from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -252,12 +254,62 @@ class CreateAdditionalOrganizationView(APIView):
         if not org_name:
             return gm.bad_request("Organization name is required.")
 
+        is_superuser = bool(getattr(user, "is_superuser", False))
+        max_orgs_per_user = int(getattr(settings, "MAX_ORGANIZATIONS_PER_USER", 5))
+        rate_limit_per_hour = int(
+            getattr(settings, "ORG_CREATE_RATE_LIMIT_PER_HOUR", 5)
+        )
+        rate_window_seconds = int(
+            getattr(settings, "ORG_CREATE_RATE_WINDOW_SECONDS", 3600)
+        )
+
+        # Rate-limit org creation per user to stop automated multi-org farming.
+        rate_key = f"org_create_rate:{user.pk}"
+        if not is_superuser and rate_limit_per_hour > 0:
+            try:
+                current_attempts = int(cache.get(rate_key) or 0)
+            except Exception:
+                current_attempts = 0
+            if current_attempts >= rate_limit_per_hour:
+                logger.warning(
+                    "org_creation_rate_limited",
+                    user_id=str(user.pk),
+                    attempts=current_attempts,
+                    limit=rate_limit_per_hour,
+                )
+                return gm.custom_error_response(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "Too many organizations created recently. Please try again later.",
+                )
+
         with transaction.atomic():
-            # 1. Create Organization
-            organization = Organization.objects.create(
+            if not is_superuser and max_orgs_per_user > 0:
+                owned_count = OrganizationMembership.no_workspace_objects.filter(
+                    user=user,
+                    role=OrganizationRoles.OWNER,
+                    is_active=True,
+                    deleted=False,
+                ).count()
+                if owned_count >= max_orgs_per_user:
+                    logger.warning(
+                        "org_creation_cap_exceeded",
+                        user_id=str(user.pk),
+                        owned_count=owned_count,
+                        cap=max_orgs_per_user,
+                    )
+                    return gm.custom_error_response(
+                        status.HTTP_403_FORBIDDEN,
+                        f"Organization limit reached (maximum {max_orgs_per_user} organizations per user). Contact support to request an increase.",
+                    )
+
+            # 1. Create Organization (skip one-time signup promo credit on additional orgs)
+            organization = Organization(
                 name=org_name,
                 display_name=display_name or org_name,
             )
+            organization._skip_signup_credit = True
+            organization._created_by_user_id = str(user.pk)
+            organization.save(force_insert=True)
 
             # Safety net: set legacy FK only if user doesn't already belong to an org
             if not user.organization_id:
@@ -300,6 +352,13 @@ class CreateAdditionalOrganizationView(APIView):
             )
 
         _provision_default_subscription(organization)
+
+        if not is_superuser and rate_limit_per_hour > 0:
+            try:
+                if not cache.add(rate_key, 1, timeout=rate_window_seconds):
+                    cache.incr(rate_key)
+            except Exception:
+                pass
 
         logger.info(
             "Additional organization created",

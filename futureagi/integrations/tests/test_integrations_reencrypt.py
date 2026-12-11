@@ -432,27 +432,123 @@ class TestIntegrationsReencryptLifecycle:
             reencrypt.run(chunk=0)
 
     def test_real_django_queryset_builds_uuid_cursor_and_skip_locked(self):
-        """Verify default COLUMNS target IntegrationConnection and real ORM queries compile cleanly."""
+        """Verify default COLUMNS cover every CredentialManager column and real ORM queries compile cleanly."""
+        from agentcc.models.email_alert import AgentccEmailAlert
+        from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
+            (AgentccProviderCredential, ("encrypted_credentials",)),
+            (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
+            (AgentccEmailAlert, ("encrypted_config",)),
         )
-        cursor_pk = uuid.uuid4()
-        qs = (
-            IntegrationConnection._base_manager.using("default")
-            .select_for_update(skip_locked=True)
-            .filter(pk__gt=cursor_pk)
-            .order_by("pk")
-            .only("pk", "encrypted_credentials")[:10]
-        )
-        assert qs.query.select_for_update is True
-        assert qs.query.select_for_update_skip_locked is True
+        for model, cols in reencrypt.COLUMNS:
+            cursor_pk = uuid.uuid4()
+            qs = (
+                model._base_manager.using("default")
+                .select_for_update(skip_locked=True)
+                .filter(pk__gt=cursor_pk)
+                .order_by("pk")
+                .only("pk", *cols)[:10]
+            )
+            assert qs.query.select_for_update is True
+            assert qs.query.select_for_update_skip_locked is True
 
-        count_qs = (
-            IntegrationConnection._base_manager.using("default")
-            .filter(encrypted_credentials__isnull=False)
-            .values_list("encrypted_credentials", flat=True)
+            for col in cols:
+                count_qs = (
+                    model._base_manager.using("default")
+                    .filter(**{f"{col}__isnull": False})
+                    .values_list(col, flat=True)
+                )
+                assert count_qs.query.where
+
+    def test_guard_every_credential_manager_encrypted_column_is_registered(self):
+        """Guard: fail if any installed Django model defines an encrypted_* BinaryField missing from COLUMNS."""
+        from django.apps import apps
+        from django.db import models as django_models
+
+        registered = {(model, col) for model, cols in reencrypt.COLUMNS for col in cols}
+        discovered = {
+            (model, col) for model, cols in reencrypt.discover_columns() for col in cols
+        }
+        missing = []
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(
+                    field, django_models.BinaryField
+                ) and field.name.startswith("encrypted_"):
+                    if (model, field.name) not in registered:
+                        missing.append(f"{model._meta.label}.{field.name}")
+                    assert (model, field.name) in discovered
+        assert missing == [], (
+            f"CredentialManager-encrypted columns missing from reencrypt.COLUMNS: {missing}"
         )
-        assert count_qs.query.where
+
+    def test_reencrypt_rotates_all_four_models_and_new_key_alone_decrypts(
+        self, settings, monkeypatch
+    ):
+        """Provider keys, guardrail secrets, email alert configs, and integration creds all survive old-key removal."""
+        from agentcc.models.email_alert import AgentccEmailAlert
+        from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        _configure_keys(settings, "keys_list", key_a)
+
+        model_specs = [
+            (IntegrationConnection, "encrypted_credentials", {"api_key": "ic-secret"}),
+            (
+                AgentccProviderCredential,
+                "encrypted_credentials",
+                {"api_key": "gw-provider-secret"},
+            ),
+            (
+                AgentccGuardrailPolicy,
+                "encrypted_check_configs",
+                {"webhook_token": "gr-secret"},
+            ),
+            (AgentccEmailAlert, "encrypted_config", {"smtp_password": "email-secret"}),
+        ]
+
+        stores = {}
+        fake_columns = []
+        for model, col, secret_payload in model_specs:
+            store = _InMemoryConnectionStore()
+            blob = CredentialManager.encrypt(secret_payload)
+            row = SimpleNamespace(pk=uuid.uuid4(), **{col: blob})
+            store.rows.append(row)
+            stores[(model, col)] = (store, row, secret_payload)
+            fake_model = SimpleNamespace(_meta=model._meta, _base_manager=store)
+            fake_columns.append((fake_model, (col,)))
+
+        monkeypatch.setattr(reencrypt, "COLUMNS", tuple(fake_columns))
+        monkeypatch.setattr(reencrypt.router, "db_for_write", lambda m: "default")
+        monkeypatch.setattr(reencrypt.router, "db_for_read", lambda m: "default")
+        monkeypatch.setattr(
+            reencrypt.transaction, "atomic", lambda using=None: nullcontext()
+        )
+
+        # Rotate to [B, A], run command, verify 4 migrated and 0 remaining.
+        _configure_keys(settings, "keys_list", key_b, key_a)
+        buf = StringIO()
+        call_command("integrations_reencrypt", stdout=buf)
+        output = buf.getvalue()
+        assert "migrated 4; remaining 0; undecryptable 0" in output
+        assert (
+            "remove the retired key only once every column encrypted with this key set is covered"
+            in output
+        )
+
+        # Drop old key A entirely — all 4 models MUST decrypt cleanly under B alone!
+        _configure_keys(settings, "keys_list", key_b)
+        for (_model, col), (_, row, expected_payload) in stores.items():
+            raw = getattr(row, col)
+            assert CredentialManager.on_newest_key(raw) is True
+            assert CredentialManager.decrypt(raw) == expected_payload
 
 
 # ---------------------------------------------------------------------------

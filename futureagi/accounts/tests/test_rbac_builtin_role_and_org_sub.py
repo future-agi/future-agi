@@ -90,3 +90,108 @@ def test_create_organization_subscription_respects_skip_signup_credit():
         usage_entries.create_organization_subscription_if_not_exists(org_default)
         _, kwargs_default = mock_sub_cls.all_objects.update_or_create.call_args
         assert kwargs_default["defaults"]["wallet_balance"] == 5
+
+
+def test_create_additional_org_sets_skip_signup_credit_and_enforces_cap_and_rate_limit(
+    settings,
+):
+    """Anti-farming guard: additional org skips signup credit and enforces per-user cap & hourly rate limit."""
+    from contextlib import nullcontext
+
+    from accounts.views import organization_views
+
+    settings.MAX_ORGANIZATIONS_PER_USER = 5
+    settings.ORG_CREATE_RATE_LIMIT_PER_HOUR = 2
+
+    view = organization_views.CreateAdditionalOrganizationView()
+    user = SimpleNamespace(
+        pk="user-1",
+        id="user-1",
+        is_superuser=False,
+        organization_id="existing-org",
+    )
+
+    def _make_req(name="Second Org"):
+        return SimpleNamespace(
+            user=user,
+            validated_data={"name": name, "display_name": name},
+            auth=None,
+        )
+
+    # 1. Rate-limit hit -> 429
+    with (
+        patch.object(
+            organization_views, "credential_organization_id", return_value=None
+        ),
+        patch.object(organization_views.cache, "get", return_value=2),
+    ):
+        resp = view.post.__wrapped__(view, _make_req())
+        assert resp.status_code == 429
+
+    # 2. Per-user org cap hit -> 403
+    with (
+        patch.object(
+            organization_views, "credential_organization_id", return_value=None
+        ),
+        patch.object(organization_views.cache, "get", return_value=0),
+        patch.object(
+            organization_views.transaction, "atomic", return_value=nullcontext()
+        ),
+        patch.object(
+            organization_views.OrganizationMembership.no_workspace_objects,
+            "filter",
+        ) as mock_filter,
+    ):
+        mock_filter.return_value.count.return_value = 5
+        resp = view.post.__wrapped__(view, _make_req())
+        assert resp.status_code == 403
+
+    # 3. Normal creation -> _skip_signup_credit=True passed into _provision_default_subscription
+    captured_orgs = []
+
+    def _fake_provision(org):
+        captured_orgs.append(org)
+
+    fake_ws = SimpleNamespace(
+        id="ws-2",
+        name="Default Workspace",
+        display_name="Default Workspace",
+        is_default=True,
+    )
+
+    with (
+        patch.object(
+            organization_views, "credential_organization_id", return_value=None
+        ),
+        patch.object(organization_views.cache, "get", return_value=0),
+        patch.object(organization_views.cache, "add", return_value=True),
+        patch.object(
+            organization_views.transaction, "atomic", return_value=nullcontext()
+        ),
+        patch.object(
+            organization_views.OrganizationMembership.no_workspace_objects,
+            "filter",
+        ) as mock_filter,
+        patch.object(
+            organization_views.OrganizationMembership.no_workspace_objects,
+            "create",
+            return_value=MagicMock(),
+        ),
+        patch.object(organization_views.Organization, "save", autospec=True),
+        patch.object(
+            organization_views.Workspace.objects, "create", return_value=fake_ws
+        ),
+        patch.object(organization_views, "create_workspace_membership"),
+        patch.object(organization_views.OrgApiKey.no_workspace_objects, "create"),
+        patch.object(
+            organization_views,
+            "_provision_default_subscription",
+            side_effect=_fake_provision,
+        ),
+    ):
+        mock_filter.return_value.count.return_value = 1
+        resp = view.post.__wrapped__(view, _make_req("Second Org"))
+        assert resp.status_code == 201
+        assert len(captured_orgs) == 1
+        assert getattr(captured_orgs[0], "_skip_signup_credit", False) is True
+        assert getattr(captured_orgs[0], "_created_by_user_id", None) == "user-1"

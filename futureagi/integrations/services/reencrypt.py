@@ -1,9 +1,19 @@
-"""``integrations_reencrypt``: rewrite stored integration credentials under the
-newest configured encryption key, in chunks, and report exact migrated,
-remaining, and undecryptable counts.
+"""``integrations_reencrypt``: rewrite every CredentialManager-encrypted column
+under the newest configured encryption key, in chunks, and report exact
+migrated, remaining, and undecryptable counts.
+
+Covers all ``CredentialManager``-encrypted columns across installed apps:
+- ``integrations.IntegrationConnection.encrypted_credentials``
+- ``agentcc.AgentccProviderCredential.encrypted_credentials``
+- ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
+- ``agentcc.AgentccEmailAlert.encrypted_config``
+- Any additional installed ``BinaryField`` columns prefixed with ``encrypted_``
+  that share the ``CredentialManager`` key set (for example OAuth account-pool
+  credentials once enabled).
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
-``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` only once ``remaining`` is 0. A blob
+``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
+``undecryptable`` is 0 across EVERY column encrypted with this key set. A blob
 that no configured key decrypts is counted as ``undecryptable`` and left
 untouched (never overwritten). No key, plaintext, or ciphertext is logged or
 returned: only counts.
@@ -13,8 +23,12 @@ from __future__ import annotations
 
 import logging
 
-from django.db import connections, router, transaction
+from django.apps import apps
+from django.db import connections, models, router, transaction
 
+from agentcc.models.email_alert import AgentccEmailAlert
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.provider_credential import AgentccProviderCredential
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -23,8 +37,53 @@ from integrations.services.credentials import (
 
 log = logging.getLogger("integrations.reencrypt")
 
-COLUMNS = ((IntegrationConnection, ("encrypted_credentials",)),)
+COLUMNS = (
+    (IntegrationConnection, ("encrypted_credentials",)),
+    (AgentccProviderCredential, ("encrypted_credentials",)),
+    (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
+    (AgentccEmailAlert, ("encrypted_config",)),
+)
 CHUNK = 500
+
+
+def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
+    """Return ``COLUMNS`` plus any extra installed CredentialManager-encrypted binary columns."""
+    seen: dict[type[models.Model], list[str]] = {}
+    order: list[type[models.Model]] = []
+    for model, cols in COLUMNS:
+        order.append(model)
+        seen[model] = list(cols)
+    if apps.ready:
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            extra = [
+                field.name
+                for field in model._meta.local_fields
+                if isinstance(field, models.BinaryField)
+                and field.name.startswith("encrypted_")
+                and field.name not in seen.get(model, ())
+            ]
+            if extra:
+                if model not in seen:
+                    order.append(model)
+                    seen[model] = []
+                seen[model].extend(extra)
+    return tuple((m, tuple(seen[m])) for m in order)
+
+
+def _resolve_targets(columns):
+    if columns is not None:
+        return columns
+    # If COLUMNS was overridden (e.g. in unit tests), respect it directly unless
+    # it is the default static tuple; always include discovered encrypted columns
+    # when running against the default configuration.
+    if COLUMNS == _DEFAULT_COLUMNS:
+        return discover_columns()
+    return COLUMNS
+
+
+_DEFAULT_COLUMNS = COLUMNS
 
 
 def _rows(model, cols, after, chunk: int, *, using: str):
@@ -48,7 +107,7 @@ def count_status(
         raise ValueError("chunk must be at least 1")
     # Fail fast if encryption keys are missing, ephemeral, or malformed.
     CredentialManager._get_fernet()
-    targets = COLUMNS if columns is None else columns
+    targets = _resolve_targets(columns)
     remaining: dict[str, int] = {}
     undecryptable: dict[str, int] = {}
     for model, cols in targets:
@@ -106,7 +165,7 @@ def run(
         raise ValueError("chunk must be at least 1")
     # Fail fast if encryption keys are missing, ephemeral, or malformed.
     CredentialManager._get_fernet()
-    targets = COLUMNS if columns is None else columns
+    targets = _resolve_targets(columns)
     migrated = 0
     skipped = 0
     if not dry_run:

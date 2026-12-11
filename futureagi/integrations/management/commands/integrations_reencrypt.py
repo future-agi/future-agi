@@ -1,9 +1,12 @@
-"""``manage.py integrations_reencrypt [--chunk N] [--dry-run]``: re-encrypt stored
-integration credentials under the newest configured encryption key and report
-exact migrated, remaining, and undecryptable counts.
+"""``manage.py integrations_reencrypt [--chunk N] [--dry-run]``: re-encrypt every
+``CredentialManager``-encrypted column (integration credentials, AI Gateway
+provider keys, guardrail secret configs, and email alert configs) under the
+newest configured encryption key and report exact migrated, remaining, and
+undecryptable counts.
 
-Exit status is non-zero (CommandError) while any credential remains on an older
-key or cannot be decrypted.
+A retired key may be removed ONLY after every covered column reports 0
+remaining and 0 undecryptable. Exit status is non-zero (CommandError) while
+any credential remains on an older key or cannot be decrypted.
 """
 
 from django.core.management.base import BaseCommand, CommandError
@@ -14,8 +17,9 @@ from integrations.services.credentials import EncryptionKeyNotConfigured
 
 class Command(BaseCommand):
     help = (
-        "Re-encrypt stored integration credentials under the newest "
-        "INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry."
+        "Re-encrypt all CredentialManager-encrypted columns (integrations, "
+        "gateway provider credentials, guardrail secrets, email alert configs) "
+        "under the newest INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry."
     )
 
     def add_arguments(self, parser):
@@ -41,13 +45,22 @@ class Command(BaseCommand):
         migrated = out["migrated"]
         remaining = out["remaining"]
         undecryptable = out["undecryptable"]
+        covered_columns = sorted(
+            col for col in out["remaining_by_column"] if col != "total"
+        )
         self.stdout.write(
-            f"migrated {migrated}; remaining {remaining}; undecryptable {undecryptable}"
+            f"migrated {migrated}; remaining {remaining}; undecryptable {undecryptable} "
+            f"(columns checked: {', '.join(covered_columns)})"
         )
         for col, n in out["remaining_by_column"].items():
             if col != "total" and n:
                 self.stdout.write(f"  {col}: {n}")
         if remaining or undecryptable:
             raise CommandError(
-                "integration credentials remain on an older key or cannot be decrypted"
+                "encrypted credentials remain on an older key or cannot be decrypted; "
+                "do NOT remove the previous encryption key yet"
             )
+        self.stdout.write(
+            "All covered CredentialManager columns are on the newest key; "
+            "remove the retired key only once every column encrypted with this key set is covered."
+        )
