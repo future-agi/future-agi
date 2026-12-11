@@ -61467,6 +61467,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/behaviour/": {
+      post: {
+        operationId: "tracer_why_behaviour_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyBehaviourRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyBehaviourResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/change-points/": {
       post: {
         operationId: "tracer_why_change-points_create",
@@ -61513,6 +61547,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyCompareResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/decompose/": {
+      post: {
+        operationId: "tracer_why_decompose_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyDecomposeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyDecomposeResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -124565,6 +124633,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourRequest: {
+      required: ["project_id", "start", "end", "candidate"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        candidate: {
+          $ref: "#/definitions/WhyBehaviourCandidate",
+        },
+      },
+    },
+    WhyBehaviourResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyBehaviourResult",
+        },
+      },
+    },
     WhyChangePointsRequest: {
       required: ["points"],
       type: "object",
@@ -124662,6 +124768,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyCompareResult",
+        },
+      },
+    },
+    WhyDecomposeRequest: {
+      required: ["project_id", "metric", "before", "after", "segment_key"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        before: {
+          $ref: "#/definitions/WhyWindow",
+        },
+        after: {
+          $ref: "#/definitions/WhyWindow",
+        },
+        segment_key: {
+          title: "Segment key",
+          type: "string",
+          maxLength: 4101,
+          minLength: 1,
+        },
+        candidate: {
+          $ref: "#/definitions/WhyDecomposeCandidate",
+        },
+        top: {
+          title: "Top",
+          type: "integer",
+          default: 4,
+          maximum: 10,
+          minimum: 1,
+        },
+      },
+    },
+    WhyDecomposeResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyDecomposeResult",
         },
       },
     },
@@ -174743,6 +174899,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourCandidate: {
+      required: ["kind", "value"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    WhyBehaviourResult: {
+      required: ["a", "b", "rows", "path", "traces", "reason"],
+      type: "object",
+      properties: {
+        a: {
+          $ref: "#/definitions/WhyBehaviourSide",
+        },
+        b: {
+          $ref: "#/definitions/WhyBehaviourSide",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyBehaviourRow",
+          },
+          "x-nullable": true,
+        },
+        path: {
+          $ref: "#/definitions/WhyPath",
+        },
+        traces: {
+          $ref: "#/definitions/WhyBehaviourTraces",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["no_same_days", "too_few_traces"],
+          "x-nullable": true,
+        },
+      },
+    },
     WhyPoint: {
       required: ["t", "value", "n"],
       type: "object",
@@ -174801,6 +175005,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 200,
           minLength: 1,
+        },
+      },
+    },
+    WhyDecomposeCandidate: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 4101,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 4096,
         },
       },
     },
@@ -174886,6 +175121,113 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         with: {
           $ref: "#/definitions/WhyCompareSide",
+        },
+      },
+    },
+    WhyWindow: {
+      required: ["start", "end"],
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyDecomposeResult: {
+      required: [
+        "unit",
+        "before",
+        "after",
+        "delta",
+        "delta_display",
+        "digits",
+        "mix_part",
+        "behaviour_part",
+        "counterfactual_value",
+        "even",
+        "worst",
+        "score",
+        "folded",
+        "segments",
+      ],
+      type: "object",
+      properties: {
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "number",
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_display: {
+          title: "Delta display",
+          type: "number",
+          "x-nullable": true,
+        },
+        digits: {
+          title: "Digits",
+          type: "integer",
+        },
+        mix_part: {
+          title: "Mix part",
+          type: "number",
+          "x-nullable": true,
+        },
+        behaviour_part: {
+          title: "Behaviour part",
+          type: "number",
+          "x-nullable": true,
+        },
+        counterfactual_value: {
+          title: "Counterfactual value",
+          type: "number",
+          "x-nullable": true,
+        },
+        even: {
+          title: "Even",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        worst: {
+          title: "Worst",
+          type: "string",
+          maxLength: 256,
+          "x-nullable": true,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        folded: {
+          title: "Folded",
+          type: "boolean",
+        },
+        segments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyDecomposeSegment",
+          },
         },
       },
     },
@@ -200735,6 +201077,83 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourRow: {
+      required: ["key", "label", "a", "b", "unit", "change"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        a: {
+          title: "A",
+          type: "number",
+          "x-nullable": true,
+        },
+        b: {
+          title: "B",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        change: {
+          title: "Change",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyBehaviourSide: {
+      required: ["label"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    WhyBehaviourTraces: {
+      required: ["a", "b"],
+      type: "object",
+      properties: {
+        a: {
+          title: "A",
+          type: "integer",
+          minimum: 0,
+        },
+        b: {
+          title: "B",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyPath: {
+      required: ["a", "b"],
+      type: "object",
+      properties: {
+        a: {
+          $ref: "#/definitions/WhyPathSide",
+        },
+        b: {
+          $ref: "#/definitions/WhyPathSide",
+        },
+      },
+      "x-nullable": true,
+    },
     WhyBand: {
       required: ["lo", "hi", "method"],
       type: "object",
@@ -200880,6 +201299,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Ci",
           type: "number",
           "x-nullable": true,
+        },
+      },
+    },
+    WhyDecomposeSegment: {
+      required: [
+        "key",
+        "kind",
+        "n0",
+        "n1",
+        "w0",
+        "w1",
+        "r0",
+        "r1",
+        "change",
+        "range",
+        "mix",
+        "behaviour",
+        "contribution",
+        "contribution_display",
+        "worst",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 256,
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["value", "not_set", "other"],
+        },
+        n0: {
+          title: "N0",
+          type: "integer",
+        },
+        n1: {
+          title: "N1",
+          type: "integer",
+        },
+        w0: {
+          title: "W0",
+          type: "number",
+        },
+        w1: {
+          title: "W1",
+          type: "number",
+        },
+        r0: {
+          title: "R0",
+          type: "number",
+          "x-nullable": true,
+        },
+        r1: {
+          title: "R1",
+          type: "number",
+          "x-nullable": true,
+        },
+        change: {
+          title: "Change",
+          type: "number",
+          "x-nullable": true,
+        },
+        range: {
+          title: "Range",
+          type: "number",
+          "x-nullable": true,
+        },
+        mix: {
+          title: "Mix",
+          type: "number",
+        },
+        behaviour: {
+          title: "Behaviour",
+          type: "number",
+        },
+        contribution: {
+          title: "Contribution",
+          type: "number",
+        },
+        contribution_display: {
+          title: "Contribution display",
+          type: "number",
+        },
+        worst: {
+          title: "Worst",
+          type: "boolean",
         },
       },
     },
@@ -206331,6 +206839,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyPathSide: {
+      required: ["share", "truncated", "steps"],
+      type: "object",
+      properties: {
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPathStep",
+          },
+        },
+      },
+    },
     WhyRampPoint: {
       required: ["t", "share"],
       type: "object",
@@ -207222,6 +207752,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    WhyPathStep: {
+      required: ["name", "ghost"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        ghost: {
+          title: "Ghost",
+          type: "boolean",
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

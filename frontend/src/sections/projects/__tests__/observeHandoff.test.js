@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  HUB_TARGET,
   KEEP_HANDOFFS,
   askLink,
   handoffBack,
@@ -124,5 +125,53 @@ describe("a seed's way back", () => {
       href: "/x",
       from: "",
     });
+  });
+});
+
+describe("the hand-offs' target", () => {
+  beforeEach(() => {
+    vi.stubGlobal("sessionStorage", boundedStorage());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const parse = (link) => {
+    const url = new URL(link, "http://localhost");
+    return { path: url.pathname, params: url.searchParams };
+  };
+
+  it("opens the Observe tabs by default, as before", () => {
+    const ask = parse(askLink("p1", { unit: "sessions", label: "x" }));
+    expect(ask.path).toBe("/dashboard/observe/p1/ask");
+    expect([...ask.params.keys()]).toEqual(["new", "seed", "unit", "tab"]);
+    expect(ask.params.get("unit")).toBe("sessions");
+    expect(ask.params.get("tab")).toBe("sessions");
+    const report = parse(insightsReportLink("p1", { question: "Why?" }));
+    expect(report.path).toBe("/dashboard/observe/p1/insights");
+    expect([...report.params.keys()]).toEqual(["new", "seed"]);
+  });
+
+  it("opens the hub's Ask and Reports with the same seed for the hub target", () => {
+    const seed = { unit: "traces", label: "Whole project" };
+    const ask = parse(askLink("p1", seed, { target: HUB_TARGET }));
+    expect(ask.path).toBe("/dashboard/insights/p1/ask");
+    expect(ask.params.get("new")).toBe("1");
+    expect(ask.params.get("unit")).toBe("traces");
+    expect(readHandoff(ask.params.get("seed"))).toEqual(seed);
+
+    const question = { question: "What changed?", unit: "traces" };
+    const report = parse(
+      insightsReportLink("p1", question, { target: HUB_TARGET }),
+    );
+    expect(report.path).toBe("/dashboard/insights/p1/reports");
+    expect(report.params.get("new")).toBe("1");
+    expect(readHandoff(report.params.get("seed"))).toEqual(question);
+  });
+
+  it("ignores a target it does not know", () => {
+    expect(parse(askLink("p1", {}, { target: "elsewhere" })).path).toBe(
+      "/dashboard/observe/p1/ask",
+    );
   });
 });

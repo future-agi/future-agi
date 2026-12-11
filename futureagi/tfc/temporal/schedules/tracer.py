@@ -74,6 +74,20 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         description="Settle Insights reports whose workflow stopped",
     ),
     ScheduleConfig(
+        schedule_id="sweep-lost-why-explanations",
+        activity_name="sweep_lost_why_explanations",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Fail change explanations whose workflow stopped",
+    ),
+    ScheduleConfig(
+        schedule_id="recheck-why-explanations",
+        activity_name="recheck_why_explanations",
+        interval_seconds=300,
+        queue="tasks_xl",
+        description="Recheck whether saved metric changes still hold",
+    ),
+    ScheduleConfig(
         schedule_id="check-alerts",
         activity_name="check_alerts",
         interval_seconds=env_int("FI_SCHEDULE_CHECK_ALERTS_SECONDS", 60, minimum=1),

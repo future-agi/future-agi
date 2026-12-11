@@ -19,6 +19,7 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { WhyAskTemplate } from "src/sections/insights-hub/why/WhyAskEntry";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
@@ -592,6 +593,9 @@ export default function AskRail({
             sx={{ px: 0 }}
           />
         )}
+        {/* In the Insights hub, with the whyExplainer flag on; not while
+            searching, which looks only for past questions. */}
+        {!search.trim() && <WhyAskTemplate sx={{ mt: 2 }} />}
       </Box>
     </Box>
   );

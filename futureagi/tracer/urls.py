@@ -109,9 +109,16 @@ from tracer.views.trace_severity import (
 )
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
+    WhyBehaviourView,
     WhyChangePointsView,
     WhyCompareView,
+    WhyDecomposeView,
     WhyEventsView,
+    WhyExplanationDetailView,
+    WhyExplanationExpectedView,
+    WhyExplanationsView,
+    WhyMarkerDetailView,
+    WhyMarkersView,
     WhySeriesView,
 )
 
@@ -534,5 +541,24 @@ urlpatterns = [
         name="why-change-points",
     ),
     path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
+    path("why/decompose/", WhyDecomposeView.as_view(), name="why-decompose"),
+    path("why/behaviour/", WhyBehaviourView.as_view(), name="why-behaviour"),
+    path("why/explanations/", WhyExplanationsView.as_view(), name="why-explanations"),
+    path(
+        "why/explanations/<uuid:explanation_id>/",
+        WhyExplanationDetailView.as_view(),
+        name="why-explanation-detail",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/expected/",
+        WhyExplanationExpectedView.as_view(),
+        name="why-explanation-expected",
+    ),
+    path("why/markers/", WhyMarkersView.as_view(), name="why-markers"),
+    path(
+        "why/markers/<uuid:marker_id>/",
+        WhyMarkerDetailView.as_view(),
+        name="why-marker-detail",
+    ),
     *router.urls,
 ]

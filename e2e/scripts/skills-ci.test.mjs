@@ -82,9 +82,11 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   for (const id of ["skills", "campaign-executor", "report", "error-feed"])
     assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
   // The Topics tab and its explore views follow the same path. The explore
-  // views need the tab, so both flags are pinned together.
+  // views need the tab, so both flags are pinned together. The change
+  // explainer page's flag follows the same path.
   const TOPICS_FLAGS = ["VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"];
-  for (const flag of TOPICS_FLAGS) {
+  const PAGE_FLAGS = [...TOPICS_FLAGS, "VITE_WHY_EXPLAINER"];
+  for (const flag of PAGE_FLAGS) {
     assert.equal(jobs.e2e.env[flag], "on", flag);
     for (const id of ["skills", "campaign-executor", "report", "error-feed"])
       assert.equal(jobs[id].env?.[flag], undefined, `${id} ${flag}`);
@@ -101,7 +103,7 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   );
   assert.doesNotMatch(hcl, /^variable "VITE_SKILL_TRACES"/m);
   assert.doesNotMatch(hcl, /^variable "VITE_INSIGHTS_HUB"/m);
-  for (const flag of TOPICS_FLAGS)
+  for (const flag of PAGE_FLAGS)
     assert.doesNotMatch(hcl, new RegExp(`^variable "${flag}"`, "m"), flag);
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
   assert.doesNotMatch(frontend, /\bargs\s*=/);
@@ -120,7 +122,7 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
     const env = compose.services[service].environment;
     assert.equal(env.VITE_INSIGHTS_HUB, "${VITE_INSIGHTS_HUB:-}", file);
     assert.equal(env.VITE_SKILL_TRACES, "${VITE_SKILL_TRACES:-}", file);
-    for (const flag of TOPICS_FLAGS)
+    for (const flag of PAGE_FLAGS)
       assert.equal(env[flag], `\${${flag}:-}`, `${file} ${flag}`);
   }
   const entrypoint = readFileSync(
@@ -129,7 +131,7 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   );
   assert.match(entrypoint, /^VITE_INSIGHTS_HUB$/m);
   assert.match(entrypoint, /^VITE_SKILL_TRACES$/m);
-  for (const flag of TOPICS_FLAGS)
+  for (const flag of PAGE_FLAGS)
     assert.match(entrypoint, new RegExp(`^${flag}$`, "m"), flag);
 
   // One shared :frontend cache row serves release-images.yml, standalone-ci.yml,

@@ -97,6 +97,7 @@ flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
 flows/insights-hub/hub.spec.ts	factory fresh=browser	1	browser; not an API context
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
+flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext
 flows/knowledge-base/download-boundaries.spec.ts	send request.get path	6	reviewed first-hop expression
 flows/knowledge-base/file-download.spec.ts	binding scopeActors,browser,request	1	backendRequestContext
@@ -249,6 +250,7 @@ lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression
 lib/key-administrator.ts	factory req=request	1	ApiClient
 lib/licensed-customer.ts	factory req=pwRequest	1	ApiClient
+lib/licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/mock-model-fixtures.ts	factory req=request	1	ApiClient
 lib/otlp-delivery.ts	send req.post url	1	reviewed first-hop expression
 lib/page-sign-in.ts	factory req=request	1	ApiClient

@@ -13,6 +13,7 @@ from django.core.management import call_command
 from rest_framework import status
 
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.why import RESCORE_CONFIG_KEY
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -202,6 +203,42 @@ class TestCustomEvalConfigCreateAPI:
         assert saved.config["instant_eval"] == {"question": "Was it resolved?"}
         marked = create("Instant Marker", True)
         assert marked.status_code == status.HTTP_200_OK
+
+    def test_create_config_refuses_a_client_sent_rescore_marker_while_the_hub_is_on(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """The re-score marker is written by the service only: one sent by a
+        client is refused, even beside an Instant eval question that passes
+        on its own, and the same question without it is saved."""
+        insights_hub(True)
+        question = {"question": "Was it resolved?"}
+
+        def create(name, config):
+            return auth_client.post(
+                "/tracer/custom-eval-config/",
+                {
+                    "project": str(project.id),
+                    "eval_template": str(eval_template.id),
+                    "name": name,
+                    "mapping": {"input": "input.value", "output": "output"},
+                    "config": config,
+                },
+                format="json",
+            )
+
+        rejected = create(
+            "Rescore Marker",
+            {"instant_eval": question, RESCORE_CONFIG_KEY: {"side": "old"}},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "managed by the service" in json.dumps(rejected.json())
+        assert not CustomEvalConfig.objects.filter(name="Rescore Marker").exists()
+
+        accepted = create("Plain Question", {"instant_eval": question})
+        assert accepted.status_code == status.HTTP_200_OK
+        saved = CustomEvalConfig.objects.get(name="Plain Question")
+        assert RESCORE_CONFIG_KEY not in saved.config
+        assert saved.config["instant_eval"] == question
 
     def test_create_config_saves_instant_eval_as_before_while_the_hub_is_off(
         self, auth_client, project, eval_template, insights_hub
@@ -434,6 +471,49 @@ class TestCustomEvalConfigCheckExistsAPI:
             status.HTTP_400_BAD_REQUEST,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
+
+    def test_check_exists_counts_a_rescore_copy_with_another_mapping(
+        self, auth_client, project, eval_template
+    ):
+        """Ingestion finds a config by project and name, a re-score's own copy
+        included, so a tag whose mapping differs from a copy of that name is a
+        conflict, though the copy is hidden from the config list."""
+        name = f"Rescore copy {uuid.uuid4().hex[:8]}"
+        CustomEvalConfig.objects.create(
+            name=name,
+            project=project,
+            eval_template=eval_template,
+            config={RESCORE_CONFIG_KEY: {"side": "old"}},
+            mapping={"input": "input.value"},
+            filters={},
+        )
+
+        def check(mapping):
+            response = auth_client.post(
+                "/tracer/custom-eval-config/check_exists/",
+                {
+                    "project_name": project.name,
+                    "project_type": project.trace_type,
+                    "eval_tags": [
+                        {
+                            "custom_eval_name": name,
+                            "eval_name": eval_template.name,
+                            "mapping": mapping,
+                        }
+                    ],
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.content
+            return get_result(response)
+
+        conflict = check({"input": "output.value"})
+        assert conflict["exists"] is True
+        assert name in conflict["message"]
+        assert check({"input": "input.value"}) == {
+            "exists": False,
+            "message": "All custom eval configurations are valid",
+        }
 
 
 @pytest.mark.integration

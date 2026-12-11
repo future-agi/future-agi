@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -517,10 +519,9 @@ def _checked_key(run) -> str:
     return f"ie-answers-checked:{run.eval_task_id}:{run.answers_version}"
 
 
-def compute_summary(task, run, view, questions, price: float | None) -> dict:
-    """Count a run, copying its answers over first if they weren't recorded
-    as they landed (or, once it has finished, if any were missed), and keep
-    the result: for a day once the run has finished."""
+def _sync_before_count(task, run) -> None:
+    """Copy a run's answers over first if they weren't recorded as they
+    landed (or, once it has finished, if any were missed)."""
     from tracer.services.instant_eval_answers import ensure_synced
 
     status = _status(task, run)
@@ -530,16 +531,63 @@ def compute_summary(task, run, view, questions, price: float | None) -> dict:
     ensure_synced(run, check=check)
     if check:
         cache.set(_checked_key(run), 1, ANSWERS_CHECKED_TTL)
-    payload = _summary_payload(task, run, view, questions, price)
-    finished = payload["status"] not in (*ACTIVE, STALLED, PAUSING)
+
+
+def summary_finished(status: str) -> bool:
+    """Whether a summary counted in ``status`` stays right until the run's
+    answers version moves: not while answers may still land."""
+    return status not in (*ACTIVE, STALLED, PAUSING)
+
+
+def _keep_summary(task, run, view, payload) -> float:
+    """Keep a counted summary; returns when it was counted."""
+    at = time.time()
     cache.set(
         _summary_key(task, run, payload["status"], view),
-        {"payload": payload, "at": time.time()},
+        {"payload": payload, "at": at},
         # A finished run never changes until something bumps its answers
         # version; a live or stalled one is counted again shortly.
-        FINISHED_SUMMARY_TTL if finished else 60,
+        FINISHED_SUMMARY_TTL if summary_finished(payload["status"]) else 60,
     )
+    return at
+
+
+def compute_summary(task, run, view, questions, price: float | None) -> dict:
+    """Count a run, copying its answers over first if they weren't recorded
+    as they landed (or, once it has finished, if any were missed), and keep
+    the result: for a day once the run has finished."""
+    _sync_before_count(task, run)
+    payload = _summary_payload(task, run, view, questions, price)
+    _keep_summary(task, run, view, payload)
     return payload
+
+
+@contextmanager
+def _one_snapshot():
+    """Every read inside sees the same rows and answers: one transaction at
+    REPEATABLE READ, or the caller's own transaction."""
+    if connection.in_atomic_block:
+        # Its isolation can't change after its first statement.
+        yield
+        return
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield
+
+
+def compute_split(
+    task, run, view, questions, price: float | None, split, *, versions: bool
+) -> tuple[dict, dict, float]:
+    """``compute_summary`` and the run's answers split by ``split``, both
+    counted from one snapshot of its rows and answers: ``(summary, split,
+    when the summary was counted)``. The summary is kept as
+    ``compute_summary`` keeps it."""
+    _sync_before_count(task, run)
+    with _one_snapshot():
+        payload = _summary_payload(task, run, view, questions, price)
+        found = summary_service.split_summary(view, split, versions=versions)
+    return payload, found, _keep_summary(task, run, view, payload)
 
 
 def prewarm_summary(task_id) -> None:

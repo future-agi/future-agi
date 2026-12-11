@@ -165,6 +165,7 @@ axiosInstance.interceptors.response.use(
     // endpoint gets consistent UX without each caller having to handle it.
     if (
       status === RESPONSE_CODES.PAYMENT_REQUIRED &&
+      !error?.config?.upgradeRefusalHandled &&
       error?.response?.data?.upgrade_required
     ) {
       const upgradeError = error.response.data.error;

@@ -564,9 +564,15 @@ export default function HubFrame({
     [navigate, pathname, projectId, activeTab],
   );
 
+  const hasReports = tabs.includes(HUB_TABS.REPORTS);
   const context = useMemo(
-    () => ({ inHub: true, projectId: projectId ?? null, setProject }),
-    [projectId, setProject],
+    () => ({
+      inHub: true,
+      projectId: projectId ?? null,
+      hasReports,
+      setProject,
+    }),
+    [projectId, hasReports, setProject],
   );
 
   // Session Replay records the hub as an empty box, portals included.

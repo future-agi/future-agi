@@ -118,6 +118,10 @@ class InstantEvalRow(models.Model):
     error = models.BooleanField(default=False)
     excerpt = models.TextField(blank=True, default="")
     trace_id = models.CharField(max_length=255, null=True, blank=True)
+    # The prompt version of the row's first LLM span linked to one, stored
+    # only while Ask's split by version is on: empty when the row ran none,
+    # NULL when it was not read for it.
+    prompt_version = models.CharField(max_length=64, null=True, blank=True)
 
     class Meta:
         db_table = "tracer_instant_eval_row"

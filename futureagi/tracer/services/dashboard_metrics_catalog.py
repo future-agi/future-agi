@@ -24,6 +24,7 @@ from django.db import DatabaseError, connection, transaction
 from tracer.constants.dashboard import TEXT_ANNOTATION_AGGREGATIONS
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project, ProjectSourceChoices
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
 from tracer.services.clickhouse.attribute_reads import ATTRIBUTE_READ_MAX_PROJECTS
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
@@ -337,8 +338,11 @@ def build_eval_metric_entries(
     entries = []
 
     if per_eval_config:
-        eval_cfg_qs = CustomEvalConfig.objects.filter(deleted=False).select_related(
-            "eval_template"
+        # A change explanation's re-score copies are its own, not the project's.
+        eval_cfg_qs = (
+            CustomEvalConfig.objects.filter(deleted=False)
+            .exclude(config__has_key=RESCORE_CONFIG_KEY)
+            .select_related("eval_template")
         )
         if filter_by_project:
             eval_cfg_qs = eval_cfg_qs.filter(project_id__in=project_ids)

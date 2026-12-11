@@ -1367,4 +1367,72 @@ export function findConsistency({ summary, question, answer = null }) {
     .slice(0, MAX_CONSISTENCY);
 }
 
+// A step in an answer's share inside the run: the share after a day against
+// before it moved at least STEP_MIN_GAP (8 points) and STEP_MIN_SE standard
+// errors, with at least STEP_MIN_SIDE answered rows on each side so a quiet
+// day cannot make one.
+export const STEP_MIN_GAP = 0.08;
+export const STEP_MIN_SE = 3;
+export const STEP_MIN_SIDE = 30;
+
+/**
+ * The day inside the run on which `answer`'s share stepped, from the
+ * summary's per-day counts: every day after the first is tried as the split
+ * (its rows and later against the rows before it), and the one that stands
+ * out most, by standard errors, wins. Null when no day passes.
+ *   {day, at, up, before, after, z}: `day` is the summary's day key, `at`
+ *   its local midnight in ms, `before`/`after` the two shares.
+ */
+export function stepDay(summary, question, answer) {
+  if (!question || !answer) return null;
+  const labels = questionLabels(question);
+  if (!labels.includes(answer)) return null;
+  const days = groupEntries(summary, "day")
+    .map((entry) => {
+      const t = tally(entry, question.configId, labels);
+      return {
+        key: entry.key,
+        n: t.answered,
+        k: t.byLabel.get(answer) || 0,
+      };
+    })
+    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(String(day.key)) && day.n > 0)
+    .sort((a, b) => (a.key < b.key ? -1 : 1));
+  const total = days.reduce((sum, day) => sum + day.n, 0);
+  const hits = days.reduce((sum, day) => sum + day.k, 0);
+  let best = null;
+  let nb = 0;
+  let kb = 0;
+  for (let i = 1; i < days.length; i += 1) {
+    nb += days[i - 1].n;
+    kb += days[i - 1].k;
+    const na = total - nb;
+    const ka = hits - kb;
+    if (nb < STEP_MIN_SIDE || na < STEP_MIN_SIDE) continue;
+    const before = kb / nb;
+    const after = ka / na;
+    const pooled = hits / total;
+    const se = Math.sqrt(
+      Math.max(1e-12, pooled * (1 - pooled) * (1 / nb + 1 / na)),
+    );
+    const z = Math.abs(after - before) / se;
+    // The gap is compared on whole counts, so a gap of exactly 8 points is
+    // not lost to floating-point rounding: |ka/na - kb/nb| >= 8/100.
+    const gapHolds =
+      100 * Math.abs(ka * nb - kb * na) >=
+      Math.round(STEP_MIN_GAP * 100) * na * nb;
+    if (gapHolds && z >= STEP_MIN_SE && (!best || z > best.z)) {
+      best = {
+        day: days[i].key,
+        at: parseDayKey(days[i].key).getTime(),
+        up: after > before,
+        before,
+        after,
+        z,
+      };
+    }
+  }
+  return best;
+}
+
 export { WEEKDAYS };

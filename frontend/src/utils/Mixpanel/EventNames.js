@@ -514,6 +514,14 @@ export const Events = {
   // sends `to` (ask or reports).
   topicsTopicOpened: "topics_topic_opened",
   topicsBridgeClicked: "topics_bridge_clicked",
+  // The change explainer (sections/insights-hub/why). Ids and fixed words
+  // only, never the explanation's text: viewed sends project_id,
+  // explanation_id, verdict_kind, family and confidence; a chip opened sends
+  // project_id, explanation_id, source (the lane) and state; the verdict's
+  // action clicked sends project_id, explanation_id, action and verdict_kind.
+  whyExplainerViewed: "why_explainer_viewed",
+  whyChipOpened: "why_chip_opened",
+  whyActionClicked: "why_action_clicked",
 
   // Sessions
   observeSessionidClicked: "Observe_sessionid_clicked",

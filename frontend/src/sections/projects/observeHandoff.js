@@ -6,12 +6,22 @@ import { UNITS } from "./observePopulation";
 // patterns), and between the two. Small context rides in
 // the URL; row ids, which can run to thousands, ride in session storage under
 // a short key so links stay short and survive a reload of the target page.
+//
+// Both builders open the Observe tabs. A hand-off that starts in the Insights
+// hub passes `{ target: "hub" }` to open the hub's Ask or Reports tab with the
+// same seed instead, so it stays in the hub.
 
 const PREFIX = "observe-handoff:";
+export const HUB_TARGET = "hub";
 export const INSIGHTS_NEW_PARAM = "new";
 export const INSIGHTS_SEED_PARAM = "seed";
 export const ASK_NEW_PARAM = "new";
 export const ASK_SEED_PARAM = "seed";
+// The `source` of a seed handed over from a change explanation.
+export const WHY_SEED_SOURCE = "Change explanation";
+
+/** Whether a hand-off seed came from a change explanation. */
+export const isWhySeed = (seed) => seed?.source === WHY_SEED_SOURCE;
 
 const makeKey = () =>
   `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -108,7 +118,7 @@ export function insightsReportLink(projectId, seed, { target } = {}) {
   const params = new URLSearchParams({ [INSIGHTS_NEW_PARAM]: "1" });
   params.set(INSIGHTS_SEED_PARAM, stashHandoff(seed));
   const base =
-    target === "hub"
+    target === HUB_TARGET
       ? hubPath(projectId, HUB_TABS.REPORTS)
       : `/dashboard/observe/${projectId}/insights`;
   return `${base}?${params.toString()}`;
@@ -139,7 +149,8 @@ export const UNIT_TAB = {
  *   questions?: [{question, answerType: "yes_no" | "category", categories?, definitions?}],
  *   back?: {label, href, from},           // the way back (see handoffBack)
  * }
- * `{ target: "hub" }` opens the Insights hub's Ask tab instead.
+ * `{ target: "hub" }` opens the Insights hub's Ask tab instead, with the
+ * same params (the hub reads no `tab`, which Ask still writes there).
  */
 export function askLink(projectId, ask, { target } = {}) {
   const unit = UNITS[ask?.unit] ? ask.unit : "traces";
@@ -150,7 +161,7 @@ export function askLink(projectId, ask, { target } = {}) {
     tab: UNIT_TAB[unit],
   });
   const base =
-    target === "hub"
+    target === HUB_TARGET
       ? hubPath(projectId, HUB_TABS.ASK)
       : `/dashboard/observe/${projectId}/ask`;
   return `${base}?${params.toString()}`;

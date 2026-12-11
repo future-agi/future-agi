@@ -13,11 +13,11 @@ import { useGetProjectDetails } from "src/api/project/project-detail";
 import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabEnabled } from "./topicsTabFlag";
 import {
-  HUB_TABS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
@@ -29,8 +29,9 @@ import {
 // bad or deleted project in a link never mounts a tab.
 //
 // ?state=loading|error previews those states. ?state=empty reaches the tab,
-// which previews its own first-visit state. A topic page previews its own
-// states, under its breadcrumb, once the project and tab checks below pass.
+// which previews its own first-visit state. A page below a tab (a topic page,
+// reports/why/:explanationId) previews its own states once the project and
+// tab checks below pass, so the hub leaves ?state= to it.
 
 const Loader = () => (
   <LoadingScreen
@@ -43,11 +44,15 @@ export default function InsightsHubPage() {
   const { observeId } = useParams();
   const { pathname, search } = useLocation();
   const [searchParams] = useSearchParams();
-  // The segments after the project: a topic page sits under Topics.
-  const [segment, topicLensSegment] =
-    pathname.split(`/${observeId}/`)[1]?.split("/") ?? [];
-  const topicPage = segment === HUB_TABS.TOPICS && Boolean(topicLensSegment);
-  const preview = topicPage ? null : searchParams.get("state");
+  // The tab is the segment after the project, also on a page below a tab (a
+  // topic under Topics, an explanation under Reports), whose tab stays
+  // underlined.
+  const [, segment, ...below] = pathname
+    .slice(paths.dashboard.insightsHub.root.length + 1)
+    .replace(/\/$/, "")
+    .split("/");
+  const subPage = isHubTab(segment) && below.length > 0;
+  const preview = subPage ? null : searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
   const {
     data: project,
@@ -133,14 +138,16 @@ export default function InsightsHubPage() {
   }
 
   // The picker can change the project in place, with its details cached, so
-  // the boundary resets on a project change as well as a tab change.
+  // the boundary resets on a project change as well as a tab change (or a
+  // move between a tab and a page below it).
   return frame(
     requestedTab,
     <TabErrorBoundary
-      resetKey={`${observeId}:${requestedTab}`}
+      resetKey={[observeId, requestedTab, ...below].join(":")}
       logMessage="Insights hub tab render failed"
     >
-      <Outlet />
+      {/* A page below a tab names the project from here. */}
+      <Outlet context={{ project }} />
     </TabErrorBoundary>,
     true,
   );

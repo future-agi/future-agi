@@ -1,0 +1,351 @@
+import React, { useId, useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Box,
+  ButtonBase,
+  Chip,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import AlsoMoved from "./AlsoMoved";
+import { PairedBars } from "./ChipPopover";
+import DoseChart from "./DoseChart";
+import ModelTable from "./ModelTable";
+import PromptDiff from "./PromptDiff";
+import { LANE_ICON, formatPart, formatSpan, sourceTip } from "./whyApi";
+
+// One row per measured part under the waterfall: the change's icon, name
+// and when it landed (from the first to the last of changes that landed
+// together), "Part cause" when it is not the cause, the points it
+// explains (the waterfall's rounded value) and the two groups on the same
+// days. The name's tooltip says which source it came from and when it
+// landed; the name takes the focus, so the keyboard reaches it too. A row with more to show opens
+// from its name: a prompt change's old → new lines, how the number followed
+// the change's rollout, the other numbers the change moved (for a model
+// change, as a table of the two models), and a release's notes.
+
+// The design system's focus ring.
+const focusRing = {
+  "&.Mui-focusVisible, &:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+    outlineOffset: 2,
+  },
+};
+
+// A part that pulls the way of the whole change follows whether the change
+// is for the worse; a part pulling the other way gets the other colour.
+function pointsColor(shown, delta, worse) {
+  if (worse === null || !shown) return "text.primary";
+  const bad = shown * delta > 0 ? worse : !worse;
+  return bad ? "status.danger.fg" : "status.success.fg";
+}
+
+// The same for a dose chart's line: whether the way it slopes is for the
+// worse, null when it is flat or neither way is worse.
+function doseWorse(sign, delta, worse) {
+  if (worse === null || !sign || !delta) return null;
+  if (sign * delta > 0) return worse;
+  return !worse;
+}
+
+// A release's notes as text. Only an http(s) address links, and it opens
+// apart from the page.
+export function ReleaseNotes({ notes }) {
+  if (!notes?.length) return null;
+  return (
+    <Box data-testid="why-release-notes">
+      <Typography
+        variant="s3"
+        component="p"
+        sx={{ color: "text.tertiary", mb: 0.5 }}
+      >
+        Release notes
+      </Typography>
+      <Stack component="ul" gap={0.25} sx={{ m: 0, p: 0, listStyle: "none" }}>
+        {notes.map((note) => (
+          <Stack
+            key={note.key}
+            component="li"
+            direction="row"
+            alignItems="baseline"
+            gap={1}
+            data-testid="why-release-note"
+            sx={{ minWidth: 0 }}
+          >
+            <Typography
+              variant="s3"
+              component="span"
+              sx={{ color: "text.tertiary", flexShrink: 0 }}
+            >
+              {note.name}
+            </Typography>
+            {note.href ? (
+              <Link
+                href={note.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="s1"
+                underline="hover"
+                sx={{ overflowWrap: "anywhere", minWidth: 0 }}
+              >
+                {note.text}
+              </Link>
+            ) : (
+              <Typography
+                variant="s1"
+                component="span"
+                sx={{ overflowWrap: "anywhere", minWidth: 0 }}
+              >
+                {note.text}
+              </Typography>
+            )}
+          </Stack>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+ReleaseNotes.propTypes = {
+  notes: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string.isRequired,
+      name: PropTypes.string.isRequired,
+      text: PropTypes.string.isRequired,
+      href: PropTypes.string,
+    }),
+  ).isRequired,
+};
+
+function CauseRow({ row, unit, digits, delta, worse }) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const diff = row.diff ?? [];
+  const alsoMoved = row.alsoMoved ?? [];
+  const table = row.modelTable ?? null;
+  const notes = row.notes ?? [];
+  const dose = row.dose ?? null;
+  const expandable =
+    diff.length > 0 ||
+    alsoMoved.length > 0 ||
+    Boolean(table) ||
+    notes.length > 0 ||
+    !!dose;
+  const lane = row.lanes[0];
+  const tip = sourceTip(row.lanes, row.at, row.until);
+  const when = formatSpan(row.at, row.until);
+  const name = (
+    <>
+      <Typography
+        variant="s1"
+        component="span"
+        noWrap
+        sx={{ fontWeight: 500, minWidth: 0 }}
+      >
+        {row.label}
+      </Typography>
+      {when && (
+        <Typography
+          variant="s3"
+          component="span"
+          noWrap
+          data-testid="why-cause-when"
+          sx={{ color: "text.tertiary", flexShrink: 0 }}
+        >
+          {when}
+        </Typography>
+      )}
+    </>
+  );
+  return (
+    <Box
+      data-testid="why-cause-row"
+      data-event={row.eventId ?? undefined}
+      data-open={expandable && open ? "true" : undefined}
+      sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1.5}
+        sx={{ minHeight: 40, py: 0.75 }}
+      >
+        <Iconify
+          icon={LANE_ICON[lane] ?? "solar:info-circle-linear"}
+          width={16}
+          aria-hidden
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+        <Tooltip
+          title={tip}
+          describeChild
+          disableHoverListener={!tip}
+          disableFocusListener={!tip}
+          arrow
+        >
+          {expandable ? (
+            <ButtonBase
+              aria-expanded={open}
+              aria-controls={open ? bodyId : undefined}
+              aria-label={[row.label, when].filter(Boolean).join(", ")}
+              data-testid="why-cause-name"
+              onClick={() => setOpen((value) => !value)}
+              sx={{
+                gap: 1,
+                minWidth: 0,
+                px: 0.5,
+                mx: -0.5,
+                borderRadius: "4px",
+                "&:hover": { bgcolor: "action.hover" },
+                ...focusRing,
+              }}
+            >
+              {name}
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={16}
+                aria-hidden
+                sx={{
+                  color: "text.tertiary",
+                  flexShrink: 0,
+                  transform: open ? "rotate(180deg)" : "none",
+                }}
+              />
+            </ButtonBase>
+          ) : (
+            <Box
+              component="span"
+              tabIndex={tip ? 0 : undefined}
+              data-testid="why-cause-name"
+              sx={{
+                display: "flex",
+                alignItems: "baseline",
+                gap: 1,
+                minWidth: 0,
+                borderRadius: "4px",
+                ...focusRing,
+              }}
+            >
+              {name}
+            </Box>
+          )}
+        </Tooltip>
+        {!row.cause && (
+          <Chip size="small" variant="outlined" label="Part cause" />
+        )}
+        <Typography
+          variant="s1"
+          data-testid="why-cause-points"
+          sx={{
+            fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
+            color: pointsColor(row.shown, delta, worse),
+            flexShrink: 0,
+          }}
+        >
+          {formatPart(row.shown, unit, digits, true)}
+        </Typography>
+        <Box sx={{ flex: 1 }} />
+        {row.comparison && (
+          <PairedBars
+            lane={lane}
+            label={row.label}
+            comparison={row.comparison}
+            unit={unit}
+            width={200}
+            compact
+          />
+        )}
+      </Stack>
+      {expandable && open && (
+        <Stack
+          id={bodyId}
+          gap={1.5}
+          data-testid="why-cause-body"
+          sx={{ pl: 3.5, pb: 1.5 }}
+        >
+          {diff.length > 0 && (
+            <PromptDiff lines={diff} title={row.diffTitle} />
+          )}
+          {dose && (
+            <DoseChart
+              model={dose}
+              worse={doseWorse(dose.sign, delta, worse)}
+              eventId={row.eventId}
+            />
+          )}
+          {/* The table holds the same measures as the chips. */}
+          {table ? (
+            <ModelTable table={table} />
+          ) : (
+            <AlsoMoved items={alsoMoved} />
+          )}
+          <ReleaseNotes notes={notes} />
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+CauseRow.propTypes = {
+  row: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  digits: PropTypes.number,
+  delta: PropTypes.number,
+  worse: PropTypes.bool,
+};
+
+export default function CauseRows({
+  rows,
+  unit = "",
+  digits = 0,
+  delta = 0,
+  worse = null,
+}) {
+  if (!rows.length) return null;
+  return (
+    <Box data-testid="why-cause-rows" sx={{ mt: 2 }}>
+      {rows.map((row) => (
+        <CauseRow
+          key={row.key}
+          row={row}
+          unit={unit}
+          digits={digits}
+          delta={delta}
+          worse={worse}
+        />
+      ))}
+    </Box>
+  );
+}
+
+CauseRows.propTypes = {
+  /** causeRows(result, model). */
+  rows: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      lanes: PropTypes.arrayOf(PropTypes.string).isRequired,
+      at: PropTypes.string,
+      until: PropTypes.string,
+      shown: PropTypes.number,
+      cause: PropTypes.bool,
+      diff: PropTypes.array.isRequired,
+      diffTitle: PropTypes.string,
+      alsoMoved: PropTypes.array,
+      modelTable: PropTypes.object,
+      notes: PropTypes.array,
+      dose: PropTypes.object,
+    }),
+  ).isRequired,
+  unit: PropTypes.string,
+  /** The waterfall's partDecimals, so the points match its bars. */
+  digits: PropTypes.number,
+  /** The whole change, which way the parts pull. */
+  delta: PropTypes.number,
+  worse: PropTypes.bool,
+};

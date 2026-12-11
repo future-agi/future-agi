@@ -21,7 +21,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
-import { handoffBack } from "src/sections/projects/observeHandoff";
+import { WhyTemplateOption } from "src/sections/insights-hub/why/WhyReportsEntry";
+import { handoffBack, isWhySeed } from "src/sections/projects/observeHandoff";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -82,6 +83,8 @@ import {
 import NewReportTune from "./NewReportTune";
 import { CreditLimit, ErrorText } from "./parts";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import FromExplanation from "src/sections/insights-hub/why/FromExplanation";
+import { useWhyExplainerFlag } from "src/sections/insights-hub/why/whyExplainerFlag";
 import PreviewExamples from "./PreviewExamples";
 import ActionCreditNote from "./ActionCreditNote";
 
@@ -392,6 +395,9 @@ export default function NewReport({
   // In the Insights hub a seed can say where it came from, with a way back
   // (a topic, say); elsewhere the banner names its source only.
   const back = inHub ? handoffBack(seed) : null;
+  // Opened from a change explanation: its question, and Back to it.
+  const whyFlag = useWhyExplainerFlag();
+  const fromWhy = whyFlag.enabled && isWhySeed(seed);
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");
   const fixedPopulation = useMemo(
@@ -751,7 +757,14 @@ export default function NewReport({
         sx={{ mb: 0 }}
       />
 
-      {back ? (
+      {fromWhy && (
+        <FromExplanation
+          seed={seed}
+          projectId={projectId}
+          text={`From ${seed.title || "the explanation"}`}
+        />
+      )}
+      {fromWhy ? null : back ? (
         <Alert
           severity="info"
           icon={<Iconify icon="solar:link-linear" width={20} />}
@@ -783,6 +796,8 @@ export default function NewReport({
       <Step number={1} title="What do you want to learn?">
         <Stack spacing={2}>
           <LensPicker value={draft.lens} onChange={setLens} disabled={busy} />
+          {/* In the Insights hub, with the whyExplainer flag on. */}
+          <WhyTemplateOption disabled={busy} />
           <TextField
             label="Question"
             placeholder="What do you want this report to answer?"

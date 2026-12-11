@@ -156465,6 +156465,92 @@ export const TracerV1HealthListResponse = zod.object({
 });
 
 /**
+ * What runs that had a prompt version or model do differently from
+runs on the same days that did not.
+ */
+export const tracerWhyBehaviourCreateBodyCandidateValueMax = 200;
+
+export const TracerWhyBehaviourCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  candidate: zod.object({
+    kind: zod.enum(["prompt", "model"]),
+    value: zod
+      .string()
+      .min(1)
+      .max(tracerWhyBehaviourCreateBodyCandidateValueMax),
+  }),
+});
+
+export const tracerWhyBehaviourCreateResponseStatusDefault = true;
+
+export const tracerWhyBehaviourCreateResponseResultPathAShareMin = 0;
+export const tracerWhyBehaviourCreateResponseResultPathAShareMax = 1;
+
+export const tracerWhyBehaviourCreateResponseResultPathBShareMin = 0;
+export const tracerWhyBehaviourCreateResponseResultPathBShareMax = 1;
+
+export const tracerWhyBehaviourCreateResponseResultTracesAMin = 0;
+
+export const tracerWhyBehaviourCreateResponseResultTracesBMin = 0;
+
+export const TracerWhyBehaviourCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhyBehaviourCreateResponseStatusDefault),
+  result: zod.object({
+    a: zod.object({
+      label: zod.string().min(1),
+    }),
+    b: zod.object({
+      label: zod.string().min(1),
+    }),
+    rows: zod.array(
+      zod.object({
+        key: zod.string().min(1),
+        label: zod.string().min(1),
+        a: zod.number(),
+        b: zod.number(),
+        unit: zod.string().min(1),
+        change: zod.number(),
+      }),
+    ),
+    path: zod.object({
+      a: zod.object({
+        share: zod
+          .number()
+          .min(tracerWhyBehaviourCreateResponseResultPathAShareMin)
+          .max(tracerWhyBehaviourCreateResponseResultPathAShareMax),
+        truncated: zod.boolean(),
+        steps: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            ghost: zod.boolean(),
+          }),
+        ),
+      }),
+      b: zod.object({
+        share: zod
+          .number()
+          .min(tracerWhyBehaviourCreateResponseResultPathBShareMin)
+          .max(tracerWhyBehaviourCreateResponseResultPathBShareMax),
+        truncated: zod.boolean(),
+        steps: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            ghost: zod.boolean(),
+          }),
+        ),
+      }),
+    }),
+    traces: zod.object({
+      a: zod.number().min(tracerWhyBehaviourCreateResponseResultTracesAMin),
+      b: zod.number().min(tracerWhyBehaviourCreateResponseResultTracesBMin),
+    }),
+    reason: zod.enum(["no_same_days", "too_few_traces"]),
+  }),
+});
+
+/**
  * When a series started to change, by how much, and its normal band.
  */
 export const tracerWhyChangePointsCreateBodyPointsItemValueMin = -1000000000000;
@@ -156625,6 +156711,114 @@ export const TracerWhyCompareCreateResponse = zod.object({
       items: zod.number().min(tracerWhyCompareCreateResponseResultWithItemsMin),
       ci: zod.number(),
     }),
+  }),
+});
+
+/**
+ * How much of a metric change each segment carries, and whether the
+change is even across them.
+ */
+export const tracerWhyDecomposeCreateBodyMetricIdMax = 64;
+
+export const tracerWhyDecomposeCreateBodySegmentKeyMax = 4101;
+
+export const tracerWhyDecomposeCreateBodyCandidateKeyMax = 4101;
+
+export const tracerWhyDecomposeCreateBodyCandidateValueMax = 4096;
+
+export const tracerWhyDecomposeCreateBodyTopDefault = 4;
+export const tracerWhyDecomposeCreateBodyTopMax = 10;
+
+export const TracerWhyDecomposeCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  metric: zod.object({
+    type: zod.enum(["system_metric", "eval_metric"]),
+    id: zod.string().min(1).max(tracerWhyDecomposeCreateBodyMetricIdMax),
+  }),
+  before: zod.object({
+    start: zod.string().datetime({ offset: true }),
+    end: zod.string().datetime({ offset: true }),
+  }),
+  after: zod.object({
+    start: zod.string().datetime({ offset: true }),
+    end: zod.string().datetime({ offset: true }),
+  }),
+  segment_key: zod
+    .string()
+    .min(1)
+    .max(tracerWhyDecomposeCreateBodySegmentKeyMax),
+  candidate: zod
+    .object({
+      kind: zod.enum([
+        "prompt",
+        "model",
+        "agent",
+        "tool",
+        "kb",
+        "gateway",
+        "eval",
+        "traffic",
+      ]),
+      key: zod
+        .string()
+        .min(1)
+        .max(tracerWhyDecomposeCreateBodyCandidateKeyMax)
+        .optional(),
+      value: zod
+        .string()
+        .max(tracerWhyDecomposeCreateBodyCandidateValueMax)
+        .optional(),
+    })
+    .optional(),
+  top: zod
+    .number()
+    .min(1)
+    .max(tracerWhyDecomposeCreateBodyTopMax)
+    .default(tracerWhyDecomposeCreateBodyTopDefault),
+});
+
+export const tracerWhyDecomposeCreateResponseStatusDefault = true;
+export const tracerWhyDecomposeCreateResponseResultWorstMax = 256;
+
+export const tracerWhyDecomposeCreateResponseResultSegmentsItemKeyMax = 256;
+
+export const TracerWhyDecomposeCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhyDecomposeCreateResponseStatusDefault),
+  result: zod.object({
+    unit: zod.string().min(1),
+    before: zod.number(),
+    after: zod.number(),
+    delta: zod.number(),
+    delta_display: zod.number(),
+    digits: zod.number(),
+    mix_part: zod.number(),
+    behaviour_part: zod.number(),
+    counterfactual_value: zod.number(),
+    even: zod.boolean(),
+    worst: zod.string().max(tracerWhyDecomposeCreateResponseResultWorstMax),
+    score: zod.number(),
+    folded: zod.boolean(),
+    segments: zod.array(
+      zod.object({
+        key: zod
+          .string()
+          .max(tracerWhyDecomposeCreateResponseResultSegmentsItemKeyMax),
+        kind: zod.enum(["value", "not_set", "other"]),
+        n0: zod.number(),
+        n1: zod.number(),
+        w0: zod.number(),
+        w1: zod.number(),
+        r0: zod.number(),
+        r1: zod.number(),
+        change: zod.number(),
+        range: zod.number(),
+        mix: zod.number(),
+        behaviour: zod.number(),
+        contribution: zod.number(),
+        contribution_display: zod.number(),
+        worst: zod.boolean(),
+      }),
+    ),
   }),
 });
 

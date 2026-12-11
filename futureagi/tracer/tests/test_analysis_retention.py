@@ -1,5 +1,6 @@
 """Source-retention cleanup uses real PG rows; only external edges are faked."""
 
+import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.services import analysis_retention as retention
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
+from tracer.tests.test_why_explanations import services as services
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
@@ -147,7 +149,7 @@ def test_retention_uses_source_time_and_preserves_other_orgs_and_newer_runs(
         result = retention.expire_analysis_data(
             organization_id=observe_project.organization_id, cutoff=cutoff
         )
-    assert result == {"instant_eval_runs": 1, "insight_runs": 1}
+    assert result == {"instant_eval_runs": 1, "insight_runs": 1, "why_explanations": 0}
     expired(old)
     assert (
         InsightRun._base_manager.filter(
@@ -164,7 +166,7 @@ def test_retention_uses_source_time_and_preserves_other_orgs_and_newer_runs(
     assert no_external_evidence == [str(old.id)]
     assert retention.expire_analysis_data(
         organization_id=observe_project.organization_id, cutoff=cutoff
-    ) == {"instant_eval_runs": 0, "insight_runs": 0}
+    ) == {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
 
 
 def test_unlimited_retention_preserves_all_copies(observe_project, cutoff):
@@ -172,7 +174,7 @@ def test_unlimited_retention_preserves_all_copies(observe_project, cutoff):
     task, _, _ = instant(observe_project, None)
     assert retention.expire_analysis_data(
         organization_id=observe_project.organization_id, cutoff=None
-    ) == {"instant_eval_runs": 0, "insight_runs": 0}
+    ) == {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     assert InsightRun.objects.filter(pk=run.pk).exists()
     assert InstantEvalRow.objects.filter(task=task).exists()
 
@@ -556,7 +558,7 @@ def test_arrival_clock_does_not_expire_recently_imported_old_events(
     )
     assert retention.expire_analysis_data(
         organization_id=run.organization_id, cutoff=cutoff
-    ) == {"instant_eval_runs": 0, "insight_runs": 0}
+    ) == {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     assert InstantEvalRow.objects.filter(task=task).exists()
     assert InsightRun.objects.filter(pk=run.pk).exists()
 
@@ -999,3 +1001,391 @@ def test_retirement_stops_queued_v2_provider_calls_without_redis(
     )
     assert len(calls) == 1
     expired(run)
+
+
+def _quoted(label, trace_id):
+    """One run of an example pair, as a saved explanation keeps it."""
+    turn = {"role": "assistant", "text": "private source text", "differs": True}
+    return {"label": label, "trace_id": trace_id, "turns": [turn]}
+
+
+def _pair(before, after):
+    """An example pair quoting the runs of the traces ``before`` and
+    ``after``."""
+    return {
+        "before": _quoted("Other versions · pass", before),
+        "after": _quoted("Support v2 · fail", after),
+    }
+
+
+def explanation(project, pair=None, arrived=None):
+    """A saved change explanation. With ``pair``, two trace ids, its
+    behaviour part keeps an example pair quoting the runs of those traces;
+    with ``arrived`` too, the pair records when their earliest span
+    arrived."""
+    from tracer.models.why import COMPLETED, WhyExplanation
+    from tracer.services.why import explanations, pairs
+
+    example = None if pair is None else _pair(*pair)
+    if example is not None and arrived is not None:
+        example[pairs.ARRIVED] = arrived.isoformat()
+    now = timezone.now()
+    asked = explanations.request_for(
+        {"type": "system_metric", "id": "error_rate"},
+        "error rate",
+        now - timedelta(days=4),
+        now,
+        "hour",
+    )
+    summary = {"example_pair": example}
+    return WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization=project.organization,
+        workspace=project.workspace,
+        request=asked,
+        status=COMPLETED,
+        result={"behaviour": {"event_id": "v2", "summary": summary, "reason": None}},
+        snapshot_at=now,
+    )
+
+
+def test_a_deleted_trace_retires_the_explanations_whose_example_pair_quotes_it(
+    auth_client, observe_project
+):
+    from tracer.models.why import WhyExplanation
+
+    path = "/tracer/why/explanations/"
+    quoted = uuid.uuid4()
+    # The pair keeps the id as the spans spell it, without dashes.
+    quoting = explanation(observe_project, (str(uuid.uuid4()), quoted.hex))
+    other = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    unpaired = explanation(observe_project)
+    # The trace's session stays, so only the pair quoting the trace goes.
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id,
+        trace_ids=[quoted],
+        session_ids=[uuid.uuid4()],
+    )
+    assert result["why_explanations"] == 1
+    retired = WhyExplanation._base_manager.get(pk=quoting.pk)
+    assert retired.deleted and retired.deleted_at is not None
+    listed = auth_client.get(path, {"project_id": str(observe_project.id)})
+    assert listed.status_code == 200, listed.content
+    shown = {row["id"] for row in listed.json()["result"]["explanations"]}
+    assert shown == {str(other.id), str(unpaired.id)}
+    assert auth_client.get(f"{path}{quoting.id}/").status_code == 404
+    assert auth_client.get(f"{path}{other.id}/").status_code == 200
+
+
+@pytest.mark.parametrize("storage", ["postgres", "clickhouse"])
+def test_a_deleted_session_retires_every_explanation_holding_an_example_pair(
+    observe_project, storage
+):
+    """A saved pair records its traces, not their sessions, so no pair can be
+    shown to lie outside a deleted session."""
+    from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+    from tracer.models.why import WhyExplanation
+
+    if storage == "postgres":
+        session = TraceSession.objects.create(project=observe_project)
+        TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+        session_id = session.pk
+    else:
+        session_id = uuid.uuid4()
+        TraceSessionOverlay._base_manager.create(
+            project_id=observe_project.id, trace_session_id=session_id, deleted=True
+        )
+    paired = [
+        explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+        for _ in range(2)
+    ]
+    unpaired = explanation(observe_project)
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[session_id]
+    )
+    assert result["why_explanations"] == len(paired)
+    live = WhyExplanation.no_workspace_objects.filter(project=observe_project)
+    assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
+
+
+def test_sessions_that_cannot_be_checked_retire_every_explanation_holding_a_pair(
+    observe_project, monkeypatch
+):
+    """Without the session identities nothing shows a pair lies outside the
+    sessions deleted, so the explanations showing one go, as for a deleted
+    session; one with no pair stays."""
+    from tracer.models.why import WhyExplanation
+
+    monkeypatch.setattr(
+        retention,
+        "_session_aliases",
+        mock.Mock(side_effect=RuntimeError("synthetic remap outage")),
+    )
+    paired = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    unpaired = explanation(observe_project)
+    # The session carries no deletion marker: only the failed check decides.
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[uuid.uuid4()]
+    )
+    assert result["why_explanations"] == 1
+    assert WhyExplanation._base_manager.get(pk=paired.pk).deleted
+    live = WhyExplanation.no_workspace_objects.filter(project=observe_project)
+    assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
+
+
+def test_retirement_empties_the_quoted_turns_and_keeps_the_pairs_ids(
+    observe_project,
+):
+    """A retired explanation keeps no quoted text: its pair's turns are
+    emptied, as a retired report's copied payload is cleared. Each side's
+    trace id and label, the explanation's status and its other parts stay;
+    an explanation the deletion does not reach keeps its turns."""
+    from tracer.models.why import COMPLETED, WhyExplanation
+
+    quoted = uuid.uuid4()
+    other = str(uuid.uuid4())
+    retired = explanation(observe_project, (other, str(quoted)))
+    untouched = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, trace_ids=[quoted]
+    )
+    assert result["why_explanations"] == 1
+    stored = WhyExplanation._base_manager.get(pk=retired.pk)
+    assert stored.deleted and stored.status == COMPLETED
+    assert stored.request == retired.request
+    behaviour = stored.result["behaviour"]
+    assert (behaviour["event_id"], behaviour["reason"]) == ("v2", None)
+    assert behaviour["summary"]["example_pair"] == {
+        "before": {"label": "Other versions · pass", "trace_id": other, "turns": []},
+        "after": {"label": "Support v2 · fail", "trace_id": str(quoted), "turns": []},
+    }
+    assert "private source text" not in json.dumps(stored.result)
+    kept = WhyExplanation._base_manager.get(pk=untouched.pk)
+    assert not kept.deleted and kept.result == untouched.result
+
+
+@pytest.mark.parametrize("deletion", ["retired", "marked", "session"])
+def test_a_pair_whose_source_goes_while_it_is_built_is_not_saved(
+    auth_client, observe_project, services, monkeypatch, deletion
+):
+    """A source deleted after an explanation read its example pair and before
+    the pair is saved keeps the pair out of the saved explanation: the
+    pair's trace with its retirement pass landing in between, the trace's
+    deletion marker alone, or a session's retirement pass, which the pair
+    cannot be shown to lie outside since it records its traces only. The
+    pair's counts stay, as when a deleted run gives no example. An
+    explanation built after the deletion saves its pair."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+    from tracer.models.why import COMPLETED, WhyExplanation
+    from tracer.services.why import explanations
+    from tracer.tests.test_why_explanations import RUNS, _explanation
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    path = "/tracer/why/explanations/"
+    flips = {"worse": 1, "better": 0, "same": 19, "matched_on": "same day"}
+    trace = Trace.objects.create(project=observe_project)
+    module = explanations._behaviour()
+    read = module.summarise
+
+    def delete():
+        if deletion == "retired":
+            _soft_delete_trace_tree([trace])
+        elif deletion == "marked":
+            Trace._base_manager.filter(pk=trace.pk).update(deleted=True)
+        else:
+            # The pair's own traces stay live.
+            session = TraceSession.objects.create(project=observe_project)
+            TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+            retention.retire_analysis_sources(
+                project_id=observe_project.id, session_ids=[session.pk]
+            )
+
+    def reading(pair, then=None):
+        def summarise(project, start, end, candidate, run=None):
+            found = read(project, start, end, candidate, run)
+            # The pair has been read; anything ``then`` does lands before
+            # the pair is saved.
+            if then is not None:
+                then()
+            return {
+                **found,
+                "flips": flips,
+                "example_pair": pair,
+                "pairs_reason": None,
+            }
+
+        return summarise
+
+    built = _explanation(observe_project)
+    quoting = _pair(str(uuid.uuid4()), trace.id.hex)
+    monkeypatch.setattr(module, "summarise", reading(quoting, delete))
+    for stage in RUNS:
+        stage(str(built.id))
+    stored = WhyExplanation._base_manager.get(pk=built.pk)
+    assert (stored.deleted, stored.status) == (False, COMPLETED)
+    summary = stored.result["behaviour"]["summary"]
+    assert (summary["example_pair"], summary["flips"]) == (None, flips)
+    assert "private source text" not in json.dumps(stored.result)
+    shown = auth_client.get(f"{path}{built.pk}/")
+    assert shown.status_code == 200, shown.content
+    assert "private source text" not in shown.content.decode()
+
+    later = _explanation(observe_project)
+    kept = _pair(str(uuid.uuid4()), uuid.uuid4().hex)
+    monkeypatch.setattr(module, "summarise", reading(kept))
+    for stage in RUNS:
+        stage(str(later.id))
+    saved = WhyExplanation._base_manager.get(pk=later.pk)
+    assert (saved.deleted, saved.status) == (False, COMPLETED)
+    assert saved.result["behaviour"]["summary"]["example_pair"] == kept
+
+
+@pytest.mark.parametrize("finite", [True, False])
+def test_a_pair_that_arrived_before_the_cutoff_is_not_saved(
+    observe_project, services, monkeypatch, cutoff, finite
+):
+    """Under a finite trace retention an explanation saves its example pair
+    only when the pair's runs arrived at the cutoff the retention sweep
+    reads or later: a pair whose earliest stored copy arrived before it, or
+    whose arrival it does not record, is left out and the counts stay, as
+    when a deleted run gives no example; one that arrived at it or after it
+    is saved with its arrival. With no finite policy each pair is saved."""
+    from tracer.models.why import COMPLETED, WhyExplanation
+    from tracer.services.why import explanations, pairs
+    from tracer.tests.test_why_explanations import RUNS, _explanation
+
+    flips = {"worse": 1, "better": 0, "same": 19, "matched_on": "same day"}
+    module = explanations._behaviour()
+    read = module.summarise
+    asked: list[str] = []
+
+    def policy(organization_id, **kwargs):
+        asked.append(str(organization_id))
+        return cutoff if finite else None
+
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", policy)
+
+    def built_with(arrived):
+        """The pair an explanation reads, its runs arriving at ``arrived``
+        (not recorded when None), and the pair it saves."""
+        pair = _pair(str(uuid.uuid4()), uuid.uuid4().hex)
+        if arrived is not None:
+            pair[pairs.ARRIVED] = arrived
+
+        def summarise(project, start, end, candidate, run=None):
+            found = read(project, start, end, candidate, run)
+            return {
+                **found,
+                "flips": flips,
+                "example_pair": pair,
+                "pairs_reason": None,
+            }
+
+        monkeypatch.setattr(module, "summarise", summarise)
+        built = _explanation(observe_project)
+        for stage in RUNS:
+            stage(str(built.id))
+        stored = WhyExplanation._base_manager.get(pk=built.pk)
+        assert (stored.deleted, stored.status) == (False, COMPLETED)
+        summary = stored.result["behaviour"]["summary"]
+        assert summary["flips"] == flips
+        return pair, summary["example_pair"]
+
+    for arrived in (cutoff - timedelta(days=1), None):
+        pair, saved = built_with(arrived)
+        if finite:
+            assert saved is None, arrived
+        else:
+            assert saved["after"] == pair["after"], arrived
+    # At the cutoff or after it, as the sweep keeps it.
+    for arrived in (cutoff, cutoff + timedelta(days=1)):
+        pair, saved = built_with(arrived)
+        assert {side: saved[side] for side in ("before", "after")} == {
+            side: pair[side] for side in ("before", "after")
+        }
+        assert retention.source_time(saved[pairs.ARRIVED]) == arrived
+    assert set(asked) == {str(observe_project.organization_id)}
+
+
+def test_the_cutoff_sweep_retires_explanations_whose_pair_arrived_before_it(
+    observe_project, cutoff
+):
+    """The retention sweep retires a change explanation whose example pair
+    quotes runs that arrived before the cutoff, or runs whose arrival the
+    pair does not record, as it retires Instant eval rows and Insights
+    reports: soft-deleted, its quoted turns emptied. One deleted earlier
+    that still holds quoted turns has them emptied and keeps its deletion
+    time. A pair that arrived at the cutoff or later, an explanation with
+    no pair and another organization's explanation stay, and a second
+    sweep finds nothing left."""
+    from tracer.models.why import WhyExplanation
+
+    def paired(arrived=None, project=observe_project):
+        return explanation(project, (str(uuid.uuid4()), uuid.uuid4().hex), arrived)
+
+    old = paired(cutoff - timedelta(seconds=1))
+    unknown = paired()
+    earlier = paired(cutoff - timedelta(days=3))
+    deleted_at = timezone.now() - timedelta(days=1)
+    WhyExplanation._base_manager.filter(pk=earlier.pk).update(
+        deleted=True, deleted_at=deleted_at
+    )
+    at_cutoff = paired(cutoff)
+    after = paired(cutoff + timedelta(days=1))
+    unpaired = explanation(observe_project)
+    org = Organization.objects.create(name="Other retention org")
+    project = Project.objects.create(
+        name="Other project",
+        organization=org,
+        trace_type="observe",
+        model_type=observe_project.model_type,
+    )
+    elsewhere = paired(cutoff - timedelta(days=10), project=project)
+
+    result = retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+    assert result["why_explanations"] == 3
+    for gone in (old, unknown, earlier):
+        stored = WhyExplanation._base_manager.get(pk=gone.pk)
+        assert stored.deleted, gone
+        pair = stored.result["behaviour"]["summary"]["example_pair"]
+        assert [pair[side]["turns"] for side in ("before", "after")] == [[], []]
+        assert "private source text" not in json.dumps(stored.result)
+    assert WhyExplanation._base_manager.get(pk=earlier.pk).deleted_at == deleted_at
+    for kept in (at_cutoff, after, unpaired, elsewhere):
+        stored = WhyExplanation._base_manager.get(pk=kept.pk)
+        assert not stored.deleted and stored.result == kept.result, kept
+    again = retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+    assert again["why_explanations"] == 0
+
+
+def test_when_a_pair_arrived_is_kept_but_never_served(auth_client, observe_project):
+    """A saved pair keeps when its runs arrived for the retention sweep
+    alone: neither the explanation nor the list serves it, and the pair's
+    runs and turns are served as before."""
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import pairs
+
+    path = "/tracer/why/explanations/"
+    arrived = timezone.now() - timedelta(days=2)
+    saved = explanation(
+        observe_project, (str(uuid.uuid4()), uuid.uuid4().hex), arrived=arrived
+    )
+    stored = WhyExplanation._base_manager.get(pk=saved.pk)
+    pair = stored.result["behaviour"]["summary"]["example_pair"]
+    assert pair[pairs.ARRIVED] == arrived.isoformat()
+
+    shown = auth_client.get(f"{path}{saved.pk}/")
+    assert shown.status_code == 200, shown.content
+    served = shown.json()["result"]["result"]["behaviour"]["summary"]["example_pair"]
+    assert served == {side: pair[side] for side in ("before", "after")}
+    listed = auth_client.get(path, {"project_id": str(observe_project.id)})
+    assert listed.status_code == 200, listed.content
+    for response in (shown, listed):
+        body = response.content.decode()
+        assert pairs.ARRIVED not in body
+        assert arrived.isoformat() not in body

@@ -3,6 +3,7 @@
 import structlog
 from django_structlog.middlewares import RequestMiddleware
 
+from tfc.telemetry.middleware import WHY_COMPARE_PATH, WHY_COMPARE_PATH_PATTERN
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.path_redaction import redact_token_path
 
@@ -25,6 +26,8 @@ class CallbackRequestMiddleware(RequestMiddleware):
 
     @staticmethod
     def format_request(request):
+        if WHY_COMPARE_PATH_PATTERN.match(request.path_info):
+            return f"{request.method} {WHY_COMPARE_PATH}"
         path = request.get_full_path()
         if request.path_info.startswith(_QUERY_DROPPED_PREFIXES):
             path = path.partition("?")[0]

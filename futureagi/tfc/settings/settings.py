@@ -864,6 +864,27 @@ INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
     "1",
 )
 
+# Ask's split by prompt version on a self-hosted install: when on, a run
+# stores the prompt version of each row it reads, and a run's answers can be
+# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
+# this and reads the askVersionSplit PostHog flag for the organization.
+ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# The change explainer on a self-hosted install: its write APIs (release
+# markers, saved explanations) answer 404 unless this is on. The web app has
+# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
+# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
+# PostHog flag for the organization instead.
+WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.

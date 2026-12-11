@@ -1,0 +1,1353 @@
+import React from "react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import * as apiSurface from "src/api/contracts/api-surface";
+import { handleError } from "src/utils/queryErrorHandler";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const state = vi.hoisted(() => ({
+  licensed: true,
+  role: "workspace_member",
+  deployment: { isCloud: false },
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+}));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({
+    allowed: state.licensed,
+    reasonCode: null,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ role: state.role }),
+}));
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => state.deployment,
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+import axios from "src/utils/axios";
+import { enqueueSnackbar } from "notistack";
+import { setInsightsHubOverride } from "../../insightsHubFlag";
+import { setWhyExplainerOverride } from "../whyExplainerFlag";
+import { changeCountKeys, changeWindow } from "../useChangeCount";
+import { allChangesWindow } from "../whatChanged";
+import { countWords, formatWhen, whyKeys, windowText } from "../whyApi";
+import { GROUP_TITLE, whyListKeys } from "../whyList";
+import WhyListPage from "../WhyListPage";
+
+const theme = createTheme({ palette: palette("light") });
+const PATH = "/tracer/why/explanations/";
+const EVENTS_PATH = "/tracer/why/events/";
+const DETAIL = /^\/tracer\/why\/explanations\/([^/]+)\/$/;
+const URL = "/dashboard/insights/p1/reports/why";
+const DAY_MS = 24 * 3600 * 1000;
+// The clock in every test, on a full hour: the week runs from Nov 24,
+// 10:00, so the explanations below moved this week.
+const NOW = Date.parse("2026-12-01T10:00:00Z");
+
+const row = (overrides = {}) => ({
+  id: "e1",
+  project_id: "p1",
+  status: "completed",
+  stage: "done",
+  metric: { type: "system_metric", id: "error_rate" },
+  label: "error rate",
+  window: {},
+  headline: "Prompt v2.4 · 30 of 31 points",
+  family: "agent",
+  confidence: "likely",
+  truth_status: "still_true",
+  truth_checked_at: null,
+  recovered_at: null,
+  snapshot_at: "2026-12-02T00:00:00+00:00",
+  created_at: "2026-12-01T23:50:00+00:00",
+  ...overrides,
+});
+
+// Two error-rate explanations, on different windows.
+const NOV_18 = {
+  start: "2026-11-18T00:00:00+00:00",
+  end: "2026-12-02T00:00:00+00:00",
+  bucket: "hour",
+};
+const NOV_21 = {
+  start: "2026-11-21T00:00:00+00:00",
+  end: "2026-12-05T00:00:00+00:00",
+  bucket: "hour",
+};
+
+const ROWS = [
+  row({ id: "a", window: NOV_18 }),
+  row({
+    id: "b",
+    family: "noise",
+    headline: "Not a real change",
+    label: "cost",
+    metric: { type: "system_metric", id: "cost" },
+  }),
+  row({
+    id: "c",
+    family: "users",
+    window: NOV_21,
+    truth_status: "recovered",
+    recovered_at: "2026-12-03T05:00:00+00:00",
+  }),
+  row({
+    id: "d",
+    status: "running",
+    headline: null,
+    family: null,
+    confidence: null,
+    snapshot_at: null,
+  }),
+];
+
+// Changes as the events read returns them, at times relative to now: three
+// this week, one the week before.
+const daysAgo = (n) => new Date(NOW - n * DAY_MS).toISOString();
+const change = (id, kind, label, days) => ({
+  id,
+  kind,
+  at: daysAgo(days),
+  label,
+  ramp: null,
+  origin: `${kind} on spans`,
+  ref: "",
+  diff: null,
+});
+const PROMPT_V24 = change("prompt:bot:v24", "prompt", "Prompt v2.4", 2);
+const MODEL = change("model:gpt-4.1", "model", "gpt-4.1", 3);
+const KB = change("kb:shipping-faq", "kb", "Shipping FAQ", 4);
+const PROMPT_V23 = change("prompt:bot:v23", "prompt", "Prompt v2.3", 10);
+const EVENTS = [PROMPT_V24, MODEL, KB, PROMPT_V23];
+const SOURCES = [{ source: "prompt", state: "connected", origin: "Prompts" }];
+
+// The series of a number that moved on Nov 24 at 22:00.
+const MOVED_SERIES = (values) => ({
+  unit: "%",
+  points: [
+    "2026-11-23T00:00:00+00:00",
+    "2026-11-24T00:00:00+00:00",
+    "2026-11-25T00:00:00+00:00",
+    "2026-11-26T00:00:00+00:00",
+  ].map((t, i) => ({ t, value: values[i], n: 100 })),
+});
+const moved = (before, delta) => ({
+  onset: { t: "2026-11-24T22:00:00+00:00", delta, direction: "up" },
+  segments: [{ mean: before }, { mean: before + delta }],
+  is_noise: false,
+});
+
+const snapshot = (summary, result) => ({
+  ...summary,
+  request: { metric: summary.metric, label: summary.label, window: NOV_18 },
+  result,
+});
+
+// "a" names Prompt v2.4 as its cause and rules out the model; "c" names
+// the model as its cause. Nothing names the knowledge base change.
+const DETAILS = {
+  a: snapshot(ROWS[0], {
+    series: MOVED_SERIES([2, 2, 7, 7]),
+    change: moved(2, 5),
+    sources: [
+      { source: "prompt", state: "cause", event_id: PROMPT_V24.id },
+      { source: "model", state: "not_it", event_id: MODEL.id },
+    ],
+  }),
+  b: snapshot(ROWS[1], {
+    series: MOVED_SERIES([3, 3.2, 3.1, 3]),
+    change: { onset: null, segments: [{ mean: 3 }], is_noise: true },
+    sources: [],
+  }),
+  c: snapshot(ROWS[2], {
+    sources: [{ source: "model", state: "cause", event_id: MODEL.id }],
+  }),
+};
+
+let server;
+
+const listed = (rows) => {
+  server.rows = rows;
+};
+
+function serve() {
+  vi.mocked(axios.get).mockImplementation((url, options = {}) => {
+    if (url === PATH) {
+      if (server.listError) return Promise.reject(server.listError);
+      return Promise.resolve({
+        data: { status: true, result: { explanations: server.rows } },
+      });
+    }
+    if (url === EVENTS_PATH) {
+      if (server.eventsPending) return new Promise(() => {});
+      if (server.eventsError) return Promise.reject(server.eventsError);
+      if (server.eventsReply) return Promise.resolve(server.eventsReply);
+      const from = Date.parse(options.params.start);
+      const to = Date.parse(options.params.end);
+      const events = server.events.filter((event) => {
+        const at = Date.parse(event.at);
+        return at >= from && at < to;
+      });
+      return Promise.resolve({
+        data: { status: true, result: { sources: server.sources, events } },
+      });
+    }
+    const id = DETAIL.exec(url)?.[1];
+    if (id && server.details[id]) {
+      return Promise.resolve({
+        data: { status: true, result: server.details[id] },
+      });
+    }
+    return Promise.reject({ statusCode: id ? server.detailError : 404 });
+  });
+}
+
+function ExplainerProbe() {
+  const { explanationId } = useParams();
+  return <div>explainer page {explanationId}</div>;
+}
+
+const newClient = () =>
+  new QueryClient({
+    // The app's handler: a failed read toasts unless its caller says so.
+    queryCache: new QueryCache({ onError: handleError }),
+    defaultOptions: { queries: { retryDelay: 0 } },
+  });
+
+function renderPage(url = URL, client = newClient()) {
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route
+              path="/dashboard/insights/:observeId/reports/why"
+              element={<WhyListPage />}
+            />
+            <Route
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
+              element={<ExplainerProbe />}
+            />
+            <Route path="/404" element={<div>not found page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+  return { ...view, client };
+}
+
+const groupHeadings = () =>
+  screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+const groupOf = (title) => screen.getByRole("region", { name: title });
+const rowsIn = (title) => within(groupOf(title)).getAllByTestId("why-list-row");
+const UNEXPLAINED = "Not explained";
+const NOISE = "Normal ups and downs";
+const HISTORY = "Saved history";
+const detailReads = (id) =>
+  vi.mocked(axios.get).mock.calls.filter(([url]) => url === `${PATH}${id}/`)
+    .length;
+// The snapshots of "a", "b" and "c" were asked for, and "a"'s change shows.
+const allRead = async () => {
+  await waitFor(() =>
+    ["a", "b", "c"].forEach((id) => expect(detailReads(id)).toBeGreaterThan(0)),
+  );
+  await screen.findByTestId("why-card-delta");
+  await flush();
+};
+// Lets the reads already answered settle into the page.
+const flush = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+beforeEach(() => {
+  setInsightsHubOverride(true);
+  setWhyExplainerOverride(true);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  state.licensed = true;
+  state.role = "workspace_member";
+  state.deployment = { isCloud: false };
+  server = {
+    rows: ROWS,
+    events: [],
+    sources: SOURCES,
+    details: DETAILS,
+    listError: null,
+    eventsError: null,
+    eventsPending: false,
+    detailError: 404,
+  };
+  vi.mocked(axios.get).mockReset();
+  vi.mocked(axios.post).mockReset();
+  vi.mocked(enqueueSnackbar).mockClear();
+  serve();
+});
+
+// The generated contract without the Why paths: apiPath refuses them.
+function uncontracted() {
+  vi.spyOn(apiSurface, "apiPath").mockImplementation((template) => {
+    throw new Error(`API path is not in generated contract: ${template}`);
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  setInsightsHubOverride(null);
+  setWhyExplainerOverride(null);
+});
+
+describe("The list of change explanations", () => {
+  it("reads the project's explanations", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    expect(axios.get).toHaveBeenCalledWith(PATH, {
+      params: { project_id: "p1" },
+      signal: expect.anything(),
+    });
+  });
+
+  it("groups them: moved your numbers, normal ups and downs, in progress or failed", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    expect(groupHeadings()).toEqual([
+      "Moved your numbers",
+      NOISE,
+      "In progress or failed",
+    ]);
+    expect(rowsIn("Moved your numbers")).toHaveLength(2);
+    expect(rowsIn(NOISE)).toHaveLength(1);
+    expect(rowsIn("In progress or failed")).toHaveLength(1);
+    // With no change this week that nothing names, no heading promises one.
+    await allRead();
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+  });
+
+  it("names each row by its question, and opens its explanation", async () => {
+    renderPage();
+    const [first] = await screen.findAllByTestId("why-list-row");
+    expect(first).toHaveTextContent("Why did error rate change?");
+    expect(within(first).getByTestId("why-row-family")).toHaveTextContent(
+      /^Your agent changed$/,
+    );
+    expect(within(first).getByTestId("why-row-line")).toHaveTextContent(
+      /^Prompt v2\.4 · 30 of 31 points$/,
+    );
+    expect(within(first).getByTestId("why-row-confidence")).toHaveTextContent(
+      /^Likely$/,
+    );
+    expect(first).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why/a",
+    );
+    fireEvent.click(first);
+    expect(await screen.findByText("explainer page a")).toBeInTheDocument();
+  });
+
+  it("tells two explanations of one measure apart by their window", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [first, second] = rowsIn("Moved your numbers");
+    expect(first).toHaveTextContent("Why did error rate change?");
+    expect(second).toHaveTextContent("Why did error rate change?");
+    expect(within(first).getByTestId("why-row-window")).toHaveTextContent(
+      /^Nov 18 – Dec 1$/,
+    );
+    expect(within(second).getByTestId("why-row-window")).toHaveTextContent(
+      /^Nov 21 – Dec 4$/,
+    );
+  });
+
+  it("keeps what moved before this week under Saved history, still linked", async () => {
+    const old = row({ id: "old", window: NOV_18 });
+    listed([old]);
+    // Read over days that end this week, but the number moved before it.
+    server.details = {
+      old: snapshot(old, {
+        series: MOVED_SERIES([2, 2, 7, 7]),
+        change: {
+          ...moved(2, 5),
+          onset: { t: "2026-11-20T00:00:00+00:00", delta: 5, direction: "up" },
+        },
+        sources: [],
+      }),
+    };
+    renderPage();
+    const history = await screen.findByRole("region", { name: HISTORY });
+    const [kept] = within(history).getAllByTestId("why-list-row");
+    expect(kept).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why/old",
+    );
+    expect(screen.queryByText("Moved your numbers")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^0 changes/,
+      ),
+    );
+  });
+
+  it("keeps the answer line to ten words, with how sure as a chip", async () => {
+    const headline = "one two three four five six seven eight nine ten eleven";
+    listed([row({ id: "w", headline, confidence: "timing_only" })]);
+    renderPage();
+    const [only] = await screen.findAllByTestId("why-list-row");
+    const line = within(only).getByTestId("why-row-line");
+    expect(line.textContent.split(/\s+/).length).toBeLessThanOrEqual(10);
+    expect(line).toHaveTextContent(
+      /^one two three four five six seven eight nine ten$/,
+    );
+    expect(within(only).getByTestId("why-row-confidence")).toHaveTextContent(
+      "Only timing so far",
+    );
+  });
+
+  it("shows no chip for very likely", async () => {
+    listed([row({ id: "v", confidence: "very_likely" })]);
+    renderPage();
+    const [only] = await screen.findAllByTestId("why-list-row");
+    expect(within(only).queryByTestId("why-row-confidence")).toBeNull();
+  });
+
+  it("says when a saved snapshot's numbers are from", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [saved] = rowsIn("Moved your numbers");
+    expect(within(saved).getByTestId("why-row-as-of")).toHaveTextContent(
+      "Numbers as of Dec 2, 00:00 UTC",
+    );
+  });
+
+  it("keeps the date in each row link's name", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const movedGroup = groupOf("Moved your numbers");
+    expect(
+      within(movedGroup).getAllByRole("link", {
+        name: /Numbers as of Dec 2, 00:00 UTC/,
+      }),
+    ).toHaveLength(2);
+  });
+
+  it("marks a change that has recovered since it was saved", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [still, recovered] = rowsIn("Moved your numbers");
+    expect(within(still).queryByTestId("why-row-recovered")).toBeNull();
+    expect(
+      within(recovered).getByTestId("why-row-recovered"),
+    ).toHaveTextContent("Recovered on Dec 3");
+  });
+
+  it("says a saved change is still true", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [still, recovered] = rowsIn("Moved your numbers");
+    expect(within(still).getByTestId("why-row-still-true")).toHaveTextContent(
+      "Still true",
+    );
+    expect(within(recovered).queryByTestId("why-row-still-true")).toBeNull();
+    const [noise] = rowsIn(NOISE);
+    expect(within(noise).queryByTestId("why-row-still-true")).toBeNull();
+  });
+
+  it("says a noise verdict on the card only where no group title says it", async () => {
+    // Saved over days that ended before this week.
+    const oldNoise = row({
+      id: "n",
+      family: "noise",
+      headline: "Not a real change",
+      window: {
+        start: "2026-11-06T00:00:00+00:00",
+        end: "2026-11-20T00:00:00+00:00",
+      },
+    });
+    listed([...ROWS, oldNoise]);
+    renderPage();
+    const history = await screen.findByRole("region", { name: HISTORY });
+    const [kept] = within(history).getAllByTestId("why-list-row");
+    expect(kept).toHaveTextContent("Not a real change");
+    expect(kept).toHaveAttribute("data-grey", "true");
+    const [noise] = rowsIn(NOISE);
+    expect(noise).toHaveTextContent("Why did cost change?");
+    expect(noise).not.toHaveTextContent("Not a real change");
+    expect(noise).not.toHaveTextContent(NOISE);
+  });
+
+  it("shows a run still working by its state, with no date", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [working] = rowsIn("In progress or failed");
+    expect(working).toHaveTextContent("Running");
+    expect(within(working).queryByTestId("why-row-as-of")).toBeNull();
+  });
+
+  it("shows rows with every field missing without making anything up", async () => {
+    listed([{ id: "x" }, { id: null }, null]);
+    renderPage();
+    const rows = await screen.findAllByTestId("why-list-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(/^Why did this number change\?$/);
+  });
+
+  it("offers one primary action, Save explanation, in the header", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    expect(
+      screen.getAllByRole("button", { name: "Save explanation" }),
+    ).toHaveLength(1);
+  });
+});
+
+describe("What changed this week", () => {
+  beforeEach(() => {
+    server.events = EVENTS;
+  });
+
+  it("is the page's title, with the week's changes and its days", async () => {
+    renderPage();
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "What changed this week",
+      }),
+    ).toBeInTheDocument();
+    const week = windowText(changeWindow());
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        `3 changes · ${week}`,
+      ),
+    );
+    // The count is the week's read: seven days to the next full hour.
+    const reads = vi
+      .mocked(axios.get)
+      .mock.calls.filter(([url]) => url === EVENTS_PATH)
+      .map(([, options]) => options.params);
+    const spans = reads.map((p) => Date.parse(p.end) - Date.parse(p.start));
+    expect(spans).toEqual(expect.arrayContaining([7 * DAY_MS, 14 * DAY_MS]));
+  });
+
+  it("shows the week alone when the count cannot be read", async () => {
+    server.sources = [
+      { source: "prompt", state: "unavailable", origin: "Prompts" },
+    ];
+    const { client } = renderPage();
+    await screen.findAllByTestId("why-list-row");
+    // The count's read has answered, not just started.
+    const countKey = changeCountKeys.count("p1", changeWindow().end);
+    await waitFor(() =>
+      expect(client.getQueryState(countKey)?.status).toBe("success"),
+    );
+    await flush();
+    expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+      new RegExp(`^${windowText(changeWindow())}$`),
+    );
+  });
+
+  it("draws a card with the change and the changed stretch in red when worse", async () => {
+    renderPage();
+    await allRead();
+    const [card] = rowsIn("Moved your numbers");
+    expect(within(card).getByTestId("why-card-delta")).toHaveTextContent(
+      /^7% ↑5$/,
+    );
+    expect(within(card).getByTestId("why-card-spark")).toBeInTheDocument();
+    expect(
+      within(card).getByTestId("why-card-spark-change"),
+    ).toHaveAttribute("stroke", theme.palette.status.danger.solid);
+  });
+
+  it("draws the changed stretch in green when the change is good", async () => {
+    listed([ROWS[0]]);
+    server.details = {
+      a: snapshot(ROWS[0], {
+        series: MOVED_SERIES([7, 7, 2, 2]),
+        change: moved(7, -5),
+        sources: [],
+      }),
+    };
+    renderPage();
+    const delta = await screen.findByTestId("why-card-delta");
+    expect(delta).toHaveTextContent(/^2% ↓5$/);
+    expect(screen.getByTestId("why-card-spark-change")).toHaveAttribute(
+      "stroke",
+      theme.palette.status.success.solid,
+    );
+  });
+
+  it("draws no change and no line for a snapshot without a series", async () => {
+    renderPage();
+    // The group fills only once every snapshot is read.
+    await screen.findByRole("region", { name: UNEXPLAINED });
+    const [, withoutSeries] = rowsIn("Moved your numbers");
+    expect(within(withoutSeries).queryByTestId("why-card-spark")).toBeNull();
+    expect(within(withoutSeries).queryByTestId("why-card-delta")).toBeNull();
+    expect(withoutSeries).toHaveTextContent("Why did error rate change?");
+  });
+
+  it("draws a card from its summary while its snapshot is not read", async () => {
+    server.details = {};
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    await waitFor(() =>
+      expect(
+        vi.mocked(axios.get).mock.calls.some(([url]) => DETAIL.test(url)),
+      ).toBe(true),
+    );
+    const [card] = rowsIn("Moved your numbers");
+    expect(card).toHaveTextContent("Why did error rate change?");
+    expect(within(card).queryByTestId("why-card-spark")).toBeNull();
+  });
+
+  it("puts noise in grey cards under Normal ups and downs, with no coloured stretch", async () => {
+    renderPage();
+    await allRead();
+    const [noise] = rowsIn(NOISE);
+    expect(noise).toHaveAttribute("data-grey", "true");
+    expect(within(noise).getByTestId("why-card-spark")).toBeInTheDocument();
+    expect(within(noise).queryByTestId("why-card-spark-change")).toBeNull();
+    expect(within(noise).queryByTestId("why-row-family")).toBeNull();
+  });
+
+  it("lists this week's changes no explanation names under Not explained", async () => {
+    renderPage();
+    const group = await screen.findByRole("region", { name: UNEXPLAINED });
+    const cards = within(group).getAllByTestId("why-unexplained-card");
+    // The prompt and the model are named; last week's prompt is not this
+    // week's.
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toHaveTextContent("Shipping FAQ");
+    expect(cards[0]).toHaveTextContent(formatWhen(KB.at).split(",")[0]);
+    expect(within(group).queryAllByRole("link")).toHaveLength(0);
+    expect(groupHeadings()).toEqual([
+      "Moved your numbers",
+      UNEXPLAINED,
+      NOISE,
+      "In progress or failed",
+    ]);
+  });
+
+  it("files a change after every saved window as not explained, not as no effect", async () => {
+    // Every snapshot read days that ended before this change.
+    const ended = {
+      start: "2026-11-13T00:00:00+00:00",
+      end: "2026-11-27T00:00:00+00:00",
+      bucket: "hour",
+    };
+    server.details = Object.fromEntries(
+      Object.entries(DETAILS).map(([id, detail]) => [
+        id,
+        { ...detail, request: { ...detail.request, window: ended } },
+      ]),
+    );
+    server.events = [change("kb:returns", "kb", "Returns FAQ", 0.5)];
+    renderPage();
+    const group = await screen.findByRole("region", { name: UNEXPLAINED });
+    expect(
+      within(group).getByTestId("why-unexplained-card"),
+    ).toHaveTextContent("Returns FAQ");
+    expect(screen.queryByText("Changed, no effect")).toBeNull();
+  });
+
+  it("names a change's lane and where it was read in its tooltip", async () => {
+    renderPage();
+    const group = await screen.findByRole("region", { name: UNEXPLAINED });
+    fireEvent.mouseOver(within(group).getByTestId("why-unexplained-card"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Knowledge base · kb on spans",
+    );
+  });
+
+  it("files no change under Not explained while a snapshot cannot be read", async () => {
+    server.detailError = 500;
+    server.details = { a: DETAILS.a, b: DETAILS.b };
+    renderPage();
+    await screen.findByTestId("why-all-changes");
+    // The first read and two retries.
+    await waitFor(() => expect(detailReads("c")).toBe(3));
+    await flush();
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    expect(rowsIn("Moved your numbers")).toHaveLength(2);
+  });
+
+  it("keeps the week's changes in All changes when no explanation is saved", async () => {
+    listed([]);
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeInTheDocument();
+    // The week's changes are in All changes, with nothing measured.
+    expect(
+      await screen.findByRole("button", { name: "All changes (4)" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
+  });
+
+  it("files no change under Not explained while only runs are working", async () => {
+    listed([ROWS[3]]);
+    renderPage();
+    await screen.findByRole("button", { name: "All changes (4)" });
+    await flush();
+    expect(rowsIn("In progress or failed")).toHaveLength(1);
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+  });
+
+  it("reads again a snapshot kept from before its run finished", async () => {
+    listed([ROWS[0]]);
+    const client = newClient();
+    client.setQueryData(whyKeys.explanation("a"), {
+      ...DETAILS.a,
+      status: "running",
+      result: {},
+    });
+    renderPage(URL, client);
+    expect(await screen.findByTestId("why-card-delta")).toHaveTextContent(
+      /^7% ↑5$/,
+    );
+    expect(detailReads("a")).toBe(1);
+  });
+
+  it("leaves the changes and the count out on a 503, with no toast", async () => {
+    server.eventsError = { statusCode: 503, result: "Change events are busy" };
+    renderPage();
+    await allRead();
+    // Both reads answered: the week's count and the two weeks' changes.
+    await waitFor(() =>
+      expect(
+        vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
+      ).toHaveLength(2),
+    );
+    await flush();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+      new RegExp(`^${windowText(changeWindow())}$`),
+    );
+    expect(rowsIn("Moved your numbers")).toHaveLength(2);
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    expect(screen.queryByTestId("why-all-changes")).toBeNull();
+  });
+
+  it("leaves the changes out when a source could not be read", async () => {
+    server.sources = [
+      { source: "prompt", state: "unavailable", origin: "Prompts" },
+    ];
+    renderPage();
+    await allRead();
+    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    expect(screen.queryByTestId("why-all-changes")).toBeNull();
+  });
+});
+
+describe("All changes", () => {
+  beforeEach(() => {
+    server.events = EVENTS;
+  });
+
+  const openAll = async () => {
+    await screen.findByRole("region", { name: UNEXPLAINED });
+    fireEvent.click(screen.getByRole("button", { name: "All changes (4)" }));
+    return screen.findByRole("dialog", {
+      name: `All changes · ${windowText(allChangesWindow())}`,
+    });
+  };
+
+  it("lists every change of the last two weeks, oldest first", async () => {
+    renderPage();
+    const dialog = await openAll();
+    const rows = within(dialog).getAllByTestId("why-all-changes-row");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent("Prompt v2.3");
+    expect(rows[1]).toHaveTextContent("Shipping FAQ");
+    expect(rows[2]).toHaveTextContent("gpt-4.1");
+    expect(rows[3]).toHaveTextContent("Prompt v2.4");
+    expect(rows[0]).toHaveTextContent(formatWhen(PROMPT_V23.at).split(",")[0]);
+  });
+
+  it("gives each its lane and the role the explanation that names it gave it", async () => {
+    renderPage();
+    const dialog = await openAll();
+    const roles = within(dialog)
+      .getAllByTestId("why-all-changes-role")
+      .map((r) => r.textContent);
+    // Where two explanations name the model, the stronger role wins.
+    expect(roles).toEqual([
+      "Prompts · Not explained",
+      "Knowledge base · Not explained",
+      "Model & provider · Cause",
+      "Prompts · Cause",
+    ]);
+  });
+
+  it("links each change an explanation measured, two in one lane too", async () => {
+    const hotfix = change("prompt:bot:v24-1", "prompt", "Prompt v2.4.1", 1);
+    server.events = [...EVENTS, hotfix];
+    // "a" measured both prompt changes; its strip keeps one a lane.
+    server.details = {
+      ...DETAILS,
+      a: snapshot(ROWS[0], {
+        ...DETAILS.a.result,
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 2 },
+          { kind: "step", label: "v2.4", d: 3, event_id: PROMPT_V24.id },
+          { kind: "step", label: "v2.4.1", d: 2, event_id: hotfix.id },
+          { kind: "anchor", label: "After", value: 7 },
+        ],
+      }),
+    };
+    renderPage();
+    await screen.findByRole("region", { name: UNEXPLAINED });
+    fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog)
+        .getAllByTestId("why-all-changes-role")
+        .map((r) => r.textContent),
+    ).toEqual([
+      "Prompts · Not explained",
+      "Knowledge base · Not explained",
+      "Model & provider · Cause",
+      "Prompts · Cause",
+      "Prompts · Part cause",
+    ]);
+    const rows = within(dialog).getAllByTestId("why-all-changes-row");
+    [rows[3], rows[4]].forEach((both) =>
+      expect(both).toHaveAttribute(
+        "href",
+        "/dashboard/insights/p1/reports/why/a",
+      ),
+    );
+  });
+
+  it("opens the explanation that names a change", async () => {
+    renderPage();
+    const dialog = await openAll();
+    const rows = within(dialog).getAllByTestId("why-all-changes-row");
+    expect(rows[0]).not.toHaveAttribute("href");
+    expect(rows[2]).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why/c",
+    );
+    fireEvent.click(rows[3]);
+    expect(await screen.findByText("explainer page a")).toBeInTheDocument();
+  });
+
+  it.each([
+    [500, 3],
+    [403, 1],
+    [404, 1],
+  ])("says no change is unexplained after a %s", async (code, reads) => {
+    server.detailError = code;
+    server.details = { a: DETAILS.a, b: DETAILS.b };
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "All changes (4)" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const roles = () =>
+      within(dialog)
+        .getAllByTestId("why-all-changes-role")
+        .map((r) => r.textContent);
+    await waitFor(() => expect(roles()).toContain("Prompts · Cause"));
+    // A refused read is not tried again; a failed one is, twice.
+    await waitFor(() => expect(detailReads("c")).toBe(reads));
+    await flush();
+    // The model is named by the snapshot that was read; the knowledge base
+    // change has its lane and no role.
+    expect(roles()).toEqual([
+      "Prompts",
+      "Knowledge base",
+      "Model & provider · Not it",
+      "Prompts · Cause",
+    ]);
+  });
+
+  it("drops a kept snapshot's numbers and roles once a new read is refused", async () => {
+    listed([ROWS[0]]);
+    const client = newClient();
+    client.setQueryData(whyKeys.explanation("a"), DETAILS.a);
+    renderPage(URL, client);
+    expect(await screen.findByTestId("why-card-delta")).toHaveTextContent(
+      /^7% ↑5$/,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "All changes (4)" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const rows = () => within(dialog).getAllByTestId("why-all-changes-row");
+    await waitFor(() =>
+      expect(rows()[3]).toHaveAttribute(
+        "href",
+        "/dashboard/insights/p1/reports/why/a",
+      ),
+    );
+    // The person lost access to the explanation since it was kept.
+    server.details = {};
+    server.detailError = 403;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: whyKeys.explanation("a") });
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId("why-card-delta")).toBeNull(),
+    );
+    expect(screen.queryByTestId("why-card-spark")).toBeNull();
+    rows().forEach((one) => expect(one).not.toHaveAttribute("href"));
+    expect(
+      within(dialog)
+        .getAllByTestId("why-all-changes-role")
+        .map((r) => r.textContent),
+    ).toEqual(["Prompts", "Knowledge base", "Model & provider", "Prompts"]);
+  });
+
+  it("is offered when only last week had changes, beside the empty state", async () => {
+    listed([]);
+    server.events = [PROMPT_V23];
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "No changes found this week" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "All changes (1)" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("A full list", () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => row({ id: `r${i}` }));
+
+  it("says nothing about a cap below the newest 50", async () => {
+    listed(many(49));
+    renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(49);
+    expect(screen.queryByTestId("why-list-cap")).toBeNull();
+  });
+
+  it("says it shows only the newest 50 when the server lists 50", async () => {
+    listed(many(50));
+    renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(50);
+    expect(screen.getByTestId("why-list-cap")).toHaveTextContent(
+      /^Showing the newest 50$/,
+    );
+  });
+});
+
+describe("An empty list", () => {
+  it("says no change was found, and puts Explain a number in the empty state only", async () => {
+    listed([]);
+    renderPage();
+    expect(
+      await screen.findByRole("heading", {
+        name: "No changes found this week",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: "Explain a number" }),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Save explanation" }),
+    ).toBeNull();
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+
+  it("opens the save dialog from Explain a number", async () => {
+    listed([]);
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Explain a number" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("combobox", { name: /Measure/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers Explain a number while the week's changes are still read", async () => {
+    listed([]);
+    server.eventsPending = true;
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Explain a number" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("combobox", { name: /Measure/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
+  });
+
+  it("does not call the week quiet from an answer with no list of changes", async () => {
+    listed([]);
+    server.eventsReply = {
+      data: { status: true, result: { sources: SOURCES } },
+    };
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
+      ).toHaveLength(2),
+    );
+    await flush();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
+    // No count either: the answer did not say how many.
+    expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+      new RegExp(`^${windowText(changeWindow())}$`),
+    );
+  });
+
+  it("says nothing about the week's changes when they cannot be read", async () => {
+    listed([]);
+    server.eventsError = { statusCode: 503 };
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Explain a number" }),
+    ).toHaveLength(1);
+  });
+});
+
+describe("Saving an explanation", () => {
+  it("starts one on the measure and window, then opens it", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: { id: "e9", status: "pending" } },
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("combobox", { name: /Measure/ }),
+    ).toHaveTextContent("Error rate");
+    expect(
+      within(dialog).getByRole("combobox", { name: /Window/ }),
+    ).toHaveTextContent("Last 14 days");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("explainer page e9")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith(PATH, {
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: expect.any(String),
+      end: expect.any(String),
+      bucket: "hour",
+    });
+    const { start, end } = vi.mocked(axios.post).mock.calls[0][1];
+    expect(Date.parse(end) - Date.parse(start)).toBe(14 * 24 * 3600 * 1000);
+    // The run has only started, so the toast says so.
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Explanation started", {
+      variant: "success",
+    });
+  });
+
+  it("starts one on the measure and window picked in the dialog", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: { id: "e9", status: "pending" } },
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    // Taken before a menu opens: an open menu hides the dialog from roles.
+    const measure = within(dialog).getByRole("combobox", { name: /Measure/ });
+    const span = within(dialog).getByRole("combobox", { name: /Window/ });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    fireEvent.mouseDown(measure);
+    fireEvent.click(await screen.findByRole("option", { name: "Cost" }));
+    fireEvent.mouseDown(span);
+    fireEvent.click(await screen.findByRole("option", { name: "Last 7 days" }));
+    await waitFor(() => expect(measure).toHaveTextContent("Cost"));
+    expect(span).toHaveTextContent("Last 7 days");
+    fireEvent.click(save);
+    expect(await screen.findByText("explainer page e9")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [path, body] = vi.mocked(axios.post).mock.calls[0];
+    expect(path).toBe(PATH);
+    expect(body).toMatchObject({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "cost" },
+      bucket: "hour",
+    });
+    expect(Date.parse(body.end) - Date.parse(body.start)).toBe(
+      7 * 24 * 3600 * 1000,
+    );
+  });
+
+  it("says the start failed when the server sends no explanation back", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: null },
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toHaveTextContent("The explanation could not be started.");
+    expect(screen.queryByText(/explainer page/)).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("says the start failed when the request fails without a reason", async () => {
+    vi.mocked(axios.post).mockRejectedValue({ statusCode: 400 });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toHaveTextContent("The explanation could not be started.");
+    expect(screen.queryByText(/explainer page/)).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("says why a start was refused, and stays on the list", async () => {
+    vi.mocked(axios.post).mockRejectedValue({
+      statusCode: 429,
+      result: "Too many explanations this hour. Try again later.",
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toHaveTextContent("Too many explanations this hour. Try again later.");
+    expect(screen.queryByText(/explainer page/)).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("shows an error, not a crash, while the start path is not contracted", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    uncontracted();
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("A Viewer", () => {
+  beforeEach(() => {
+    state.role = "workspace_viewer";
+  });
+
+  it("cannot save an explanation, and is told why", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const save = screen.getByRole("button", { name: "Save explanation" });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+    fireEvent.mouseOver(screen.getByTestId("why-save-locked"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Viewers can read results but can't start runs.",
+    );
+  });
+
+  it("keeps the button's name on the focusable wrapper", async () => {
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    // The reason describes the wrapper; it does not rename it.
+    expect(screen.getByTestId("why-save-locked")).not.toHaveAttribute(
+      "aria-label",
+    );
+  });
+
+  it("cannot explain a number from the empty state either", async () => {
+    listed([]);
+    renderPage();
+    await screen.findByRole("heading", { name: "No changes found this week" });
+    const explain = screen.getByRole("button", { name: "Explain a number" });
+    expect(explain).toBeDisabled();
+    fireEvent.click(explain);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("can still read the list", async () => {
+    renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(4);
+  });
+});
+
+describe("Word caps", () => {
+  beforeEach(() => {
+    server.events = EVENTS;
+  });
+
+  it("keeps the count line, titles and buttons short", async () => {
+    renderPage();
+    await screen.findByRole("region", { name: UNEXPLAINED });
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^3 changes/,
+      ),
+    );
+    expect(
+      countWords(screen.getByTestId("why-list-count").textContent),
+    ).toBeLessThanOrEqual(8);
+    Object.values(GROUP_TITLE).forEach((title) =>
+      expect(countWords(title)).toBeLessThanOrEqual(6),
+    );
+    expect(countWords("What changed this week")).toBeLessThanOrEqual(6);
+    screen
+      .getAllByRole("button")
+      .forEach((button) =>
+        expect(countWords(button.textContent)).toBeLessThanOrEqual(3),
+      );
+    screen
+      .getAllByTestId("why-row-line")
+      .forEach((line) =>
+        expect(countWords(line.textContent)).toBeLessThanOrEqual(10),
+      );
+  });
+});
+
+describe("States", () => {
+  // ErrorState draws its title as text, not as a heading.
+  it.each([
+    ["loading", () => screen.getByRole("progressbar")],
+    ["error", () => screen.getByText("Could not load change explanations")],
+    [
+      "empty",
+      () => screen.getByRole("heading", { name: "No changes found this week" }),
+    ],
+  ])("previews ?state=%s without reading", (preview, find) => {
+    renderPage(`${URL}?state=${preview}`);
+    expect(find()).toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("shows the error, not a crash, while the list path is not contracted", async () => {
+    uncontracted();
+    renderPage();
+    expect(
+      await screen.findByText("Could not load change explanations"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("keeps the rows when a later read fails, and offers a retry", async () => {
+    const { client } = renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(4);
+    server.listError = { statusCode: 500 };
+    await act(async () => {
+      await client.refetchQueries();
+    });
+    expect(await screen.findByTestId("why-list-stale")).toHaveTextContent(
+      "Could not refresh this list",
+    );
+    expect(screen.getAllByTestId("why-list-row")).toHaveLength(4);
+    expect(screen.queryByText("Could not load change explanations")).toBeNull();
+    expect(
+      within(screen.getByTestId("why-list-stale")).getByRole("button", {
+        name: "Retry",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the rows when a later read says the project is gone", async () => {
+    const { client } = renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(4);
+    server.listError = { statusCode: 403 };
+    await act(async () => {
+      await client.refetchQueries();
+    });
+    expect(
+      await screen.findByText(
+        "This project doesn't exist or you don't have access",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByTestId("why-list-row")).toHaveLength(0);
+    expect(screen.queryByTestId("why-list-stale")).toBeNull();
+  });
+
+  it("keeps the empty state when a later read fails, with the note", async () => {
+    listed([]);
+    const { client } = renderPage();
+    await screen.findByRole("heading", { name: "No changes found this week" });
+    server.listError = { statusCode: 500 };
+    await act(async () => {
+      await client.refetchQueries();
+    });
+    expect(await screen.findByTestId("why-list-stale")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "No changes found this week" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [404, "This project doesn't exist or you don't have access"],
+    [403, "This project doesn't exist or you don't have access"],
+    [402, "Insights is not in your organization's plan or license"],
+  ])("explains a read refused with %s, with no retry", async (code, title) => {
+    server.listError = { statusCode: code };
+    renderPage();
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  // A return visit: the list is kept from before, its snapshots are not.
+  const keptList = () => {
+    const client = newClient();
+    client.setQueryData(whyListKeys.list("p1"), [ROWS[0]]);
+    return client;
+  };
+
+  it.each([
+    ["the flag is off", () => setWhyExplainerOverride(false)],
+    ["the hub flag is off", () => setInsightsHubOverride(false)],
+  ])("goes to the 404 and reads nothing when %s", async (_label, turnOff) => {
+    turnOff();
+    renderPage(URL, keptList());
+    expect(await screen.findByText("not found page")).toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("reads the kept list's snapshot once the flag is on", async () => {
+    renderPage(URL, keptList());
+    expect(await screen.findByTestId("why-card-delta")).toHaveTextContent(
+      /^7% ↑5$/,
+    );
+    expect(detailReads("a")).toBe(1);
+  });
+});

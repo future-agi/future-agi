@@ -27,6 +27,9 @@ const DONE = {
 // Turns a trace (span or session) run's questions into a live task: every new
 // row that matches the run's filters is answered as it arrives. `billed` says
 // whether each answer costs credits here (on Cloud).
+// It offers no "Why?": the explainer reads an answer's share from a finished
+// Ask run, and a live task has none (the server refuses it as an Ask
+// answer). A live answer series has to exist first; that is separate work.
 export default function KeepAnswering({
   projectId,
   run,

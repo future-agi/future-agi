@@ -222,10 +222,26 @@ export function runStatus(summary) {
   return "done";
 }
 
-/** Read a run's summary; a 304 keeps what the page already has. */
-export async function fetchSummary({ projectId, taskId, tz, etag, signal }) {
+/**
+ * Read a run's summary; a 304 keeps what the page already has. `split`, the
+ * summary's split parameter as JSON, asks for its answers split in two as
+ * well; without one the request is the plain summary's.
+ */
+export async function fetchSummary({
+  projectId,
+  taskId,
+  tz,
+  etag,
+  signal,
+  split,
+}) {
   const response = await axios.get(endpoints.project.instantEvalSummary(), {
-    params: { project_id: projectId, eval_task_id: taskId, tz },
+    params: {
+      project_id: projectId,
+      eval_task_id: taskId,
+      tz,
+      ...(split ? { split } : {}),
+    },
     headers: etag ? { "If-None-Match": etag } : undefined,
     validateStatus: (code) => code === 200 || code === 304,
     signal,
@@ -277,7 +293,8 @@ function useClock(running) {
 
 /**
  * A run of the Ask page. `questions` and `startedAt` describe a run that is
- * still being created (no `taskId` yet).
+ * still being created (no `taskId` yet). `split` (the summary's split
+ * parameter, as JSON) reads its answers split in two too.
  */
 export function useAskRun({
   projectId,
@@ -286,6 +303,7 @@ export function useAskRun({
   questions: pendingQuestions,
   startedAt: launchedAt,
   tz,
+  split = null,
 }) {
   const zone = tz || viewerTimeZone();
   const queryClient = useQueryClient();
@@ -300,7 +318,10 @@ export function useAskRun({
   // How long the last summary read took.
   const pollMs = useRef(0);
 
-  const summaryKey = askRunKeys.summary(projectId, taskId, zone);
+  // A split summary is kept apart from the plain one.
+  const summaryKey = split
+    ? [...askRunKeys.summary(projectId, taskId, zone), split]
+    : askRunKeys.summary(projectId, taskId, zone);
   const summaryQuery = useQuery({
     queryKey: summaryKey,
     enabled: Boolean(projectId && taskId),
@@ -313,13 +334,15 @@ export function useAskRun({
           tz: zone,
           etag: etag.current,
           signal,
+          split,
         });
         if (read.notModified) {
           const previous = queryClient.getQueryData(summaryKey);
           if (previous) return previous;
           etag.current = null;
-          return (await fetchSummary({ projectId, taskId, tz: zone, signal }))
-            .summary;
+          return (
+            await fetchSummary({ projectId, taskId, tz: zone, signal, split })
+          ).summary;
         }
         etag.current = read.etag;
         return read.summary;

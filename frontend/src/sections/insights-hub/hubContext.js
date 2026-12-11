@@ -2,14 +2,16 @@ import { createContext, useContext } from "react";
 
 // What a page inside the Insights hub can read about it. Outside the hub the
 // default says so (`inHub: false`), so a component shared with the Observe
-// pages can tell where it is mounted.
+// pages can tell where it is mounted. `hasReports` says whether the project
+// has a Reports tab (a voice project has none).
 export const InsightsHubContext = createContext({
   inHub: false,
   projectId: null,
+  hasReports: false,
   setProject: () => {},
 });
 
-/** `{ inHub, projectId, setProject }` */
+/** `{ inHub, projectId, hasReports, setProject }` */
 export function useInsightsHub() {
   return useContext(InsightsHubContext);
 }

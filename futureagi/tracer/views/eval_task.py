@@ -70,7 +70,7 @@ from tracer.models.observation_span import EvalEntryStatus, EvalLogger, Observat
 from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import (
     eval_tasks_in_scope,
-    project_workspace_scope_q,
+    public_eval_config_scope,
 )
 from tracer.serializers.eval_task import (
     EVAL_TASK_USAGE_MAX_PAGE,
@@ -1856,11 +1856,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             return None
         return getattr(user, "organization", None)
 
-    def _project_workspace_scope_q(self, organization_id):
-        return project_workspace_scope_q(
-            organization_id, getattr(self.request, "workspace", None)
-        )
-
     def _scope_eval_task_queryset(self, queryset):
         # Shared with the AI tool's Resume, so a task id resolves to the same
         # task, or to none, whichever surface asks.
@@ -1891,15 +1886,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         return queryset.filter(workspace=workspace)
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
-        if organization is None:
-            return queryset.none()
-        organization_id = organization.id
         queryset = queryset.filter(
-            deleted=False,
-            project__organization_id=organization_id,
-            project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+            public_eval_config_scope(self.request), deleted=False, project__deleted=False
+        )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         return queryset
@@ -2520,8 +2509,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "id", "project_id"
             )
             if query_data["include_summary"] and not is_aggregation:
-                configured_evals_qs = CustomEvalConfig.objects.select_related(
-                    "eval_template"
+                configured_evals_qs = self._scope_custom_eval_config_queryset(
+                    CustomEvalConfig.objects.select_related("eval_template")
                 ).only(
                     "id",
                     "name",

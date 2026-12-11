@@ -30,6 +30,7 @@ import {
   ASK_NEW_PARAM,
   ASK_SEED_PARAM,
   handoffBack,
+  isWhySeed,
   readHandoff,
 } from "src/sections/projects/observeHandoff";
 import {
@@ -54,13 +55,23 @@ import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
+import { useWhyExplainerFlag } from "src/sections/insights-hub/why/whyExplainerFlag";
 import {
   RERUNNABLE_STATES,
   isNotFound,
   runQueryFilter,
   useAskRun,
 } from "./useAskRun";
-import { rerunScope, seedScope } from "./askScope";
+import {
+  ASK_SPLIT_PARAM,
+  askedSplitFor,
+  readSplitParam,
+  rerunScope,
+  seedScope,
+  seedSplit,
+  splitParam,
+  splitRequest,
+} from "./askScope";
 import {
   ASK_RUN_PARAM,
   ASK_UNIT_PARAM,
@@ -105,6 +116,7 @@ function RunPane({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  split = null,
 }) {
   const run = useAskRun({
     projectId,
@@ -112,6 +124,7 @@ function RunPane({
     unit,
     questions: launch?.questions,
     startedAt: launch?.startedAt,
+    split: splitRequest(split),
   });
   // History's card for this run counts, and says where it stands, from
   // this summary too.
@@ -163,6 +176,7 @@ function RunPane({
       onEditAsNew={onEditAsNew}
       onDeleted={onDeleted}
       onLiveSaved={onLiveSaved}
+      runSplit={split || undefined}
     />
   );
 }
@@ -187,6 +201,8 @@ RunPane.propTypes = {
   onEditAsNew: PropTypes.func,
   onDeleted: PropTypes.func,
   onLiveSaved: PropTypes.func,
+  // The split the run's answers are read by: {by, value?, at?, label}.
+  split: PropTypes.object,
 };
 
 function Welcome({ onNew }) {
@@ -236,6 +252,19 @@ export default function AskPage() {
   const back = useMemo(
     () => (inHub ? handoffBack(handedOff) : null),
     [inHub, handedOff],
+  );
+  // A question asked from a change explanation splits its run's answers in
+  // two; the run's URL keeps the split. Only while the explainer flag is on.
+  const whyFlag = useWhyExplainerFlag();
+  const askedSplit = useMemo(
+    () =>
+      whyFlag.enabled && isWhySeed(handedOff) ? seedSplit(handedOff) : null,
+    [whyFlag.enabled, handedOff],
+  );
+  const splitRaw = searchParams.get(ASK_SPLIT_PARAM);
+  const runSplit = useMemo(
+    () => (whyFlag.enabled ? readSplitParam(splitRaw) : null),
+    [whyFlag.enabled, splitRaw],
   );
   const unit = UNITS[unitParam]
     ? unitParam
@@ -363,11 +392,15 @@ export default function AskPage() {
     (runUnit) => {
       if (unitParam === runUnit && tabParam === tabForUnit(runUnit)) return;
       go(
-        { [ASK_RUN_PARAM]: runId, [ASK_UNIT_PARAM]: runUnit },
+        {
+          [ASK_RUN_PARAM]: runId,
+          [ASK_UNIT_PARAM]: runUnit,
+          ...(splitRaw ? { [ASK_SPLIT_PARAM]: splitRaw } : {}),
+        },
         { replace: true },
       );
     },
-    [unitParam, tabParam, runId, go],
+    [unitParam, tabParam, runId, splitRaw, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
@@ -473,6 +506,7 @@ export default function AskPage() {
     label,
     back: runBack,
     onNeedsConfirm,
+    split,
   }) => {
     const startedAt = new Date().toISOString();
     const shown = {
@@ -522,7 +556,11 @@ export default function AskPage() {
       });
       // Replace the new-question entry, so Back from the run skips it.
       go(
-        { [ASK_RUN_PARAM]: started.taskId, [ASK_UNIT_PARAM]: unit },
+        {
+          [ASK_RUN_PARAM]: started.taskId,
+          [ASK_UNIT_PARAM]: unit,
+          ...(split ? { [ASK_SPLIT_PARAM]: splitParam(split) } : {}),
+        },
         { replace: isNew },
       );
     } catch (error) {
@@ -568,6 +606,7 @@ export default function AskPage() {
     launchRun({
       ...args,
       back,
+      split: askedSplitFor(askedSplit, handedOff, args.questions),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
@@ -604,6 +643,8 @@ export default function AskPage() {
         datePreset: again.datePreset,
         label: again.label,
         back: launches[runId]?.back,
+        // Run again keeps the split it was read by.
+        split: runSplit,
         onNeedsConfirm: (held) =>
           setRerunConfirm({
             taskId: run.taskId,
@@ -725,6 +766,7 @@ export default function AskPage() {
         onEditAsNew={editAsNew}
         onDeleted={afterDelete}
         onLiveSaved={refreshLive}
+        split={runSplit}
       />
     );
   } else if (latest.isError) {

@@ -148,6 +148,12 @@ def normalize_function_params(
     return normalized
 
 
+def valid_binding_config_shape(config) -> bool:
+    return config is None or (
+        isinstance(config, dict) and isinstance(config.get("run_config", {}), dict)
+    )
+
+
 def normalize_eval_runtime_config(
     template_config: dict | None, runtime_config: dict | None
 ):

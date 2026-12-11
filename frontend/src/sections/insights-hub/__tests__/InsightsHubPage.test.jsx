@@ -14,6 +14,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useOutletContext,
   useParams,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
@@ -133,6 +134,17 @@ function HubReader() {
   return <div>{`in hub: ${inHub} ${projectId}`}</div>;
 }
 
+// What a page below a tab reads from the hub's outlet.
+function OutletReader() {
+  const hub = useOutletContext();
+  return <div>{`outlet project: ${hub?.project?.name}`}</div>;
+}
+
+function ReportsReader() {
+  const { hasReports } = useInsightsHub();
+  return <div>{`has reports: ${hasReports}`}</div>;
+}
+
 function LocationProbe() {
   const { pathname, search } = useLocation();
   return <output data-testid="location">{`${pathname}${search}`}</output>;
@@ -158,6 +170,7 @@ const hubTree = (url, topics = <Tab name="topics" />) => (
                 <>
                   <Tab name="ask" />
                   <HubReader />
+                  <ReportsReader />
                 </>
               }
             />
@@ -167,6 +180,15 @@ const hubTree = (url, topics = <Tab name="topics" />) => (
             <Route
               path="topics/:lens/:topicId"
               element={<Tab name="topic" />}
+            />
+            <Route
+              path="reports/why/:explanationId"
+              element={
+                <>
+                  <Tab name="why" />
+                  <OutletReader />
+                </>
+              }
             />
           </Route>
         </Routes>
@@ -353,6 +375,38 @@ describe("InsightsHubPage", () => {
     },
   );
 
+  it("keeps Reports open for a page below it, which previews its own states", () => {
+    renderHub("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(location()).toBe("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(screen.getByText("why page")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load this project")).toBeNull();
+    expect(eventCalls(Events.insightsHubViewed)).toEqual([
+      [Events.insightsHubViewed, { project_id: "p1", tab: "reports" }],
+    ]);
+  });
+
+  it("hands a page below a tab the project it checked", () => {
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(screen.getByText("outlet project: Alpha")).toBeInTheDocument();
+  });
+
+  it("goes back to Reports when its tab is clicked on a page below it", () => {
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(screen.getByText("why page")).toBeInTheDocument();
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(screen.getByText("reports page")).toBeInTheDocument();
+    // Still the same tab: no tab change is recorded.
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([]);
+  });
+
+  it("opens Ask for a voice project's link to a page below Reports", () => {
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(state.mounted).toEqual(["ask"]);
+  });
+
   it("switches tabs by path and records the change once", () => {
     renderHub("/dashboard/insights/p1/reports?report=r1");
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
@@ -521,6 +575,20 @@ describe("useInsightsHub", () => {
   it("tells a page outside the hub that it is not in it", () => {
     render(<HubReader />);
     expect(screen.getByText("in hub: false null")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["observe", "true"],
+    ["simulator", "false"],
+  ])("tells a page whether a %s project has a Reports tab", (source, has) => {
+    state.details.p1 = loaded(source);
+    renderHub("/dashboard/insights/p1/ask");
+    expect(screen.getByText(`has reports: ${has}`)).toBeInTheDocument();
+  });
+
+  it("tells a page outside the hub there is no Reports tab", () => {
+    render(<ReportsReader />);
+    expect(screen.getByText("has reports: false")).toBeInTheDocument();
   });
 });
 

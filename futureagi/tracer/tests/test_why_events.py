@@ -363,6 +363,9 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
     ]
 
 
+# The agent lane reads release markers from Postgres, so lane-wide reads need
+# the database even for a project that has no rows.
+@pytest.mark.django_db
 def test_lanes_without_data_or_a_collector_are_not_connected():
     result = events.collect(Project(), *window(), run=lambda *_: [])
     states = {row["source"]: row["state"] for row in result["sources"]}
@@ -371,6 +374,7 @@ def test_lanes_without_data_or_a_collector_are_not_connected():
     assert [row["source"] for row in only["sources"]] == ["model"]
 
 
+@pytest.mark.django_db
 def test_a_lane_over_its_read_budget_is_unavailable_and_the_others_answer():
     def run(query, _params):
         if "prompt_version_id" in query:
@@ -456,6 +460,7 @@ def test_a_key_below_the_minimum_share_is_not_a_change():
     assert [point["share"] for point in found[0][2]] == [0.0099, 0.1]
 
 
+@pytest.mark.django_db
 def test_a_lane_with_too_many_new_keys_is_over_its_budget(monkeypatch):
     monkeypatch.setattr(lanes, "MAX_NEW_KEYS", 2)
     rows = [mrow(H0, "gpt-4o", "openai", 3)]

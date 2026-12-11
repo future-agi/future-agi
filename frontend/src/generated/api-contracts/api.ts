@@ -2173,10 +2173,14 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyBehaviourRequestApi,
+  WhyBehaviourResponseApi,
   WhyChangePointsRequestApi,
   WhyChangePointsResponseApi,
   WhyCompareRequestApi,
   WhyCompareResponseApi,
+  WhyDecomposeRequestApi,
+  WhyDecomposeResponseApi,
   WhyEventsResponseApi,
   WhySeriesRequestApi,
   WhySeriesResponseApi,
@@ -123940,6 +123944,83 @@ export const tracerV1HealthList = async (
   });
 };
 
+export type tracerWhyBehaviourCreateResponse200 = {
+  data: WhyBehaviourResponseApi;
+  status: 200;
+};
+
+export type tracerWhyBehaviourCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyBehaviourCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyBehaviourCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyBehaviourCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyBehaviourCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyBehaviourCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyBehaviourCreateResponseSuccess =
+  tracerWhyBehaviourCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyBehaviourCreateResponseError = (
+  | tracerWhyBehaviourCreateResponse400
+  | tracerWhyBehaviourCreateResponse402
+  | tracerWhyBehaviourCreateResponse403
+  | tracerWhyBehaviourCreateResponse404
+  | tracerWhyBehaviourCreateResponse503
+  | tracerWhyBehaviourCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyBehaviourCreateResponse =
+  | tracerWhyBehaviourCreateResponseSuccess
+  | tracerWhyBehaviourCreateResponseError;
+
+export const getTracerWhyBehaviourCreateUrl = () => {
+  return `/tracer/why/behaviour/`;
+};
+
+/**
+ * What runs that had a prompt version or model do differently from
+runs on the same days that did not.
+ */
+export const tracerWhyBehaviourCreate = async (
+  whyBehaviourRequestApi: WhyBehaviourRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyBehaviourCreateResponse> => {
+  return apiMutator<tracerWhyBehaviourCreateResponse>(
+    getTracerWhyBehaviourCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyBehaviourRequestApi),
+    },
+  );
+};
+
 export type tracerWhyChangePointsCreateResponse200 = {
   data: WhyChangePointsResponseApi;
   status: 200;
@@ -124089,6 +124170,83 @@ export const tracerWhyCompareCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(whyCompareRequestApi),
+    },
+  );
+};
+
+export type tracerWhyDecomposeCreateResponse200 = {
+  data: WhyDecomposeResponseApi;
+  status: 200;
+};
+
+export type tracerWhyDecomposeCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyDecomposeCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyDecomposeCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyDecomposeCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyDecomposeCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyDecomposeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyDecomposeCreateResponseSuccess =
+  tracerWhyDecomposeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyDecomposeCreateResponseError = (
+  | tracerWhyDecomposeCreateResponse400
+  | tracerWhyDecomposeCreateResponse402
+  | tracerWhyDecomposeCreateResponse403
+  | tracerWhyDecomposeCreateResponse404
+  | tracerWhyDecomposeCreateResponse503
+  | tracerWhyDecomposeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyDecomposeCreateResponse =
+  | tracerWhyDecomposeCreateResponseSuccess
+  | tracerWhyDecomposeCreateResponseError;
+
+export const getTracerWhyDecomposeCreateUrl = () => {
+  return `/tracer/why/decompose/`;
+};
+
+/**
+ * How much of a metric change each segment carries, and whether the
+change is even across them.
+ */
+export const tracerWhyDecomposeCreate = async (
+  whyDecomposeRequestApi: WhyDecomposeRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyDecomposeCreateResponse> => {
+  return apiMutator<tracerWhyDecomposeCreateResponse>(
+    getTracerWhyDecomposeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyDecomposeRequestApi),
     },
   );
 };

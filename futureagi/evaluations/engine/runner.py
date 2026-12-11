@@ -21,7 +21,7 @@ import structlog
 
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.formatting import extract_raw_result, format_eval_value
-from evaluations.engine.instance import create_eval_instance
+from evaluations.engine.instance import create_eval_instance, with_version_config
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
 
@@ -43,6 +43,9 @@ class EvalRequest:
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
     )
+    # An EvalTemplateVersion the caller already resolved (a binding's live
+    # pin). When set, it runs instead of a lookup by version_number.
+    pinned_version: Any = None
 
     # Advanced options
     config_overrides: dict = field(default_factory=dict)  # Extra config for instance
@@ -119,8 +122,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     )
 
     eval_template = request.eval_template
+    # The template create_eval_instance builds from: it reads a pin off the
+    # row itself, so a pinned run hands it the row and keeps the pinned copy
+    # for the reads below.
+    instance_template = eval_template
     resolved_version_kwargs: dict[str, Any] = {}
-    if (
+    if request.pinned_version is not None and not request.use_working_copy:
+        eval_template = with_version_config(eval_template, request.pinned_version)
+        resolved_version_kwargs["resolved_version"] = request.pinned_version
+    elif (
         build_from_version_enabled()
         and not request.use_working_copy
         and not is_template_version_copy(eval_template)
@@ -136,6 +146,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
             eval_template, request.version_number, org
         )
         eval_template = template_as_of_version(eval_template, resolved_version)
+        instance_template = eval_template
         resolved_version_kwargs["resolved_version"] = resolved_version
 
     eval_type_id = (eval_template.config or {}).get("eval_type_id")
@@ -159,7 +170,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
     config = dict(request.config_overrides)
     eval_instance, criteria = create_eval_instance(
         eval_class=eval_class,
-        eval_template=eval_template,
+        eval_template=instance_template,
         config=config,
         model=request.model,
         kb_id=request.kb_id,

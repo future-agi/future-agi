@@ -33,6 +33,7 @@ from tfc.utils.serializer_fields import JsonValueField
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.project import Project
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.insights_hub import gate as insights_hub_gate
 from tracer.services.instant_eval_run import _iso, _task_ids, asked_order
 from tracer.utils.workspace_scope import project_queryset_for_request
@@ -308,9 +309,14 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
             return self._gm.not_found("Project not found")
         # A "Keep answering" task is continuous: it never finishes and isn't
         # a run, so History leaves it out (a page polls while a run is live).
-        tasks = EvalTask.objects.filter(
-            project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
-        ).exclude(run_type=RunType.CONTINUOUS)
+        # A change explanation's re-score is that explanation's, not History's.
+        tasks = (
+            EvalTask.objects.filter(
+                project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
+            )
+            .exclude(run_type=RunType.CONTINUOUS)
+            .exclude(evals__config__has_key=RESCORE_CONFIG_KEY)
+        )
         if params.get("task_id"):
             tasks = tasks.filter(id=params["task_id"])
         if params.get("search"):

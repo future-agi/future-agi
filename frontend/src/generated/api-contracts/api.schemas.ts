@@ -61248,6 +61248,97 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyBehaviourCandidateApiKind =
+  (typeof WhyBehaviourCandidateApiKind)[keyof typeof WhyBehaviourCandidateApiKind];
+
+export const WhyBehaviourCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export interface WhyBehaviourCandidateApi {
+  kind: WhyBehaviourCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  value: string;
+}
+
+export interface WhyBehaviourRequestApi {
+  project_id: string;
+  start: string;
+  end: string;
+  candidate: WhyBehaviourCandidateApi;
+}
+
+export interface WhyBehaviourSideApi {
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface WhyBehaviourRowApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  a: number;
+  b: number;
+  /** @minLength 1 */
+  unit: string;
+  change: number;
+}
+
+export interface WhyPathStepApi {
+  /** @minLength 1 */
+  name: string;
+  ghost: boolean;
+}
+
+export interface WhyPathSideApi {
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  truncated: boolean;
+  steps: WhyPathStepApi[];
+}
+
+export interface WhyPathApi {
+  a: WhyPathSideApi;
+  b: WhyPathSideApi;
+}
+
+export interface WhyBehaviourTracesApi {
+  /** @minimum 0 */
+  a: number;
+  /** @minimum 0 */
+  b: number;
+}
+
+export type WhyBehaviourResultApiReason =
+  (typeof WhyBehaviourResultApiReason)[keyof typeof WhyBehaviourResultApiReason];
+
+export const WhyBehaviourResultApiReason = {
+  no_same_days: "no_same_days",
+  too_few_traces: "too_few_traces",
+} as const;
+
+export interface WhyBehaviourResultApi {
+  a: WhyBehaviourSideApi;
+  b: WhyBehaviourSideApi;
+  rows: WhyBehaviourRowApi[];
+  path: WhyPathApi;
+  traces: WhyBehaviourTracesApi;
+  reason: WhyBehaviourResultApiReason;
+}
+
+export interface WhyBehaviourResponseApi {
+  status?: boolean;
+  result: WhyBehaviourResultApi;
+}
+
 export type WhyChangePointsRequestApiBaseline =
   (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
 
@@ -61454,6 +61545,106 @@ export interface WhyCompareResultApi {
 export interface WhyCompareResponseApi {
   status?: boolean;
   result: WhyCompareResultApi;
+}
+
+export interface WhyWindowApi {
+  start: string;
+  end: string;
+}
+
+export type WhyDecomposeCandidateApiKind =
+  (typeof WhyDecomposeCandidateApiKind)[keyof typeof WhyDecomposeCandidateApiKind];
+
+export const WhyDecomposeCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyDecomposeCandidateApi {
+  kind: WhyDecomposeCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  key?: string;
+  /** @maxLength 4096 */
+  value?: string;
+}
+
+export interface WhyDecomposeRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  before: WhyWindowApi;
+  after: WhyWindowApi;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  segment_key: string;
+  candidate?: WhyDecomposeCandidateApi;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  top?: number;
+}
+
+export type WhyDecomposeSegmentApiKind =
+  (typeof WhyDecomposeSegmentApiKind)[keyof typeof WhyDecomposeSegmentApiKind];
+
+export const WhyDecomposeSegmentApiKind = {
+  value: "value",
+  not_set: "not_set",
+  other: "other",
+} as const;
+
+export interface WhyDecomposeSegmentApi {
+  /** @maxLength 256 */
+  key: string;
+  kind: WhyDecomposeSegmentApiKind;
+  n0: number;
+  n1: number;
+  w0: number;
+  w1: number;
+  r0: number;
+  r1: number;
+  change: number;
+  range: number;
+  mix: number;
+  behaviour: number;
+  contribution: number;
+  contribution_display: number;
+  worst: boolean;
+}
+
+export interface WhyDecomposeResultApi {
+  /** @minLength 1 */
+  unit: string;
+  before: number;
+  after: number;
+  delta: number;
+  delta_display: number;
+  digits: number;
+  mix_part: number;
+  behaviour_part: number;
+  counterfactual_value: number;
+  even: boolean;
+  /** @maxLength 256 */
+  worst: string;
+  score: number;
+  folded: boolean;
+  segments: WhyDecomposeSegmentApi[];
+}
+
+export interface WhyDecomposeResponseApi {
+  status?: boolean;
+  result: WhyDecomposeResultApi;
 }
 
 export type WhySourceApiSource =

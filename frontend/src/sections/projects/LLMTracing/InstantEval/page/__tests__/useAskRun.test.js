@@ -25,6 +25,7 @@ import {
   SLOWER_POLL_MS,
   SLOW_POLL_MS,
   SUMMARY_POLL_MS,
+  askRunKeys,
   livePollMs,
   useAskRun,
 } from "../useAskRun";
@@ -650,5 +651,100 @@ describe("useAskRun", () => {
       action: "pause",
     });
     expect(result.current.status).toBe("paused");
+  });
+
+  describe("a split summary", () => {
+    // The summary's split parameter, as splitRequest writes it.
+    const SPLIT = JSON.stringify({ by: "model", value: "gpt-5" });
+    // A finished run too big for squares: only its summary is read, once.
+    const plainSummary = () =>
+      summary({ status: "completed", total: 2000, answered: 2000 });
+    const splitSummary = () => ({
+      ...plainSummary(),
+      split: { available: true },
+    });
+    const reply = (result, etag = null) => ({
+      status: 200,
+      headers: etag ? { etag } : {},
+      data: { status: true, result },
+    });
+    const PROPS = {
+      projectId: "p1",
+      taskId: "task-1",
+      unit: "sessions",
+      tz: "UTC",
+    };
+    // One cache, held here so its entries can be looked at.
+    const cache = () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) =>
+        React.createElement(QueryClientProvider, { client }, children);
+      Wrapper.propTypes = { children: PropTypes.node };
+      return { client, Wrapper };
+    };
+    const sent = () => calls("/summary").map(([, config]) => config);
+
+    it("asks for the split and keeps its summary apart from the plain one", async () => {
+      http.get.mockImplementation((url, { params }) =>
+        Promise.resolve(reply(params.split ? splitSummary() : plainSummary())),
+      );
+      const { client, Wrapper } = cache();
+      const plain = renderHook(() => useAskRun(PROPS), { wrapper: Wrapper });
+      const split = renderHook(() => useAskRun({ ...PROPS, split: SPLIT }), {
+        wrapper: Wrapper,
+      });
+      await tick(0);
+      await tick(0);
+      const asked = sent().map((config) => config.params.split);
+      expect(asked).toHaveLength(2);
+      expect(asked).toEqual(expect.arrayContaining([undefined, SPLIT]));
+      expect(plain.result.current.summary.split).toBeUndefined();
+      expect(split.result.current.summary.split).toEqual({ available: true });
+      // Two entries: the plain summary, and the split one under its own key.
+      const plainKey = askRunKeys.summary("p1", "task-1", "UTC");
+      const keys = client
+        .getQueryCache()
+        .findAll({ queryKey: plainKey })
+        .map((query) => query.queryKey);
+      expect(keys).toHaveLength(2);
+      expect(keys).toEqual(
+        expect.arrayContaining([plainKey, [...plainKey, SPLIT]]),
+      );
+    });
+
+    it("reads the split in full when its first read is answered 304", async () => {
+      // The server says nothing changed to any read that names an etag.
+      http.get.mockImplementation((url, { params, headers }) =>
+        Promise.resolve(
+          headers?.["If-None-Match"]
+            ? { status: 304, headers: { etag: "v1" }, data: "" }
+            : reply(params.split ? splitSummary() : plainSummary(), "v1"),
+        ),
+      );
+      const { Wrapper } = cache();
+      const page = renderHook(({ split }) => useAskRun({ ...PROPS, split }), {
+        wrapper: Wrapper,
+        initialProps: { split: null },
+      });
+      await tick(0);
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0].params.split).toBeUndefined();
+
+      // Split on the same page: the first split read names the plain
+      // summary's etag, and the server answers 304.
+      page.rerender({ split: SPLIT });
+      await tick(0);
+      await tick(0);
+      expect(sent()).toHaveLength(3);
+      const [, first, again] = sent();
+      expect(first.params.split).toBe(SPLIT);
+      expect(first.headers).toEqual({ "If-None-Match": "v1" });
+      // No split summary was held, so it is read again in full, still split.
+      expect(again.params.split).toBe(SPLIT);
+      expect(again.headers).toBeUndefined();
+      expect(page.result.current.summary.split).toEqual({ available: true });
+    });
   });
 });

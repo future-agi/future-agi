@@ -3,6 +3,7 @@ import re
 import sys
 import uuid
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
 from clickhouse_driver.errors import ServerException
@@ -10,8 +11,12 @@ from django.urls import get_resolver
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.authentication import APIKeyAuthentication
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -210,6 +215,74 @@ class TestTraceWorkspaceScopeAPI:
         assert compare_response.status_code == status.HTTP_200_OK
         assert compare_response.data["result"]["total_traces"] == 0
         assert compare_response.data["result"]["trace_comparison"] == {}
+
+    @pytest.mark.parametrize("level", [Level.MEMBER, Level.ADMIN, Level.OWNER])
+    def test_eval_options_without_workspace_follow_org_membership(
+        self,
+        api_client,
+        user,
+        organization,
+        observe_project,
+        eval_template,
+        level,
+        monkeypatch,
+    ):
+        login = api_client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK
+        api_client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
+            HTTP_X_ORGANIZATION_ID=str(organization.pk),
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(level=level)
+        monkeypatch.setattr(
+            APIKeyAuthentication, "_get_user_default_workspace", lambda *_: None
+        )
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        selected, other = [
+            CustomEvalConfig.objects.create(
+                name=name, project=observe_project, eval_template=eval_template
+            )
+            for name in ("Selected", "Other")
+        ]
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        lookup.return_value = [str(selected.pk), str(other.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+
+        response = api_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(selected.pk)},
+        )
+        if level == Level.MEMBER:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            catalog.assert_not_called()
+            return
+
+        assert response.status_code == status.HTTP_200_OK
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(selected.pk)],
+            window_days=None,
+        )
+        assert response.json() == {
+            "status": True,
+            "result": [
+                {
+                    "id": str(selected.pk),
+                    "name": selected.name,
+                    "output_type": "Pass/Fail",
+                    "choices": ["Passed", "Failed"],
+                }
+            ],
+        }
 
     def test_get_properties_returns_graph_property_catalog(self, auth_client):
         response = auth_client.get("/tracer/trace/get_properties/")

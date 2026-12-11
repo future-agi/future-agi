@@ -30,6 +30,7 @@ class BuildArgTests(unittest.TestCase):
                         "VITE_INSIGHTS_HUB",
                         "VITE_TOPICS_TAB",
                         "VITE_TOPICS_EXPLORE",
+                        "VITE_WHY_EXPLAINER",
                     ],
                 )
             self.assertEqual(
@@ -60,6 +61,7 @@ class BuildArgTests(unittest.TestCase):
                     "VITE_INSIGHTS_HUB": "on",
                     "VITE_TOPICS_TAB": "on",
                     "VITE_TOPICS_EXPLORE": "on",
+                    "VITE_WHY_EXPLAINER": "on",
                 },
                 cwd=ROOT,
                 text=True,
@@ -77,6 +79,8 @@ class BuildArgTests(unittest.TestCase):
                         "VITE_TOPICS_TAB=on",
                         "--build-arg",
                         "VITE_TOPICS_EXPLORE=on",
+                        "--build-arg",
+                        "VITE_WHY_EXPLAINER=on",
                         "frontend",
                     ]
                 ],

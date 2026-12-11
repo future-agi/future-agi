@@ -39,6 +39,7 @@ import {
   validateInstantEval,
 } from "../instantEvalPayloads";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
+import { WhyAskChip } from "src/sections/insights-hub/why/WhyAskEntry";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -69,6 +70,10 @@ import {
 import { creditAmount, creditWords, durationWords } from "./askFilter";
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
+import { seedSplit, splitWords } from "./askScope";
+import { isWhySeed } from "src/sections/projects/observeHandoff";
+import FromExplanation from "src/sections/insights-hub/why/FromExplanation";
+import { useWhyExplainerFlag } from "src/sections/insights-hub/why/whyExplainerFlag";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
 
@@ -1007,6 +1012,19 @@ export default function AskComposer({
     inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR
       ? PROJECT_KINDS.VOICE
       : undefined;
+  // Opened from a change explanation: say so, with the split, and go back.
+  const whyFlag = useWhyExplainerFlag();
+  const fromWhy = whyFlag.enabled && isWhySeed(seed);
+  const fromWhyText = fromWhy
+    ? [
+        seed.title
+          ? `From the explanation: ${seed.title}`
+          : "From the explanation",
+        splitWords(seedSplit(seed)),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");
@@ -1504,6 +1522,10 @@ export default function AskComposer({
         </Typography>
       </Box>
 
+      {fromWhy && (
+        <FromExplanation seed={seed} projectId={projectId} text={fromWhyText} />
+      )}
+
       {!jev.isLoading && !jev.available && (
         <Alert
           severity="info"
@@ -1592,6 +1614,8 @@ export default function AskComposer({
               sx={{ maxWidth: "100%" }}
             />
           ))}
+          {/* In the Insights hub, with the whyExplainer flag on. */}
+          <WhyAskChip />
         </Stack>
       </Box>
 

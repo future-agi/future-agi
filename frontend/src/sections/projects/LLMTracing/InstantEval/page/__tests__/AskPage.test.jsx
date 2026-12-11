@@ -219,6 +219,10 @@ vi.mock("../viz", async (importOriginal) => ({
 
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setWhyExplainerOverride } from "src/sections/insights-hub/why/whyExplainerFlag";
+import { askSeed } from "src/sections/insights-hub/why/whyApi";
+import { explanation as whyExplanation } from "src/sections/insights-hub/why/__tests__/whyFixtures";
 import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import {
   presetWindow,
@@ -4311,5 +4315,196 @@ describe("the run's menu in the Insights hub", () => {
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
+  });
+});
+
+describe("a question asked from a change explanation", () => {
+  const WHY_QUESTION = "Did replies change after Prompt v2.4?";
+  const PROMPT_SPLIT = {
+    by: "prompt_version",
+    value: "3f1c9a52-0000-4000-8000-000000000024",
+    label: "Prompt v2.4",
+  };
+  const SPLIT_PARAM = JSON.stringify(PROMPT_SPLIT);
+  const SPLIT_REQUEST = JSON.stringify({
+    by: PROMPT_SPLIT.by,
+    value: PROMPT_SPLIT.value,
+  });
+  const flags = (on) => {
+    setInsightsHubOverride(on);
+    setWhyExplainerOverride(on);
+  };
+
+  beforeEach(() => {
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-why",
+      questions: QUESTIONS,
+    });
+  });
+
+  afterEach(() => {
+    setInsightsHubOverride(null);
+    setWhyExplainerOverride(null);
+  });
+
+  const askFromWhy = async () => {
+    renderAt(askLink(PROJECT, askSeed(whyExplanation(), WHY_QUESTION)));
+    await screen.findByText(/104,233 traces in the Traces view/);
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue(
+      WHY_QUESTION,
+    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Ask Jev about a sample of 1,000 traces",
+        }),
+      );
+    });
+  };
+  const argsFor = (taskId) =>
+    fakes.askRunArgs.filter((args) => args.taskId === taskId).at(-1);
+
+  it("splits the run by the version and keeps the split in its link", async () => {
+    flags(true);
+    await askFromWhy();
+    const { params } = where();
+    expect(params.run).toBe("task-why");
+    // The suggested question names Yes as its worse answer.
+    expect(JSON.parse(params.split)).toEqual({ ...PROMPT_SPLIT, bad: "Yes" });
+    // The summary is asked for with only what the server reads.
+    expect(argsFor("task-why").split).toBe(SPLIT_REQUEST);
+  });
+
+  it("drops the worse answer when the question is edited", async () => {
+    flags(true);
+    renderAt(askLink(PROJECT, askSeed(whyExplanation(), WHY_QUESTION)));
+    await screen.findByText(/104,233 traces in the Traces view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Ask Jev about a sample of 1,000 traces",
+        }),
+      );
+    });
+    expect(JSON.parse(where().params.split)).toEqual(PROMPT_SPLIT);
+  });
+
+  it("changes nothing with the explainer flag off", async () => {
+    flags(false);
+    await askFromWhy();
+    expect(screen.queryByTestId("from-explanation")).toBeNull();
+    expect(where().params).toEqual({
+      run: "task-why",
+      unit: "traces",
+      tab: "traces",
+    });
+    expect(argsFor("task-why").split).toBeNull();
+  });
+
+  it("asks a plain question with no split", async () => {
+    flags(true);
+    renderAt(askLink(PROJECT, { unit: "sessions", label: "Past 7D" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(screen.queryByTestId("from-explanation")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Ask Jev about a sample of 1,000 sessions",
+        }),
+      );
+    });
+    expect(where().params).toEqual({
+      run: "task-why",
+      unit: "sessions",
+      tab: "sessions",
+    });
+  });
+
+  // 620 Yes and 380 No in all: 300 and 300 on v2.4, 320 and 80 on the rest.
+  const splitRun = () => ({
+    ...doneRun,
+    summary: {
+      ...doneRun.summary,
+      split: {
+        ...PROMPT_SPLIT,
+        at: null,
+        available: true,
+        with: { n: 600, answers: { [CONFIG]: { Yes: 300, No: 300 } } },
+        without: { n: 400, answers: { [CONFIG]: { Yes: 320, No: 80 } } },
+      },
+    },
+  });
+  const runPath = (extra = "") =>
+    `/dashboard/observe/${PROJECT}/ask?run=task-sessions${extra}&split=${encodeURIComponent(SPLIT_PARAM)}`;
+
+  it("draws the split under the headline answer", () => {
+    flags(true);
+    fakes.askRuns["task-sessions"] = splitRun();
+    renderAt(runPath("&unit=sessions&tab=sessions"));
+    const split = screen.getByRole("region", {
+      name: "Split by prompt version",
+    });
+    const rows = within(split).getAllByTestId("ask-split-row");
+    expect(rows[0]).toHaveTextContent("Prompt v2.4 sessions");
+    expect(rows[0]).toHaveTextContent("50% Yes");
+    expect(rows[1]).toHaveTextContent("Other versions");
+    expect(rows[1]).toHaveTextContent("80% Yes");
+  });
+
+  it("draws no split for a run without one in its link", () => {
+    flags(true);
+    fakes.askRuns["task-sessions"] = splitRun();
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    expect(screen.queryByTestId("ask-split")).toBeNull();
+    expect(argsFor("task-sessions").split).toBeNull();
+  });
+
+  it("waits for the first answer before drawing the split", () => {
+    flags(true);
+    const starting = runOf({ status: "running", answered: 0, records: [] });
+    starting.summary = {
+      ...starting.summary,
+      counts: {},
+      // Before a row is stored the server can't read the versions yet.
+      split: {
+        ...PROMPT_SPLIT,
+        at: null,
+        available: false,
+        with: null,
+        without: null,
+      },
+    };
+    fakes.askRuns["task-sessions"] = starting;
+    renderAt(runPath("&unit=sessions&tab=sessions"));
+    expect(screen.queryByTestId("ask-split")).toBeNull();
+  });
+
+  it("keeps the split when Run again starts it afresh", async () => {
+    flags(true);
+    fakes.askRuns["task-sessions"] = splitRun();
+    renderAt(runPath("&unit=sessions&tab=sessions"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    const { params } = where();
+    expect(params.run).toBe("task-why");
+    expect(JSON.parse(params.split)).toEqual(PROMPT_SPLIT);
+  });
+
+  it("keeps the split when the link learns the run's unit", () => {
+    flags(true);
+    fakes.askRuns["task-sessions"] = { ...splitRun(), knownUnit: "sessions" };
+    renderAt(runPath("&unit=traces&tab=traces"));
+    const { params } = where();
+    expect(params.unit).toBe("sessions");
+    expect(JSON.parse(params.split)).toEqual(PROMPT_SPLIT);
   });
 });

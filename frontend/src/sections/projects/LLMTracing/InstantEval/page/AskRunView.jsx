@@ -40,6 +40,7 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { useReleaseMarkers } from "src/sections/insights-hub/why/releaseMarkers";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
@@ -59,7 +60,13 @@ import {
   findContinuousTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
-import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import {
+  AskCrossTab,
+  AskHeatmap,
+  AskPatterns,
+  AskTimeline,
+  SplitBars,
+} from "./viz";
 import { problemAnswer as namedProblemAnswer } from "./viz/askAnswers";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
@@ -911,6 +918,7 @@ export default function AskRunView({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  runSplit,
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
@@ -1071,6 +1079,14 @@ export default function AskRunView({
   }, [idSelection, records]);
   const tableRows = selectedRecords || rows.rows;
   const tableTotal = selectedRecords ? selectedRecords.length : rows.total;
+  // Insights is Enterprise: without it, Find patterns opens its gate rather
+  // than reading the rows first, and no releases are read.
+  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  // The project's releases in the run's window, as lines on the timeline,
+  // with the change explainer on. The timeline places them in its columns.
+  const releases = useReleaseMarkers(projectId, run.window, {
+    enabled: !insightsDenied,
+  });
 
   const openRow = (id) => {
     const record =
@@ -1178,9 +1194,6 @@ export default function AskRunView({
     });
   };
 
-  // Insights is Enterprise: without it, Find patterns opens its gate rather
-  // than reading the rows first.
-  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const findPatterns =
     unit === "spans" || !tableTotal || !question
       ? null
@@ -1726,6 +1739,23 @@ export default function AskRunView({
             )}
           </Box>
         )}
+        {/* The split waits for the first answer: before a row is stored
+            neither side has anything to compare. */}
+        {runSplit &&
+          question &&
+          split?.answered > 0 &&
+          !failedBeforeAnswering && (
+            <AskChartBoundary name="Split" resetKey={summary}>
+              <SplitBars
+                split={summary?.split}
+                question={question}
+                by={runSplit.by}
+                label={runSplit.label}
+                unit={unit}
+                bad={runSplit.bad}
+              />
+            </AskChartBoundary>
+          )}
         <StatusLine run={run} unit={unit} creating={creating} />
         {failedBeforeAnswering && (
           <Alert
@@ -1928,7 +1958,12 @@ export default function AskRunView({
         ) : (
           <>
             <AskChartBoundary name="Timeline" resetKey={summary}>
-              <AskTimeline {...chartProps} />
+              <AskTimeline
+                {...chartProps}
+                releases={releases}
+                projectId={projectId}
+                taskId={run.taskId}
+              />
             </AskChartBoundary>
             <AskChartBoundary name="Patterns" resetKey={summary}>
               <AskPatterns
@@ -2118,4 +2153,14 @@ AskRunView.propTypes = {
   onDeleted: PropTypes.func,
   // Keep answering saved a live task.
   onLiveSaved: PropTypes.func,
+  // The split a run asked from a change explanation reads its answers by:
+  // {by, value?, at?, label, bad?}. Its counts come in the summary's
+  // `split`.
+  runSplit: PropTypes.shape({
+    by: PropTypes.oneOf(["prompt_version", "model", "window"]).isRequired,
+    value: PropTypes.string,
+    at: PropTypes.string,
+    label: PropTypes.string.isRequired,
+    bad: PropTypes.string,
+  }),
 };

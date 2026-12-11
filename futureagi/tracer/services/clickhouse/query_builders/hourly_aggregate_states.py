@@ -111,8 +111,11 @@ def hourly_aggregate_state_source(
 
     Args:
         project_predicate: A code-owned project scope, e.g.
-            ``project_id = %(project_id)s`` or ``project_id IN %(project_ids)s``.
-            No request value is interpolated here by any caller.
+            ``project_id = %(project_id)s`` or ``project_id IN %(project_ids)s``,
+            optionally ANDed with row filters whose keys and values are bound
+            parameters. No request value is interpolated here by any caller.
+            A filter on a column outside the projection key stops the whole
+            hours matching the projection, so both halves then read raw rows.
         table: Physical span table. Only the default carries the projections.
         start_param: Name of the inclusive window-start query parameter.
         end_param: Name of the exclusive window-end query parameter.
