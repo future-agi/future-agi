@@ -119,8 +119,13 @@ class SignedSafeCacheSerializer(BaseSerializer):
                 EOFError,
                 AttributeError,
                 ImportError,
+                ModuleNotFoundError,
                 TypeError,
                 ValueError,
+                KeyError,
+                IndexError,
+                OSError,
+                RecursionError,
             ):
                 logger.warning("redis_cache_signed_payload_unreadable")
                 return None
