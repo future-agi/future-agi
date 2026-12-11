@@ -31,8 +31,10 @@ def _is_effective_cloud(deployment: str | None) -> bool:
         from ee.usage.deployment import _validate_cloud_secret
     except ImportError:
         return False
-    secret = os.environ.get("CLOUD_DEPLOYMENT_SECRET") or getattr(
-        settings, "CLOUD_DEPLOYMENT_SECRET", ""
+    secret = str(
+        os.environ.get("CLOUD_DEPLOYMENT_SECRET")
+        or getattr(settings, "CLOUD_DEPLOYMENT_SECRET", "")
+        or ""
     )
     if _validate_cloud_secret(secret):
         return True
