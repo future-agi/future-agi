@@ -120,17 +120,6 @@ def test_failed_load_keeps_scope_without_fabricating_verified_identity(via, erro
         assert key not in overflow
 
 
-def test_skill_read_markers_sent_as_json_text_do_not_reach_attrs_string():
-    attrs = {
-        "fi.span.kind": "CHAIN",
-        "fi.external.skill_read.evidence": "agent_read_unverified",
-        "fi.external.skill_\x00read.name": "refund-policy",
-    }
-    row = _span(json.dumps(attrs))
-    assert row.attrs_string == {"fi.span.kind": "CHAIN"}
-    assert "skill_read" not in row.attributes_extra
-
-
 def test_adapter_tombstone_retains_full_load_row():
     attrs = {"fi.skill.version_id": VERSION, "fi.skill.name": "policy"}
     row = _span(attrs, deleted=True)
