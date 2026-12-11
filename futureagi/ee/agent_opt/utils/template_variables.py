@@ -223,9 +223,7 @@ def validate_jinja_template(
 
     def program(prompt):
         return [
-            (kind, value)
-            for _, kind, value in env.lex(prompt)
-            if kind not in ignored
+            (kind, value) for _, kind, value in env.lex(prompt) if kind not in ignored
         ]
 
     try:

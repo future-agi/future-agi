@@ -11,18 +11,18 @@ Covers:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 from ee.voice.temporal.types.phone_number_dispatcher import (
     ActivePhoneNumber,
     PhoneNumberDispatcherState,
     PhoneNumberReleaseSignal,
     PhoneNumberRequest,
 )
+from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 
 # =============================================================================
 # Helpers
@@ -374,7 +374,6 @@ class TestPhoneNumberDispatcherStaleReaper:
     @pytest.mark.asyncio
     async def test_reap_stale_releases_phone_from_db(self):
         """Stale reaper calls release_phone_number activity for acquired phones."""
-        import temporalio.workflow as wf_mod
 
         now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=timezone.utc)
         with (
@@ -826,7 +825,9 @@ class TestSyncAvailablePhoneNumbers:
                 mock_model,
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import sync_available_phone_numbers
+            from ee.voice.temporal.activities.voice_small import (
+                sync_available_phone_numbers,
+            )
 
             count = await sync_available_phone_numbers()
 
@@ -855,7 +856,9 @@ class TestSyncAvailablePhoneNumbers:
                 mock_model,
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import sync_available_phone_numbers
+            from ee.voice.temporal.activities.voice_small import (
+                sync_available_phone_numbers,
+            )
 
             count = await sync_available_phone_numbers()
 
@@ -923,9 +926,9 @@ class TestAcquireAndSignalBatchNoRelease:
             # Verify NO signal was sent to the dispatcher
             for call_args in mock_client.get_workflow_handle.call_args_list:
                 handle_id = call_args[0][0] if call_args[0] else ""
-                assert (
-                    handle_id != "phone-number-dispatcher-singleton"
-                ), "Batch activity should NOT signal the dispatcher for failed grants"
+                assert handle_id != "phone-number-dispatcher-singleton", (
+                    "Batch activity should NOT signal the dispatcher for failed grants"
+                )
 
     @pytest.mark.asyncio
     async def test_releases_phone_from_db_when_signal_fails(self):
@@ -1104,7 +1107,9 @@ class TestReleasePhoneNumberSlotActivity:
                 new=AsyncMock(return_value=mock_client),
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import release_phone_number_slot
+            from ee.voice.temporal.activities.voice_small import (
+                release_phone_number_slot,
+            )
 
             await release_phone_number_slot(input_data)
 
@@ -1125,7 +1130,9 @@ class TestReleasePhoneNumberSlotActivity:
                 new=AsyncMock(side_effect=Exception("Connection failed")),
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import release_phone_number_slot
+            from ee.voice.temporal.activities.voice_small import (
+                release_phone_number_slot,
+            )
 
             with pytest.raises(Exception, match="Connection failed"):
                 await release_phone_number_slot(input_data)

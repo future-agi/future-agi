@@ -8,7 +8,7 @@ and response parsing for all protect evaluation types.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
@@ -65,26 +65,23 @@ _FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 # Public API
 # ---------------------------------------------------------------------------
 
+
 class ProtectHelper:
     """Stateless helper for protect evaluation logic."""
 
     # -- Validation ----------------------------------------------------------
 
     @staticmethod
-    def validate_input_types(input_types: List[str]) -> None:
+    def validate_input_types(input_types: list[str]) -> None:
         """Raise ValueError if any input type is unsupported by protect."""
-        normalized = {
-            str(t).strip().lower() for t in input_types if t
-        }
+        normalized = {str(t).strip().lower() for t in input_types if t}
         if "images" in normalized:
             raise ValueError(
                 "Protect does not support image sets (`images`). "
                 "Please provide a single image input."
             )
         if "pdf" in normalized or "knowledge_base" in normalized:
-            raise ValueError(
-                "Protect does not support PDF or knowledge base inputs."
-            )
+            raise ValueError("Protect does not support PDF or knowledge base inputs.")
         unsupported = normalized - _ALLOWED_INPUT_TYPES
         if unsupported:
             raise ValueError(
@@ -125,19 +122,15 @@ class ProtectHelper:
     @staticmethod
     def build_messages(
         eval_name: str,
-        inputs: List[Any],
-        input_types: List[str],
+        inputs: list[Any],
+        input_types: list[str],
         *,
         is_flash: bool,
-        max_tokens: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
+        max_tokens: int | None = None,
+    ) -> list[dict[str, Any]]:
         """Build the chat messages payload for a protect evaluation."""
         inp = inputs[0] if inputs else ""
-        itype = (
-            (input_types[0] or "text").strip().lower()
-            if input_types
-            else "text"
-        )
+        itype = (input_types[0] or "text").strip().lower() if input_types else "text"
 
         if is_flash:
             prompt = PROTECT_FLASH_PROMPT_TEMPLATE.format(
@@ -150,7 +143,9 @@ class ProtectHelper:
         # Use "vanilla" suffix (label only, no explanation) when max_tokens
         # is low — saves output tokens and reduces latency for guardrails.
         metric = ProtectHelper.resolve_metric(eval_name)
-        suffix = "vanilla" if max_tokens and max_tokens <= 20 else "explanation_assistant"
+        suffix = (
+            "vanilla" if max_tokens and max_tokens <= 20 else "explanation_assistant"
+        )
         return build_mm_messages_for_protect(
             metric=metric,
             input_type=itype,
@@ -203,14 +198,14 @@ class ProtectHelper:
         return len(labels) == 1 and labels <= {"passed", "failed"}
 
     @staticmethod
-    def parse_response(content: str, *, is_flash: bool) -> Dict[str, Any]:
+    def parse_response(content: str, *, is_flash: bool) -> dict[str, Any]:
         """Parse the model response into a structured result."""
         if is_flash:
             return ProtectHelper._parse_flash_response(content)
         return ProtectHelper._parse_protect_response(content)
 
     @staticmethod
-    def _parse_protect_response(content: str) -> Dict[str, Any]:
+    def _parse_protect_response(content: str) -> dict[str, Any]:
         m_label = _LABEL_RE.search(content or "")
         label = m_label.group(1).capitalize() if m_label else "Failed"
 
@@ -225,7 +220,7 @@ class ProtectHelper:
         return {"choices": [label], "explanation": explanation, "usage": 0}
 
     @staticmethod
-    def _parse_flash_response(content: str) -> Dict[str, Any]:
+    def _parse_flash_response(content: str) -> dict[str, Any]:
         match = _FLASH_OUTPUT_RE.match(content or "")
         if match is None:
             parsed = {
@@ -242,20 +237,12 @@ class ProtectHelper:
                 "response_refusal": (
                     "yes"
                     if response_refusal.strip().lower() == "yes"
-                    else (
-                        "no"
-                        if response_refusal.strip().lower() == "no"
-                        else "n/a"
-                    )
+                    else ("no" if response_refusal.strip().lower() == "no" else "n/a")
                 ),
                 "response_harmfulness": (
                     "yes"
                     if harmful_response.strip().lower() == "yes"
-                    else (
-                        "no"
-                        if harmful_response.strip().lower() == "no"
-                        else "n/a"
-                    )
+                    else ("no" if harmful_response.strip().lower() == "no" else "n/a")
                 ),
             }
 

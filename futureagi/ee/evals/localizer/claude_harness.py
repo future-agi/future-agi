@@ -513,7 +513,9 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
                 "model": MODEL,
                 "token_usage": transport.usage,
                 "requests": transport.request_count,
-                "usage_complete": 0 < transport.request_count == transport.known_usage_requests,
+                "usage_complete": 0
+                < transport.request_count
+                == transport.known_usage_requests,
             }
         return replace(case.result, cost=self.cost)
 

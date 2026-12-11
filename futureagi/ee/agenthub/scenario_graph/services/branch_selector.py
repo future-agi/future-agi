@@ -5,7 +5,7 @@ Replaces ESA methods: _select_branches, _filter_branches_with_llm, process_branc
 
 import random
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import structlog
 
@@ -15,10 +15,10 @@ logger = structlog.get_logger(__name__)
 
 
 def select_branches(
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     needed: int,
-    custom_instruction: Optional[str] = None,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    custom_instruction: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Select branches for case generation.
 
     If custom_instruction is provided and there are more branches than needed,
@@ -52,10 +52,10 @@ def select_branches(
 
 
 def _filter_branches_with_llm(
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     needed: int,
     custom_instruction: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Use LLM to select the most relevant branches based on custom instruction.
 
     Falls back to random sampling on LLM failure.
@@ -90,9 +90,7 @@ def _filter_branches_with_llm(
         if indices:
             return [branches_metadata[i] for i in indices]
         else:
-            return random.sample(
-                branches_metadata, min(needed, len(branches_metadata))
-            )
+            return random.sample(branches_metadata, min(needed, len(branches_metadata)))
     except Exception:
         logger.exception("LLM branch filtering failed, falling back to random sample")
         return random.sample(branches_metadata, min(needed, len(branches_metadata)))

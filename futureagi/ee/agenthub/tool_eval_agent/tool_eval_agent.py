@@ -27,7 +27,12 @@ try:
     from ee.voice.services.types.voice import TranscriptMessage
 except ImportError:
     TranscriptMessage = None
-from ee.agenthub.tool_eval_agent.adapters import is_stored_tool_activity, is_stored_tool_result, stored_tool_call_function, stored_tool_result_call_id
+from ee.agenthub.tool_eval_agent.adapters import (
+    is_stored_tool_activity,
+    is_stored_tool_result,
+    stored_tool_call_function,
+    stored_tool_result_call_id,
+)
 
 logger = structlog.get_logger(__name__)
 

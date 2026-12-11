@@ -25,7 +25,6 @@ the eval project guard only tests for a PG row with an ``Exists`` subquery).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
 from dataclasses import dataclass
 from types import SimpleNamespace
 

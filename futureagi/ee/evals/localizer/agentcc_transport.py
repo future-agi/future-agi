@@ -285,7 +285,10 @@ class AgentCCTransport:
                                 # message_start output is provisional; only the
                                 # delta reports cumulative generated tokens.
                                 counters = value.get("usage")
-                                final_output_reported = isinstance(counters, dict) and "output_tokens" in counters
+                                final_output_reported = (
+                                    isinstance(counters, dict)
+                                    and "output_tokens" in counters
+                                )
                             line = "data: " + json.dumps(value)
                         except json.JSONDecodeError:
                             pass
@@ -316,7 +319,10 @@ class AgentCCTransport:
         finally:
             if is_completion:
                 known = final_output_reported
-                for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")):
+                for source, target in (
+                    ("input_tokens", "prompt_tokens"),
+                    ("output_tokens", "completion_tokens"),
+                ):
                     count = usage.get(source)
                     if type(count) is int and count >= 0:
                         self.usage[target] += count  # retain the observed subtotal

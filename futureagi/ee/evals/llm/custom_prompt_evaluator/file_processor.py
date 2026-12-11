@@ -7,9 +7,9 @@ For PDF/doc URLs: text extracted and injected into the prompt
 """
 
 import mimetypes
-import structlog
-from typing import Optional
 from urllib.parse import urlparse
+
+import structlog
 
 from tfc.utils.ssrf_guard import safe_fetch
 
@@ -29,9 +29,15 @@ def classify_url(url: str) -> str:
 
     url_lower = parsed.path.lower()
 
-    if any(url_lower.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")):
+    if any(
+        url_lower.endswith(ext)
+        for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
+    ):
         return "image"
-    if any(url_lower.endswith(ext) for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")):
+    if any(
+        url_lower.endswith(ext)
+        for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")
+    ):
         return "audio"
     if url_lower.endswith(".pdf"):
         return "pdf"
@@ -75,10 +81,12 @@ def process_file_urls(file_urls: list[str]) -> dict:
         file_type = classify_url(url)
 
         if file_type == "image":
-            image_blocks.append({
-                "type": "image_url",
-                "image_url": {"url": url},
-            })
+            image_blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": url},
+                }
+            )
 
         elif file_type == "audio":
             # For audio: note in context that audio URL is available
@@ -116,10 +124,11 @@ def process_file_urls(file_urls: list[str]) -> dict:
     }
 
 
-def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
+def _extract_pdf_text(url: str, max_chars: int = 10000) -> str | None:
     """Extract text from a PDF URL (SSRF-guarded, size-capped)."""
     try:
         import io
+
         response = safe_fetch(
             url,
             method="GET",
@@ -133,6 +142,7 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         # Try PyPDF2/pypdf
         try:
             from pypdf import PdfReader
+
             reader = PdfReader(io.BytesIO(pdf_bytes))
             text = ""
             for page in reader.pages[:20]:  # Max 20 pages
@@ -146,6 +156,7 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         # Fallback: try pdfminer
         try:
             from pdfminer.high_level import extract_text as pdfminer_extract
+
             text = pdfminer_extract(io.BytesIO(pdf_bytes), maxpages=20)
             return text[:max_chars] if text.strip() else None
         except ImportError:
@@ -159,7 +170,7 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         return None
 
 
-def _fetch_text_content(url: str, max_chars: int = 10000) -> Optional[str]:
+def _fetch_text_content(url: str, max_chars: int = 10000) -> str | None:
     """Fetch plain text content from an HTTP(S) URL (SSRF-guarded, size-capped)."""
     try:
         response = safe_fetch(

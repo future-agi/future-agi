@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     ManagedGatewayRequiredError,

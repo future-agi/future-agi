@@ -9,10 +9,9 @@ Thresholds are calibrated to the evaluator's Turing models
 """
 
 import json
-from typing import Iterable, List, Tuple
+from typing import Iterable
 
 from ee.falcon_ai.context_manager import ContextManager
-
 
 # ── Char-to-token ratio (single source of truth) ─────────────────────────
 #
@@ -31,8 +30,8 @@ CHARS_PER_TOKEN = ContextManager.CHARS_PER_TOKEN  # 3.5
 #   Soft = matches falcon_ai's COMPACTION_TOKEN_THRESHOLD (80K).
 #   Hard = matches falcon_ai's MAX_HISTORY_TOKENS (120K).
 #   Guard = soft-fail ceiling; L4 stashes a marker and lets the call through.
-BUDGET_DEFAULT_SOFT = ContextManager.COMPACTION_TOKEN_THRESHOLD   # 80_000
-BUDGET_DEFAULT_HARD = ContextManager.MAX_HISTORY_TOKENS           # 120_000
+BUDGET_DEFAULT_SOFT = ContextManager.COMPACTION_TOKEN_THRESHOLD  # 80_000
+BUDGET_DEFAULT_HARD = ContextManager.MAX_HISTORY_TOKENS  # 120_000
 BUDGET_DEFAULT_GUARD = 180_000
 
 # Higher-capacity internal variant for audio / PDF evals.
@@ -67,7 +66,7 @@ PER_MESSAGE_CHARS_CAP = 80_000  # ~23K tokens at char/3.5
 COMPACTION_INPUT_CAP_CHARS = 200_000
 
 
-def budgets_for_model(model_name: str) -> Tuple[int, int, int]:
+def budgets_for_model(model_name: str) -> tuple[int, int, int]:
     """Return ``(soft, hard, guard)`` thresholds for a Turing model."""
     name = (model_name or "").lower()
     if name.endswith("_xl"):
@@ -76,6 +75,7 @@ def budgets_for_model(model_name: str) -> Tuple[int, int, int]:
 
 
 # ── Token estimation (multimodal-aware) ──────────────────────────────────
+
 
 def content_tokens(content) -> int:
     """Estimate tokens for any content shape: None / str / list of parts /
@@ -103,7 +103,9 @@ def content_tokens(content) -> int:
                 total += EST_TOKENS_PER_FILE_PART
             else:
                 try:
-                    total += max(0, int(len(json.dumps(part, default=str)) / CHARS_PER_TOKEN))
+                    total += max(
+                        0, int(len(json.dumps(part, default=str)) / CHARS_PER_TOKEN)
+                    )
                 except (TypeError, ValueError):
                     total += max(0, int(len(str(part)) / CHARS_PER_TOKEN))
         return total
@@ -166,12 +168,12 @@ def has_media(msg) -> bool:
 
 # ── Anchor / middle / recent partition ───────────────────────────────────
 
-KEEP_RECENT_PAIRS = 4   # last N assistant→tool pairs preserved verbatim
+KEEP_RECENT_PAIRS = 4  # last N assistant→tool pairs preserved verbatim
 
 
 def split_messages(
-    messages: List,
-) -> Tuple[List, List, List]:
+    messages: list,
+) -> tuple[list, list, list]:
     """Partition into ``(anchors, middle, recent)``.
 
     Anchors are the leading run of ``system`` messages plus the first

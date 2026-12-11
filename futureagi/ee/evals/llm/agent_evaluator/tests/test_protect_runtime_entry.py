@@ -9,7 +9,6 @@ default to Failed and Protect Flash to Passed.
 No model is called: the gateway completion is replaced by a fake response.
 """
 
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 

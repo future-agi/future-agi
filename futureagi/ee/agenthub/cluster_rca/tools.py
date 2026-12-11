@@ -41,7 +41,6 @@ synthesis, persisted run) IS typed — see types.py.
 
 from typing import Any
 
-
 FILTER_DSL_NOTE = (
     "Filter is a flat dict. Bare values mean equality; operator dicts unlock "
     "comparisons: {key: value}, {key: {gt|gte|lt|lte|in|not_in|contains|"
@@ -105,7 +104,8 @@ CLUSTER_RCA_TOOLS = [
             "description": (
                 "Full-text search across entities (kevinified text, span attributes, "
                 "error messages, scanner briefs). Returns "
-                "{items: [{id, snippet, ...}], total_count, has_more}. " + FILTER_DSL_NOTE
+                "{items: [{id, snippet, ...}], total_count, has_more}. "
+                + FILTER_DSL_NOTE
             ),
             "parameters": {
                 "type": "object",
