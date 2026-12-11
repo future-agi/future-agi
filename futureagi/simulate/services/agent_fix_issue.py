@@ -10,6 +10,7 @@ launch's own rules, and a refusal becomes the job's ending.
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -38,6 +39,7 @@ from simulate.selectors.agent_fix import (
     default_max_minutes,
     environment_variations_blocker,
     fewest_failing_cases,
+    org_epoch_admission_blocker,
     scenario_results,
 )
 from simulate.selectors.agent_fix_issue import (
@@ -642,6 +644,12 @@ def _run(
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := org_epoch_admission_blocker(
+            environment.organization_id,
+            requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
+            consume_rate=False,
+        ):
+            raise blocked
         if added:
             add_to_suite(
                 locked.evidence_import,
