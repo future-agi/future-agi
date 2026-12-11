@@ -100838,16 +100838,24 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
 the cases that pairing can measure. Nothing is built.
  */
 
+export const simulateApiHarnessReleasesFitBodyProgressIdMax = 64;
+
+export const simulateApiHarnessReleasesFitBodyProgressIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,64}$",
+);
+
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
   progress_id: zod
     .string()
-    .uuid()
+    .min(1)
+    .max(simulateApiHarnessReleasesFitBodyProgressIdMax)
+    .regex(simulateApiHarnessReleasesFitBodyProgressIdRegExp)
     .optional()
     .describe(
-      "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`).",
+      "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
     ),
 });
 

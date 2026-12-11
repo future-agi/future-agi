@@ -94389,26 +94389,19 @@ export type simulateApiHarnessReleasesFitFitProgressResponse200 = {
   status: 200;
 };
 
-export type simulateApiHarnessReleasesFitFitProgressResponse404 = {
-  data: ApiTextErrorResponseApi;
-  status: 404;
-};
-
 export type simulateApiHarnessReleasesFitFitProgressResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type simulateApiHarnessReleasesFitFitProgressResponseSuccess =
   simulateApiHarnessReleasesFitFitProgressResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessReleasesFitFitProgressResponseError = (
-  | simulateApiHarnessReleasesFitFitProgressResponse404
-  | simulateApiHarnessReleasesFitFitProgressResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
+export type simulateApiHarnessReleasesFitFitProgressResponseError =
+  simulateApiHarnessReleasesFitFitProgressResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
 
 export type simulateApiHarnessReleasesFitFitProgressResponse =
   | simulateApiHarnessReleasesFitFitProgressResponseSuccess

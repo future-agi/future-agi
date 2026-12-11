@@ -45318,9 +45318,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/HarnessReleaseFitProgress",
           },
-          404: {
-            $ref: "#/definitions/ApiTextErrorResponse",
-          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -92718,9 +92715,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         progress_id: {
           title: "Progress id",
           description:
-            "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`).",
+            "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
           type: "string",
-          format: "uuid",
+          pattern: "^[A-Za-z0-9_-]{1,64}$",
+          maxLength: 64,
+          minLength: 1,
         },
       },
     },
