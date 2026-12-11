@@ -450,7 +450,7 @@ export default function FixFinishedView({
             <CandidatesTable key={fix.id} fix={fix} />
             {/* Every candidate's target pass rate, until the design's
                 All measurements view replaces it. */}
-            <Box sx={{ mt: 3 }}>
+            <Box sx={{ mt: 2 }}>
               <TrialChart candidates={trials} finished />
             </Box>
           </>

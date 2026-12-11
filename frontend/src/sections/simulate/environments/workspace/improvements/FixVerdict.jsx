@@ -411,7 +411,7 @@ export default function FixVerdict({ fix }) {
   return (
     <Box
       sx={{
-        mb: 3,
+        mb: 1.5,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",

@@ -29,7 +29,7 @@ export default function FinishedDiagnosis({
     return (
       <Typography
         data-testid="finished-diagnosis"
-        sx={{ ...line, ...(embedded ? {} : { mb: 2 }) }}
+        sx={{ ...line, ...(embedded ? {} : { mb: 1.5 }) }}
       >
         The diagnosis named no single cause, so the candidates started from the
         failures.
@@ -39,7 +39,7 @@ export default function FinishedDiagnosis({
   return (
     <Box
       data-testid="finished-diagnosis"
-      sx={{ ...(embedded ? {} : { mb: 2 }), minWidth: 0 }}
+      sx={{ ...(embedded ? {} : { mb: 1.5 }), minWidth: 0 }}
     >
       <ButtonBase
         aria-expanded={open}
