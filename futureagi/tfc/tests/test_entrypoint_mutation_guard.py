@@ -822,3 +822,96 @@ def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
     # Stopped at the deadline (2 s, counted in whole seconds), well before the
     # stub would have finished on its own (15 s).
     assert 1 <= elapsed < 8
+
+
+def _collect_static_source() -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("collect_static() {")
+    end = source.index("# Function to validate Django settings", start)
+    return source[start:end]
+
+
+def _run_collect_static(
+    *,
+    marker: Path,
+    static_dir: Path,
+    python_exit: int = 0,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            f'STATIC_COLLECTED_MARKER="{marker}"\n'
+            f'STATIC_ROOT_DIR="{static_dir}"\n'
+            f'python() {{ echo "CALL:python $*"; return {python_exit}; }}\n'
+            f"{_collect_static_source()}\n"
+            "collect_static\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_collect_static_skips_when_marker_and_nonempty_static_dir_exist(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "admin.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "skipping collectstatic" in completed.stdout
+    assert "CALL:python" not in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_empty_despite_marker(tmp_path):
+    # Fail-safe for an empty volume or bind mount placed over STATIC_ROOT.
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_missing_despite_marker(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "missing-static"
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_marker_is_missing_even_if_static_dir_populated(
+    tmp_path,
+):
+    marker = tmp_path / "missing-marker"
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "stale.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
+    dockerfile = (ENTRYPOINT.parent / "Dockerfile.oss").read_text()
+
+    assert 'if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then' in dockerfile
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in dockerfile
+    assert "python manage.py collectstatic --noinput --clear -v 0" in dockerfile
+    assert "touch /etc/futureagi/static-collected" in dockerfile
+    assert "find tfc/logs logs -mindepth 1 -delete" in dockerfile
+    assert "chown -R appuser:appuser static" in dockerfile

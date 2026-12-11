@@ -766,7 +766,7 @@ def run_eval_func(
                 )
                 api_call_log_row.config = json.dumps(current_config, default=str)
                 api_call_log_row.save()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort record of a failure
             # Raised while handling the run's failure: a rendered traceback
             # would quote the run's exception too, so log classes and frames.
             logger.error(

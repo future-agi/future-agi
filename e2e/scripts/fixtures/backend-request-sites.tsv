@@ -14,7 +14,9 @@ flows/agents/call-log-eval-columns.spec.ts	factory req=request	1	collector
 flows/agents/iterate-trace-in-playground.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
 flows/agents/mcp-archive-and-github-tools.spec.ts	attached page.request	1	collector
 flows/alerts/view-trace-scoping.spec.ts	factory req=request	1	collector
-flows/annotations/catalog-score-lifecycle.spec.ts	binding page,request,actor,probe	1	backendRequestContext
+flows/annotations/catalog-score-lifecycle-span.spec.ts	binding browser,page,request,actor,probe	1	backendRequestContext
+flows/annotations/catalog-score-lifecycle.parts.ts	factory extraContext=browser	1	browser; not an API context
+flows/annotations/catalog-score-lifecycle.spec.ts	binding browser,page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	send request.post expiredSnooze	1	reviewed first-hop expression
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
@@ -61,6 +63,7 @@ flows/error-feed/slack-integration-management.spec.ts	send req.get install.resul
 flows/error-feed/trigger-matrix.spec.ts	factory req=request	1	Slack first hop; backend callback is a redirect + collector
 flows/error-feed/trigger-matrix.spec.ts	send req.get `${E2E.slackMockUrl}/messages`	1	reviewed first-hop expression
 flows/error-feed/trigger-matrix.spec.ts	send req.get install.result.authorization_url	1	reviewed first-hop expression
+flows/evals/catalog-result-types.spec.ts	factory extraContext=browser	1	browser; not an API context
 flows/evals/catalog-result-types.spec.ts	factory req=request	1	collector
 flows/evals/choice-catalog.spec.ts	factory req=request	1	collector
 flows/evals/cohort-sampling.spec.ts	factory req=request	1	collector
@@ -122,7 +125,7 @@ flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,a
 flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
-flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
+flows/observe/openrouter-usage.parts.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates-session-user-compare.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates-trace-span.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
@@ -252,6 +255,7 @@ lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression
 lib/key-administrator.ts	factory req=request	1	ApiClient
 lib/licensed-customer.ts	factory req=pwRequest	1	ApiClient
+lib/licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/mock-model-fixtures.ts	factory req=request	1	ApiClient
 lib/otlp-delivery.ts	send req.post url	1	reviewed first-hop expression
 lib/page-sign-in.ts	factory req=request	1	ApiClient

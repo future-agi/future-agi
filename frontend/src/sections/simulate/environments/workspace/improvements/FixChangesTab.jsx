@@ -1,8 +1,9 @@
-import { alpha } from "@mui/material/styles";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import { Box, Button, Stack, Typography } from "@mui/material";
 
+import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import {
   fetchCandidatePatch,
@@ -12,13 +13,6 @@ import {
 import { downloadText } from "./downloadText";
 import { winnerOf } from "./fixRunView";
 import { parseDiff } from "./parseDiff";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-
-const mono = {
-  fontFamily: "ui-monospace, Menlo, monospace",
-  fontSize: 12.5,
-  lineHeight: "20px",
-};
 
 function DiffLine({ line }) {
   const add = line.type === "add";
@@ -28,19 +22,19 @@ function DiffLine({ line }) {
       direction="row"
       sx={{
         bgcolor: add
-          ? alpha(BUILD_TONES.green, 0.1)
+          ? "status.success.bg"
           : remove
-            ? alpha(BUILD_TONES.red, 0.1)
+            ? "status.danger.bg"
             : "transparent",
       }}
     >
       <Box
         sx={{
-          ...mono,
+          typography: "code_md",
           width: 24,
           flexShrink: 0,
           textAlign: "center",
-          color: "text.disabled",
+          color: "text.tertiary",
         }}
       >
         {add ? "+" : remove ? "−" : ""}
@@ -48,10 +42,9 @@ function DiffLine({ line }) {
       <Typography
         component="span"
         sx={{
-          ...mono,
+          typography: "code_md",
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
-          textDecoration: remove ? "line-through" : "none",
           color: remove ? "text.secondary" : "text.primary",
         }}
       >
@@ -71,7 +64,12 @@ export default function FixChangesTab({ fix, candidateId }) {
   // The trial "Review Trial N" asked for, else the winner.
   const picked = candidateId || winnerOf(fix)?.id || trials[0]?.id;
   const candidate = trials.find((c) => c.id === picked);
-  const { data: patch, isLoading } = useQuery({
+  const {
+    data: patch,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["agent-fix-run-patch", fix.id, picked],
     queryFn: () => fetchCandidatePatch(fix.id, picked),
     enabled: !!picked,
@@ -95,9 +93,14 @@ export default function FixChangesTab({ fix, candidateId }) {
         )}
       </Stack>
       {isLoading && (
-        <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
-          Loading the change…
-        </Typography>
+        <ContentSkeleton variant="panel" label="Loading the change" />
+      )}
+      {isError && (
+        <ErrorState
+          title="Could not load the change"
+          detail="The candidate itself is unaffected."
+          onRetry={() => refetch()}
+        />
       )}
       <Stack spacing={1.5}>
         {files.map((f) => (
@@ -112,10 +115,10 @@ export default function FixChangesTab({ fix, candidateId }) {
           >
             <Typography
               sx={{
-                ...mono,
+                typography: "code_md",
                 px: 1.5,
                 py: 0.75,
-                fontWeight: 600,
+                fontWeight: 400,
                 borderBottom: "1px solid",
                 borderColor: "divider",
               }}

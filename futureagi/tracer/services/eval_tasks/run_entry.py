@@ -122,7 +122,7 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
             # Bubble it to the activity so its bounded retry policy can retry the
             # same still-RUNNING entry instead of freezing a transient miss.
             raise
-        except Exception as e:  # Every failure becomes a terminal state.
+        except Exception as e:  # noqa: BLE001 - every failure becomes a terminal state
             skipped_reason = getattr(e, "skipped_reason", None)
             if skipped_reason:
                 landed = mark_terminal(

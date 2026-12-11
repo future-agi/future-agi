@@ -16,6 +16,7 @@ from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
+from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
@@ -229,6 +230,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("cost_tracking")
         )
         data["cache"] = normalize_cache_config(data.get("cache"))
+        # Saved MCP server credentials read as the placeholder, for every role.
+        data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
         data["guardrails"] = normalize_saved_guardrail_settings(

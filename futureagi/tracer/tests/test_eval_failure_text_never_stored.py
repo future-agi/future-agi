@@ -508,8 +508,7 @@ def test_a_voice_call_log_parse_error_logs_no_payload_text(mocker):
     from tracer.utils.eval import _voice_call_log
 
     mocker.patch(
-        "tracer.services.observability_providers."
-        "ObservabilityService.process_raw_logs",
+        "tracer.services.observability_providers.ObservabilityService.process_raw_logs",
         side_effect=ValueError(f"bad startedAt '{PHONE}'"),
     )
     span = SimpleNamespace(id="span-voice-1", provider="vapi")
@@ -597,9 +596,7 @@ def assert_fixed_composite_row(row):
     assert PROVIDER_MARKER not in repr(row)
 
 
-def test_a_failed_span_composite_row_holds_the_fixed_reason(
-    mocker, failing_composite
-):
+def test_a_failed_span_composite_row_holds_the_fixed_reason(mocker, failing_composite):
     from tracer.utils import eval as eval_module
 
     config = MagicMock()
@@ -616,9 +613,7 @@ def test_a_failed_span_composite_row_holds_the_fixed_reason(
     assert PROVIDER_MARKER not in repr(logs)
 
 
-def test_a_failed_trace_composite_row_holds_the_fixed_reason(
-    mocker, failing_composite
-):
+def test_a_failed_trace_composite_row_holds_the_fixed_reason(mocker, failing_composite):
     from tracer.utils import eval as eval_module
 
     with capture_logs() as logs:

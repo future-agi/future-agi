@@ -14,7 +14,6 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import pytest
 from structlog.testing import capture_logs
 
 import model_hub.views.eval_runner as runner_module
@@ -67,9 +66,7 @@ def test_a_failed_dataset_row_preview_records_and_returns_a_fixed_reason(
     monkeypatch.setattr(evals_module, "get_current_organization", lambda: None)
     monkeypatch.setattr(evals_module, "read_evaluation_column_types", lambda _: {})
     monkeypatch.setattr(evals_module, "read_evaluation_workspace", lambda _: None)
-    monkeypatch.setattr(
-        evals_module, "process_mapping", lambda *_a, **_kw: ([], [])
-    )
+    monkeypatch.setattr(evals_module, "process_mapping", lambda *_a, **_kw: ([], []))
     log = SimpleNamespace(config="{}", status="processing", save=MagicMock())
     runner = MagicMock()
     runner._handle_api_call.return_value = log

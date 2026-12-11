@@ -29,7 +29,9 @@ def _failure_message(error: BaseException) -> str:
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     cause = error.args[0] if error.args else None
-    return failed_evaluation_reason(cause if isinstance(cause, BaseException) else error)
+    return failed_evaluation_reason(
+        cause if isinstance(cause, BaseException) else error
+    )
 
 
 def _run_single_evaluation_sync(evaluation_id: str) -> dict:

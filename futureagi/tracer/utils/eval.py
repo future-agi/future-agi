@@ -981,7 +981,7 @@ def build_session_context(session) -> dict | None:
             "duration_seconds": duration,
             "traces": trace_summaries,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
             session_id=str(getattr(session, "id", None)),
@@ -1522,7 +1522,7 @@ def _execute_composite_on_span(
             "eval_type_id": None,
             "log_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "trace": observation_span.trace,
@@ -1654,7 +1654,7 @@ def _execute_composite_on_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
@@ -1788,7 +1788,7 @@ def _execute_composite_on_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
@@ -3315,6 +3315,7 @@ def _gated_span_attributes(span) -> dict:
     it, and its trace id, so a span of a trace another span of which links
     the call is gated as the trace detail gates it.
     """
+    from tracer.services.simulation_recordings import recording_resource_marks
     from tracer.utils.attribute_accessor import get_span_attributes
 
     span_attrs = get_span_attributes(span)
@@ -3325,6 +3326,9 @@ def _gated_span_attributes(span) -> dict:
         span_attrs,
         getattr(span, "metadata", None),
         trace_id=getattr(span, "trace_id", None),
+        span_resource=recording_resource_marks(
+            getattr(span, "resource_attributes", None)
+        ),
     )
     return served
 
@@ -3430,13 +3434,20 @@ def _prime_span_attributes_gate(spans) -> None:
     prime = getattr(gate, "prime", None)
     if prime is None:
         return
+    from tracer.services.simulation_recordings import recording_resource_marks
     from tracer.utils.attribute_accessor import get_span_attributes
 
     spans = list(spans)
+    # The mark and run fields of each span's resource attributes, which the
+    # gate reads and which are never served.
     prime(
         [get_span_attributes(span) for span in spans],
         [getattr(span, "metadata", None) for span in spans],
         [getattr(span, "trace_id", None) for span in spans],
+        [
+            recording_resource_marks(getattr(span, "resource_attributes", None))
+            for span in spans
+        ],
     )
 
 
