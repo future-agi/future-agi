@@ -553,6 +553,9 @@ def link_production_project(
     confirm_move: bool = False,
 ) -> Project | None:
     """Point any agent at an Observe project of its workspace, or clear the link."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
     with transaction.atomic():
         lock_org_project_links(agent_definition.organization_id)
         if project_id is None:
@@ -648,6 +651,18 @@ def link_production_project(
                 other, project_id=project.id, is_source=is_source_by_id[other.pk]
             )
         ]
+        # An environment decides its agent's production project, so no other agent
+        # takes that project from it, even with confirm_move.
+        managed = next(
+            (other for other in other_agents if environment_owned(other.pk)), None
+        )
+        if managed is not None:
+            raise HostedHarnessError(
+                "managed_by_environment",
+                f"That tracing project is linked to {managed.agent_name}, which an "
+                "environment manages; change it from there",
+                status_code=409,
+            )
         if other_agents:
             poller_owner = next(
                 (

@@ -2,7 +2,8 @@
 route, the operations update, the older version routes and a create that would
 change its production project all refuse it, so none rewrites its provider row in
 place, moves its versions or moves its production project. A re-connect that keeps
-its project still answers as connected."""
+its project still answers as connected. No other agent takes its production project,
+even with confirm_move."""
 
 import pytest
 from rest_framework import status
@@ -10,6 +11,8 @@ from rest_framework import status
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import link_production_project
 from simulate.services.voice_binding import MARKER
 from simulate.views import agent_definition as agent_definition_views
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
@@ -23,6 +26,10 @@ OPERATIONS = "/simulate/api/agent-definition-operations/"
 KEY = "first-example-value"
 ROTATED = "rotated-example-key"
 REFUSED = "An environment manages this agent; change it from there"
+TAKEN = (
+    "That tracing project is linked to support, which an environment manages; "
+    "change it from there"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -227,12 +234,12 @@ def _observe_project(agent, name):
     )
 
 
-def _linked_to(agent, project):
+def _linked_to(agent, project, *, enabled=True):
     """Make ``project`` the agent's production project, with its poller on it."""
     poller = ObservabilityProvider.objects.create(
         project=project,
         provider=ProviderChoices.VAPI,
-        enabled=True,
+        enabled=enabled,
         organization=agent.organization,
         workspace=agent.workspace,
     )
@@ -351,3 +358,99 @@ def test_naming_a_project_on_create_still_links_an_agent_no_environment_made(
     agent.refresh_from_db()
     poller.refresh_from_db()
     assert (agent.production_project_id, poller.project_id) == (second.id, second.id)
+
+
+def _other_agent(agent):
+    """An agent no environment made, beside ``agent``."""
+    return AgentDefinition.objects.create(
+        organization=agent.organization,
+        workspace=agent.workspace,
+        provider="vapi",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        agent_name="other",
+        description="Other settings",
+        contact_number="+12025550124",
+        inbound=True,
+    )
+
+
+def _take(auth_client, other, project, confirm_move=True):
+    """Edit ``other`` to use ``project`` as its production project."""
+    return auth_client.put(
+        f"{AGENTS}{other.id}/edit/",
+        {"production_project_id": str(project.id), "confirm_move": confirm_move},
+        format="json",
+    )
+
+
+def _poller(poller):
+    """The poller's project, and whether it is on and whether it was removed."""
+    poller.refresh_from_db()
+    return poller.project_id, poller.enabled, poller.deleted
+
+
+@pytest.mark.parametrize("confirm_move", [True, False])
+def test_another_agent_taking_the_project_of_an_agent_an_environment_made_is_refused(
+    auth_client, agent, checked, confirm_move
+):
+    # Its poller is off, so only the environment's ownership keeps the project.
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    other = _other_agent(agent)
+    before = _stored(agent, checked)
+
+    response = _take(auth_client, other, first, confirm_move)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
+    assert _stored(agent, checked) == before
+    assert _poller(poller) == (first.id, False, False)
+    other.refresh_from_db()
+    assert other.production_project_id is None
+
+
+def test_linking_another_agent_to_the_project_of_an_environment_agent_is_refused(
+    agent, checked, workspace
+):
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    other = _other_agent(agent)
+    before = _stored(agent, checked)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        link_production_project(
+            agent_definition=other,
+            project_id=first.id,
+            workspace=workspace,
+            confirm_move=True,
+        )
+
+    error = refused.value
+    assert (error.code, error.status_code) == ("managed_by_environment", 409)
+    assert _stored(agent, checked) == before
+    assert _poller(poller) == (first.id, False, False)
+    other.refresh_from_db()
+    assert other.production_project_id is None
+
+
+@pytest.mark.parametrize("owner", [None, "connected"])
+def test_another_agent_still_takes_the_project_of_an_agent_no_environment_made(
+    auth_client, agent, version, owner
+):
+    if owner is not None:
+        _owned_by(version, owner)
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first, enabled=False)
+    other = _other_agent(agent)
+
+    response = _take(auth_client, other, first)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    agent.refresh_from_db()
+    other.refresh_from_db()
+    assert agent.production_project_id is None
+    assert agent.observability_provider_id is None
+    assert other.production_project_id == first.id
+    # The move removes the poller that was off along with the link.
+    assert _poller(poller) == (first.id, False, True)
