@@ -1186,3 +1186,47 @@ def test_shared_issue_trace_and_sidebar_answer_503_not_not_found(
     for response in (trace_response, sidebar_response):
         assert response.status_code == 503
         assert response.headers.get("Retry-After") == retry_after
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_answers_503_through_the_trace_detail_read(monkeypatch):
+    """Through the real read: retrieve_trace_detail_ch raises
+    TraceDetailReadUnavailable from the trajectory error, and the shared
+    issue trace still answers that error's 503 with Retry-After, not 404."""
+    from rest_framework.test import APIRequestFactory
+
+    from tracer.models.shared_link import ResourceType
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.views import shared_link
+
+    link = SimpleNamespace(
+        id="link-1",
+        resource_type=ResourceType.ERROR_FEED_ISSUE.value,
+        resource_id="issue-1",
+        organization=None,
+        workspace=None,
+        created_by=None,
+    )
+    group = SimpleNamespace(project_id=PROJECT_ID)
+    monkeypatch.setattr(
+        shared_link, "_check_shared_link_access", lambda _request, _token: (link, None)
+    )
+    monkeypatch.setattr(
+        shared_link, "_shared_issue_scope", lambda *_a: ("c-1", [PROJECT_ID], group)
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        MagicMock,
+    )
+    read_state = Mock(
+        side_effect=TrajectoryHydrationUnavailable("items_not_yet_visible")
+    )
+    monkeypatch.setattr(trace_detail_reads, "trajectory_read_state", read_state)
+
+    response = shared_link.resolve_shared_issue_trace(
+        APIRequestFactory().get(f"/tracer/shared/t/traces/{TRACE_ID}/"), "t", TRACE_ID
+    )
+
+    read_state.assert_called_once()
+    assert response.status_code == 503
+    assert response["Retry-After"] == "5"

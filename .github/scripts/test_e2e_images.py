@@ -9,7 +9,6 @@ download-artifact step would put it.
 """
 
 import json
-import os
 import pathlib
 import shutil
 import subprocess
@@ -43,12 +42,24 @@ FRONTEND = {
 FAKE_DOCKER = textwrap.dedent(
     """\
     #!/usr/bin/env python3
-    import json, os, sys
+    import fcntl, json, os, sys, time
     state_path = os.environ["FAKE_STATE"]
-    state = json.load(open(state_path))
+    lock_file = open(state_path + ".lock", "a+")
     args = sys.argv[1:]
+    if args[0] == "load" and os.environ.get("FAKE_LOAD_DELAY"):
+        delay = float(os.environ["FAKE_LOAD_DELAY"])
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        state = json.load(open(state_path))
+        state["active_loads"] = state.get("active_loads", 0) + 1
+        state["max_active_loads"] = max(state.get("max_active_loads", 0), state["active_loads"])
+        json.dump(state, open(state_path, "w"))
+        fcntl.flock(lock_file, fcntl.LOCK_UN)
+        time.sleep(delay)
+    fcntl.flock(lock_file, fcntl.LOCK_EX)
+    state = json.load(open(state_path))
     def done():
         json.dump(state, open(state_path, "w"))
+        fcntl.flock(lock_file, fcntl.LOCK_UN)
         sys.exit(0)
     if args[:2] == ["buildx", "bake"]:
         rest = [a for a in args[2:] if a not in ("-f", "e2e/stack/docker-bake.hcl")]
@@ -64,8 +75,11 @@ FAKE_DOCKER = textwrap.dedent(
         sys.stdout.write(json.dumps({"ref": args[1], "id": state["images"][args[1]]}))
         done()
     if args[0] == "load":
+        if os.environ.get("FAKE_LOAD_DELAY"):
+            state["active_loads"] = max(0, state.get("active_loads", 1) - 1)
         saved = json.loads(sys.stdin.read())
         state["images"][saved["ref"]] = os.environ.get("FAKE_LOAD_ID") or saved["id"]
+        state.setdefault("loads", []).append(saved["ref"])
         print("Loaded image: " + saved["ref"])
         done()
     if args[:2] == ["image", "inspect"]:
@@ -74,6 +88,7 @@ FAKE_DOCKER = textwrap.dedent(
             print(ref)
             done()
         if ref not in state["images"]:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
             sys.exit(1)
         print(state["images"][ref])
         done()
@@ -81,6 +96,7 @@ FAKE_DOCKER = textwrap.dedent(
         state["images"][args[2]] = args[1]
         state["tags"].append(args[1:])
         done()
+    fcntl.flock(lock_file, fcntl.LOCK_UN)
     sys.exit("fake docker: unexpected " + " ".join(args))
     """
 )
@@ -159,6 +175,13 @@ class ArtifactName(unittest.TestCase):
         self.assertNotEqual(e2e_images.artifact_name("gateway", FRONTEND), base)
         self.assertRegex(base, r"^e2e-image-frontend-[0-9a-f]{16}$")
 
+    def test_backend_artifact_names_distinguish_standard_and_slim_variants(self):
+        standard = e2e_images.artifact_name("backend", BACKEND)
+        slim = e2e_images.artifact_name("backend", {**BACKEND, "args": {"IMAGE_VARIANT": "slim"}})
+        self.assertRegex(standard, r"^e2e-image-backend-standard-[0-9a-f]{16}$")
+        self.assertRegex(slim, r"^e2e-image-backend-slim-[0-9a-f]{16}$")
+        self.assertNotEqual(standard, slim)
+
 
 class SaveAndLoad(Harness):
     def test_a_leg_loads_and_tags_what_the_donor_built(self):
@@ -203,6 +226,33 @@ class SaveAndLoad(Harness):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(self.store()["bakes"], [])
 
+    def test_load_runs_with_bounded_two_way_parallelism(self):
+        gateway = {
+            "context": "agentcc-gateway",
+            "dockerfile": "Dockerfile",
+            "tags": ["futureagi/agentcc-gateway:e2e-ci"],
+            "output": [{"type": "docker"}],
+        }
+        self.donate("backend", BACKEND, FAKE_BUILD_ID="sha256:" + "1" * 64)
+        self.donate("frontend", FRONTEND, FAKE_BUILD_ID="sha256:" + "2" * 64)
+        self.donate("gateway", gateway, FAKE_BUILD_ID="sha256:" + "3" * 64)
+        self.fresh_leg()
+        done = self.run_script(
+            "load",
+            "backend",
+            "frontend",
+            "gateway",
+            plan={"backend": BACKEND, "frontend": FRONTEND, "gateway": gateway},
+            FAKE_LOAD_DELAY="0.2",
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        store = self.store()
+        self.assertEqual(store["max_active_loads"], e2e_images.LOAD_CONCURRENCY)
+        self.assertEqual(len(store["loads"]), 3)
+        self.assertEqual(store["images"]["futureagi/future-agi:e2e-ci"], "sha256:" + "1" * 64)
+        self.assertEqual(store["images"]["futureagi/frontend:e2e-ci"], "sha256:" + "2" * 64)
+        self.assertEqual(store["images"]["futureagi/agentcc-gateway:e2e-ci"], "sha256:" + "3" * 64)
+
 
 class Refusals(Harness):
     def assert_falls_back(self, done, reason):
@@ -226,6 +276,8 @@ class Refusals(Harness):
         self.fresh_leg()
         done = self.run_script("load", "backend", "frontend", plan={"backend": BACKEND, "frontend": FRONTEND})
         self.assert_falls_back(done, "no artifact e2e-image-frontend-")
+        # Manifest pre-validation refuses the leg before loading any partial set.
+        self.assertEqual(self.store()["images"], {})
 
     def test_an_image_from_another_commit_is_refused(self):
         name = self.donate("backend", BACKEND)

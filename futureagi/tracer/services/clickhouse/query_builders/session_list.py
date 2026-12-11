@@ -3169,6 +3169,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         ("session_attribute_json_list", "span_attributes_raw"),
         ("session_attribute_string_list", "span_attr_str"),
         ("session_attribute_number_list", "span_attr_num"),
+        ("session_resource_mark_list", "has_resource_mark"),
     )
 
     def _page_attribute_fragments(self) -> dict[str, str]:
@@ -3179,27 +3180,44 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         inherits the rest of the statement unchanged.  The projection aliases
         are deliberately schema-neutral: a legacy alias in an emitted SELECT
         list is rewritten by the v2 boundary and would rename the result key.
+
+        Each root also carries one flag: whether any stored row of the root
+        holds, in its resource attributes text, a token of a simulation mark
+        or link key. It is a text pre-filter (it may be set for a row the
+        evidence read then finds unmarked) and never selects the resource
+        values, so the page can start its trace evidence read for a mark held
+        there.
         """
+        from tracer.services.simulation_recordings import (
+            _EXTRA_TOKENS,
+            _sql_array,
+        )
+
+        resource_tokens = _sql_array(_EXTRA_TOKENS)
         return {
-            "latest": """
+            "latest": f"""
                 argMax(tuple(span_attributes_raw), _peerdb_version).1 AS latest_span_attributes_raw,
                 argMax(span_attr_str, _peerdb_version) AS latest_span_attr_str,
                 argMax(span_attr_num, _peerdb_version) AS latest_span_attr_num,
+                max(multiSearchAny(resource_attributes_raw, {resource_tokens})) AS root_resource_mark,
             """.strip(),
             "projection": """
                 latest_span_attributes_raw AS session_attribute_json,
                 latest_span_attr_str AS session_attribute_string,
                 latest_span_attr_num AS session_attribute_number,
+                root_resource_mark AS session_resource_mark,
             """.strip(),
             "present": """
                 (latest_span_attributes_raw != '{}' AND latest_span_attributes_raw != '')
                 OR length(mapKeys(latest_span_attr_str)) > 0
                 OR length(mapKeys(latest_span_attr_num)) > 0
+                OR root_resource_mark != 0
             """.strip(),
             "arrays": """
             groupArrayIf(session_attribute_json, has_span_attributes) AS session_attribute_json_list,
             groupArrayIf(session_attribute_string, has_span_attributes) AS session_attribute_string_list,
-            groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list
+            groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list,
+            groupArrayIf(session_resource_mark, has_span_attributes) AS session_resource_mark_list
             """.strip(),
         }
 

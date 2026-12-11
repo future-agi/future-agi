@@ -12326,7 +12326,7 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload could not be built, so the gateway keeps their last good config.\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -19578,6 +19578,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -21191,6 +21197,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueAnnotateDetailResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "400": {
@@ -56218,6 +56230,110 @@
                 }
             ]
         },
+        "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/": {
+            "delete": {
+                "operationId": "model-hub_skills_contexts_draft_checkpoints_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "resource_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "204": {
+                        "description": "No content"
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "resource_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "checkpoint_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/": {
             "post": {
                 "operationId": "model-hub_skills_contexts_draft_checkpoints_restore_create",
@@ -62163,6 +62279,110 @@
             "parameters": [
                 {
                     "name": "resource_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": {
+            "delete": {
+                "operationId": "model-hub_skills_draft_checkpoints_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "resource_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "204": {
+                        "description": "No content"
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "resource_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "checkpoint_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -73263,7 +73483,7 @@
                     {
                         "name": "state",
                         "in": "query",
-                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.",
+                        "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -73762,7 +73982,7 @@
         "/simulate/api/agent-fix-runs/{id}/continue/": {
             "post": {
                 "operationId": "simulate_api_agent-fix-runs_continue_run",
-                "description": "Continue an out-of-budget Epoch with a higher total lineage budget.",
+                "description": "Resume a paused Epoch in place with added credits or time.",
                 "parameters": [
                     {
                         "name": "data",
@@ -97768,9 +97988,9 @@
                     {
                         "name": "project_id",
                         "in": "query",
+                        "description": "Optional project UUID or comma-separated list of project UUIDs.",
                         "required": false,
-                        "type": "string",
-                        "format": "uuid"
+                        "type": "string"
                     },
                     {
                         "name": "search",
@@ -97929,9 +98149,9 @@
                     {
                         "name": "project_id",
                         "in": "query",
+                        "description": "Optional project UUID or comma-separated list of project UUIDs.",
                         "required": false,
-                        "type": "string",
-                        "format": "uuid"
+                        "type": "string"
                     },
                     {
                         "name": "time_range_days",
@@ -106804,7 +107024,15 @@
                 "operationId": "tracer_shared_traces_read",
                 "summary": "One trace of a shared Error Feed issue, under the issue link's rules.",
                 "description": "Only traces linked to the shared issue are readable through its token.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "cluster_id",
+                        "in": "query",
+                        "description": "Optional Error Feed cluster ID; responses remain restricted to the shared issue.",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -106845,7 +107073,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -109948,6 +110178,15 @@
                         "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "cluster_id",
+                        "in": "query",
+                        "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128,
+                        "x-nullable": true
                     }
                 ],
                 "responses": {
@@ -193939,6 +194178,14 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "files": {
+                    "description": "Credential files staged through secret-files/, by their refs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SecretReference"
+                    },
+                    "maxItems": 10
                 }
             }
         },
@@ -194163,6 +194410,15 @@
                         "minLength": 1
                     },
                     "readOnly": true
+                },
+                "required_env_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true,
+                    "default": []
                 },
                 "estimates": {
                     "$ref": "#/definitions/FoundAgentEstimates"
@@ -195076,6 +195332,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -195118,6 +195375,11 @@
                 },
                 "stopped_at_budget": {
                     "$ref": "#/definitions/AgentFixStoppedAtBudget"
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -195297,6 +195559,7 @@
                 "step",
                 "failure_code",
                 "retryable",
+                "continuable",
                 "limited_validation",
                 "pull_request_url"
             ],
@@ -195342,6 +195605,10 @@
                 },
                 "retryable": {
                     "title": "Retryable",
+                    "type": "boolean"
+                },
+                "continuable": {
+                    "title": "Continuable",
                     "type": "boolean"
                 },
                 "limited_validation": {
@@ -197494,6 +197761,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -198383,6 +198651,65 @@
             },
             "x-nullable": true
         },
+        "AgentFixOrgQuotas": {
+            "description": "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+            "required": [
+                "running",
+                "max_running",
+                "queued",
+                "max_queued",
+                "monthly_runs_used",
+                "monthly_runs_limit",
+                "monthly_spend_credits",
+                "monthly_spend_limit_credits",
+                "remaining_spend_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "running": {
+                    "title": "Running",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_running": {
+                    "title": "Max running",
+                    "type": "integer"
+                },
+                "queued": {
+                    "title": "Queued",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_queued": {
+                    "title": "Max queued",
+                    "type": "integer"
+                },
+                "monthly_runs_used": {
+                    "title": "Monthly runs used",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "monthly_runs_limit": {
+                    "title": "Monthly runs limit",
+                    "type": "integer"
+                },
+                "monthly_spend_credits": {
+                    "title": "Monthly spend credits",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "monthly_spend_limit_credits": {
+                    "title": "Monthly spend limit credits",
+                    "type": "integer"
+                },
+                "remaining_spend_credits": {
+                    "title": "Remaining spend credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixMustPassSummary": {
             "required": [
                 "total",
@@ -198489,8 +198816,17 @@
                 "agent_constraints": {
                     "$ref": "#/definitions/AgentEpochConstraints"
                 },
+                "quotas": {
+                    "$ref": "#/definitions/AgentFixOrgQuotas"
+                },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentFixMustPassSummary"
+                },
+                "excluded_without_sub_goal_count": {
+                    "title": "Excluded without sub goal count",
+                    "description": "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -198971,6 +199307,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -199232,16 +199569,21 @@
             }
         },
         "AgentFixContinue": {
-            "required": [
-                "budget_credits"
-            ],
             "type": "object",
             "properties": {
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
                     "maximum": 50000,
-                    "minimum": 1
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "extra_minutes": {
+                    "title": "Extra minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
                 },
                 "notify_me": {
                     "title": "Notify me",
@@ -199366,6 +199708,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "stopped",
                         "failed",
                         "too_few_cases"
@@ -199391,6 +199734,7 @@
                         "no_improvement",
                         "not_reproduced",
                         "out_of_budget",
+                        "out_of_time",
                         "failed"
                     ],
                     "x-nullable": true
@@ -232520,6 +232864,17 @@
                     "maximum": 20,
                     "minimum": 1
                 },
+                "lock_id": {
+                    "title": "Lock id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "release_digest": {
+                    "title": "Release digest",
+                    "type": "string",
+                    "maxLength": 160,
+                    "x-nullable": true
+                },
                 "parallelism": {
                     "title": "Parallelism",
                     "type": "integer",
@@ -243913,6 +244268,7 @@
                 "failed",
                 "measured",
                 "errored",
+                "input_missing",
                 "missing",
                 "pass_rate",
                 "average_score",
@@ -243944,6 +244300,10 @@
                 },
                 "errored": {
                     "title": "Errored",
+                    "type": "integer"
+                },
+                "input_missing": {
+                    "title": "Input missing",
                     "type": "integer"
                 },
                 "missing": {
@@ -246549,20 +246909,37 @@
                     "title": "Filters",
                     "type": "object"
                 },
+                "slack_enabled": {
+                    "title": "Slack enabled",
+                    "type": "boolean"
+                },
                 "slack_connection_id": {
                     "title": "Slack connection id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "slack_channel_id": {
                     "title": "Slack channel id",
                     "type": "string",
-                    "minLength": 1
+                    "x-nullable": true
                 },
                 "slack_channel_name": {
                     "title": "Slack channel name",
                     "type": "string",
-                    "minLength": 1
+                    "x-nullable": true
+                },
+                "email_enabled": {
+                    "title": "Email enabled",
+                    "type": "boolean"
+                },
+                "email_recipients": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "email",
+                        "minLength": 1
+                    }
                 },
                 "cooldown_seconds": {
                     "title": "Cooldown seconds",
@@ -246794,15 +247171,33 @@
                     "title": "Filters",
                     "type": "object"
                 },
+                "slack_enabled": {
+                    "title": "Slack enabled",
+                    "type": "boolean"
+                },
                 "slack_connection_id": {
                     "title": "Slack connection id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "slack_channel_id": {
                     "title": "Slack channel id",
                     "type": "string",
-                    "minLength": 1
+                    "x-nullable": true
+                },
+                "email_enabled": {
+                    "title": "Email enabled",
+                    "type": "boolean"
+                },
+                "email_recipients": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "email",
+                        "minLength": 1
+                    },
+                    "maxItems": 10
                 },
                 "cooldown_seconds": {
                     "title": "Cooldown seconds",
@@ -246914,8 +247309,7 @@
                 },
                 "slack_ts": {
                     "title": "Slack ts",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 }
             }
         },
@@ -263819,6 +264213,107 @@
                 }
             }
         },
+        "InvestigationRca": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "maxLength": 512,
+                    "x-nullable": true
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "enum": [
+                        "critical",
+                        "high",
+                        "medium",
+                        "low"
+                    ],
+                    "x-nullable": true
+                },
+                "workflow_type": {
+                    "title": "Workflow type",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "root_cause": {
+                    "title": "Root cause",
+                    "type": "string",
+                    "maxLength": 32000,
+                    "x-nullable": true
+                },
+                "trigger_span_id": {
+                    "title": "Trigger span id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "trigger_span_alias": {
+                    "title": "Trigger span alias",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "symptom_span_id": {
+                    "title": "Symptom span id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "causal_chain": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                },
+                "user_impact": {
+                    "title": "User impact",
+                    "type": "string",
+                    "maxLength": 16000,
+                    "x-nullable": true
+                },
+                "suggested_fix": {
+                    "title": "Suggested fix",
+                    "type": "string",
+                    "maxLength": 16000,
+                    "x-nullable": true
+                },
+                "evidence_refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "linked_traces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "media_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                }
+            },
+            "x-nullable": true
+        },
         "FindingAttributionRole": {
             "required": [
                 "status",
@@ -263961,6 +264456,26 @@
                     "maxLength": 2,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "enum": [
+                        "critical",
+                        "high",
+                        "medium",
+                        "low"
+                    ],
+                    "x-nullable": true
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "maxLength": 512,
+                    "x-nullable": true
+                },
+                "rca": {
+                    "$ref": "#/definitions/InvestigationRca"
                 },
                 "attribution": {
                     "$ref": "#/definitions/FindingAttribution"
@@ -268824,6 +269339,49 @@
                 }
             }
         },
+        "TraceErrorFeedIssue": {
+            "required": [
+                "cluster_id",
+                "title",
+                "severity",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "origin_span_id": {
+                    "title": "Origin span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "symptom_span_id": {
+                    "title": "Symptom span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "TraceDetailResult": {
             "required": [
                 "trace",
@@ -268856,6 +269414,17 @@
                 "graph": {
                     "title": "Graph",
                     "type": "object"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TraceErrorFeedIssue"
+                    }
+                },
+                "active_cluster_id": {
+                    "title": "Active cluster id",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -271719,7 +272288,7 @@
                     "$ref": "#/definitions/TraceObserveListMetadata"
                 },
                 "table": {
-                    "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+                    "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
                     "type": "array",
                     "items": {
                         "type": "object",

@@ -469,7 +469,7 @@ def probe_trajectory_schema_fallback(probe: ReadStateProbe) -> SchemaFacts:
     """The schema facts from ``hasColumnInTable`` on ``spans`` alone.
 
     Existence only (the types are not read) and no row count
-    (``total_rows`` is None, so a false flag is not honoured). The table is
+    (``total_rows`` is None, which a false flag reads as empty). The table is
     taken as present when any of the six columns is: 040 creates it before it
     adds them. A partial column set is therefore a partial schema with items
     that may exist, and refuses (never NOT_READY over pointer rows). With none
@@ -563,7 +563,19 @@ def _state_from_facts(
     when ``trajectory_items`` exists: 040 creates the table before it adds
     the columns. A ``trajectory_items`` not known to be empty with no pointer
     column at all is logged as an error once per endpoint (with a positive
-    row count the columns went away after items were written)."""
+    row count the columns went away after items were written).
+
+    With a false flag a count that cannot be read is taken as empty: every
+    collector release since the store existed refuses to start with it on,
+    so no trajectory items can exist while it ships dormant, and a probe
+    fault must never turn the readers on."""
+    if flag is False and facts.total_rows is None:
+        _log_info_once(
+            f"trajectory_read_flag_false_count_unknown:{endpoint}",
+            "trajectory_read_flag_false_count_unknown endpoint=%s",
+            endpoint,
+        )
+        facts = replace(facts, total_rows=0)
     has_pointer_columns = bool(facts.exact or facts.different)
     if (
         not facts.complete
@@ -673,6 +685,16 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
                     type(exc).__name__,
                 )
                 return TrajectoryReadState.READY
+            if flag is False:
+                # Readers are off (the dormant default): read as before the
+                # store existed rather than fail. Not cached.
+                logger.error(
+                    "trajectory_read_state_probe_failed endpoint=%s error=%s "
+                    "assumed=not_ready flag=false",
+                    probe.endpoint,
+                    type(exc).__name__,
+                )
+                return TrajectoryReadState.NOT_READY
             logger.error(
                 "trajectory_read_state_probe_failed endpoint=%s error=%s",
                 probe.endpoint,
@@ -747,8 +769,9 @@ def _fallback_facts(probe: ReadStateProbe) -> SchemaFacts | None:
     try:
         return probe_trajectory_schema_fallback(probe)
     except Exception:
-        # A boundary into the executor: the caller then raises (or, with a
-        # true flag, reads as READY); the failure is logged here.
+        # A boundary into the executor: the caller then raises (or reads as
+        # READY with a true flag, NOT_READY with a false one); the failure
+        # is logged here.
         logger.exception(
             "trajectory_read_state_probe_fallback_failed endpoint=%s",
             probe.endpoint,
@@ -777,12 +800,13 @@ def trajectory_read_state(source: Any = None) -> TrajectoryReadState:
     within the last 60 s is reused; otherwise (and with no probe cluster
     configured) a second-chance probe on ``hasColumnInTable`` decides, cached
     for 15 s and never latched. When that fails too, a true flag reads as
-    READY (not cached) and anything else raises
-    ``TrajectoryHydrationUnavailable``.
+    READY and a false one as NOT_READY (neither cached), and an explicit
+    ``auto`` raises ``TrajectoryHydrationUnavailable``.
 
     ``FI_TRAJECTORY_STORE_READ_ENABLED``: true still probes and stays
-    NOT_READY when the columns are absent (logged); false is honoured only
-    while ``trajectory_items`` is known to have no rows; None (an explicit
+    NOT_READY when the columns are absent (logged); false is honoured unless
+    ``trajectory_items`` is known to have rows (a count that cannot be read
+    is taken as empty); None (an explicit
     ``auto``) probes; settings read unset or unrecognised values as false.
     ``FI_TRAJECTORY_HYDRATION_KILL`` turns READY into KILLED.
 

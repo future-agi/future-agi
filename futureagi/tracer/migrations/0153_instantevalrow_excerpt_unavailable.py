@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
     change; existing rows read false.
     """
 
-    dependencies = [("tracer", "0150_feed_issue_status_reopened")]
+    dependencies = [("tracer", "0152_traceinvestigationfinding_omega_rca")]
 
     operations = [
         migrations.AddField(

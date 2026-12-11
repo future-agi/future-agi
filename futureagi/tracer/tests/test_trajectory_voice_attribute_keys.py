@@ -713,10 +713,13 @@ def test_latest_replay_projects_trajectory_fields_only_while_readable():
         _LATEST_TARGET_SQL,
         _LATEST_TYPED_TARGET_SQL,
     )
+    from tracer.services.simulation_recordings import recording_resource_path_sql
 
     with pinned_read_state(READY):
         target = _LATEST_TARGET_SQL.format(
-            candidate_predicate="1", **_trajectory_key_projection(_LATEST_TARGET_SQL)
+            candidate_predicate="1",
+            resource_mark=recording_resource_path_sql(),
+            **_trajectory_key_projection(_LATEST_TARGET_SQL),
         )
         browse = _LATEST_BROWSE_SQL.format(
             candidate_predicate="1", **_trajectory_key_projection(_LATEST_BROWSE_SQL)
