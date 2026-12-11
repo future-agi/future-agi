@@ -5,9 +5,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import Workspace
 from agentcc.views.gateway import AgentccGatewayViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -38,7 +41,8 @@ def store():
 
 
 @pytest.fixture
-def gateway(store):
+def org_gateway(store):
+    """Gateway client and cache fakes; the request's own organization is used."""
     client = MagicMock()
     client.submit_batch.return_value = {"batch_id": "b-1"}
     client.get_batch.return_value = {"batch_id": "b-1"}
@@ -55,10 +59,15 @@ def gateway(store):
     fake_cache.set.side_effect = fake_set
     with (
         patch("agentcc.views.gateway.get_gateway_client", return_value=client),
-        patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=ORG),
         patch("agentcc.views.gateway.cache", fake_cache),
     ):
         yield client
+
+
+@pytest.fixture
+def gateway(org_gateway):
+    with patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=ORG):
+        yield org_gateway
 
 
 @pytest.fixture
@@ -76,21 +85,51 @@ def admin(organization):
     return _make_user(organization, OrganizationRoles.ADMIN, Level.ADMIN)
 
 
-def _submit(client, user):
-    client.force_authenticate(user=user)
+@pytest.fixture
+def viewer(organization):
+    return _make_user(organization, OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER)
+
+
+@pytest.fixture
+def admin_key(organization, workspace, admin):
+    """An org Admin's API key, bound to one workspace of the organization."""
+    return OrgApiKey.no_workspace_objects.create(
+        name="Batch bound key",
+        organization=organization,
+        workspace=workspace,
+        type="user",
+        user=admin,
+    )
+
+
+def _key_client(key):
+    """A client that authenticates with ``key``'s pair, as the REST API does.
+
+    Use it with no user: forcing one, even None, drops the pair.
+    """
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+def _submit(client, user=None):
+    if user is not None:
+        client.force_authenticate(user=user)
     response = client.post(
         f"{GATEWAY}/submit-batch/", {"requests": [{"model": "m"}]}, format="json"
     )
     assert response.status_code == status.HTTP_200_OK
 
 
-def _get(client, user, batch_id="b-1"):
-    client.force_authenticate(user=user)
+def _get(client, user=None, batch_id="b-1"):
+    if user is not None:
+        client.force_authenticate(user=user)
     return client.get(f"{GATEWAY}/get-batch/?batch_id={batch_id}")
 
 
-def _cancel(client, user, batch_id="b-1"):
-    client.force_authenticate(user=user)
+def _cancel(client, user=None, batch_id="b-1"):
+    if user is not None:
+        client.force_authenticate(user=user)
     return client.post(
         f"{GATEWAY}/cancel-batch/", {"batch_id": batch_id}, format="json"
     )
@@ -147,3 +186,83 @@ class TestBatchScope:
         _submit(auth_client, member)
         assert store["agentcc_batch:b-1"] == ORG
         assert store["agentcc_batch_user:b-1"] == str(member.id)
+
+    def test_viewer_who_did_not_submit_gets_the_unknown_id_404(
+        self, auth_client, gateway, member, viewer
+    ):
+        _submit(auth_client, member)
+        unknown = _get(auth_client, viewer, batch_id="never-submitted")
+        got = _get(auth_client, viewer)
+        cancelled = _cancel(auth_client, viewer)
+        assert got.status_code == cancelled.status_code == status.HTTP_404_NOT_FOUND
+        assert got.json() == unknown.json()
+        gateway.get_batch.assert_not_called()
+        gateway.cancel_batch.assert_not_called()
+
+    def test_admin_of_another_org_gets_the_unknown_id_404(
+        self, auth_client, api_client, org_gateway, store, organization, member
+    ):
+        org_b = Organization.objects.create(name="Batch Org B")
+        admin_b = _make_user(org_b, OrganizationRoles.ADMIN, Level.ADMIN)
+        workspace_b = Workspace.objects.create(
+            name="Batch Workspace B",
+            organization=org_b,
+            is_default=True,
+            is_active=True,
+            created_by=admin_b,
+        )
+        api_client.set_workspace(workspace_b)
+        _submit(auth_client, member)
+        assert store["agentcc_batch:b-1"] == str(organization.id)
+        unknown = _get(api_client, admin_b, batch_id="never-submitted")
+        # From B the organization check refuses. A request resolved to A reaches
+        # the role check, which reads A, where this user has no role.
+        for client in (api_client, auth_client):
+            got = _get(client, admin_b)
+            cancelled = _cancel(client, admin_b)
+            assert got.status_code == status.HTTP_404_NOT_FOUND
+            assert cancelled.status_code == status.HTTP_404_NOT_FOUND
+            assert got.json() == unknown.json()
+        org_gateway.get_batch.assert_not_called()
+        org_gateway.cancel_batch.assert_not_called()
+
+    def test_request_without_an_organization_reaches_no_batch(
+        self, auth_client, org_gateway, store, user
+    ):
+        # A legacy submit cached "" for no organization, which a request with no
+        # organization matches. The role lookup must not fall back to the
+        # caller's primary organization, where this user is Owner.
+        store["agentcc_batch:b-1"] = ""
+        with patch.object(AgentccGatewayViewSet, "_current_org", return_value=None):
+            unknown = _get(auth_client, user, batch_id="never-submitted")
+            got = _get(auth_client, user)
+            cancelled = _cancel(auth_client, user)
+        assert got.status_code == cancelled.status_code == status.HTTP_404_NOT_FOUND
+        assert got.json() == unknown.json()
+        org_gateway.get_batch.assert_not_called()
+        org_gateway.cancel_batch.assert_not_called()
+
+    def test_bound_key_of_an_admin_gets_the_unknown_id_404(
+        self, auth_client, gateway, member, admin_key
+    ):
+        # The key acts as an org Admin, whose role alone would reach the batch.
+        key_client = _key_client(admin_key)
+        _submit(auth_client, member)
+        unknown = _get(key_client, batch_id="never-submitted")
+        got = _get(key_client)
+        cancelled = _cancel(key_client)
+        assert got.status_code == cancelled.status_code == status.HTTP_404_NOT_FOUND
+        assert got.json() == cancelled.json() == unknown.json()
+        gateway.get_batch.assert_not_called()
+        gateway.cancel_batch.assert_not_called()
+
+    def test_bound_key_reaches_the_batch_it_submitted(
+        self, gateway, store, admin, admin_key
+    ):
+        key_client = _key_client(admin_key)
+        _submit(key_client)
+        assert store["agentcc_batch_user:b-1"] == str(admin.id)
+        assert _get(key_client).status_code == status.HTTP_200_OK
+        assert _cancel(key_client).status_code == status.HTTP_200_OK
+        gateway.get_batch.assert_called_once_with("b-1", owner=ORG)
+        gateway.cancel_batch.assert_called_once_with("b-1", owner=ORG)

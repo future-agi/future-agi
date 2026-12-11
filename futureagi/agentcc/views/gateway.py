@@ -154,6 +154,7 @@ from agentcc.services.settings_errors import (
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import _reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
@@ -534,11 +535,20 @@ class AgentccGatewayViewSet(ViewSet):
         """Whether the caller submitted the batch or is an org Owner/Admin.
 
         A batch with no recorded submitter is reachable by Owner/Admin only.
+        A request with no organization reaches none: the role lookup would fall
+        back to the caller's primary organization.
+        A workspace-bound API key reaches only the batches it submitted.
         """
+        organization = self._current_org(request)
+        if not organization:
+            return False
         submitter = cache.get(f"agentcc_batch_user:{batch_id}")
         if submitter is not None and submitter == str(request.user.id):
             return True
-        role = request.user.get_organization_role(self._current_org(request))
+        # A batch names no workspace, so the role would reach past the key's own.
+        if _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
         return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _failed(self, event, error, message=SAVE_FAILED):
