@@ -2,6 +2,7 @@ import re
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.core.exceptions import DisallowedHost
 from django.http import HttpResponseForbidden
 
 
@@ -22,11 +23,11 @@ class OriginCheckMiddleware:
         try:
             parsed = urlparse(origin)
             host = request.get_host()
-        except Exception:
+        except (DisallowedHost, ValueError):
             return False
         if not parsed.scheme or not parsed.netloc or not host:
             return False
-        return parsed.netloc.lower() == host.lower()
+        return bool(parsed.netloc.lower() == str(host).lower())
 
     def _is_allowed_origin(self, request, origin: str) -> bool:
         if getattr(settings, "CORS_ALLOW_ALL_ORIGINS", False):

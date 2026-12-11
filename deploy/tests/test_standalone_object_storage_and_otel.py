@@ -36,7 +36,11 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn("chown -R objects:objects /data/objects", start_script)
 
     def test_standalone_nginx_proxies_9005_and_blocks_cve_2026_40344_headers(self):
-        nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(
+        main_nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("include /etc/nginx/nginx-objects.conf;", main_nginx)
+        nginx = (ROOT / "deploy" / "standalone" / "nginx-objects.conf").read_text(
             encoding="utf-8"
         )
         self.assertIn("listen 9005;", nginx)

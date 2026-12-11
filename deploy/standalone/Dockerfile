@@ -104,6 +104,7 @@ RUN if ENV_TYPE=local timeout 600 python manage.py collectstatic --noinput --cle
     fi
 
 COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx-objects.conf /etc/nginx/nginx-objects.conf
 COPY starting.html /etc/nginx/starting.html
 COPY supervisord.conf /etc/futureagi/supervisord.conf
 COPY bin/ /opt/futureagi/bin/
