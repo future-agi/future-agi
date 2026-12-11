@@ -180,6 +180,7 @@ export const paths = {
       sessions: `${ROOTS.DASHBOARD}/gateway/sessions`,
       customProperties: `${ROOTS.DASHBOARD}/gateway/custom-properties`,
       fallbacks: `${ROOTS.DASHBOARD}/gateway/fallbacks`,
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
