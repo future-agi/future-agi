@@ -1199,6 +1199,22 @@ class InvestigationReferencePathTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'incompatible existing Finding'):
             execute(env, m.PLAIN_VERIFY_SLICE_BODY)
 
+    def test_plain_chunk_reads_back_inside_its_transaction(self):
+        # A fresh chunk whose read-back refuses leaves none of its rows behind.
+        env, context = orm_env()
+        env['a'].update(context=context, scale=1, start=0, stop=m.CHUNK_JOBS)
+        seen = []
+
+        def refuse(model, rows):
+            seen.append((model.__name__, len(model.records)))
+            raise AssertionError('investigation_reference: incompatible existing '+model.__name__)
+        env['plain_matching'] = refuse
+        with self.assertRaisesRegex(AssertionError, 'incompatible existing Job'):
+            execute(env, m.PLAIN_CHUNK_BODY)
+        # The read-back saw the chunk's jobs, and the transaction then undid them.
+        self.assertEqual(seen, [('Job', m.CHUNK_JOBS)])
+        self.assertEqual({name: len(env[name].records) for name in KINDS}, dict.fromkeys(KINDS, 0))
+
     def test_plain_source_shape_comes_from_the_source_model(self):
         env, context = orm_env()
         env['models'] = SimpleNamespace(NOT_PROVIDED=object())
@@ -1256,8 +1272,11 @@ class InvestigationReferencePathTests(unittest.TestCase):
                 "name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS)"):
             self.assertLess(PROGRAMS[0].index(text), PROGRAMS[0].index('transaction.atomic()'))
         # Without a well-formed measured plan, no source operation runs.
+        # An empty plan, or an item with a None or empty value, is malformed too.
         for corpus in ({}, dict(target_pending_plan=None), dict(target_pending_plan=[list(BACKFILL_PLAN[1].values())]),
-                dict(target_pending_plan=[dict(BACKFILL_PLAN[1], tables=[])])):
+                dict(target_pending_plan=[dict(BACKFILL_PLAN[1], tables=[])]), dict(target_pending_plan=[]),
+                dict(target_pending_plan=[dict(BACKFILL_PLAN[1], name=None)]),
+                dict(target_pending_plan=[dict(PLAIN_PLAN[0], app_label='')])):
             driver = driver_for(mock.Mock())
             driver.corpus = corpus
             with self.subTest(corpus=corpus), self.assertRaisesRegex(p.ManualRelease,

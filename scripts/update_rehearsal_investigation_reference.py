@@ -732,9 +732,10 @@ with transaction.atomic():
                 created_at=when,updated_at=when)
         Job.all_objects.bulk_update([Job(id=row['id'],current_report_id=row['current_report_id'])
             for row in rows['Job']],['current_report_id'],batch_size=500)
-# Replays compare every payload column, current_report_id included.
-for name,model in plain_models():
-    plain_matching(model,rows[name])
+    # Read back inside the chunk's transaction, so a mismatch rolls back its
+    # writes. Replays compare every payload column, current_report_id included.
+    for name,model in plain_models():
+        plain_matching(model,rows[name])
 print(json.dumps(dict(skipped=not fresh)))
 """
 
@@ -785,12 +786,15 @@ def investigation_reference_path(driver, require):
 
     corpus['target_pending_plan'] is the target loader's ordered plan against
     the source's applied set. It is recorded before any seed and is the plan
-    that selects the reference registry. A missing or malformed plan refuses.
+    that selects the reference registry. A missing, empty or malformed plan
+    refuses: a selected reference always has at least one pending migration,
+    and each item names it by a non-empty app label and migration name.
     """
     corpus = getattr(driver, 'corpus', None)
     plan = corpus.get('target_pending_plan') if isinstance(corpus, dict) else None
-    require(type(plan) is list and all(
-        type(row) is dict and set(row) == {'app_label', 'name'} for row in plan))
+    require(type(plan) is list and bool(plan) and all(
+        type(row) is dict and set(row) == {'app_label', 'name'}
+        and all(type(value) is str and bool(value) for value in row.values()) for row in plan))
     return BACKFILL_PATH if BACKFILL_MIGRATION in plan else PLAIN_PATH
 
 
