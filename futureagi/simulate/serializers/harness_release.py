@@ -340,7 +340,7 @@ class HarnessReleaseFitRequestSerializer(serializers.Serializer):
 
 class HarnessReleaseFitStepSerializer(serializers.Serializer):
     key = serializers.ChoiceField(choices=("agent", "map", "check", "count"))
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     state = serializers.ChoiceField(
         choices=("pending", "running", "done", "skipped", "failed")
     )

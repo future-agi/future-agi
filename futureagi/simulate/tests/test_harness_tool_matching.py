@@ -273,9 +273,7 @@ class TestWithTheModel:
         )
         assert len(calls) == 1
 
-    def test_the_model_is_asked_to_think_little(
-        self, cache, monkeypatch
-    ):
+    def test_the_model_is_asked_to_think_little(self, cache, monkeypatch):
         case, world = _case("retail-renamed-partial")
         seen = {}
 

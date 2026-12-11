@@ -149,12 +149,13 @@ class FitProgress:
             next((s for s in self.steps if s["state"] == "pending"), None),
         )
         if found is not None:
-            self._mark(found["key"], "failed", reason)
+            self._mark(str(found["key"]), "failed", reason)
 
 
 def fit_progress(organization, progress_id: str) -> dict[str, Any] | None:
     """Where the fit the page asked for under `progress_id` has got; None before it starts."""
-    return cache.get(_progress_key(organization, progress_id))
+    progress = cache.get(_progress_key(organization, progress_id))
+    return progress if isinstance(progress, dict) else None
 
 
 def suggested_pairing(
