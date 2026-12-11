@@ -98,7 +98,14 @@ def _row(flag):
     ],
 )
 def test_latest_value_replays_select_one_resource_flag_and_no_resource_text(sql):
-    text = sql.format(candidate_predicate="1", resource_mark=_PATH_SQL)
+    # The statement as it runs with the trajectory store off: no trajectory
+    # fields in the replay.
+    text = sql.format(
+        candidate_predicate="1",
+        resource_mark=_PATH_SQL,
+        trajectory_tuple="",
+        trajectory_select="",
+    )
 
     # Any stored version of the span having the mark counts.
     assert f"max({_PATH_SQL}) AS has_resource_mark" in text

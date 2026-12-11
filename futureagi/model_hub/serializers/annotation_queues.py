@@ -504,10 +504,10 @@ class QueueItemListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         items = list(data)
-        # Only items WITHOUT a captured preview need the CH read. Once a page is
-        # fully captured this collapses to zero reads, which is the whole point of
-        # QueueItem.source_preview (TH-7211) — building the cache unconditionally
-        # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
+        # Items of other source types need the CH read only without a captured
+        # preview, so a fully captured page of them costs no ``spans FINAL``
+        # merge. When one item of the batch is not readable yet, each needed
+        # item is read on its own (render_source_cache).
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once).
@@ -611,10 +611,19 @@ class QueueItemSerializer(serializers.ModelSerializer):
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
         ch_cache = self.context.get("ch_source_cache")
+        unreadable = self.context.get("ch_source_unreadable") or {}
+        needs_read = (
+            not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
+        )
+        if ch_cache is None and needs_read:
+            # A single item (no list context) reads its source once, as a page
+            # does, so content not readable yet is shown as such instead of
+            # failing a request whose write is already done.
+            ch_cache, unreadable = render_source_cache([obj])
         if not obj.source_preview:
             # Not readable yet (render_source_cache): shown as such, with no
             # content and no URL, before any live read.
-            error = (self.context.get("ch_source_unreadable") or {}).get(str(obj.pk))
+            error = unreadable.get(str(obj.pk))
             if error is not None:
                 return source_preview_unavailable(obj, error)
         preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
