@@ -129,6 +129,21 @@ def test_otlp_preserves_integer_type_before_sanitizing(fields):
     assert convert({"stringValue": "2"}) == {UNMANAGED_COUNT_KEY: 3}
 
 
+@pytest.mark.parametrize(
+    "key", ["gen_ai.tool.call.arguments", "langfuse.observation.input"]
+)
+def test_tool_argument_entries_in_the_file_read_namespace_are_dropped(key):
+    entries = [
+        {"key": "fi.skill.files_read.path", "value": {"stringValue": PATHS[0]}},
+        {"key": "fi.skill.files\x00_read.name", "value": {"stringValue": PATHS[0]}},
+        {"key": "query", "value": {"stringValue": "kept"}},
+    ]
+    converted = _convert_span_attributes(
+        [{"key": key, "value": {"kvlistValue": {"values": entries}}}]
+    )
+    assert converted[key] == {"query": "kept"}
+
+
 @pytest.mark.parametrize("camel", [False, True])
 def test_json_queue_drops_rejected_evidence_and_nonspan_attributes(camel):
     resource_key, scope_key, array, integer = (
