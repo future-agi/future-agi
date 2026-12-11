@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from django.conf import settings
 from django.db import models, transaction
@@ -13,7 +14,7 @@ _KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in your organization."
 
 
 def _resolve_snapshot_knowledge_base_id(
-    raw_kb_id: object, organization_id: object, requested_workspace: object
+    raw_kb_id: object, organization_id: Any, requested_workspace: object
 ) -> uuid.UUID | None:
     """Validate a snapshot's knowledge_base id within org and workspace scope."""
     if raw_kb_id is None:
