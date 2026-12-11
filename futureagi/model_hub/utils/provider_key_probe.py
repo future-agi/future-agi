@@ -94,7 +94,7 @@ def _google_key_rejected(response: Any) -> bool:
         return False
     try:
         body = response.json()
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return False
     if not isinstance(body, dict):
         return False
