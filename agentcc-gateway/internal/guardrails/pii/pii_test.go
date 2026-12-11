@@ -532,6 +532,31 @@ func TestRemediation_MultipleInSameMessage(t *testing.T) {
 	}
 }
 
+func TestRemediation_OverlappingDetections(t *testing.T) {
+	g := New(map[string]interface{}{"remediation": "redact"})
+	input := makeInput("connect to https://admin:hunter2@db.example.com now")
+	g.Check(context.Background(), input) // used to panic: slice bounds out of range
+
+	var content string
+	json.Unmarshal(input.Request.Messages[0].Content, &content)
+	if strings.Contains(content, "hunter2") || strings.Contains(content, "admin") {
+		t.Errorf("credentials leaked after redaction: %q", content)
+	}
+}
+
+func TestRemediation_PartialOverlap(t *testing.T) {
+	text := "0123456789abcdefghij"
+	detections := []Detection{
+		{EntityType: "a", Value: text[0:10], Start: 0, End: 10},
+		{EntityType: "b", Value: text[5:15], Start: 5, End: 15},
+	}
+
+	got := applyRemediation(text, detections, RemediationRedact)
+	if got != "[REDACTED:a]fghij" {
+		t.Errorf("got %q, want both values redacted as one span", got)
+	}
+}
+
 // --- Integration with Engine ---
 
 func TestIntegration_EngineBlock(t *testing.T) {
