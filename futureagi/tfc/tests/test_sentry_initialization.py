@@ -360,7 +360,9 @@ class _GrpcContext:
     """The servicer context Export receives once django_socio_grpc has authenticated."""
 
     def __init__(self):
-        self.user = SimpleNamespace(id=7, organization=SimpleNamespace(id=8))
+        org = SimpleNamespace(id=8)
+        self.user = SimpleNamespace(id=7, organization=org)
+        self.organization = org
         self.workspace = None
         self.aborted = None
 
@@ -623,9 +625,9 @@ class _ResolvedApiKey:
     """What the API-key authenticator resolves, without a database."""
 
     def authenticate(self, request):
-        user = SimpleNamespace(
-            id=7, is_authenticated=True, organization=SimpleNamespace(id=8)
-        )
+        org = SimpleNamespace(id=8)
+        user = SimpleNamespace(id=7, is_authenticated=True, organization=org)
+        request.organization = org
         return user, None
 
 

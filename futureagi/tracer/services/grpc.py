@@ -19,6 +19,28 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
+_UNSET = object()
+
+
+def _authenticated_organization(context):
+    """Resolve the organization bound on ``context`` by authentication.
+
+    Honours an explicit ``context.organization = None`` as a denial. Uses
+    ``context.organization`` when bound, then the authenticated API key's
+    organization or ``_authenticated_request_scope``. Never falls back to
+    the legacy ``user.organization`` FK or ambient context.
+    """
+    organization = getattr(context, "organization", _UNSET)
+    if organization is not _UNSET:
+        return organization
+    org_api_key = getattr(context, "org_api_key", None)
+    if org_api_key is not None:
+        return getattr(org_api_key, "organization", None)
+    scope = getattr(context, "_authenticated_request_scope", None)
+    if isinstance(scope, tuple) and scope:
+        return scope[0]
+    return None
+
 
 class ObservationSpanService(generics.GenericService, TraceServiceServicer):
     """
@@ -33,10 +55,17 @@ class ObservationSpanService(generics.GenericService, TraceServiceServicer):
         registration_function = "add_TraceServiceServicer_to_server"
 
     @sync_to_async
-    def _get_user_details(self, user):
-        if not user or not hasattr(user, "organization"):
+    def _get_user_details(self, user, context=None):
+        if not user:
             return None, None
-        return user.id, (get_current_organization() or user.organization).id
+        organization = (
+            _authenticated_organization(context)
+            if context is not None
+            else get_current_organization()
+        )
+        if organization is None:
+            return None, None
+        return user.id, organization.id
 
     async def Export(
         self,
@@ -47,18 +76,14 @@ class ObservationSpanService(generics.GenericService, TraceServiceServicer):
         gRPC method to create ObservationSpans from OTEL data.
         """
         try:
-            user = context.user
-            # Workspace is resolved during authentication and stored on context
-            # or in thread-local storage.
-            from tfc.middleware.workspace_context import get_current_workspace
-
-            workspace = getattr(context, "workspace", None) or get_current_workspace()
+            user = getattr(context, "user", None)
+            raw_workspace = getattr(context, "workspace", _UNSET)
+            workspace = None if raw_workspace is _UNSET else raw_workspace
             workspace_id = str(workspace.id) if workspace else None
 
-            user_id, organization_id = (
-                user.id,
-                (get_current_organization() or user.organization).id,
-            )
+            organization = _authenticated_organization(context)
+            user_id = getattr(user, "id", None)
+            organization_id = getattr(organization, "id", None)
 
             if not user_id or not organization_id:
                 raise PermissionDenied("User has no organization.")
