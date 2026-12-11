@@ -2028,6 +2028,31 @@ class HarnessBuildSecretFileRefSerializer(serializers.Serializer):
         return attrs
 
 
+class HarnessPublicFailureFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False)
+    path = serializers.CharField(required=False)
+    line = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessPublicFailureSerializer(serializers.Serializer):
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal")
+    )
+    code = serializers.CharField()
+    title = serializers.CharField()
+    message = serializers.CharField()
+    fields = HarnessPublicFailureFieldsSerializer(required=False)
+    actions = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("retry", "answer", "edit_source", "contact_support")
+        )
+    )
+    incident_ref = serializers.CharField(allow_null=True)
+    charge_waived = serializers.BooleanField()
+    retryable = serializers.BooleanField()
+
+
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
@@ -2062,6 +2087,7 @@ class HarnessJobStatusSerializer(serializers.Serializer):
     )
     input_request = HarnessBuildInputRequestSerializer(allow_null=True, required=False)
     checkpoint = HarnessBuildCheckpointSerializer(allow_null=True, required=False)
+    public_failure = HarnessPublicFailureSerializer(allow_null=True, required=False)
     retry_from = serializers.ChoiceField(
         choices=("start", "world", "scenarios", "validation", "checks"),
         allow_null=True,

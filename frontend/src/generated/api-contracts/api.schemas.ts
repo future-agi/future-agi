@@ -30495,6 +30495,50 @@ export interface HarnessBuildCheckpointApi {
   reason: string;
 }
 
+export type HarnessPublicFailureApiAttribution =
+  (typeof HarnessPublicFailureApiAttribution)[keyof typeof HarnessPublicFailureApiAttribution];
+
+export const HarnessPublicFailureApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPublicFailureFieldsApi {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  path?: string;
+  line?: number;
+  options?: string[];
+}
+
+export type HarnessPublicFailureApiActionsItem =
+  (typeof HarnessPublicFailureApiActionsItem)[keyof typeof HarnessPublicFailureApiActionsItem];
+
+export const HarnessPublicFailureApiActionsItem = {
+  retry: "retry",
+  answer: "answer",
+  edit_source: "edit_source",
+  contact_support: "contact_support",
+} as const;
+
+export interface HarnessPublicFailureApi {
+  attribution: HarnessPublicFailureApiAttribution;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  message: string;
+  fields?: HarnessPublicFailureFieldsApi;
+  actions: HarnessPublicFailureApiActionsItem[];
+  /** @minLength 1 */
+  incident_ref: string;
+  charge_waived: boolean;
+  retryable: boolean;
+}
+
 /**
  * Where trying or resuming a stopped build starts; null when it cannot be resumed.
  */
@@ -30541,6 +30585,7 @@ export interface HarnessJobStatusApi {
   failure_summary?: HarnessBuildFailureSummaryApi;
   input_request?: HarnessBuildInputRequestApi;
   checkpoint?: HarnessBuildCheckpointApi;
+  public_failure?: HarnessPublicFailureApi;
   /** Where trying or resuming a stopped build starts; null when it cannot be resumed. */
   retry_from?: HarnessJobStatusApiRetryFrom;
 }

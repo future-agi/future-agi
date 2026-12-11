@@ -150905,6 +150905,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         checkpoint: {
           $ref: "#/definitions/HarnessBuildCheckpoint",
         },
+        public_failure: {
+          $ref: "#/definitions/HarnessPublicFailure",
+        },
         retry_from: {
           title: "Retry from",
           description:
@@ -189456,6 +189459,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessPublicFailure: {
+      required: [
+        "attribution",
+        "code",
+        "title",
+        "message",
+        "actions",
+        "incident_ref",
+        "charge_waived",
+        "retryable",
+      ],
+      type: "object",
+      properties: {
+        attribution: {
+          title: "Attribution",
+          type: "string",
+          enum: ["outside_scope", "user_actionable", "platform_internal"],
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        fields: {
+          $ref: "#/definitions/HarnessPublicFailureFields",
+        },
+        actions: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["retry", "answer", "edit_source", "contact_support"],
+          },
+        },
+        incident_ref: {
+          title: "Incident ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        charge_waived: {
+          title: "Charge waived",
+          type: "boolean",
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessDiagnostics: {
       required: ["size", "final", "error"],
       type: "object",
@@ -207957,6 +208020,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Required",
           type: "boolean",
           default: true,
+        },
+      },
+    },
+    HarnessPublicFailureFields: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+        },
+        options: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },

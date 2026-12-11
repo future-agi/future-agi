@@ -161,10 +161,10 @@ class HostedHarnessError(Exception):
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            **(self.details or {}),
             "error": self.code,
             "message": self.message,
             "retryable": self.retryable,
-            **(self.details or {}),
         }
 
     def headers(self) -> dict[str, str]:
@@ -3393,11 +3393,17 @@ def keep_delivered_attempt(attempt: HostedHarnessAttempt) -> bool:
             reason="terminal_event_lost",
         )
     attempt.terminal_failure = None
+    attempt.failure_attribution = None
+    attempt.failure_signature = None
+    attempt.incident_ref = None
     attempt.save(
         update_fields=[
             "terminal_stage",
             "terminal_reason",
             "terminal_failure",
+            "failure_attribution",
+            "failure_signature",
+            "incident_ref",
             "updated_at",
         ]
     )
@@ -5793,12 +5799,20 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
             logger.exception("rl_hosted_auto_eval_start_failed", job_id=str(job.id))
     if not job.test_execution_id:
         return
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
+
     failure = job.failure or {}
     message = failure.get("message")
     coding_agent_run = bool(
         ((job.payload or {}).get("metadata") or {}).get("coding_agent_key_id")
     )
-    if message and coding_agent_run:
+    if attribution_enabled() and job.state == HostedHarnessJob.State.FAILED:
+        pub = public_failure(job)
+        message = pub["message"] if pub else None
+    elif message and coding_agent_run:
         # A coding agent reads only fixed text: the stored message can end with guest output,
         # which can quote a held-back case. It stays on the job.
         message = coding_agent_failure_message(failure)

@@ -1126,25 +1126,152 @@ def _public_build_checkpoint(job: HostedHarnessJob) -> dict[str, Any] | None:
     }
 
 
+_CUSTOMER_EVENT_TYPES = frozenset(
+    {
+        "stage_changed",
+        "scenario_started",
+        "scenario_retried",
+        "call_connected",
+        "log",
+        "terminal",
+    }
+)
+
+
+def _sanitize_customer_event(
+    event_dict: dict[str, Any],
+    *,
+    attempt_id: Any,
+    pub_failure: dict[str, Any] | None,
+    can_retry: bool = False,
+) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import (
+        public_failure_for_dict,
+        sanitize_payload_strings,
+        sanitize_public_text,
+    )
+
+    event_type = event_dict.get("type")
+    payload = event_dict.get("payload")
+    if not isinstance(payload, dict):
+        return event_dict
+    # L3: closed key projection per allowlisted customer event type so no raw
+    # diagnostic or extra guest key can reach non-staff viewers.
+    if event_type == "stage_changed":
+        clean_payload: dict[str, Any] = sanitize_payload_strings(
+            {k: payload[k] for k in ("from", "to") if k in payload},
+            attempt_id=attempt_id,
+        )
+    elif event_type in ("scenario_started", "scenario_retried"):
+        clean_payload = sanitize_payload_strings(
+            {k: payload[k] for k in ("scenario_key",) if k in payload},
+            attempt_id=attempt_id,
+        )
+    elif event_type == "call_connected":
+        clean_payload = sanitize_payload_strings(
+            {
+                k: payload[k]
+                for k in ("scenario_key", "provider_call_id")
+                if k in payload
+            },
+            attempt_id=attempt_id,
+        )
+    elif event_type == "terminal":
+        clean_payload = sanitize_payload_strings(
+            {k: payload[k] for k in ("stage", "reason") if k in payload},
+            attempt_id=attempt_id,
+        )
+        if "failure" in payload:
+            clean_payload["failure"] = (
+                (
+                    pub_failure
+                    or public_failure_for_dict(payload["failure"], can_retry=can_retry)
+                )
+                if payload["failure"] is not None
+                else None
+            )
+    elif event_type == "log":
+        clean_payload = {
+            "level": payload.get("level"),
+            "message": sanitize_public_text(
+                str(payload.get("message") or ""), attempt_id=attempt_id
+            ),
+        }
+    else:
+        clean_payload = {}
+    return {**event_dict, "payload": clean_payload}
+
+
+_CUSTOMER_RECEIPT_FAILURE_KEYS = frozenset({"domain", "stage", "code", "retryable"})
+_SAFE_RECEIPT_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
+
+
+def _sanitize_customer_receipt(body: Any) -> Any:
+    from simulate.services.harness_failure_attribution import (
+        public_sentence_for_receipt_failure,
+    )
+
+    if not isinstance(body, dict):
+        return body
+    failure = body.get("failure")
+    if not isinstance(failure, dict):
+        return body
+    # Strict allowlist on both keys and value shapes so neither newly added internal
+    # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
+    clean_failure: dict[str, Any] = {}
+    for k in ("domain", "stage", "code"):
+        v = failure.get(k)
+        if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
+            clean_failure[k] = v
+    if isinstance(failure.get("retryable"), bool):
+        clean_failure["retryable"] = failure["retryable"]
+    clean_failure["message"] = public_sentence_for_receipt_failure(failure)
+    return {**body, "failure": clean_failure}
+
+
 def serialize_job(
     job: HostedHarnessJob,
     *,
     events_after: int | None = None,
     turn_totals: dict[uuid.UUID, float] | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     from simulate.services.harness_build_checkpoint import build_input_request_of
     from simulate.services.harness_build_diagnosis import diagnose_build_failure
     from simulate.services.harness_cancel import cancel_status
     from simulate.services.harness_designs import design_phase
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
     from simulate.services.harness_usage import harness_consumption
     from simulate.services.harness_versioning.read import versioning_flags
 
+    attr_on = attribution_enabled()
+    customer_view = attr_on and audience != "staff"
+
     attempt = job.attempts.order_by("-attempt_number").first()
+    cycle_start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
+    if type(cycle_start) is not int or cycle_start < 1:
+        cycle_start = 1
+    current_attempt = (
+        attempt if attempt and attempt.attempt_number >= cycle_start else None
+    )
+    retry_from_val = _retry_from(job)
+    pub_failure = (
+        public_failure(
+            job, attempt=current_attempt, can_retry=(retry_from_val is not None)
+        )
+        if attr_on
+        else None
+    )
     events: list[dict[str, Any]] = []
     if attempt:
         recent = list(attempt.events.filter(accepted=True).order_by("-sequence")[:100])
-        events = [
-            {
+        for event in reversed(recent):
+            if customer_view and event.event_type not in _CUSTOMER_EVENT_TYPES:
+                continue
+            event_dict = {
                 "event_id": event.event_id,
                 "sequence": event.sequence,
                 "stage": event.stage,
@@ -1152,8 +1279,14 @@ def serialize_job(
                 "payload": event.payload,
                 "emitted_at": event.emitted_at.isoformat(),
             }
-            for event in reversed(recent)
-        ]
+            if customer_view:
+                event_dict = _sanitize_customer_event(
+                    event_dict,
+                    attempt_id=attempt.id,
+                    pub_failure=pub_failure,
+                    can_retry=(retry_from_val is not None),
+                )
+            events.append(event_dict)
     # Stage outputs — persisted authoritative snapshots from verified bundle.
     stage_outputs_qs = HostedHarnessStageOutput.no_workspace_objects.filter(
         job=job
@@ -1192,12 +1325,10 @@ def serialize_job(
         "created_at"
     )[: job.scenario_count]
     receipt_rows = list(receipt_qs)
-    receipts = [r.body for r in receipt_rows]
-    cycle_start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
-    if type(cycle_start) is not int or cycle_start < 1:
-        cycle_start = 1
-    current_attempt = (
-        attempt if attempt and attempt.attempt_number >= cycle_start else None
+    receipts = (
+        [_sanitize_customer_receipt(r.body) for r in receipt_rows]
+        if customer_view
+        else [r.body for r in receipt_rows]
     )
     # A receipt and a started event name a trial by its execution key where the job runs executions.
     registered_keys = {reg.scenario_key for reg in scenario_regs} | set(
@@ -1245,21 +1376,35 @@ def serialize_job(
     }
     runtime = {}
     if attempt:
-        if attempt.provider_ref:
+        if attempt.provider_ref and not customer_view:
             runtime["sandbox_id"] = attempt.provider_ref
         if attempt.diagnostics_object_key or attempt.diagnostics_error:
-            diagnostics = {
-                "size": attempt.diagnostics_size or 0,
-                "final": bool(attempt.diagnostics_final),
-                "error": attempt.diagnostics_error or "",
-            }
-            if attempt.diagnostics_object_key:
-                diagnostics["object_key"] = attempt.diagnostics_object_key
-            if attempt.diagnostics_sha256:
-                diagnostics["sha256"] = attempt.diagnostics_sha256
-            if attempt.diagnostics_captured_at:
-                diagnostics["captured_at"] = attempt.diagnostics_captured_at.isoformat()
-            runtime["diagnostics"] = diagnostics
+            if customer_view:
+                if attempt.diagnostics_object_key:
+                    diagnostics: dict[str, Any] = {
+                        "size": attempt.diagnostics_size or 0,
+                        "final": bool(attempt.diagnostics_final),
+                    }
+                    if attempt.diagnostics_captured_at:
+                        diagnostics["captured_at"] = (
+                            attempt.diagnostics_captured_at.isoformat()
+                        )
+                    runtime["diagnostics"] = diagnostics
+            else:
+                diagnostics = {
+                    "size": attempt.diagnostics_size or 0,
+                    "final": bool(attempt.diagnostics_final),
+                    "error": attempt.diagnostics_error or "",
+                }
+                if attempt.diagnostics_object_key:
+                    diagnostics["object_key"] = attempt.diagnostics_object_key
+                if attempt.diagnostics_sha256:
+                    diagnostics["sha256"] = attempt.diagnostics_sha256
+                if attempt.diagnostics_captured_at:
+                    diagnostics["captured_at"] = (
+                        attempt.diagnostics_captured_at.isoformat()
+                    )
+                runtime["diagnostics"] = diagnostics
     # Surface the resolved transport connector so the environments list can show
     # the agent Type (voice/chat). ``resolve_authored_connector`` pins a concrete
     # connector (e.g. "livekit") on the payload during authoring; before that it
@@ -1294,13 +1439,19 @@ def serialize_job(
             job, conversation
         )
     consumption = harness_consumption(job, turn_totals=turn_totals)
-    public_failure = _public_failure(job.failure)
+    sanitized_failure = (
+        job.failure if audience == "staff" else _public_failure(job.failure)
+    )
     failure_summary = (
-        diagnose_build_failure(
-            public_failure, attempt_id=attempt.id if attempt else None
+        None
+        if customer_view
+        else (
+            diagnose_build_failure(
+                sanitized_failure, attempt_id=attempt.id if attempt else None
+            )
+            if _is_environment_build(job)
+            else None
         )
-        if _is_environment_build(job)
-        else None
     )
     return {
         "job": {
@@ -1350,11 +1501,12 @@ def serialize_job(
             ),
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
-            "failure": public_failure,
+            "failure": None if customer_view else sanitized_failure,
             "failure_summary": failure_summary,
             "input_request": build_input_request_of(job),
             "checkpoint": _public_build_checkpoint(job),
-            "retry_from": _retry_from(job),
+            **({"public_failure": pub_failure} if attr_on else {}),
+            "retry_from": retry_from_val,
         },
         "events": events,
         "stage_outputs": stage_outputs,
@@ -1370,7 +1522,11 @@ def serialize_job(
         "platform": platform,
         "credentials": {"detected_connectors": detected_connectors},
         "conversation": (
-            serialize_conversation(conversation, events_after=events_after)
+            serialize_conversation(
+                conversation,
+                events_after=events_after,
+                audience=audience,
+            )
             if conversation is not None
             else None
         ),
@@ -3460,8 +3616,13 @@ class HostedHarnessProvider:
                 if replayed.payload["metadata"].get(
                     "design_source_selection"
                 ) and not replayed.payload["metadata"].get("design_source_pin"):
+                    from simulate.services.harness_failure_attribution import (
+                        viewer_audience,
+                    )
+
                     return Response(
-                        serialize_job(replayed), status=status.HTTP_202_ACCEPTED
+                        serialize_job(replayed, audience=viewer_audience(request)),
+                        status=status.HTTP_202_ACCEPTED,
                     )
                 return self._dispatch(request, replayed)
             if data.get("source_selection"):
@@ -3536,7 +3697,12 @@ class HostedHarnessProvider:
         if job.payload["metadata"].get("design_source_selection") and not job.payload[
             "metadata"
         ].get("design_source_pin"):
-            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
         return self._dispatch(request, job)
 
     def continue_customization(self, request, job_id) -> Response:
@@ -3583,7 +3749,12 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         if not queued and not resuming_customization(job):
-            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
         # Starting again is idempotent, so pressing Continue on a copy already queued to resume
         # starts it if an earlier start found nothing to run it.
         return self._dispatch(request, job)
@@ -3676,8 +3847,11 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         if build.existing_job is not None:
+            from simulate.services.harness_failure_attribution import viewer_audience
+
             return Response(
-                serialize_job(build.existing_job), status=status.HTTP_202_ACCEPTED
+                serialize_job(build.existing_job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
             )
         if build.payload is None:
             release_image_world_claim(inspection)
@@ -3871,7 +4045,12 @@ class HostedHarnessProvider:
                         job.refresh_from_db()
             except HostedHarnessError as exc:
                 return Response(exc.as_dict(), status=exc.status_code)
-            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
         try:
             require_harness_authoring(str(organization.id))
         except Exception as exc:
@@ -3904,7 +4083,12 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(
+            serialize_job(job, audience=viewer_audience(request)),
+            status=status.HTTP_202_ACCEPTED,
+        )
 
     def _submit(
         self,
@@ -4459,18 +4643,27 @@ class HostedHarnessProvider:
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         if selection or design_review_pending(job):
-            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
         return self._dispatch(request, job)
 
     def _dispatch(self, request, job: HostedHarnessJob) -> Response:
         """Start a job's gateway workflow, or join the one running, and answer the job."""
         from simulate.services.harness_design_review import design_unapproved
+        from simulate.services.harness_failure_attribution import viewer_audience
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+        audience = viewer_audience(request)
         if job.state == HostedHarnessJob.State.RECEIVED or design_unapproved(job):
-            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+            return Response(
+                serialize_job(job, audience=audience), status=status.HTTP_202_ACCEPTED
+            )
         try:
             base_url = _public_base_url(request)
             retry_cfg = job.payload["retry"]
@@ -4488,7 +4681,9 @@ class HostedHarnessProvider:
                 {"detail": "Hosted harness scheduler is unavailable"},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        return Response(
+            serialize_job(job, audience=audience), status=status.HTTP_202_ACCEPTED
+        )
 
     def list(self, request) -> Response:
         from simulate.services.harness_usage import builder_turn_credit_totals
@@ -4554,7 +4749,15 @@ class HostedHarnessProvider:
             return Response({"results": rows, "next_cursor": next_cursor})
         jobs = jobs[:100]
         turn_totals = builder_turn_credit_totals([job.id for job in jobs])
-        return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        audience = viewer_audience(request)
+        return Response(
+            [
+                serialize_job(job, turn_totals=turn_totals, audience=audience)
+                for job in jobs
+            ]
+        )
 
     def preflight(self, request) -> Response:
         preflight_started = time.monotonic()
@@ -4858,7 +5061,23 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         query = getattr(request, "validated_query_data", None) or {}
-        return Response(serialize_job(job, events_after=query.get("events_after")))
+        from simulate.selectors.held_back import coding_agent_key
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        # Coding-agent reads are projected by views/harness_job.py via coding_agent_run(),
+        # which needs the structured failure dict to emit its fixed-copy contract.
+        audience = (
+            "staff"
+            if coding_agent_key(request) is not None
+            else viewer_audience(request)
+        )
+        return Response(
+            serialize_job(
+                job,
+                events_after=query.get("events_after"),
+                audience=audience,
+            )
+        )
 
     def conversation_history(self, request, pk) -> Response:
         """The builder chat's messages or events before a sequence, for reading back past a job read's window."""
@@ -4882,12 +5101,15 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         query = request.validated_query_data
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         try:
             page = conversation_history(
                 conversation,
                 kind=query["kind"],
                 before=query.get("before"),
                 around=query.get("around"),
+                audience=viewer_audience(request),
             )
         except MessageNotInConversation:
             return Response(
@@ -5098,10 +5320,13 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         reason = request.validated_data["reason"]
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        audience = viewer_audience(request)
         if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
             # Ended at once (a parked copy): no workflow or sandbox is left to stop.
             job.refresh_from_db()
-            return Response(serialize_job(job))
+            return Response(serialize_job(job, audience=audience))
         try:
             cancel_hosted_harness_gateway_workflow(str(job.id))
         except Exception:
@@ -5130,9 +5355,10 @@ class HostedHarnessProvider:
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
         job.refresh_from_db()
-        return Response(serialize_job(job))
+        return Response(serialize_job(job, audience=audience))
 
     def adjust(self, request, pk) -> Response:
+        from simulate.services.harness_failure_attribution import viewer_audience
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
@@ -5146,7 +5372,7 @@ class HostedHarnessProvider:
             job = HostedHarnessGateway().adjust(job, request.validated_data)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        return Response(serialize_job(job))
+        return Response(serialize_job(job, audience=viewer_audience(request)))
 
     def send_message(self, request, pk) -> Response:
         from simulate.services.hosted_harness import HostedHarnessError
@@ -5339,8 +5565,10 @@ class HostedHarnessProvider:
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         conversation.refresh_from_db()
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         return Response(
-            serialize_conversation(conversation),
+            serialize_conversation(conversation, audience=viewer_audience(request)),
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -5505,7 +5733,7 @@ class HostedHarnessProvider:
             )
             raise
         child.refresh_from_db()
-        return serialize_job(child)
+        return serialize_job(child, audience="customer")
 
     # Editable fields; behavioural and re-proof ones are refused when the caller declines a re-proof.
     _DESCRIPTIVE_FIELDS = frozenset({"tests", "sources", "must_pass"})
@@ -6680,7 +6908,9 @@ class HostedHarnessProvider:
                 )
 
         transaction.on_commit(schedule)
-        return Response(serialize_job(job))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(serialize_job(job, audience=viewer_audience(request)))
 
     def extend(self, request, pk) -> Response:
         """Chat 'Add scenarios' on a finished RL environment: add ``count`` new scenarios,

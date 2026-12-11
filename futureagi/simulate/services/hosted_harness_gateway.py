@@ -262,9 +262,10 @@ _SCENARIO_DIRECTORY_COUNT_COMMAND = (
 _ADJUSTMENTS_PATH = "/run/futureagi/adjustments.jsonl"
 _ADJUSTMENT_STATUS_PATH = "/run/futureagi/adjustment-status.jsonl"
 _SIMULATOR_SECRETS_PATH = "/run/futureagi/simulator-secrets.json"
-# Written by the guest after exit 78: {"cause": <a FAILURE_CAUSES value or null>}.
+# Written by the guest after exit 78: v1 {"cause": ...} or v2 C1 failure record (max 8 KiB).
 _FAILURE_CAUSE_PATH = "/run/futureagi/failure-cause.json"
-_FAILURE_CAUSE_MAX_BYTES = 512
+_FAILURE_CAUSE_MAX_BYTES = 8192
+_FAILURE_CAUSE_READ_BYTES = _FAILURE_CAUSE_MAX_BYTES + 1
 # The raw contract a version was read into, handed to a build so it starts at the
 # world stage instead of reading the agent again.
 _SEED_CONTRACT_PATH = "/work/seed/contract.json"
@@ -433,6 +434,9 @@ _ATTEMPT_ENDING_FIELDS = (
     "terminal_stage",
     "terminal_reason",
     "terminal_failure",
+    "failure_attribution",
+    "failure_signature",
+    "incident_ref",
     "state",
 )
 # The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
@@ -2523,6 +2527,7 @@ class FailureCause(StrEnum):
     CHAT_TARGET_REFUSED = "chat_target_refused"
     CHAT_TARGET_FAILED = "chat_target_failed"
     CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
+    VOICE_TRANSPORT_UNSUPPORTED = "voice_transport_unsupported"
 
 
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
@@ -2537,6 +2542,110 @@ def closed_failure_cause(value: object) -> str:
         value
         if isinstance(value, str) and value in FAILURE_CAUSES
         else UNKNOWN_FAILURE_CAUSE
+    )
+
+
+def _coerce_guest_record(value: object):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+    if isinstance(value, GuestFailureRecord):
+        return value
+    if isinstance(value, str) and value.strip():
+        return GuestFailureRecord(cause=value.strip())
+    return None
+
+
+def _apply_failure_attribution(
+    attempt: HostedHarnessAttempt,
+    *,
+    exit_code: int | None,
+    platform_cause: str | None = None,
+    guest: object = None,
+    preflight_reason: str | None = None,
+):
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        attribute,
+        attribution_enabled,
+        new_incident_ref,
+        strip_untrusted_public_keys,
+    )
+
+    if not attribution_enabled() or not isinstance(attempt.terminal_failure, dict):
+        return None, []
+
+    verdict = attribute(
+        exit_code=exit_code,
+        platform_cause=platform_cause,
+        guest=_coerce_guest_record(guest),
+        preflight_reason=preflight_reason,
+    )
+    attempt.failure_attribution = verdict.attribution
+    attempt.failure_signature = verdict.signature
+    if verdict.attribution == Attribution.PLATFORM_INTERNAL:
+        attempt.incident_ref = attempt.incident_ref or new_incident_ref()
+    else:
+        attempt.incident_ref = None
+    base_failure = strip_untrusted_public_keys(attempt.terminal_failure)
+    attempt.terminal_failure = {
+        **base_failure,
+        "evidence_source": verdict.evidence_source,
+        "public_code": verdict.code,
+        **({"public_fields": verdict.fields} if verdict.fields else {}),
+        **({"public_language": verdict.language} if verdict.language else {}),
+    }
+    return verdict, ["failure_attribution", "failure_signature", "incident_ref"]
+
+
+def _emit_attribution_side_effects(
+    attempt: HostedHarnessAttempt,
+    verdict: Any,
+    *,
+    exit_code: int | None,
+) -> None:
+    if verdict is None:
+        return
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        sanitize_public_text,
+    )
+    from simulate.services.harness_usage import replay_harness_usage
+    from tfc.logging.sentry import capture_message
+
+    structlog.get_logger(__name__).info(
+        "harness_build_attributed",
+        job_id=str(attempt.job_id),
+        attempt_id=str(attempt.id),
+        attribution=str(verdict.attribution),
+        code=verdict.code,
+        evidence_source=verdict.evidence_source,
+        signature=verdict.signature,
+        incident_ref=attempt.incident_ref,
+        exit_code=exit_code,
+    )
+    if verdict.attribution == Attribution.PLATFORM_INTERNAL:
+        raw_message = str(
+            (attempt.terminal_failure or {}).get("message") or verdict.code
+        )
+        sanitized = sanitize_public_text(raw_message, attempt_id=attempt.id)
+        capture_message(
+            sanitized or verdict.code,
+            level="error",
+            fingerprint=["harness-platform-internal", verdict.signature],
+            tags={
+                "attribution": str(verdict.attribution),
+                "code": verdict.code,
+                "exit_code": str(exit_code) if exit_code is not None else "none",
+            },
+            extra={
+                "job_id": str(attempt.job_id),
+                "attempt_id": str(attempt.id),
+                "incident_ref": attempt.incident_ref,
+            },
+        )
+    transaction.on_commit(
+        lambda attempt_obj=attempt: replay_harness_usage(attempt_obj),
+        robust=True,
     )
 
 
@@ -6374,14 +6483,22 @@ class HostedHarnessGateway:
                     "details": details,
                 }
             attempt.state = HostedHarnessAttempt.State.FAILED
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=str((attempt.terminal_failure or {}).get("code") or "")
+                or None,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=None)
             # A provider 4xx is an account/request policy decision, not transient
             # infrastructure. Retrying the identical launch only delays the useful diagnosis.
             # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
@@ -7311,12 +7428,16 @@ class HostedHarnessGateway:
 
     @staticmethod
     def _guest_failure_cause(attempt: HostedHarnessAttempt, sandbox) -> object:
-        """The cause the guest recorded after exit 78, unchecked; ``None`` when it recorded
-        none, an older image wrote no file, or the read fails. The guest wrote it, so the read
-        is bounded, and a failed read never changes the attempt's outcome."""
+        """The failure record the guest wrote after exit 78 (C1 v1/v2); ``None`` when
+        absent, over 8 KiB, malformed, or unreadable. The read is capped at 8 193 bytes
+        so anything over 8 192 bytes counts as no record."""
+        from simulate.services.harness_failure_attribution import (
+            parse_guest_failure_record,
+        )
+
         try:
             read = sandbox.process.exec(
-                f"head -c {_FAILURE_CAUSE_MAX_BYTES} {_FAILURE_CAUSE_PATH} 2>/dev/null",
+                f"head -c {_FAILURE_CAUSE_READ_BYTES} {_FAILURE_CAUSE_PATH} 2>/dev/null",
                 timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             )
         except Exception:  # noqa: BLE001 - the cause is optional; the exit code decides
@@ -7326,13 +7447,15 @@ class HostedHarnessGateway:
             return None
         if read.exit_code:
             return None
-        try:
-            body = json.loads(str(read.result or ""))
-        except ValueError:
+        raw = read.result or ""
+        raw_bytes = (
+            raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")
+        )
+        record = parse_guest_failure_record(bytes(raw_bytes))
+        if record is None and raw_bytes:
             # The guest wrote this file; what it holds is the guest's, not a platform fault.
             logger.warning("unreadable guest failure cause attempt=%s", attempt.id)
-            return None
-        return body.get("cause") if isinstance(body, dict) else None
+        return record
 
     @staticmethod
     def _sync_offline_control(attempt: HostedHarnessAttempt, sandbox) -> bool:
@@ -8681,14 +8804,21 @@ class HostedHarnessGateway:
                 and (over_guest_ending or not current.terminal_event_received)
             ):
                 fail_lost_attempt(current, loss)
+                verdict, attr_fields = _apply_failure_attribution(
+                    current,
+                    exit_code=None,
+                    platform_cause=str(loss.get("code") or "") or None,
+                )
                 current.save(
                     update_fields=[
                         "terminal_stage",
                         "terminal_failure",
                         "state",
                         "updated_at",
+                        *attr_fields,
                     ]
                 )
+                _emit_attribution_side_effects(current, verdict, exit_code=None)
         for name in _ATTEMPT_ENDING_FIELDS:
             setattr(attempt, name, getattr(current, name))
         return kept
@@ -9043,9 +9173,32 @@ class HostedHarnessGateway:
                 else "failed"
             )
             attempt.terminal_failure = job.failure
+            verdict = None
+            attr_fields: list[str] = []
+            if attempt.terminal_stage == "failed" and isinstance(
+                attempt.terminal_failure, dict
+            ):
+                from simulate.services.harness_failure_attribution import (
+                    GuestFailureRecord,
+                )
+
+                verdict, attr_fields = _apply_failure_attribution(
+                    attempt,
+                    exit_code=0,
+                    platform_cause=None,
+                    guest=GuestFailureRecord(
+                        cause=str(attempt.terminal_failure.get("code") or "unknown")
+                    ),
+                )
             attempt.save(
-                update_fields=["terminal_stage", "terminal_failure", "updated_at"]
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "updated_at",
+                    *attr_fields,
+                ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
             return self._delete_and_record(attempt)
         if certify_only(job):
             self._store_agent_reading(attempt)
@@ -9116,18 +9269,37 @@ class HostedHarnessGateway:
                     exit_code,
                 )
         if refusal is not None:
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
             held_failure = platform_set_failure(attempt)
             attempt.terminal_stage = "failed"
             attempt.terminal_failure = held_failure or refusal
             attempt.state = HostedHarnessAttempt.State.FAILED
+            # D3: refusal comes from a guest-writable file, so platform_cause comes ONLY
+            # from held_failure (platform-set); the refusal itself is always guest evidence.
+            refusal_guest = _coerce_guest_record(
+                observation.get("failure_cause")
+            ) or GuestFailureRecord(cause=str(refusal.get("code") or "unknown"))
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=exit_code,
+                platform_cause=(
+                    str(held_failure.get("code") or "") or None
+                    if held_failure is not None
+                    else None
+                ),
+                guest=refusal_guest,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
             retry_pending = (
                 held_failure is None
                 and refusal["retryable"]
@@ -9166,14 +9338,21 @@ class HostedHarnessGateway:
                     },
                 },
             )
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=4,
+                platform_cause="evidence_undeliverable",
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=4)
             retry_pending = self._should_retry(attempt, "infrastructure")
         elif exit_code not in {0, 4} and not attempt.terminal_event_received:
             guest_logs = observation.get("logs", "")
@@ -9228,20 +9407,46 @@ class HostedHarnessGateway:
                     **({"harness_failure": record} if record else {}),
                 },
             }
+            guest_record = _coerce_guest_record(observation.get("failure_cause"))
             if exit_code == 78 and held_failure is None:
                 # The cause belongs to the guest's own failure; one the platform set stays as set.
-                attempt.terminal_failure["cause"] = closed_failure_cause(
-                    observation.get("failure_cause")
+                raw_cause_val = (
+                    guest_record.cause
+                    if guest_record is not None
+                    else observation.get("failure_cause")
                 )
+                attempt.terminal_failure["cause"] = closed_failure_cause(raw_cause_val)
             attempt.state = HostedHarnessAttempt.State.FAILED
+            # D3: on exit 78 the tested agent runs as the same OS user and could remove or
+            # bloat failure-cause.json; treat an absent/invalid exit-78 file as guest evidence
+            # so a user agent cannot self-waive its build charge.
+            effective_guest = guest_record
+            if exit_code == 78 and held_failure is None and effective_guest is None:
+                from simulate.services.harness_failure_attribution import (
+                    GuestFailureRecord,
+                )
+
+                effective_guest = GuestFailureRecord(cause="unknown")
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=exit_code,
+                platform_cause=(
+                    str(held_failure.get("code") or "") or None
+                    if held_failure is not None
+                    else None
+                ),
+                guest=effective_guest,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
             # A failure the platform set is final: the same build would fail again.
             retry_pending = (
                 held_failure is None
@@ -9288,14 +9493,21 @@ class HostedHarnessGateway:
                     },
                 },
             )
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=0,
+                platform_cause="terminal_delivery_incomplete",
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
         if (
             job.environment_id is None
             and attempt.terminal_stage == "failed"
@@ -9620,7 +9832,30 @@ class HostedHarnessGateway:
         parked = job.state == HostedHarnessJob.State.PARKED
         attempt.terminal_stage = "completed" if parked else job.state
         attempt.terminal_failure = None if parked else job.failure
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        verdict = None
+        attr_fields: list[str] = []
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=None,
+                guest=GuestFailureRecord(
+                    cause=str(attempt.terminal_failure.get("code") or "unknown")
+                ),
+            )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "updated_at",
+                *attr_fields,
+            ]
+        )
+        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
         return self._delete_and_record(attempt)
 
     def _finish_design(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
@@ -9667,7 +9902,30 @@ class HostedHarnessGateway:
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
         attempt.terminal_failure = job.failure
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        verdict = None
+        attr_fields: list[str] = []
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=None,
+                guest=GuestFailureRecord(
+                    cause=str(attempt.terminal_failure.get("code") or "unknown")
+                ),
+            )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "updated_at",
+                *attr_fields,
+            ]
+        )
+        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
         return self._delete_and_record(attempt)
 
     def _certify_failed_actions(
@@ -9831,6 +10089,9 @@ class HostedHarnessGateway:
             self._keep_scenario_proofs(attempt)
             attempt.terminal_stage = "completed"
             attempt.terminal_failure = None
+            attempt.save(
+                update_fields=["terminal_stage", "terminal_failure", "updated_at"]
+            )
         else:
             attempt.terminal_stage = "failed"
             attempt.terminal_failure = {
@@ -9839,7 +10100,20 @@ class HostedHarnessGateway:
                 "code": "certify_incomplete",
                 "message": "the pairing was certified but its bundle was not kept",
             }
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=0,
+                platform_cause="certify_incomplete",
+            )
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "updated_at",
+                    *attr_fields,
+                ]
+            )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
         return self._delete_and_record(attempt)
 
     def _cleanup_conversation_runtime(self, job: HostedHarnessJob) -> None:
@@ -10788,7 +11062,15 @@ def refusal_failure(observation: Mapping[str, Any]) -> dict[str, Any] | None:
     details = value.get("details", {})
     if not isinstance(retryable, bool) or not isinstance(details, dict):
         return None
-    return {**serializer.validated_data, "retryable": retryable, "details": details}
+    from simulate.services.harness_failure_attribution import (
+        strip_untrusted_public_keys,
+    )
+
+    return {
+        **strip_untrusted_public_keys(serializer.validated_data),
+        "retryable": retryable,
+        "details": details,
+    }
 
 
 def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:

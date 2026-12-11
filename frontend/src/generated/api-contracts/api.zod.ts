@@ -96595,6 +96595,32 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
         reason: zod.string(),
       })
       .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -98459,6 +98485,32 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
         reason: zod.string(),
       })
       .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -99028,6 +99080,32 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           .number()
           .min(simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin),
         reason: zod.string(),
+      })
+      .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
       })
       .optional(),
     retry_from: zod

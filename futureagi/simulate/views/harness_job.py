@@ -392,22 +392,30 @@ class HarnessJobViewSet(viewsets.ViewSet):
             return response
         if coding_agent_key(request) is not None:
             return Response(coding_agent_run(response.data))
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            viewer_audience,
+        )
+
         job_status = response.data.get("status") or {}
-        failure = job_status.get("failure")
-        if isinstance(failure, dict) and failure.get("message"):
-            metadata = (response.data.get("job") or {}).get("metadata") or {}
-            message = (
-                coding_agent_failure_message(failure)
-                if metadata.get("coding_agent_key_id")
-                else person_failure_message(
-                    failure,
-                    connectors=(response.data.get("credentials") or {}).get(
-                        "detected_connectors"
+        audience = viewer_audience(request)
+        if not (attribution_enabled() and audience != "staff"):
+            failure = job_status.get("failure")
+            if isinstance(failure, dict) and failure.get("message"):
+                metadata = (response.data.get("job") or {}).get("metadata") or {}
+                message = (
+                    coding_agent_failure_message(failure)
+                    if metadata.get("coding_agent_key_id")
+                    else person_failure_message(
+                        failure,
+                        connectors=(response.data.get("credentials") or {}).get(
+                            "detected_connectors"
+                        )
+                        or (),
+                        audience=audience,
                     )
-                    or (),
                 )
-            )
-            job_status["failure"] = {**failure, "person_message": message}
+                job_status["failure"] = {**failure, "person_message": message}
         return response
 
     @viewer_denied("cancel a build")
@@ -520,8 +528,12 @@ class HarnessJobViewSet(viewsets.ViewSet):
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         filters, download = filters_from_request(request)
-        payload = build_job_sandbox_logs(job, filters=filters)
+        payload = build_job_sandbox_logs(
+            job, filters=filters, audience=viewer_audience(request)
+        )
         return sandbox_log_response(
             request,
             payload,
