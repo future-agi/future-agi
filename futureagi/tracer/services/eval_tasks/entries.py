@@ -213,7 +213,9 @@ def _resolve_eval_org_id(
             if nested_org:
                 return str(nested_org)
             nested_proj = getattr(obj, "project", None)
-            if nested_proj is not None and getattr(nested_proj, "organization_id", None):
+            if nested_proj is not None and getattr(
+                nested_proj, "organization_id", None
+            ):
                 return str(nested_proj.organization_id)
     return None
 
