@@ -29,11 +29,17 @@ inputs:
     default: ""
   allow-fallback:
     description: >-
-      Whether to allow falling back to EE dev/main when neither branch nor
-      base-ref exists in EE. Ignored (always false) when sha or release-pointer
-      is set, or when branch is a release/* branch.
+      Whether to allow falling back to EE base-ref/dev/main when branch does not
+      exist in EE. Ignored (always false) when sha, require-sha, or
+      release-pointer is set, or when branch is a release/* branch.
     required: false
     default: "true"
+  require-sha:
+    description: >-
+      When true, require an explicit EE commit SHA pin (sha input or EE_SHA /
+      EE_REPO_SHA env) and fail closed with zero branch/base/dev/main fallback.
+    required: false
+    default: "false"
 outputs:
   resolved-sha:
     description: Full 40-character SHA of the checked-out EE commit.
@@ -60,6 +66,7 @@ runs:
         EE_RELEASE_POINTER: ${{ inputs.release-pointer }}
         EE_INPUT_SHA: ${{ inputs.sha }}
         EE_ALLOW_FALLBACK: ${{ inputs.allow-fallback }}
+        EE_REQUIRE_SHA: ${{ inputs.require-sha }}
         EE_API_TOKEN: ${{ inputs.token }}
       run: |
         use() {
@@ -75,7 +82,7 @@ runs:
         # release-please opens its version pull request from this head in
         # every repository, so EE may have its own branch of that name.
         is_release_head() { [[ $1 == release-please--* ]]; }
-        is_release_branch() { [[ $1 == release/* || $1 == release-please--* ]]; }
+        is_release_branch() { [[ $1 == release/* ]]; }
         release_into_main=false
         if is_release_head "${EE_REPO_BRANCH}" && [ "${EE_BASE_REF}" = main ]; then
           release_into_main=true
@@ -85,6 +92,10 @@ runs:
         # fails closed when unavailable so release builds never pair mismatched
         # EE backends.
         EE_PIN_SHA="${EE_INPUT_SHA:-${EE_SHA:-${EE_REPO_SHA:-}}}"
+        if [ "${EE_REQUIRE_SHA:-false}" = "true" ] && [ -z "${EE_PIN_SHA}" ]; then
+          echo "::error::Explicit EE SHA pin is required (require-sha=true); refusing branch/base/dev/main fallback"
+          exit 1
+        fi
         if [ -n "${EE_PIN_SHA}" ]; then
           if ! [[ ${EE_PIN_SHA} =~ ^[0-9a-fA-F]{7,40}$ ]]; then
             echo "::error::Invalid EE SHA pin: ${EE_PIN_SHA}"
@@ -148,19 +159,16 @@ runs:
         fi
 
         # EE's default branch trails its own dev, so never settle for whatever
-        # the checkout landed on. Release branches and explicit
-        # allow-fallback=false runs only accept matching branch/base refs and
-        # fail closed instead of falling back to dev/main.
+        # the checkout landed on. Release/* branches and allow-fallback=false
+        # runs never fall back to base-ref (even dev), dev, or main: they only
+        # accept an explicit SHA pin (handled above) or an exact matching EE branch.
         if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}"; then
-          for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}"; do
-            if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
-              continue
+          if [ -n "${EE_REPO_BRANCH}" ] && ! is_release_head "${EE_REPO_BRANCH}"; then
+            if git ls-remote --exit-code --heads origin "${EE_REPO_BRANCH}" >/dev/null 2>&1; then
+              use "refs/heads/${EE_REPO_BRANCH}" "branch ${EE_REPO_BRANCH}"
             fi
-            if git ls-remote --exit-code --heads origin "${candidate}" >/dev/null 2>&1; then
-              use "refs/heads/${candidate}" "branch ${candidate}"
-            fi
-          done
-          echo "::error::No matching EE branch found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK:-true})"
+          fi
+          echo "::error::No matching EE branch or SHA pin found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK:-true}); refusing fallback to dev/main"
           exit 1
         fi
         # Walk the candidate chain the SDK compatibility workflow uses and take
