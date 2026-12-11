@@ -1,4 +1,5 @@
 import structlog
+from django.db.models import Q
 from django.http import Http404
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -17,6 +18,7 @@ from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
+    withholds_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
 
@@ -37,15 +39,43 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return [permission() for permission in permission_classes]
 
     def get_queryset(self):
+        """The organization's API keys visible to this request's workspace.
+
+        A key with no workspace (and no workspace-scoped project) is
+        organization-level and readable from any workspace in the organization.
+        A key tagged with a workspace, or linked to a workspace-scoped project,
+        is readable only from that workspace. A request with no workspace
+        follows the base viewset's no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every key of the organization, and anyone else reads none.
         """
-        API keys are org-scoped, not workspace-scoped.  Keys created via
-        provision_key() intentionally have workspace=NULL so they're
-        visible across all workspaces in the org.  Override the default
-        workspace filter to include workspace-NULL keys when browsing
-        from a non-default workspace.
-        """
+        request = getattr(self, "request", None)
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
-        qs = for_request_organization(qs, getattr(self, "request", None))
+        qs = for_request_organization(qs, request)
+        if withholds_workspace_rows(request):
+            return qs.none()
+
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            workspace_scope = Q(workspace__isnull=True) | Q(workspace_id=workspace.id)
+            project_scope = (
+                Q(project__isnull=True)
+                | Q(project__workspace__isnull=True)
+                | Q(project__workspace_id=workspace.id)
+            )
+            if getattr(workspace, "is_default", False):
+                workspace_scope |= Q(
+                    workspace__is_default=True,
+                    workspace__organization_id=workspace.organization_id,
+                )
+                project_scope |= Q(
+                    project__workspace__is_default=True,
+                    project__workspace__organization_id=workspace.organization_id,
+                )
+            qs = qs.filter(workspace_scope, project_scope)
+        elif not self._no_workspace_read_allowed(request):
+            return qs.none()
+
         return qs.select_related("project", "user")
 
     def list(self, request, *args, **kwargs):
@@ -155,6 +185,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "The gateway will be updated on next sync."
                 )
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))
             return self._gm.bad_request(str(e))
