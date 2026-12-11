@@ -79,7 +79,7 @@ class ProviderKeyValidationError(ValueError):
         super().__init__(message)
 
 
-def _has_invalid_key_chars(api_key: str) -> bool:
+def _has_invalid_key_chars(api_key: Any) -> bool:
     if not isinstance(api_key, str):
         return True
     cleaned = api_key.strip()

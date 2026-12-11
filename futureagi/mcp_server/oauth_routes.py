@@ -4,6 +4,7 @@ import secrets
 import time
 from uuid import uuid4
 
+import mcp.server.transport_security as _transport_security
 from mcp.server.auth.errors import stringify_pydantic_error
 from mcp.server.auth.handlers.register import (
     RegistrationErrorResponse,
@@ -17,14 +18,12 @@ from pydantic import ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route, request_response
 
-try:
-    from mcp.server.transport_security import (
-        DEFAULT_MAX_REQUEST_BODY_SIZE,
-        RequestBodyLimitMiddleware,
-    )
-except ImportError:
-    DEFAULT_MAX_REQUEST_BODY_SIZE = None
-    RequestBodyLimitMiddleware = None
+_MAX_REQUEST_BODY_SIZE = getattr(
+    _transport_security, "DEFAULT_MAX_REQUEST_BODY_SIZE", None
+)
+_BODY_LIMIT_MIDDLEWARE = getattr(
+    _transport_security, "RequestBodyLimitMiddleware", None
+)
 
 _SUPPORTED_GRANT_TYPES = frozenset({"authorization_code", "refresh_token"})
 
@@ -139,11 +138,8 @@ class _CompatibleRegistrationHandler(RegistrationHandler):
 def registration_route(provider, options):
     handler = _CompatibleRegistrationHandler(provider, options=options)
     inner = request_response(handler.handle)
-    if (
-        RequestBodyLimitMiddleware is not None
-        and DEFAULT_MAX_REQUEST_BODY_SIZE is not None
-    ):
-        inner = RequestBodyLimitMiddleware(inner, DEFAULT_MAX_REQUEST_BODY_SIZE)
+    if _BODY_LIMIT_MIDDLEWARE is not None and _MAX_REQUEST_BODY_SIZE is not None:
+        inner = _BODY_LIMIT_MIDDLEWARE(inner, _MAX_REQUEST_BODY_SIZE)
     endpoint = CORSMiddleware(
         inner,
         allow_origins=["*"],
