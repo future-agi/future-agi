@@ -2000,7 +2000,7 @@ def _emit_sandbox_runtime_delta(
         return False
     job = getattr(attempt, "job", None)
     org_id = getattr(job, "organization_id", None)
-    if not org_id:
+    if job is None or not org_id:
         return False
     try:
         from ee.usage.schemas.events import UsageEvent
