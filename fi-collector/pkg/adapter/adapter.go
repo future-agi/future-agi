@@ -96,6 +96,22 @@ func Split(
 		if IsFileReadKey(k) && !validFileReadValue(k, v) {
 			return true
 		}
+		// A value that can hold the namespace nested inside it is checked as
+		// the Python OTLP writers check it (file_read_holders.go). An
+		// unchanged value is stored below as any other value is.
+		if isFileReadHolder(k) {
+			if value, keep, changed := checkFileReadHolder(k, v); changed {
+				if !keep {
+					return true
+				}
+				if text, ok := value.(string); ok && !hasOverflowPrefix(k) {
+					attrsString[k] = text
+				} else {
+					overflow[k] = value
+				}
+				return true
+			}
+		}
 		if hasOverflowPrefix(k) {
 			overflow[k] = otelValueToJSON(v)
 			return true
