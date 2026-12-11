@@ -45,7 +45,7 @@ describe("Wave-2/Wave-4 LiveResizePanel authenticated API wiring & GPU pricing",
 
     fireEvent.click(screen.getByTestId("resize-apply-button"));
 
-    // OME-1385: omit unchanged gpu so CPU/RAM resize does not trigger EE 501.
+    // omit unchanged gpu so CPU/RAM resize does not trigger EE 501.
     await waitFor(() => {
       expect(resize).toHaveBeenCalledWith("sbx_gpu_a10g_01", {
         cpu: 2,

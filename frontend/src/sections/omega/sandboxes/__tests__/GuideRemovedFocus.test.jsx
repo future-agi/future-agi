@@ -14,7 +14,7 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import { fakeApi, renderSandboxes } from "./helpers";
 import { session } from "./session-mock";
 
-// OME-36 R2-FOCUS-KBD guide-disappears: the admin opens the setup guide in a
+// R2-FOCUS-KBD guide-disappears: the admin opens the setup guide in a
 // new tab, and while that tab is open a newer list answer removes the guide.
 // The recovery panel's own rule moves focus off the removed control to the
 // heading; the guide's return target is "the guide, else Check again", so

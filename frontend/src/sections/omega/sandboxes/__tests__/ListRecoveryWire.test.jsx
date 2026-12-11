@@ -290,7 +290,7 @@ describe("Sandboxes list recovery details", () => {
 
 describe("Sandboxes list recovery, review follow-ups", () => {
   it("keeps deployment-admin guidance for an admin when deployment-off reports canEdit false", async () => {
-    // OME-1390: EE's unavailableSandboxCaps hardcodes settings.canEdit=false on
+    // EE's unavailableSandboxCaps hardcodes settings.canEdit=false on
     // deployment-off for every role including Owner/Admin. An admin must still
     // get deployment-admin guidance, never "ask your workspace admin".
     viewer.role = "admin";

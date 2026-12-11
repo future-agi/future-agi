@@ -6,18 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 import { API_CONTRACT_EXCEPTIONS } from "src/api/contracts/api-contract-exceptions";
-import { apiPath } from "src/api/contracts/api-surface";
-import {
-  TracerProjectRunSummaryBatchQueryParams,
-  TracerProjectRunSummaryBatchResponse,
-  TracerProjectRunSummaryReadQueryParams,
-  TracerProjectRunSummaryReadResponse,
-} from "src/generated/api-contracts/api.zod";
+import * as apiSurface from "src/api/contracts/api-surface";
 
 import {
   RUN_METRICS_ERROR,
   RUN_SUMMARY_BATCH_MAX,
   RUN_WINDOWS,
+  isRunSummarySupported,
   runSummariesRequests,
   runSummaryError,
   runSummaryRequest,
@@ -59,8 +54,18 @@ function wrapper() {
 // FA's tracer views answer {status, result}; the hooks read `result`.
 const ok = (body) => ({ data: { status: true, result: body } });
 
+const realRunSummaryEndpoint = endpoints.project?.runSummary;
+const realRunSummariesEndpoint = endpoints.project?.runSummaries;
+
 beforeEach(() => {
   axios.get.mockReset();
+  vi.restoreAllMocks();
+  vi.spyOn(apiSurface, "isContractedApiPath").mockReturnValue(true);
+  endpoints.project.runSummary =
+    realRunSummaryEndpoint ||
+    ((projectId) => `/tracer/project/${encodeURIComponent(String(projectId))}/run-summary/`);
+  endpoints.project.runSummaries =
+    realRunSummariesEndpoint || (() => "/tracer/project/run-summary/");
 });
 
 describe("run summary contract", () => {
@@ -73,7 +78,21 @@ describe("run summary contract", () => {
     );
   });
 
-  it("builds both client URLs cleanly", () => {
+  it("stays idle and refuses unserved requests when the backend contract lacks run-summary routes", () => {
+    vi.spyOn(apiSurface, "isContractedApiPath").mockReturnValue(false);
+    endpoints.project.runSummary = undefined;
+    endpoints.project.runSummaries = undefined;
+    expect(isRunSummarySupported()).toBe(false);
+    expect(() => runSummaryRequest("p1", "24h")).toThrow(
+      expect.objectContaining({ kind: "unavailable" }),
+    );
+    renderHook(() => useRunSummary("p1", "24h"), { wrapper: wrapper() });
+    renderHook(() => useRunSummaries(["p1"], "24h"), { wrapper: wrapper() });
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("builds both client URLs cleanly when contracted", () => {
+    expect(isRunSummarySupported()).toBe(true);
     expect(runSummaryRequest("p1", "24h").url).toBe(
       "/tracer/project/p1/run-summary/",
     );

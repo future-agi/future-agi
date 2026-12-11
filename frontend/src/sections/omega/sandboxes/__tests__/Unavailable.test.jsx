@@ -525,7 +525,7 @@ describe("Sandboxes off: who turns them on, and one next step", () => {
     expect(state.textContent.split(OFF_TITLE)).toHaveLength(2);
   });
 
-  it("OME-1390: surfaces EE's remote-only sandbox machine reason instead of hiding it as neutral", async () => {
+  it("surfaces EE's remote-only sandbox machine reason instead of hiding it as neutral", async () => {
     const { api } = listAnswering(200, offList(REMOTE_ONLY_REASON));
     renderSandboxes(<SandboxesListPage />, { api });
     const state = await findRecoveryPanel("REASON");
@@ -1188,7 +1188,7 @@ describe("List deployment recovery over real JSON responses", () => {
   );
 
   it.each([200, 409, 503])(
-    "OME-1390 surfaces the canonical remote-only sandbox machine cause on HTTP %i for Member",
+    "surfaces the canonical remote-only sandbox machine cause on HTTP %i for Member",
     async (status) => {
       selectMember();
       if (status === 200) readRefusal(status, REMOTE_ONLY_REASON);

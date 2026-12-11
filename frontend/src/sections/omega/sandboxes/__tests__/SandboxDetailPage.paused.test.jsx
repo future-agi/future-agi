@@ -29,7 +29,7 @@ const { default: SandboxDetailPage } = await import("../SandboxDetailPage");
 
 const SANDBOX_ID = "sbx_0123456789abcdef01234567";
 
-describe("SandboxDetailPage paused state & error boundary (OME-595)", () => {
+describe("SandboxDetailPage paused state & error boundary", () => {
   beforeEach(() => {
     terminalCrash.shouldThrow = false;
     onlineManager.setOnline(true);

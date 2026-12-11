@@ -61,7 +61,7 @@ const BASE_DEPLOYMENT = {
   },
 };
 
-describe("Deployments LogsTab filters & OverviewTab health metrics (OME-1275)", () => {
+describe("Deployments LogsTab filters & OverviewTab health metrics", () => {
   it("filters log lines by time range and severity", () => {
     const now = Date.now();
     mockStreamState.current = {

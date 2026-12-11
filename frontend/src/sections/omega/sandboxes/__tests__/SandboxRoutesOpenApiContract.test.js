@@ -170,17 +170,11 @@ function collectAllSandboxRouteOperations() {
 }
 
 function resolveLiveEeOpenApiPath() {
-  const candidates = [
-    process.env.OMEGA_EE_OPENAPI_PATH,
-    path.resolve(
-      process.cwd(),
-      "../../worktrees/w14-compose-omega-ee/packages/server/src/contracts/customer-openapi.v1.json",
-    ),
-  ].filter(Boolean);
-  return candidates.find((p) => fs.existsSync(p)) || null;
+  const envPath = process.env.OMEGA_EE_OPENAPI_PATH;
+  return envPath && fs.existsSync(envPath) ? envPath : null;
 }
 
-describe("OME-1386: EE OpenAPI contract check for sandboxRoutes and createSandboxesApi", () => {
+describe("EE OpenAPI contract check for sandboxRoutes and createSandboxesApi", () => {
   it("validates every sandboxRoutes method + path against the EE OpenAPI schema and rejects removed routes", () => {
     const operations = collectAllSandboxRouteOperations();
     const result = validateOperationsAgainstOpenApi(

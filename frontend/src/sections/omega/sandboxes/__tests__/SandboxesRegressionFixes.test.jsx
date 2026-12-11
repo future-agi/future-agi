@@ -127,7 +127,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start, or microVM claims)", () => {
+describe("Honest Sandboxes KPI strip (no fabricated totals, cold start, or microVM claims)", () => {
   it("hides the KPI strip completely on an empty sandbox list", async () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
@@ -244,7 +244,7 @@ describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start
   });
 });
 
-describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () => {
+describe("Omit null/undefined/unchanged gpu on resize and update", () => {
   it("strips gpu: null / undefined / empty in sandboxesApi.resize and sandboxesApi.update", async () => {
     const bodies = [];
     const fetchImpl = vi.fn(async (_url, init) => {
@@ -391,7 +391,7 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
   });
 });
 
-describe("OME-1386: Align sandboxesApi and SandboxDetailPage strictly with real EE routes", () => {
+describe("Align sandboxesApi and SandboxDetailPage strictly with real EE routes", () => {
   it("exposes no non-existent start/stop/restart/logs/execCommand/createFile endpoints", () => {
     const api = createSandboxesApi({
       omegaJson: vi.fn(),
@@ -509,7 +509,7 @@ describe("OME-1386: Align sandboxesApi and SandboxDetailPage strictly with real 
   });
 });
 
-describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforcement status", () => {
+describe("Real SSE/JSON Code runner parsing & honest AuthProxy enforcement status", () => {
   it("sandboxesApi.runCode parses real EE text/event-stream events and throws OmegaError on pre-stream JSON refusal", async () => {
     const fetchImpl = vi
       .fn()
@@ -638,7 +638,7 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
   });
 });
 
-describe("OME-1387: ImageRegistryView passes chosen image into CreateSandboxDrawer and removes fake warm-pool mutators", () => {
+describe("ImageRegistryView passes chosen image into CreateSandboxDrawer and removes fake warm-pool mutators", () => {
   it("ImageRegistryView omits fake -1/+1 warm-pool mutators and passes the selected image to onLaunchWithImage", async () => {
     const onLaunchWithImage = vi.fn();
     const img = {
@@ -757,7 +757,7 @@ describe("OME-1387: ImageRegistryView passes chosen image into CreateSandboxDraw
   });
 });
 
-describe("OME-1390: Surface real EE refusal causes and give Owners deployment-admin guidance (not workspace-admin)", () => {
+describe("Surface real EE refusal causes and give Owners deployment-admin guidance (not workspace-admin)", () => {
   it.each([
     [
       "disabled_config",

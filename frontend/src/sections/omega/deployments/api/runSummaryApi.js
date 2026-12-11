@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import axios, { endpoints } from "src/utils/axios";
 
 /**
@@ -68,17 +69,29 @@ function checkWindow(window) {
   return window;
 }
 
-const TRACER_PROJECT_ROOT = ["", "tracer", "project"].join("/");
+export const RUN_SUMMARY_ROUTE = "/tracer/project/{project_id}/run-summary/";
+export const RUN_SUMMARIES_ROUTE = "/tracer/project/run-summary/";
 
-const runSummaryUrl = (projectId) =>
-  typeof endpoints.project?.runSummary === "function"
-    ? endpoints.project.runSummary(projectId)
-    : `${TRACER_PROJECT_ROOT}/${encodeURIComponent(String(projectId))}/run-summary/`;
+/** True only when the live backend contract serves the tracer run-summary endpoints. */
+export const isRunSummarySupported = () =>
+  typeof endpoints.project?.runSummary === "function" &&
+  typeof endpoints.project?.runSummaries === "function" &&
+  isContractedApiPath(RUN_SUMMARY_ROUTE) &&
+  isContractedApiPath(RUN_SUMMARIES_ROUTE);
 
-const runSummariesUrl = () =>
-  typeof endpoints.project?.runSummaries === "function"
-    ? endpoints.project.runSummaries()
-    : `${TRACER_PROJECT_ROOT}/run-summary/`;
+const runSummaryUrl = (projectId) => {
+  if (typeof endpoints.project?.runSummary !== "function") {
+    throw new RunSummaryError("unavailable", MESSAGES.unavailable);
+  }
+  return endpoints.project.runSummary(projectId);
+};
+
+const runSummariesUrl = () => {
+  if (typeof endpoints.project?.runSummaries !== "function") {
+    throw new RunSummaryError("unavailable", MESSAGES.unavailable);
+  }
+  return endpoints.project.runSummaries();
+};
 
 /**
  * The request for one project's summary.
@@ -144,7 +157,7 @@ export function useRunSummary(projectId, window = "24h") {
     queryKey: runSummaryKey(projectId, window),
     // A refused window throws a RunSummaryError before any request.
     queryFn: () => get(runSummaryRequest(projectId, window)),
-    enabled: Boolean(projectId),
+    enabled: Boolean(projectId) && isRunSummarySupported(),
     staleTime: STALE_MS,
   });
 }
@@ -171,7 +184,7 @@ export function useRunSummaries(projectIds, window = "24h") {
       }
       return { window, items, byProject };
     },
-    enabled: ids.length > 0,
+    enabled: ids.length > 0 && isRunSummarySupported(),
     staleTime: STALE_MS,
   });
 }

@@ -208,7 +208,7 @@ export default function ScalingControlsSection({
           error={Boolean(problems.maxReplicas)}
           helperText={
             problems.maxReplicas ||
-            "Plan caps: Dev 2 · Team 25 · Business 150 · Enterprise custom"
+            `Up to ${planCap} replicas for this workspace`
           }
           inputProps={{
             min: Math.max(1, scaling.minReplicas),

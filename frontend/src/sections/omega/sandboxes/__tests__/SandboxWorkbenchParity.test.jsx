@@ -100,7 +100,7 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
     );
 
     // Live vertical resize calls authenticated api.resize (never raw fetch)
-    // and omits gpu when CPU-only (OME-1385: EE returns 501 if gpu: null is sent).
+    // and omits gpu when CPU-only (EE returns 501 if gpu: null is sent).
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => {
       expect(api.resize).toHaveBeenCalledWith(sampleSandbox.id, {
@@ -111,7 +111,7 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
     expect(await screen.findByTestId("resize-receipt")).toBeTruthy();
 
     // Auth proxy loads from server (no pre-seeded fake GITHUB_TOKEN / OPENAI_API_KEY)
-    // and surfaces honest in-memory enforcement status (OME-1383).
+    // and surfaces honest in-memory enforcement status.
     expect(await screen.findByTestId("auth-proxy-empty")).toBeTruthy();
     expect(screen.getByTestId("auth-proxy-enforcement-status")).toBeTruthy();
     expect(screen.queryByText(/GITHUB_TOKEN/)).toBeNull();

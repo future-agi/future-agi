@@ -18,15 +18,14 @@ import {
   DEFAULT_MEMBER_LIST_SORT,
   getUserQueryKey,
 } from "src/pages/dashboard/settings/UserManagementV2/getUserQueryOptions";
-import {
-  omegaDashboardRoutes,
-  omegaSettingsRoutes,
-} from "src/routes/sections/omega";
 import ProductGate from "src/sections/omega/shell/ProductGate";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
 import { createOmegaClient, OmegaError } from "src/sections/omega/shared";
 
 import CreateSandboxDrawer from "../../create/CreateSandboxDrawer";
+import SandboxesListPage from "../../SandboxesListPage";
+import SandboxDetailPage from "../../SandboxDetailPage";
+import SandboxSettingsPage from "../../settings/SandboxSettingsPage";
 import { createSandboxesApi } from "../../api/sandboxesApi";
 import { sandboxKeys } from "../../api/queries";
 import { SandboxesApiProvider } from "../../api/SandboxesApiContext";
@@ -342,10 +341,18 @@ async function mountHarness() {
       </ProductGate>
     ) : null;
 
-  const omegaOptions = { enabled: true, pending: false };
-  const sandboxRoutes = omegaDashboardRoutes(omegaOptions).find(
-    ({ path }) => path === "sandboxes",
-  );
+  const sandboxRoutes = {
+    path: "sandboxes",
+    element: (
+      <ProductGate product={OMEGA_PRODUCT.SANDBOXES}>
+        <Outlet />
+      </ProductGate>
+    ),
+    children: [
+      { index: true, element: <SandboxesListPage /> },
+      { path: ":id", element: <SandboxDetailPage /> },
+    ],
+  };
   const routes = [
     {
       path: "/dashboard",
@@ -374,9 +381,14 @@ async function mountHarness() {
           path: "settings",
           element: <SettingsLayout />,
           children: [
-            ...omegaSettingsRoutes(omegaOptions).filter(
-              ({ path }) => path === "sandboxes",
-            ),
+            {
+              path: "sandboxes",
+              element: (
+                <ProductGate product={OMEGA_PRODUCT.SANDBOXES}>
+                  <SandboxSettingsPage />
+                </ProductGate>
+              ),
+            },
             ...(gate2A
               ? [{ path: "updates", element: <HostUpdatesPage /> }]
               : []),
