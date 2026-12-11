@@ -317,7 +317,13 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
     keys = ["BASE_URL"]
     default = { S = "`http://localhost:8000`", D = "`http://localhost:8000`; required in the production overlay", H = "`urls.api`, else the ingress or Gateway API address, else `http://localhost:8000`" }
     setups = ["S", "D", "H"]
-    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the MCP and SDK endpoints shown in the UI. When unset, the SDK snippet's `FI_BASE_URL` falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
+    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the SDK endpoints shown in the UI. It is the MCP server's address (the `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP transport accepts) unless `MCP_SERVER_BASE_URL` or the backend's `MCP_SERVER_HOST` Django setting is set. When unset, the SDK snippet's `FI_BASE_URL` and that MCP address fall back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
+
+    [[part.section.row]]
+    keys = ["MCP_SERVER_BASE_URL"]
+    default = "unset: the backend's `MCP_SERVER_HOST` Django setting, else `BASE_URL`, else `VITE_HOST_API`, else `http://localhost:<BACKEND_PORT>`"
+    setups = ["S", "D", "H"]
+    text = "The public address of the MCP server when it is served somewhere other than the API (e.g. `https://mcp.example.com`), without the `/mcp` suffix. The backend takes the MCP address from this key first, then from its `MCP_SERVER_HOST` Django setting as written, then from the API's public URL (`BASE_URL`, else `VITE_HOST_API`, else `http://localhost:<BACKEND_PORT>`; `BASE_URL` on Future AGI Cloud). The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP transport accepts besides `localhost` and `127.0.0.1` on any port all use that one address. Use an absolute address (a relative one such as `/api` leaves MCP OAuth sign-in unavailable), with HTTPS unless the host is `localhost` or `127.0.0.1`. Read by the backend."
 
     [[part.section.row]]
     keys = ["FRONTEND_URL"]
@@ -614,7 +620,13 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_E2B_MAX_TTL_SECONDS"]
     default = "`0`"
     setups = ["S", "D", "H"]
-    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error."
+    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
+
+    [[part.section.row]]
+    keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -720,7 +732,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"]
-    default = "`3600`"
+    default = "empty: `10800`, or half of (`ALK_E2B_MAX_TTL_SECONDS` minus 300) when that limit is set and `10800` plus 300 does not fit"
     setups = ["S", "D", "H"]
     text = "Longest an authoring run may take."
 
@@ -732,7 +744,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_SANDBOX_TTL_SECONDS"]
-    default = "`7200`"
+    default = "empty: `7200`, or `ALK_E2B_MAX_TTL_SECONDS` when that limit is lower"
     setups = ["S", "D", "H"]
     text = "Lifetime of a job's sandbox."
 
@@ -905,6 +917,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
 
     [[part.section.row]]
+    keys = ["RL_SESSION_REQUIRE_ISOLATION"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Whether an RL session sandbox must run the agent's code as its own OS user, away from the hidden checks. True refuses a session whose sandbox image cannot isolate (the trainer gets 410 `sandbox_isolation_unavailable`). False still isolates on marker images and still refuses when the runtime reports `unavailable` or omits isolation (deploy the agent-learning-kit isolation release and rebuild the E2B template before enabling or deploying this); Daytona cannot isolate, so it needs false."
+
+    [[part.section.row]]
+    keys = ["RL_READY_WITHHELD"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); running evaluations on that world are stopped (`release_removed`), while standalone sessions already running finish."
+
+    [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
@@ -918,9 +942,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_EXECUTIONS_PER_RUN"]
-    default = "`1000`"
+    default = "`4000`"
     setups = ["S", "D", "H"]
-    text = "Most scenarios × trials one simulation Run may submit; a larger Run is refused with `run_too_large`."
+    text = "Most scenarios × repeats one simulation run may have, for runs from the Run dialog, from results, and agent-fix and verify runs alike; a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
     keys = ["AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED"]
@@ -1373,6 +1397,18 @@ matters in an image built with a PostHog key.
     default = "empty: no Microsoft sign-in"
     setups = ["S", "D", "H"]
     text = "Microsoft sign-in: a multi-tenant Entra app registration (the `common` endpoint). Redirect URI: `<API URL>/saml2_auth/microsoft/callback/`. Helm: `auth.microsoft`."
+
+    [[part.section.row]]
+    keys = ["ADMIN_ENABLED"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The Django admin at `/admin/`, where staff accounts open the support tools. `false` leaves its URLs unregistered, so every admin path answers 404. In a deployment where `ADMIN_REQUIRE_2FA` is to be turned on, keep this `false` until `ADMIN_REQUIRE_2FA` is on (see its row for when). Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
+
+    [[part.section.row]]
+    keys = ["ADMIN_REQUIRE_2FA"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` asks every staff account for a code from its authenticator app after the password; the admin signs the session in only once the code is accepted. Sessions signed in before it was turned on are signed out on their next admin page, but until then they stay signed in on staff pages outside the admin. So when switching it on, end the existing sessions: `python manage.py clearsessions` removes only expired ones, so also empty the session store (the `django_session` table with the default database sessions). Set up the authenticator app for the account in the product first: staff without one are refused. Turn it on in a deployment only when `python manage.py admin_staff_without_authenticator` shows 0: the command lists the active staff accounts without a confirmed authenticator app, then their count, and with this setting on the app logs that count at start. Until the command shows 0, keep `ADMIN_ENABLED=false` in that deployment. Once it is on, make an account staff only if it already has a confirmed authenticator app. Passkeys are not accepted for the admin. Repeated wrong codes count against the same attempt limits as the product's own two-factor login. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
 
   [[part.section]]
   heading = "SAML sign-in boundaries"
@@ -2074,6 +2110,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
   heading = "Application behaviour"
 
     [[part.section.row]]
+    keys = ["ID_TOKEN_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Span-row id redaction key, shared by the backend and the collector; set the same value on both. The installer does not generate it. Empty uses plain entity tokens, and span identities that would change are not stored. In plain mode, a span whose end-user id redaction changes keeps no end-user identity. Changing it changes the tokens of data stored afterwards; tokens already stored keep their old form."
+
+    [[part.section.row]]
+    keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` makes every backend process (API, workers, bootstrap jobs) refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+
+    [[part.section.row]]
     keys = ["ENV_TYPE"]
     default = "`local`"
     setups = ["S", "D", "H"]
@@ -2129,9 +2177,15 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
+    default = { "S D H" = "empty", dev = "Distributed dev: `10.238.0.10/32` (follows `DEV_API_PROXY_IP_ADDRESS`); otherwise empty" }
+    setups = ["S", "D", "H", "dev"]
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = ["S", "D", "H"]
-    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+    setups = ["S", "D"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
@@ -2332,6 +2386,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Queue of exact analytics, which a dedicated single-slot worker serves."
 
     [[part.section.row]]
+    keys = ["DASHBOARD_V1_REFRESH_WORKERS_READY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Lets the backend hand dashboard chart refreshes that need the newer ordered, source-scoped or grouped-filter formats to the exact-analytics worker. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release; while it is off, those charts are read inline."
+
+    [[part.section.row]]
     keys = ["TEMPORAL_EXCLUDED_QUEUES"]
     default = "`simulation_runner`"
     setups = ["S", "D", "H"]
@@ -2445,8 +2505,8 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 Jev evals run on every edition, always on the organization's own TypeSafe key.
 Instant eval and Insights need an Enterprise license that lists `instant_eval`
 and `insights`; Future AGI Cloud plans include them. The API and the workers
-read these keys, except `VITE_INSIGHTS_HUB`, which is read when the frontend
-image is built.
+read these keys, except `VITE_INSIGHTS_HUB`, which the frontend reads at
+container start (or when its image is built).
 '''
 
     [[part.section.row]]
@@ -2522,10 +2582,16 @@ image is built.
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
 
     [[part.section.row]]
+    keys = ["TOPICS_EXPLORE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the Topics explore reads. Off, they answer 404. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["VITE_INSIGHTS_HUB"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Read when the UI image is built, not when its container starts: pass it as a build argument of the `frontend` image (`--build-arg VITE_INSIGHTS_HUB=on`). For Standalone, rebuild the Standalone image using that frontend image as `FRONTEND_IMAGE`, then deploy the rebuilt Standalone image. Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
+    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
@@ -2779,6 +2845,12 @@ Read only by `docker-compose.dev.yml` and `docker-compose.distributed.dev.yml`.
     default = "`6432`"
     setups = ["dev"]
     text = "Published PgBouncer port (Distributed dev). The app's own `PGBOUNCER_PORT` is set by the compose files."
+
+    [[part.section.row]]
+    keys = ["DEV_API_PROXY_SUBNET", "DEV_API_PROXY_IP_RANGE", "DEV_API_PROXY_IP_ADDRESS"]
+    default = "`10.238.0.0/24`, `10.238.0.128/25`, `10.238.0.10`"
+    setups = ["dev"]
+    text = "Subnet, automatic address range and fixed nginx address on the Distributed dev API proxy network. For concurrent projects on one Docker host, choose a distinct subnet per project and set all three values together. Keep the proxy address inside the subnet but outside the automatic range. The backend trusts only the proxy's `/32` by default; if you override `AUTH_TRUSTED_PROXY_CIDRS`, include that `/32` in your list. The default Compose network is unchanged."
 
     [[part.section.row]]
     keys = ["DEV_API_PROXY_OTLP_MAX_BODY_SIZE", "DEV_API_PROXY_CONNECT_TIMEOUT", "DEV_API_PROXY_READ_TIMEOUT", "DEV_API_PROXY_SEND_TIMEOUT"]

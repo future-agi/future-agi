@@ -6,11 +6,12 @@ the row's own metadata, to a simulation call whose run keeps no recordings,
 the recordings of every span of the trace and the call's own are left out of
 the row under any key. A row whose trace has no span in the trace store, in
 an organization that has a simulation call, cannot be decided and is served
-with no URL at all. The trace row list reads the spans of its page under a
-wall of its own: each statement goes to the store with what is left of it as
-its server-side cap, none is sent once the wall has run out, and a page whose
-gate fails or ends past the wall is unavailable (503), as is a trace
-comparison whose gate fails.
+with no URL at all. The trace row list decides the traces of its page by
+every span of each, with the evidence read (a size probe, then the evidence
+statement), under a wall of its own: each statement goes to the store with
+its own settings and what is left of the wall as its server-side cap, none is
+sent once the wall has run out, and a page whose gate fails or ends past the
+wall is unavailable (503), as is a trace comparison whose gate fails.
 
 The trace detail serves a withheld trace without recordings in every part
 of each span entry, its eval scores, annotations and eval rollup included,
@@ -26,13 +27,17 @@ the organization is known and every link names a call of it: a URL that
 names no recording is left out with the recordings.
 
 Rows of a run that keeps its recordings are served as they are stored. The
-trace store reads are stood in for.
+trace store reads are stood in for except where the detail reads a mark
+and its run reference from the stored resource attributes, and where a span
+stored in two versions is read by the trace list and the trace detail.
 """
 
 import json
 import uuid
 from contextlib import nullcontext
+from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from clickhouse_driver.errors import NetworkError
@@ -44,10 +49,19 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     RECORDING_URL,
     STEREO_URL,
 )
+from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from simulate.utils import recording_visibility
+from tracer.services import simulation_recordings
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
-from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+from tracer.services.simulation_recordings import span_call_links
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    SIMULATION_RUN_ID_KEY,
+)
+from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_simulation_call_recordings import (
     ALL_URLS,
     CALL_URL,
@@ -58,6 +72,7 @@ from tracer.tests.test_simulation_call_recordings import (
     linked_call,
     span_row,
 )
+from tracer.tests.test_simulation_call_recordings_lists import _Seeded
 
 pytestmark = pytest.mark.django_db
 
@@ -88,41 +103,127 @@ def _docs_row():
     }
 
 
+def _evidence_element(attributes):
+    """What the evidence statement extracts from a span of ``attributes``, as
+    one element of its trace's ``evidence``: its links and its provider call
+    id, as the link resolver reads them; ``None`` where it names neither. No
+    span these tests store carries a simulation mark."""
+    links, provider_call_id = span_call_links(attributes)
+    if not links and not provider_call_id:
+        return None
+    return (tuple(sorted(links)), provider_call_id or "", 0, (), 0, (), (), (), "")
+
+
 class _TraceStore:
-    """The trace store the trace responses read the spans of their traces
-    from: each trace's spans by trace id, and the keyword arguments of every
-    statement sent. ``error``, when set, is raised for every statement."""
+    """The trace store the trace responses decide the traces of their rows
+    from, with the evidence read: each trace's spans by trace id, and every
+    statement sent to it (``sql``, ``params``, ``settings``, ``timeout_ms``).
+
+    It answers the size probe with the number of spans of each trace listed,
+    the resource mark probe with whether the trace is in ``resource_marked``
+    (the traces a span of which has a mark in its resource attributes only),
+    and the evidence statement with what the spans of each trace listed name
+    (``_evidence_element``), a resource mark read as an origin mark that names
+    no run; a trace it holds no span of has no row in any. It stands in for
+    the store's client, so each statement is sent as ``evidence_execute``
+    sends it. ``error``, when set, is raised for every statement.
+    """
 
     def __init__(self, monkeypatch):
         self.spans: dict[str, list[dict]] = {}
+        self.resource_marked: set[str] = set()
         self.calls: list[dict] = []
         self.error: Exception | None = None
         store = self
 
-        class _Service:
-            def execute_ch_query(self, query, params, **kwargs):
-                store.calls.append(kwargs)
+        class _Client:
+            def execute_read(self, query, params=None, timeout_ms=None, settings=None):
+                store.calls.append(
+                    {
+                        "sql": query,
+                        "params": params,
+                        "settings": settings,
+                        "timeout_ms": timeout_ms,
+                    }
+                )
                 if store.error is not None:
                     raise store.error
-                return SimpleNamespace(
-                    data=[
-                        {
-                            "trace_id": trace_id,
-                            "attrs_string": attributes,
-                            "attrs_number": {},
-                            "attrs_bool": {},
-                            "attributes_extra": "{}",
-                            "metadata": "{}",
-                        }
-                        for trace_id in params["tids"]
-                        for attributes in store.spans.get(str(trace_id), ())
-                    ]
-                )
+                rows = store.answer(query, params or {})
+                columns = [(name, "String") for name in (rows[0] if rows else {})]
+                return [tuple(row.values()) for row in rows], columns, 0.0
 
-        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", _Service)
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+            _Client,
+        )
 
     def add(self, trace_id, *spans):
         self.spans[str(trace_id)] = list(spans)
+
+    @staticmethod
+    def kind(sql):
+        """``resource_mark``, ``probe`` or ``evidence``: which statement of the
+        evidence read ``sql`` is, read without the ``SETTINGS`` clause it is
+        sent with."""
+        statement = sql.rpartition("\nSETTINGS ")[0] or sql
+        if statement == simulation_recordings.resource_mark_statement():
+            return "resource_mark"
+        if statement == simulation_recordings.probe_statement():
+            return "probe"
+        cap = simulation_recordings.EVIDENCE_CAP
+        if statement == simulation_recordings.evidence_statement(cap):
+            return "evidence"
+        raise AssertionError("the trace store answers no other statement")
+
+    def statements(self):
+        """The kind of each statement sent, in the order sent."""
+        return [self.kind(sent["sql"]) for sent in self.calls]
+
+    def answer(self, sql, params):
+        """The rows of ``sql`` over the traces ``params`` list."""
+        held = [
+            (project_id, trace_id)
+            for project_id, trace_id in params["ev_pairs"]
+            if self.spans.get(trace_id)
+        ]
+        kind = self.kind(sql)
+        if kind == "resource_mark":
+            return [
+                {
+                    "ev_project_id": project_id,
+                    "ev_trace_id": trace_id,
+                    "ev_resource_mark": int(trace_id in self.resource_marked),
+                }
+                for project_id, trace_id in held
+            ]
+        if kind == "probe":
+            return [
+                {
+                    "ev_project_id": project_id,
+                    "ev_trace_id": trace_id,
+                    "ev_rows": len(self.spans[trace_id]),
+                }
+                for project_id, trace_id in held
+            ]
+        rows = []
+        for project_id, trace_id in held:
+            found = [
+                element
+                for attributes in self.spans[trace_id]
+                if (element := _evidence_element(attributes)) is not None
+            ]
+            if trace_id in self.resource_marked:
+                # The origin mark of a span's resource attributes, no run named.
+                found.append(((), "", 1, (), 0, (), (), (), ""))
+            rows.append(
+                {
+                    "ev_project_id": project_id,
+                    "ev_trace_id": trace_id,
+                    "evidence_rows": len(found),
+                    "evidence": list(dict.fromkeys(found)),
+                }
+            )
+        return rows
 
 
 @pytest.fixture
@@ -257,13 +358,78 @@ def test_the_trace_row_list_serves_a_trace_with_no_span_as_stored_without_calls(
     auth_client, observe_project, store
 ):
     # The control of the test above: in an organization with no simulation
-    # call no span can link one, so the trace is served as it is stored.
+    # call no span can link one, so the trace is served as it is stored. Only
+    # the resource mark probe is sent: it finds no mark, so no evidence read
+    # follows.
     _add_trace(observe_project, store, "no-span", [])
 
     rows = _trace_rows(auth_client, observe_project)
 
     assert_served_as_stored(rows["no-span"])
-    assert store.calls == []
+    assert store.statements() == ["resource_mark"]
+
+
+def test_the_trace_row_list_serves_a_trace_marked_in_resources_only_without_urls(
+    auth_client, observe_project, store
+):
+    from tracer.views import trace as trace_views
+
+    # No simulation call in the organization, and nothing in the rows or in the
+    # attributes of the spans names one: one trace has a simulation mark only
+    # in the resource attributes of a span. Only the resource mark probe finds
+    # it, and its trace is then read and served with no URL at all.
+    marked = _add_trace(observe_project, store, "marked", [{"call.status": "ended"}])
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
+    store.resource_marked.add(marked)
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_no_recording(rows["marked"])
+    _assert_no_url(rows["marked"])
+    # The unflagged control is served as it is stored.
+    assert_served_as_stored(rows["plain"])
+    # One probe of both traces, then the evidence read of the page.
+    assert store.statements() == ["resource_mark", "probe", "evidence"]
+    probe = store.calls[0]
+    # Sent with the settings of a probe and what is left of the page's wall.
+    assert probe["settings"] == simulation_recordings.probe_statement_settings(2)
+    assert "SETTINGS " in probe["sql"]
+    assert 0 < probe["timeout_ms"] <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+    assert probe["timeout_ms"] <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
+
+
+def test_the_trace_row_list_serves_unmarked_traces_as_stored_without_calls(
+    auth_client, observe_project, store
+):
+    # The control of the test above: the same page with no mark anywhere is
+    # served as it is stored, and no trace is read.
+    _add_trace(observe_project, store, "first", [{"call.status": "ended"}])
+    _add_trace(observe_project, store, "second", [{"call.status": "ended"}])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_served_as_stored(rows["first"])
+    assert_served_as_stored(rows["second"])
+    assert store.statements() == ["resource_mark"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
+    ids=["deadline", "network"],
+)
+def test_the_trace_row_list_is_unavailable_where_its_resource_mark_probe_fails(
+    auth_client, observe_project, store, error
+):
+    # No simulation call in the organization, so nothing but the probe could
+    # start a read: where it fails the page is not served as if no trace were
+    # marked.
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
+    store.error = error
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
 
 
 def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
@@ -277,11 +443,21 @@ def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
     rows = _trace_rows(auth_client, observe_project)
 
     assert_no_recording(rows["linked"])
-    assert store.calls
+    # The size probe, then the evidence statement, for the page's one trace.
+    assert store.statements() == ["probe", "evidence"]
+    probe, evidence = store.calls
+    # Each with its own settings, merged with none of the list's, in its own
+    # SETTINGS clause too.
+    assert probe["settings"] == simulation_recordings.probe_statement_settings(1)
+    assert evidence["settings"] == simulation_recordings.evidence_statement_settings(1)
     for sent in store.calls:
-        cap = sent["server_execution_cap_ms"]
+        _, clause, settings_text = sent["sql"].rpartition("\nSETTINGS ")
+        assert clause
+        assert "max_result_rows = 1" in settings_text
+        cap = sent["timeout_ms"]
         assert isinstance(cap, int)
         assert 0 < cap <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+        assert cap <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
 
 
 def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
@@ -350,7 +526,10 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
     response = _trace_list_response(auth_client, observe_project)
 
     assert_unavailable(response)
-    assert len(store.calls) == 1
+    # The evidence read of the page's one trace: its size probe, then its
+    # evidence statement.
+    assert len(store.calls) == 2
+    assert store.statements() == ["probe", "evidence"]
 
 
 # --- Trace comparison ------------------------------------------------------------
@@ -533,6 +712,116 @@ def test_trace_detail_withholds_the_scores_and_annotations_of_a_withheld_trace(
     assert EXPLANATION in json.dumps(kept_root["eval_rollup"], default=str)
 
 
+@pytest.mark.integration
+def test_trace_detail_decides_recordings_from_resource_attributes(
+    auth_client, observe_project, organization, workspace
+):
+    from tracer.models.trace import Trace
+
+    seeded = _Seeded(observe_project)
+    attributes = _with_docs(linked_attributes(None))
+    for level in ("traces", "full"):
+        run_test, execution, _ = _voice_run(organization, workspace, calls=0)
+        _own(run_test, level, organization, workspace)
+        trace_id = seeded.add(
+            level,
+            attributes,
+            children=(CHILD_ATTRIBUTES,),
+            resource_attributes={
+                RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
+                SIMULATION_RUN_ID_KEY: str(execution.id),
+            },
+        )
+        Trace.objects.create(
+            id=trace_id, project=observe_project, name="call", **_docs_row()
+        )
+        response = auth_client.get(f"/tracer/trace/{trace_id}/")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert str(execution.id).encode() not in response.content
+        assert b'"resource_attributes"' not in response.content
+        body = response.json()
+        result = body["result"]
+        root = result["observation_spans"][0]
+        root_attributes = root["observation_span"]["span_attributes"]
+        assert root_attributes["call.status"] == "ended"
+        if level == "traces":
+            _assert_no_url(body)
+        else:
+            assert root_attributes == attributes
+            child = root["children"][0]["observation_span"]
+            assert child["span_attributes"] == CHILD_ATTRIBUTES
+            assert result["trace"]["metadata"] == _docs_row()["metadata"]
+
+
+def _earlier_version_holding(place, execution, call):
+    """The fields only the earlier stored version of a span holds: a call link
+    in its attributes, or a simulation mark and run reference in its metadata
+    or its resource attributes."""
+    mark = {
+        RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
+        SIMULATION_RUN_ID_KEY: str(execution.id),
+    }
+    fields: dict[str, Any] = {
+        "name": "earlier content",
+        "span_attributes": linked_attributes(call.id if place == "link" else None),
+        "metadata": mark if place == "metadata" else {},
+        # Distinct service names keep both physical rows in the fixture even if
+        # ClickHouse merges its parts between requests.
+        "resource_attributes": {
+            "service.name": "previous-service",
+            **(mark if place == "resource" else {}),
+        },
+    }
+    return fields
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("place", ["link", "metadata", "resource"])
+@pytest.mark.parametrize("level", ["traces", "full"])
+def test_trace_detail_and_list_decide_recordings_across_stored_span_versions(
+    auth_client, observe_project, organization, workspace, level, place
+):
+    from django.core.cache import cache
+
+    from tracer.models.trace import Trace
+
+    run_test, execution, (call,) = _voice_run(organization, workspace)
+    _own(run_test, level, organization, workspace)
+    trace_id = str(uuid.uuid4())
+    Trace.objects.create(
+        id=trace_id, project=observe_project, name="versioned", **_trace_row()
+    )
+    seeded = _Seeded(observe_project)
+    root = seeded._span(
+        trace_id, None, "conversation", linked_attributes(None), seeded.start
+    )
+    # Same logical identity: only the earlier version links the call or holds
+    # the mark; the later one drops it and is the one the detail serves.
+    earlier = {**root, **_earlier_version_holding(place, execution, call)}
+    latest = {
+        **root,
+        "name": "latest content",
+        "created_at": seeded.start + timedelta(seconds=1),
+        "resource_attributes": {},
+    }
+    seed_ch_spans([earlier, latest], version_from_created_at=True)
+    cache.clear()
+
+    listed = _trace_rows(auth_client, observe_project)["versioned"]
+    response = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    (entry,) = body["result"]["observation_spans"]
+    span = entry["observation_span"]
+    assert span["name"] == "latest content"
+    if level == "traces":
+        _assert_no_url(listed)
+        _assert_no_url(body)
+    else:
+        assert listed["metadata"]["recording_url"] == STEREO_URL
+        assert span["span_attributes"]["recording_url"] == RECORDING_URL
+
+
 def _row_linked_to(call):
     """A trace row of ``_trace_row`` whose own metadata links ``call``."""
     row = _trace_row()
@@ -620,6 +909,114 @@ def test_trace_detail_serves_a_withheld_trace_with_no_url_at_all(
     assert STEREO_URL in kept_served
     kept_root = kept_result["observation_spans"][0]
     assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
+
+
+def _unknown_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hand the gate no organization; the request's project scope is still
+    read with the request's own."""
+    monkeypatch.setattr(
+        simulation_recordings, "request_organization", lambda _request: None
+    )
+
+
+def _provider_id_attributes() -> dict[str, Any]:
+    """``_with_docs`` of a pulled voice call's attributes whose raw provider
+    log names a provider call id that no call holds: no link and no mark."""
+    attributes = linked_attributes(None)
+    raw_log = json.loads(attributes["raw_log"])
+    raw_log["id"] = f"provider-{uuid.uuid4().hex}"
+    attributes["raw_log"] = json.dumps(raw_log)
+    links, provider_call_id = span_call_links(attributes)
+    assert not links
+    assert provider_call_id
+    return _with_docs(attributes)
+
+
+def _recording_keys_holding_a_url(value: Any) -> list[str]:
+    """The keys anywhere in ``value`` that name a recording and hold a URL;
+    an empty value holds none."""
+    found: list[str] = []
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                held = json.dumps(child, default=str)
+                if "record" in str(key).lower() and "://" in held:
+                    found.append(str(key))
+                stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
+def _assert_served_as_read(result: Any) -> None:
+    """The trace detail served as it is read: the header of ``_docs_row``,
+    the root span's recordings and other URL, its score and annotation."""
+    docs_row = _docs_row()
+    assert result["trace"]["metadata"] == docs_row["metadata"]
+    assert result["trace"]["input"] == docs_row["input"]
+    assert result["trace"]["output"] == docs_row["output"]
+    served = json.dumps(result, default=str)
+    assert STEREO_URL in served
+    assert RECORDING_URL in served
+    assert f"See {DOCS_URL} now" in served
+    root = result["observation_spans"][0]
+    assert root["eval_scores"][0]["explanation"] == EXPLANATION
+    assert root["annotations"][0]["value"] == ANNOTATION_VALUE
+
+
+@pytest.mark.parametrize("row", [_docs_row(), None], ids=["trace-row", "no-row"])
+def test_trace_detail_serves_a_provider_id_trace_in_strict_mode_if_org_unknown(
+    scored_trace_detail: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    row: dict[str, Any] | None,
+) -> None:
+    # The organization is unknown, so the provider call id cannot be matched
+    # to a call: the trace is withheld, in strict mode.
+    _unknown_organization(monkeypatch)
+
+    response = scored_trace_detail(_provider_id_attributes(), row=row)
+
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json()["result"]
+    _assert_no_url(result)
+    assert _recording_keys_holding_a_url(result) == []
+    # Only the URLs are left out: the rest is served.
+    served = json.dumps(result, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
+    root = result["observation_spans"][0]
+    assert "then silence" in root["eval_scores"][0]["explanation"]
+    if row is not None:
+        assert result["trace"]["metadata"]["note"] == "kept"
+        assert result["trace"]["input"]["transcript"] == "hello"
+
+
+def test_trace_detail_keeps_the_urls_of_an_unlinked_trace_if_org_unknown(
+    scored_trace_detail: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The twin: no link, no mark and no provider call id, so the trace is
+    # served as it is read where the organization is unknown.
+    _unknown_organization(monkeypatch)
+    attributes = _with_docs(linked_attributes(None))
+    assert span_call_links(attributes) == (frozenset(), None)
+
+    response = scored_trace_detail(attributes, row=_docs_row())
+
+    assert response.status_code == status.HTTP_200_OK
+    _assert_served_as_read(response.json()["result"])
+
+
+def test_trace_detail_keeps_a_provider_id_trace_matching_no_call_if_org_known(
+    scored_trace_detail: Any,
+) -> None:
+    # The organization is known: the provider call id is looked up there and
+    # matches no call, so the trace is served as it is read.
+    response = scored_trace_detail(_provider_id_attributes(), row=_docs_row())
+
+    assert response.status_code == status.HTTP_200_OK
+    _assert_served_as_read(response.json()["result"])
 
 
 # --- Span detail -----------------------------------------------------------------

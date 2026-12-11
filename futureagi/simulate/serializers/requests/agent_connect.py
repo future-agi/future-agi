@@ -1,8 +1,8 @@
 from rest_framework import serializers
 
+from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_job import (
     BLANK_OR_SUBFOLDER_PATTERN,
-    check_credential_values,
 )
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,

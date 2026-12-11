@@ -64,7 +64,7 @@ func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, header
 			return preparedExport{}, rejectProjectUnavailable
 		}
 		if check, ok := s.checkUsage(ctx); !ok {
-			return preparedExport{}, quotaRejection(check.Reason)
+			return preparedExport{}, usageRejection(check)
 		}
 	}
 }

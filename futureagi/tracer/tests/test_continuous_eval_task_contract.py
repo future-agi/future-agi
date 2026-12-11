@@ -1998,9 +1998,14 @@ def test_continuous_missing_later_filter_witness_fails_closed(
 
 
 @pytest.mark.unit
-def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> None:
-    """Unrelated volume is exhausted, not capped ahead of the target page."""
-
+def test_eval_trigger_pages_owned_configs_before_span_expansion(
+    monkeypatch, settings
+) -> None:
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    config = str(uuid.uuid4())
+    monkeypatch.setattr(
+        row_resolver, "project_eval_config_ids", lambda _, *, include_retired: (config,)
+    )
     relation_calls = 0
     observed_sql: list[str] = []
     target_session = str(uuid.uuid4())
@@ -2011,6 +2016,8 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
             observed_sql.append(query)
             assert timeout_ms > 0
             if "FROM tracer_eval_logger_v2" in query:
+                assert "custom_eval_config_id IN %(relation_config_ids)s" in query
+                assert params["relation_config_ids"] == (config,)
                 relation_calls += 1
                 if relation_calls == 1:
                     return _FakeQueryResult(
@@ -2056,14 +2063,12 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
     budget = continuous_candidates._ReadBudget(
         continuous_candidates.time.monotonic() + 5
     )
-    affected = continuous_candidates._read_relation_refs_paged(
+    floor = datetime(2026, 7, 30, tzinfo=UTC)
+    affected = continuous_candidates._read_changed_eval_refs(
         Analytics(),
         project_id=str(uuid.uuid4()),
-        table="tracer_eval_logger_v2",
-        arrival_column="_version",
-        arrival_predicate="_version >= 1 AND _version < 999",
-        bounds={},
-        project_predicate="",
+        floor=floor,
+        ceiling=floor + timedelta(minutes=5),
         budget=budget,
     )
 
@@ -2078,8 +2083,13 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
 @pytest.mark.unit
 @pytest.mark.parametrize("configured_table", ["legacy", "unset"])
 def test_changed_eval_refs_follow_authoritative_legacy_table(
-    settings, configured_table
+    monkeypatch, settings, configured_table
 ) -> None:
+    monkeypatch.setattr(
+        row_resolver,
+        "project_eval_config_ids",
+        lambda _, *, include_retired: (str(uuid.uuid4()),),
+    )
     if configured_table == "legacy":
         settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
     else:

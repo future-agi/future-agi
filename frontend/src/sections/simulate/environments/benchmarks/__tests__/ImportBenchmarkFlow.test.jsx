@@ -316,7 +316,7 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
-describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
+describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
   beforeEach(() => {
     navigate.mockReset();
     axiosGet.mockReset();
@@ -329,7 +329,75 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     });
   });
 
-  it("walks through all 4 steps: Choose (including org-scoped private repo disabled), Version & subset, Parity fail -> fix -> match, and Lock", async () => {
+  it("closes straight away before anything is chosen", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderDialog({ onClose });
+    expect(await screen.findByText("Terminal-Bench")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Discard this import?")).toBeNull();
+  });
+
+  it("asks before discarding progress when closed by Escape, the X or Cancel", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderDialog({ onClose });
+    expect(await screen.findByText("Terminal-Bench")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+
+    // Escape (the same close path as a click outside the drawer).
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Discard this import?")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Keeping it leaves the choice in place.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Discard this import?")).toBeNull(),
+    );
+    expect(
+      screen.getByRole("radio", { name: "Select Terminal-Bench" }),
+    ).toBeChecked();
+
+    // The X asks too, and Discard closes.
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes straight away once the import is saved on the server", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: PARITY_FAILED });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+    renderDialog({ onClose });
+
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+    expect(await screen.findByText("Not matched")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Discard this import?")).toBeNull();
+  });
+
+  it("walks through all 3 steps: Choose (including org-scoped private repo disabled), Version & subset, Parity fail -> fix -> match, and Lock", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
 
@@ -413,7 +481,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       {},
     );
 
-    // Screen 4: Check — Not matched (19/20), mismatch alert, 20-row reference table with known failure, Continue to lock disabled.
+    // Screen 4: Check — Not matched (19/20), mismatch alert, 20-row reference table with known failure, Lock release disabled.
     expect(await screen.findByText("Not matched")).toBeInTheDocument();
     const alert = screen.getByRole("alert");
     expect(
@@ -427,9 +495,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     expect(screen.getByText("known failure")).toBeInTheDocument();
     expect(screen.getByText("No")).toBeInTheDocument();
     expect(screen.getByText("Showing 20 of 20 tasks.")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeDisabled();
 
     // Click "Raise limit to match" -> Screen 5: Matched (20/20 with 1 known failure).
     await user.click(
@@ -449,11 +515,11 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
 
     // Continue to Lock step (Screen 6).
-    const continueToLock = screen.getByRole("button", {
-      name: "Continue to lock",
-    });
-    expect(continueToLock).toBeEnabled();
-    await user.click(continueToLock);
+    // Check and lock share step 3: the Lock section shows under the check.
+    expect(
+      screen.getByRole("region", { name: "Lock as a release" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
 
     expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
     expect(screen.getByText("Test-only")).toBeInTheDocument();
@@ -462,9 +528,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Apache-2.0")).toBeInTheDocument();
     expect(screen.getByText("1 (pass@1)")).toBeInTheDocument();
-    expect(
-      screen.getByText("Matched · 20 of 20, including 1 known failure"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Matched")).toBeInTheDocument();
 
     // Lock release -> navigates to locked environment workspace.
     await user.click(screen.getByRole("button", { name: "Lock release" }));
@@ -584,9 +648,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       {},
     );
     expect(await screen.findByText("Matched")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
   });
 
   it("shows honest pinned non-deterministic grader callout with both deterministic_checks and llm_judged_checks in Steps 3 & 4 for τ²-bench (test-only)", async () => {
@@ -689,7 +751,6 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
 
     // Step 4 Lock also displays the same callout + consistent repeats metric ("4 (pass^4)")
     // and renders "Test-only" exactly once alongside pure split count ("114 test").
-    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
     const lockCallout = await screen.findByTestId("grader-determinism-callout");
     expect(
       within(lockCallout).getByText("Pinned non-deterministic grader"),
@@ -849,8 +910,6 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       "tau_bench_world",
     );
 
-    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
-
     // Step 4: Lock summary surfaces full splits including Validation 20 and Verification mode.
     expect(
       await screen.findByText("Train 500 · Validation 20 · Test 115"),
@@ -896,6 +955,11 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     );
 
     expect(screen.getByText("Preparing a sandbox…")).toBeInTheDocument();
+    // The job's stage is a status badge, not a grey outlined chip.
+    expect(screen.getByTestId("benchmark-job-status")).toHaveTextContent(
+      "Provisioning",
+    );
+    expect(document.querySelector(".MuiChip-root")).toBeNull();
 
     rerender(
       <ParityCheckStep
@@ -946,7 +1010,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
   });
 
-  it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Continue to lock)", async () => {
+  it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Lock release)", async () => {
     const user = userEvent.setup();
     const parityPoll = createDeferred();
     const checkingParity = {
@@ -1004,9 +1068,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     parityPoll.resolve({ data: parityPassedE2b });
 
     expect(await screen.findByText("Matched")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
   });
 
   it("handles async E2B parity job failure with error alert + Retry check button that succeeds on retry", async () => {
@@ -1086,9 +1148,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     expect(
       screen.getAllByText("E2B sandbox exited with status 137"),
     ).toHaveLength(1);
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeDisabled();
 
     const retryBtn = screen.getByRole("button", { name: "Retry check" });
     expect(retryBtn).toBeEnabled();
@@ -1096,9 +1156,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
 
     expect(await screen.findByText("Matched")).toBeInTheDocument();
     expect(screen.queryByText("E2B sandbox exited with status 137")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
     expect(parityAttempt).toBe(2);
   });
 
@@ -1152,7 +1210,6 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
     expect(await screen.findByText("Matched")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
 
     expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Lock release" }));
@@ -1250,7 +1307,6 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
     expect(await screen.findByText("Matched")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
 
     await user.click(screen.getByRole("button", { name: "Lock release" }));
 
@@ -1335,22 +1391,21 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Running the parity check…")).toBeNull();
 
-    // Modal remains closable even after a poll failure.
+    // The drawer stays closable after a poll failure; with an import under
+    // way it asks before discarding it.
     const closeBtn = screen.getByRole("button", { name: "Close" });
     expect(closeBtn).toBeEnabled();
     await user.click(closeBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
 
     // Clicking Retry re-polls GET /imports/<id>/ and recovers cleanly.
-    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    const retryBtn = await screen.findByRole("button", { name: "Retry" });
     expect(retryBtn).toBeEnabled();
     await user.click(retryBtn);
 
     expect(await screen.findByText("Matched")).toBeInTheDocument();
     expect(screen.queryByText("Status poll failed (500)")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Continue to lock" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
     expect(pollAttempt).toBe(2);
   });
 
@@ -1430,7 +1485,6 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     parityPoll.resolve({ data: parityPassedE2b });
     expect(await screen.findByText("Matched")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
     expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Lock release" }));
 

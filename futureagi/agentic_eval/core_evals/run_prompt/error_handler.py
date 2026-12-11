@@ -154,7 +154,7 @@ _API_ERROR_MESSAGE_PATTERNS = (
 )
 
 
-def _iter_exception_chain(exception: Exception) -> Iterator[Exception]:
+def _iter_exception_chain(exception: BaseException) -> Iterator[BaseException]:
     seen = set()
     stack = [exception]
 
@@ -174,7 +174,19 @@ def _iter_exception_chain(exception: Exception) -> Iterator[Exception]:
             stack.append(context)
 
 
-def _api_error_score(exception: Exception) -> int:
+def find_provider_auth_error(exception: BaseException) -> AuthenticationError | None:
+    """The provider's authentication error in ``exception``'s chain, if any.
+
+    Wrappers raised around the provider call keep it as their cause, so this
+    tells "the provider rejected the key" apart from every other failure.
+    """
+    for exc in _iter_exception_chain(exception):
+        if isinstance(exc, AuthenticationError):
+            return exc
+    return None
+
+
+def _api_error_score(exception: BaseException) -> int:
     message = str(exception).strip()
     lower_message = message.lower()
     class_name = exception.__class__.__name__.lower()
@@ -213,7 +225,7 @@ def _api_error_score(exception: Exception) -> int:
     return score
 
 
-def _find_root_api_error(exception: Exception) -> Exception:
+def _find_root_api_error(exception: Exception) -> BaseException:
     """
     Walk the exception chain to find the most meaningful API error.
 
@@ -346,7 +358,7 @@ def _normalize_provider_message(parsed_error: Dict[str, Any]) -> str:
     return message
 
 
-def parse_api_error(exception: Exception) -> Dict[str, Any]:
+def parse_api_error(exception: BaseException) -> dict[str, Any]:
     """
     Parse an API error exception into structured components.
 
@@ -557,10 +569,10 @@ def handle_api_error(
 
     # Recover the real API error if the exception was masked by an
     # instrumentation bug (e.g. traceai_litellm __exit__ arg-order issue).
-    exception = _find_root_api_error(exception)
+    root_exc = _find_root_api_error(exception)
 
     # Parse the error
-    parsed_error = parse_api_error(exception)
+    parsed_error = parse_api_error(root_exc)
 
     # Log verbose details
     log_verbose_error(logger, parsed_error, context)

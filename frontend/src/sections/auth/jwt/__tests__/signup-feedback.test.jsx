@@ -72,9 +72,9 @@ const failureEvents = () =>
 
 const fillAndSubmit = async (user, email) => {
   render(<JwtRegisterView />);
-  await user.type(screen.getByPlaceholderText("Enter fullname"), NAME);
-  await user.type(screen.getByPlaceholderText("Enter Email address"), email);
-  const continueButton = screen.getByRole("button", { name: "Continue" });
+  await user.type(screen.getByLabelText("Full name"), NAME);
+  await user.type(screen.getByLabelText("Work email"), email);
+  const continueButton = screen.getByRole("button", { name: "Create account" });
   await user.click(continueButton);
   return continueButton;
 };

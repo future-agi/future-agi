@@ -28,7 +28,7 @@ test('AUTH-E2E-021: an invited member sets a password and signs in', {
   await page.goto(new URL(invite.invite_link, E2E.appUrl).pathname);
   const password = 'Cedar/Meadow';
   await page.getByLabel('Password', { exact: true }).fill(password, { timeout: UI_READY });
-  await page.getByLabel('Confirm Password', { exact: true }).fill(password);
+  await page.getByLabel('Confirm password', { exact: true }).fill(password);
   // The invitation page leaves with a full page load once the password is set,
   // so read the signed-in account from the user-info call the new page makes.
   const accountCalls: Response[] = [];
@@ -37,7 +37,7 @@ test('AUTH-E2E-021: an invited member sets a password and signs in', {
       accountCalls.push(r);
     }
   });
-  await page.getByRole('button', { name: 'Set Password & Continue' }).click();
+  await page.getByRole('button', { name: 'Set password & continue' }).click();
   await expect(page).toHaveURL(/\/auth\/jwt\/setup-org\b/, { timeout: UI_READY });
   const readAccount = async () => {
     for (const call of [...accountCalls].reverse()) {

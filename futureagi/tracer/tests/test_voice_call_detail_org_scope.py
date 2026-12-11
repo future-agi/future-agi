@@ -7,10 +7,8 @@ organization stored on the user row. A user whose active organization differs
 from their home organization owns projects the user-row check cannot see, and
 every lookup 404s — which strands the drawer on its list-row stub.
 
-Scope note: the test client injects ``request.organization`` straight from the
-header, so these cases pin the view's *scoping* behaviour only. That the header
-itself cannot name an organization the user has no membership in is enforced
-upstream in authentication and covered by ``accounts.tests.test_multi_org_auth``.
+The client selects an explicit workspace. The active organization has a current
+membership grant; selecting it does not change the user's profile organization.
 """
 
 import uuid
@@ -20,8 +18,11 @@ import pytest
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.serializers.trace import (
     TraceVoiceCallDetailQuerySerializer,
@@ -37,10 +38,17 @@ VOICE_CALL_DETAIL_URL = "/tracer/trace/voice_call_detail/"
 VOICE_CALL_LIST_URL = "/tracer/trace/list_voice_calls/"
 
 
-def _make_org_project(user, label):
+def _make_org_project(user, label, *, grant_access=True):
     """An organization + workspace + project that is NOT the user's home org."""
     suffix = uuid.uuid4().hex[:8]
     org = Organization.objects.create(name=f"{label} Org {suffix}")
+    if grant_access:
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=org,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+        )
     workspace = Workspace.no_workspace_objects.create(
         name=f"{label} Workspace {suffix}",
         organization=org,
@@ -245,7 +253,7 @@ def test_detail_still_rejects_project_in_unrelated_org(auth_client, user, monkey
     # Guard on the loosened check: acting in one organization must not grant
     # access to a project owned by a different one.
     _, active_workspace, _ = _make_org_project(user, "Active")
-    _, _, foreign_project = _make_org_project(user, "Foreign")
+    _, _, foreign_project = _make_org_project(user, "Foreign", grant_access=False)
     auth_client.set_workspace(active_workspace)
 
     def fake_read(**kwargs):

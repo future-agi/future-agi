@@ -1,4 +1,8 @@
-import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
+import {
+  isValidSubfolder,
+  normalizeSubfolder,
+  soleScannedEntry,
+} from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -672,7 +676,13 @@ export default function GitHubConnectFlow({
     settledScanId: resumable ? draft.scanId : null,
   });
 
-  const chosenFolder = manual ? subfolder.trim() : picked?.subfolder || "";
+  const subfolderError =
+    scanCurrent && manual && !isValidSubfolder(subfolder)
+      ? "Enter a path inside the repository, like agents/support."
+      : null;
+  const chosenFolder = normalizeSubfolder(
+    manual ? subfolder : picked?.subfolder,
+  );
   const chosenEntry = manual ? "" : picked?.entry || "";
   const scannedAgents = scan.data?.agents;
   const folderEnvNames = useMemo(
@@ -898,6 +908,7 @@ export default function GitHubConnectFlow({
           subfolder={subfolder}
           onSubfolder={setSubfolder}
           onBack={() => setManual(false)}
+          error={subfolderError}
         />
       );
     } else if (scanCurrent || (scanKey && startScan.isPending)) {
@@ -975,12 +986,14 @@ export default function GitHubConnectFlow({
         {found}
       </>
     );
-    const ready = scanCurrent && (manual || !!picked);
+    const ready = scanCurrent && (manual ? !subfolderError : !!picked);
     if (!canConnect) {
       hint = "You don't have permission to connect agents";
     } else if (!source) {
       hint =
         mode === "app" ? "Choose a repository" : "Paste the repository link";
+    } else if (subfolderError) {
+      hint = subfolderError;
     } else if (!ready) {
       hint = "Pick the agent to connect";
     } else {

@@ -499,14 +499,16 @@ export function ParallelRow({ build }) {
     parallelismInput,
     admittedParallelism,
   } = build;
+  // null until preflight answers: editable, with a hint that preflight checks it.
+  const on = enabled !== false;
   // The notes the old Build tab showed: what a typed-over-the-limit value becomes, and
   // what preflight admits once it has run.
   const notes = [
-    enabled &&
+    on &&
       !isParallelismOverLimit(parallelismInput) &&
       String(parallelismInput ?? "") !== String(parallelism) &&
       `Will use ${parallelism}.`,
-    enabled &&
+    on &&
       typeof admittedParallelism === "number" &&
       PARALLELISM_COPY.admitted(admittedParallelism, parallelism),
   ].filter(Boolean);
@@ -514,15 +516,13 @@ export function ParallelRow({ build }) {
     <NumberRow
       title={PARALLELISM_COPY.label}
       error={
-        enabled && isParallelismOverLimit(parallelismInput) ? (
+        on && isParallelismOverLimit(parallelismInput) ? (
           <ParallelismLimitError />
         ) : null
       }
       line={
         <>
-          {enabled
-            ? PARALLELISM_COPY.enabledHint
-            : PARALLELISM_COPY.disabledHint}
+          {PARALLELISM_COPY.hint(enabled)}
           {notes.map((n) => (
             <Box
               key={n}
@@ -534,9 +534,9 @@ export function ParallelRow({ build }) {
           ))}
         </>
       }
-      value={enabled ? parallelismInput : "1"}
+      value={on ? parallelismInput : "1"}
       onChange={build.setParallelism}
-      disabled={!enabled}
+      disabled={!on}
     />
   );
 }
@@ -925,7 +925,8 @@ export function FormCard({
 
   const countOk = isValidScenarioCount(scenarioCount);
   const parallelOk = !(
-    build.parallelismEnabled && isParallelismOverLimit(build.parallelismInput)
+    build.parallelismEnabled !== false &&
+    isParallelismOverLimit(build.parallelismInput)
   );
   const footerHint = sampleConnect
     ? hint || null

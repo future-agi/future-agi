@@ -1,11 +1,14 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
   Box,
   Button,
+  Collapse,
+  FormControlLabel,
   LinearProgress,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -13,6 +16,7 @@ import {
   TableRow,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { useRunAnalytics } from "src/api/simulate-environments/runAnalytics";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -176,6 +180,16 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const { data, isPending, isError, refetch } = useRunAnalytics(executionId);
   const printable = useRef(null);
   const [showDetails, setShowDetails] = useState(false);
+  const details = useRef(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Showing the details takes the reader to them: they open far below the button.
+  useEffect(() => {
+    if (showDetails)
+      details.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+  }, [showDetails, reduceMotion]);
   if (isPending) return <LoadingScreen compact />;
   if (isError)
     return (
@@ -262,10 +276,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       !["provider_success", "sentiment"].includes(widget.id) ||
       breakdown(widget.id),
   );
-  // The details toggle only reveals the reliability section.
-  const widgets = availableWidgets.filter(
-    (widget) => widget.id !== "reliability" || showDetails,
-  );
+  const widgets = availableWidgets;
   const metricsByKey = Object.fromEntries(
     dashboard.metrics.map((metric) => [metric.key, metric]),
   );
@@ -755,19 +766,26 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             `${data.execution?.name || "Simulation run"} - Analytics`,
           )
         }
-      />
-      <Box
-        className="analytics-no-print"
-        sx={{ display: "flex", justifyContent: "flex-end", mt: -1.5, mb: 2 }}
       >
-        <Button
-          size="small"
-          variant="text"
-          onClick={() => setShowDetails((current) => !current)}
-        >
-          {showDetails ? "Hide detailed analytics" : "Show detailed analytics"}
-        </Button>
-      </Box>
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={showDetails}
+              onChange={() => setShowDetails((current) => !current)}
+            />
+          }
+          label="Detailed analytics"
+          sx={{
+            ml: 0,
+            mr: 0,
+            ".MuiFormControlLabel-label": {
+              typography: "s2",
+              whiteSpace: "nowrap",
+            },
+          }}
+        />
+      </DashboardControls>
       <Stack ref={printable} spacing={2.5}>
         {health?.show_banner && (
           <Alert severity="warning">
@@ -881,21 +899,43 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             (widget) => widget.section === section,
           );
           if (!visible.length) return null;
-          return (
-            <Box key={section}>
-              <Typography
-                component="h2"
+          // The details toggle only reveals the reliability section.
+          const detail = section === "Reliability";
+          const body = (
+            <Box
+              key={section}
+              ref={detail ? details : undefined}
+              // Scrolled to, its top line stops clear of the run header's.
+              sx={detail ? { scrollMarginTop: "16px" } : undefined}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
                 sx={{
-                  typography: "m3",
-                  fontWeight: 500,
                   mb: 1,
                   pt: 1,
                   borderTop: "1px solid",
                   borderColor: "divider",
                 }}
               >
-                {section}
-              </Typography>
+                <Typography
+                  component="h2"
+                  sx={{ typography: "m3", fontWeight: 500 }}
+                >
+                  {section}
+                </Typography>
+                {detail && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    className="analytics-no-print"
+                    onClick={() => setShowDetails(false)}
+                  >
+                    Hide
+                  </Button>
+                )}
+              </Stack>
               <Box
                 sx={{
                   display: "grid",
@@ -922,6 +962,18 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 ))}
               </Box>
             </Box>
+          );
+          return detail ? (
+            <Collapse
+              key={section}
+              in={showDetails}
+              unmountOnExit
+              timeout={reduceMotion ? 0 : "auto"}
+            >
+              {body}
+            </Collapse>
+          ) : (
+            body
           );
         })}
       </Stack>
