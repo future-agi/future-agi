@@ -9,7 +9,7 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from simulate.models import AgentDefinition
+from simulate.models import AgentDefinition, Scenarios
 from simulate.models.call_log_entry import CallLogEntry
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
@@ -57,6 +57,16 @@ def run_test(db, organization, workspace, agent_definition, simulator_agent):
     )
 
 
+@pytest.fixture
+def scenario(db, organization, workspace):
+    return Scenarios.objects.create(
+        name="Bulk Delete Scenario",
+        source="Test source",
+        organization=organization,
+        workspace=workspace,
+    )
+
+
 def _execution(run_test, simulator_agent, agent_definition):
     return TestExecution.objects.create(
         run_test=run_test,
@@ -68,9 +78,10 @@ def _execution(run_test, simulator_agent, agent_definition):
     )
 
 
-def _call_with_log(execution):
+def _call_with_log(execution, scenario):
     call = CallExecution.objects.create(
         test_execution=execution,
+        scenario=scenario,
         phone_number="+1234567890",
         status=CallExecution.CallStatus.COMPLETED,
     )
@@ -88,10 +99,10 @@ def _call_with_log(execution):
 @pytest.mark.api
 @pytest.mark.parametrize("select_all", [True, False], ids=["select-all", "by-ids"])
 def test_bulk_delete_soft_deletes_runs_and_keeps_their_children(
-    auth_client, run_test, simulator_agent, agent_definition, select_all
+    auth_client, run_test, simulator_agent, agent_definition, scenario, select_all
 ):
     execution = _execution(run_test, simulator_agent, agent_definition)
-    call, log = _call_with_log(execution)
+    call, log = _call_with_log(execution, scenario)
     payload = (
         {"select_all": True}
         if select_all
@@ -118,12 +129,12 @@ def test_bulk_delete_soft_deletes_runs_and_keeps_their_children(
 @pytest.mark.integration
 @pytest.mark.api
 def test_bulk_delete_leaves_unselected_runs_untouched(
-    auth_client, run_test, simulator_agent, agent_definition
+    auth_client, run_test, simulator_agent, agent_definition, scenario
 ):
     gone = _execution(run_test, simulator_agent, agent_definition)
     stays = _execution(run_test, simulator_agent, agent_definition)
-    _call_with_log(gone)
-    stays_call, _ = _call_with_log(stays)
+    _call_with_log(gone, scenario)
+    stays_call, _ = _call_with_log(stays, scenario)
 
     response = auth_client.post(
         URL_TEMPLATE.format(run_test.id),
