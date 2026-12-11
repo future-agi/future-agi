@@ -24,6 +24,13 @@ from structlog.testing import capture_logs
 
 from accounts.models import Organization, Workspace
 from conftest import WorkspaceAwareAPIClient
+from integrations.models import (
+    ConnectionStatus,
+    IntegrationConnection,
+    IntegrationPlatform,
+)
+from integrations.services import github_app
+from integrations.services.credentials import CredentialManager
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     AgentDefinition,
@@ -46,6 +53,7 @@ from simulate.pydantic_schemas.agent_fix import (
     MAX_MINUTES_MAX,
     EngineBrief,
     FixStep,
+    ShipPath,
     Surface,
 )
 from simulate.selectors.agent_environments import listed_environment_jobs
@@ -57,6 +65,7 @@ from simulate.selectors.agent_fix import (
     inventory,
     judged_sub_goals,
     launch_options,
+    ship_readiness,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -226,6 +235,28 @@ def _reply(status, body, headers=None):
         json=lambda: body,
         text=json.dumps(body),
         headers=headers or {},
+    )
+
+
+def _connect_github(
+    organization_id,
+    workspace_id,
+    installation_id="42",
+    *,
+    status=ConnectionStatus.ACTIVE,
+):
+    return IntegrationConnection.no_workspace_objects.create(
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        platform=IntegrationPlatform.GITHUB,
+        display_name="acme",
+        host_url="https://github.com",
+        encrypted_credentials=CredentialManager.encrypt(
+            {"installation_id": installation_id}
+        ),
+        external_project_name=installation_id,
+        status=status,
+        backfill_completed=True,
     )
 
 
@@ -1997,22 +2028,52 @@ class TestUserApi:
         assert response.json()["blocked"]["code"] == "environment_build_failed"
 
     @pytest.mark.parametrize(
-        ("source_kind", "installation", "commit", "ship"),
+        ("source_kind", "installation", "connected", "commit", "ship"),
         [
-            ("archive", None, None, ("make_default", None)),
-            ("github", None, "a" * 40, ("pull_request", "fix_github_not_connected")),
-            ("github", "42", None, ("pull_request", "fix_github_commit_unknown")),
-            ("github", "42", "a" * 40, ("pull_request", None)),
+            ("archive", None, False, None, ("make_default", None)),
+            (
+                "github",
+                None,
+                False,
+                "a" * 40,
+                ("pull_request", "fix_github_not_connected"),
+            ),
+            (
+                "github",
+                "42",
+                False,
+                "a" * 40,
+                ("pull_request", "github_installation_not_connected"),
+            ),
+            (
+                "github",
+                "42",
+                True,
+                None,
+                ("pull_request", "fix_github_commit_unknown"),
+            ),
+            ("github", "42", True, "a" * 40, ("pull_request", None)),
             # An agent Epoch can't change ships nothing: no row says how.
-            ("provider", None, None, None),
+            ("provider", None, False, None, None),
         ],
     )
     def test_launch_options_say_how_the_winner_ships(
-        self, auth_client, source_run, source_kind, installation, commit, ship
+        self,
+        auth_client,
+        source_run,
+        source_kind,
+        installation,
+        connected,
+        commit,
+        ship,
     ):
         runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
             agent_version_id=source_run.agent_version_id
         )
+        if installation and connected:
+            _connect_github(
+                source_run.organization_id, source_run.workspace_id, installation
+            )
         access = {"installation_id": installation} if installation else {}
         HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
             source_kind=source_kind,
@@ -3035,8 +3096,11 @@ class TestUserApi:
         HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
             payload=payload
         )
+        connection = _connect_github(
+            source_run.organization_id, source_run.workspace_id, "42"
+        )
         self.git_data = _GitData(bare)
-        return SimpleNamespace(bare=bare, commit=commit)
+        return SimpleNamespace(bare=bare, commit=commit, connection=connection)
 
     # The repository's Git Data API, once the github fixture made the repository.
     git_data = None
@@ -3560,6 +3624,94 @@ class TestUserApi:
             "fix_github_not_connected",
             [],
         )
+
+    def test_a_pull_request_refuses_a_disconnected_or_foreign_installation(
+        self, auth_client, user, source_run
+    ):
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=source_run.agent_version_id
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            source_kind="github",
+            source={"repository": "acme/agent", "ref": "refs/heads/main"},
+            agent_payload={
+                **(runtime.agent_payload or {}),
+                "source_access": {"visibility": "public", "installation_id": "42"},
+            },
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+            payload={
+                **source_run.payload,
+                "source": {
+                    "kind": "github",
+                    "repository": "acme/agent",
+                    "commit_sha": "a" * 40,
+                },
+            }
+        )
+        source_run.refresh_from_db()
+        fix_run, candidate = self._proven(source_run, "github")
+        connection = _connect_github(
+            source_run.organization_id, source_run.workspace_id, "42"
+        )
+
+        ready = ship_readiness(source_run.agent_version_id, source_run)
+        assert ready is not None
+        assert (ready.path, ready.blocked) == (ShipPath.PULL_REQUEST, None)
+
+        url = f"{BASE}/{fix_run.id}/candidates/{candidate.id}/pull-request/"
+        # Disconnect (soft delete), then an active connection in another org, then
+        # a paused connection in the same org: none may mint a token or write.
+        connection.delete()
+        other_org = Organization.objects.create(name="Other GitHub Org")
+        other_ws = Workspace.no_workspace_objects.create(
+            name="Other", organization=other_org, created_by=user
+        )
+        for setup in (
+            lambda: None,
+            lambda: _connect_github(other_org.id, other_ws.id, "42"),
+            lambda: _connect_github(
+                source_run.organization_id,
+                source_run.workspace_id,
+                "42",
+                status=ConnectionStatus.PAUSED,
+            ),
+        ):
+            setup()
+            readiness = ship_readiness(source_run.agent_version_id, source_run)
+            assert readiness is not None
+            assert readiness.path == ShipPath.PULL_REQUEST
+            assert readiness.blocked is not None
+            assert readiness.blocked.code == "github_installation_not_connected"
+            assert "download the patch instead" not in readiness.blocked.message
+
+            with (
+                patch(
+                    "integrations.services.github_app.installation_connected",
+                    wraps=github_app.installation_connected,
+                ) as connected,
+                patch("integrations.services.github_app.installation_token") as mint,
+                patch(
+                    "integrations.services.github_app.revoke_installation_token"
+                ) as revoke,
+                patch(
+                    "simulate.services.agent_fix_github.requests.request"
+                ) as github_http,
+            ):
+                response = auth_client.post(url, {}, format="json")
+
+            assert (response.status_code, response.json()["error"]) == (
+                422,
+                "github_installation_not_connected",
+            )
+            connected.assert_called_once_with(
+                organization_id=source_run.organization_id,
+                workspace_id=source_run.workspace_id,
+                installation_id="42",
+            )
+            mint.assert_not_called()
+            revoke.assert_not_called()
+            github_http.assert_not_called()
 
     TIERS = ["static", "target", "held-back", "must-pass", "repeats", "ceilings"]
     REGRESSED = f"{KEYS[1]}: cancels_visit"

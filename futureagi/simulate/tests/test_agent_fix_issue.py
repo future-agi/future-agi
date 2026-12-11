@@ -69,7 +69,7 @@ from simulate.services.hosted_harness import HostedHarnessError, create_hosted_j
 from simulate.services.hosted_harness_conversation import ensure_conversation
 from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_agent_fix_api import BASE as RUNS
-from simulate.tests.test_agent_fix_api import _out_of_credits
+from simulate.tests.test_agent_fix_api import _connect_github, _out_of_credits
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -2447,6 +2447,9 @@ class TestApi:
             source={"repository": "acme/agent", "ref": "refs/heads/main"},
             agent_payload={"source_access": {"installation_id": "42"}},
         )
+        connection = _connect_github(
+            environment.organization_id, environment.workspace_id, "42"
+        )
 
         with _roots(_sdk(traces)):
             body = auth_client.get(
@@ -2460,6 +2463,21 @@ class TestApi:
 
         # No run has checked a commit out yet, so none is asked for.
         assert body["ship"] == {"path": "pull_request", "blocked": None}
+
+        connection.delete()
+        with _roots(_sdk(traces)):
+            after = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        assert after["ship"]["path"] == "pull_request"
+        assert after["ship"]["blocked"]["code"] == "github_installation_not_connected"
+        assert "download the patch instead" not in after["ship"]["blocked"]["message"]
 
     def _plan(self, auth_client, issue, environment=None):
         traces = _members(issue, 3)
