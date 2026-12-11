@@ -18,6 +18,7 @@ from agentcc.serializers.account_pools import (
     AccountPoolsAnalyticsResponseSerializer,
 )
 from agentcc.services import gateway_client
+from agentcc.services.account_pool_persistence import persisted_pool_meta
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.account_pools import (
     _pool_error,
@@ -60,11 +61,11 @@ def _fetch_pool_meta(org_id, user_id, role):
             timeout=3.0,
         )
     except (GatewayClientError, OSError):
-        return {}
+        return persisted_pool_meta(org_id)
     if gw_status != status.HTTP_200_OK or not isinstance(body, dict):
-        return {}
+        return persisted_pool_meta(org_id)
     accounts = body.get("accounts") or body.get("data") or []
-    return {
+    live = {
         str(a.get("id")).strip(): {
             "label": str(a.get("label") or a.get("name") or a.get("id")),
             "provider": str(a.get("provider") or ""),
@@ -73,6 +74,9 @@ def _fetch_pool_meta(org_id, user_id, role):
         for a in accounts
         if isinstance(a, dict) and str(a.get("id") or "").strip()
     }
+    # Accounts the gateway no longer lists (e.g. after a restart) keep their
+    # durable label so usage tables never fall back to a raw pool id.
+    return {**persisted_pool_meta(org_id), **live}
 
 
 def _resolve_api_keys(org_id, key_ids):

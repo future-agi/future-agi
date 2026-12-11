@@ -134,7 +134,7 @@ config:
 # uninstall, so a reinstall can still read encrypted data).
 # -----------------------------------------------------------------------------
 secrets:
-  # -- Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret.
+  # -- Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret.
   existingSecret: ""
   llm:
     # -- Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below.
@@ -157,6 +157,8 @@ secrets:
   mailgunApiKey: ""
   # -- [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated.
   agentccWebhookSecret: ""
+  # -- [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated.
+  gatewayPoolMasterKey: ""
   # -- Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets.
   extra: {}
 
@@ -998,6 +1000,8 @@ agentccGateway:
     enabled: true
     # -- At most this many gateway pods down during voluntary disruptions.
     maxUnavailable: 1
+  # -- [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration.
+  poolStorePath: /tmp/account-pools.json
   # -- Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`.
   extraEnv: {}
   # -- Extra `envFrom` sources, e.g. a Secret with more provider keys.

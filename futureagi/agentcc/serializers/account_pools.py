@@ -15,6 +15,16 @@ class AccountPoolItemSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
+    owner_name = serializers.CharField(required=False, allow_blank=True)
+    owner_email = serializers.CharField(required=False, allow_blank=True)
+    priority = serializers.IntegerField(required=False)
+    weight = serializers.IntegerField(required=False)
+    daily_token_cap = serializers.IntegerField(required=False)
+    monthly_usd_cap = serializers.FloatField(required=False)
+    needs_reconnect = serializers.BooleanField(required=False)
+    created_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
 
 
 class AccountPoolsListResponseSerializer(serializers.Serializer):
@@ -27,7 +37,7 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
     label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
-    auth_type = serializers.CharField(required=False, allow_blank=True, default="oauth")
+    auth_type = serializers.CharField(required=False, allow_blank=True)
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     owner_user_id = serializers.CharField(required=False, allow_blank=True)
     credentials = serializers.DictField(required=False, allow_null=True)
@@ -42,6 +52,11 @@ class AccountPoolUpdateRequestSerializer(serializers.Serializer):
     paused = serializers.BooleanField(required=False)
     models = serializers.ListField(child=serializers.CharField(), required=False)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
+    priority = serializers.IntegerField(required=False)
+    weight = serializers.IntegerField(required=False)
+    daily_token_cap = serializers.IntegerField(required=False, min_value=0)
+    monthly_usd_cap = serializers.FloatField(required=False, min_value=0)
+    strategy = serializers.CharField(required=False, allow_blank=True)
 
 
 class AccountPoolMutationResponseSerializer(serializers.Serializer):
@@ -60,6 +75,9 @@ class AccountPoolPolicyRequestSerializer(serializers.Serializer):
     allow_personal_accounts = serializers.BooleanField(required=False)
     allow_workspace_accounts = serializers.BooleanField(required=False)
     require_admin_approval = serializers.BooleanField(required=False)
+    fallback_to_byok = serializers.BooleanField(required=False)
+    fallback_to_credits = serializers.BooleanField(required=False)
+    allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
 
 
 class AccountPoolPolicyResponseSerializer(serializers.Serializer):
@@ -67,6 +85,10 @@ class AccountPoolPolicyResponseSerializer(serializers.Serializer):
     allow_personal_accounts = serializers.BooleanField(required=False)
     allow_workspace_accounts = serializers.BooleanField(required=False)
     require_admin_approval = serializers.BooleanField(required=False)
+    fallback_to_byok = serializers.BooleanField(required=False)
+    fallback_to_credits = serializers.BooleanField(required=False)
+    allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class AccountPoolOAuthStartRequestSerializer(serializers.Serializer):

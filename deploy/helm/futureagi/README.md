@@ -1057,17 +1057,18 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
+| `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.
 
 To manage the application keys yourself (required with Argo CD),
-create a Secret with all seven keys and set `secrets.existingSecret`
-(`secrets.agentccWebhookSecret`, when set, takes the place of
-`AGENTCC_WEBHOOK_SECRET`). Moving an existing install over? Copy the seven
-values out of `<release>-secrets` first: new keys sign everyone out and cannot
-decrypt stored credentials.
+create a Secret with all eight keys and set `secrets.existingSecret`
+(`secrets.agentccWebhookSecret` and `secrets.gatewayPoolMasterKey`, when set,
+take the place of `AGENTCC_WEBHOOK_SECRET` and `GATEWAY_POOL_MASTER_KEY`).
+Moving an existing install over? Copy the values out of `<release>-secrets`
+first: new keys sign everyone out and cannot decrypt stored credentials.
 
 ```sh
 kubectl -n futureagi create secret generic futureagi-app \
@@ -1077,7 +1078,8 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)"
+  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
+  --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
 ```
 
 Every other credential also takes an existing Secret: `postgres`,
@@ -1482,7 +1484,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -1493,6 +1495,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.eeLicenseKey` | `""` | Deprecated: use `license.key` or `license.existingSecret`. [EE_LICENSE_KEY] Enterprise Edition license, still honoured when `license.*` is empty. |
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1829,6 +1832,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |

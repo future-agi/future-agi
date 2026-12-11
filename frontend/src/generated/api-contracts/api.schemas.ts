@@ -2463,6 +2463,14 @@ export interface AccountPoolItemApi {
   paused?: boolean;
   models?: string[];
   oauth_provider?: string;
+  owner_name?: string;
+  owner_email?: string;
+  priority?: number;
+  weight?: number;
+  daily_token_cap?: number;
+  monthly_usd_cap?: number;
+  needs_reconnect?: boolean;
+  created_at?: string;
 }
 
 export interface AccountPoolsListResponseApi {
@@ -2620,6 +2628,10 @@ export interface AccountPoolPolicyResponseApi {
   allow_personal_accounts?: boolean;
   allow_workspace_accounts?: boolean;
   require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
+  source?: string;
 }
 
 export interface AccountPoolPolicyRequestApi {
@@ -2627,6 +2639,9 @@ export interface AccountPoolPolicyRequestApi {
   allow_personal_accounts?: boolean;
   allow_workspace_accounts?: boolean;
   require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
 }
 
 export interface AccountPoolUpdateRequestApi {
@@ -2636,6 +2651,13 @@ export interface AccountPoolUpdateRequestApi {
   paused?: boolean;
   models?: string[];
   oauth_provider?: string;
+  priority?: number;
+  weight?: number;
+  /** @minimum 0 */
+  daily_token_cap?: number;
+  /** @minimum 0 */
+  monthly_usd_cap?: number;
+  strategy?: string;
 }
 
 export interface AgentccEmptyRequestApi {

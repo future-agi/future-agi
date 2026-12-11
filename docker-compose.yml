@@ -221,6 +221,8 @@ services:
       # Empty: bin/start makes one for this start (the gateway and the API
       # it posts request logs to both run in this container).
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
       # The gateway loads UI-created keys and org settings from the API with
       # the admin token, and posts its request logs there.
       AGENTCC_CONTROL_PLANE_URL: http://127.0.0.1:8000

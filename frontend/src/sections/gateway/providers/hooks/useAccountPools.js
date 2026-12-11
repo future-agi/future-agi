@@ -55,6 +55,22 @@ export default function useAccountPools() {
     [fetchAccounts],
   );
 
+  const updateAccount = useCallback(
+    async (accountId, patch) => {
+      await axios.patch(
+        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+        patch,
+      );
+      await fetchAccounts();
+    },
+    [fetchAccounts],
+  );
+
+  const saveOAuthClient = useCallback(async (config) => {
+    const { data } = await axios.put(apiPath("/agentcc/account-pools/oauth/client-config/"), config);
+    return data;
+  }, []);
+
   const removeAccount = useCallback(
     async (accountId) => {
       await axios.delete(
@@ -72,6 +88,8 @@ export default function useAccountPools() {
     refetch: fetchAccounts,
     startOAuth,
     togglePaused,
+    updateAccount,
+    saveOAuthClient,
     refreshOAuth,
     removeAccount,
   };
