@@ -36,11 +36,11 @@ def _classify_single_provider_error(error: BaseException) -> str | None:
             "Update your key in Settings -> AI providers or AI Gateway -> Providers."
         )
     if isinstance(error, UnavailableModelError):
-        return unavailable_model_message(getattr(error, "model_name", None))
+        return str(unavailable_model_message(getattr(error, "model_name", None)))
 
     try:
         import litellm
-    except Exception:
+    except ImportError:
         return None
 
     auth_err = getattr(litellm, "AuthenticationError", None)
