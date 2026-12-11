@@ -11,7 +11,7 @@ from rest_framework import status
 
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.agent_version_steps import fail
-from simulate.services.harness_build_retry import retryable
+from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_held_builds import (
     HOLD_DEADLINE,
     HOLD_KEY,
@@ -21,6 +21,7 @@ from simulate.services.harness_held_builds import (
     release_held_builds,
     sweep_held_builds,
 )
+from simulate.services.hosted_harness import HostedHarnessError, delete_environment
 from simulate.tests.test_build_from_agent import (
     NUDGE,
     _creation,
@@ -34,7 +35,7 @@ from simulate.tests.test_build_from_agent import (
 from simulate.tests.test_build_from_agent import (
     versioning_on as versioning_on,  # noqa: F401 - fixture
 )
-from simulate.tests.test_harness_agent_creation import _job, _post
+from simulate.tests.test_harness_agent_creation import URL, _job, _post
 from simulate.tests.test_harness_agent_creation import (
     client as client,  # noqa: F401 - fixture
 )
@@ -47,6 +48,9 @@ from simulate.tests.test_harness_connected_versions import _connect
 pytestmark = pytest.mark.django_db
 
 Status = HarnessAgentVersionRuntime.PreflightStatus
+
+AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
+CANCEL = "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
 
 
 @pytest.fixture
@@ -64,8 +68,19 @@ def _held_build(client, workspace, agent, version):  # noqa: F811
     return job
 
 
+def _refuses_retry(job, user):
+    assert not retryable(job)
+    with patch(AUTHORING), pytest.raises(HostedHarnessError) as refused:
+        retry_failed_build(job, user=user, base_url="https://platform.example.com")
+    assert (refused.value.code, refused.value.status_code) == (
+        "build_retry_version_not_checked",
+        409,
+    )
+
+
 def test_a_held_build_whose_check_fails_ends_with_the_checks_reason(
     client,  # noqa: F811
+    user,
     workspace,
     gates,  # noqa: F811
     agent,  # noqa: F811
@@ -89,7 +104,8 @@ def test_a_held_build_whose_check_fails_ends_with_the_checks_reason(
     assert "Rejected by the provider: ANTHROPIC_API_KEY" in job.failure["message"]
     assert HOLD_KEY not in job.payload["metadata"]
     gates.start.assert_not_called()
-    assert not retryable(job)
+    _refuses_retry(job, user)
+    gates.start.assert_not_called()
 
 
 def test_a_build_naming_a_version_whose_check_already_failed_is_still_refused(
@@ -121,10 +137,15 @@ def test_a_held_build_starts_once_when_its_check_passes(
     django_capture_on_commit_callbacks,
 ):
     job = _held_build(client, workspace, agent, pending)
+    seen = []
+    gates.start.side_effect = lambda *args: seen.append(
+        HostedHarnessJob.no_workspace_objects.get(id=job.id).state
+    )
 
     with django_capture_on_commit_callbacks(execute=True), patch(NUDGE):
         _preflight(pending)
 
+    assert seen == [HostedHarnessJob.State.QUEUED]
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.QUEUED
     assert job.current_stage == "queued"
@@ -146,6 +167,7 @@ def test_a_held_build_stays_held_when_its_start_cannot_be_scheduled(
     pending,
 ):
     job = _held_build(client, workspace, agent, pending)
+    deadline = job.deadline_at
     HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version=pending
     ).update(preflight_status=Status.PASSED)
@@ -157,6 +179,62 @@ def test_a_held_build_stays_held_when_its_start_cannot_be_scheduled(
     assert job.state == HostedHarnessJob.State.RECEIVED
     assert job.current_stage == HOLD_STAGE
     assert job.payload["metadata"][HOLD_KEY]["agent_version_id"] == str(pending.id)
+    assert job.deadline_at == deadline
+
+
+def test_stopping_a_held_build_ends_it_with_no_workflow_and_no_retry(
+    client,  # noqa: F811
+    user,
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+):
+    job = _held_build(client, workspace, agent, pending)
+
+    with patch(CANCEL) as cancel:
+        response = client.post(
+            f"{URL}{job.id}/cancel/",
+            {},
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    cancel.assert_not_called()
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.current_stage == HostedHarnessJob.State.CANCELED
+    assert job.terminal_at is not None
+    _refuses_retry(job, user)
+
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=pending
+    ).update(preflight_status=Status.PASSED)
+    assert release_held_build(job.id) == NOT_HELD
+    gates.start.assert_not_called()
+
+
+def test_deleting_a_held_build_closes_it_in_place(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+):
+    job = _held_build(client, workspace, agent, pending)
+
+    with patch(CANCEL) as cancel:
+        delete_environment(job)
+
+    cancel.assert_not_called()
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.deleted
+    assert job.terminal_at is not None
+    assert HOLD_KEY not in job.payload["metadata"]
+    assert not retryable(job)
+    gates.start.assert_not_called()
 
 
 def test_the_sweep_fails_a_build_held_past_its_deadline(

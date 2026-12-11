@@ -5419,7 +5419,8 @@ class HostedHarnessProvider:
 
         audience = viewer_audience(request)
         if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
-            # Ended at once (a parked copy): no workflow or sandbox is left to stop.
+            # Ended at once (a parked copy or a held build): no workflow or sandbox is
+            # left to stop.
             job.refresh_from_db()
             return Response(serialize_job(job, audience=audience))
         try:
