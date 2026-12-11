@@ -162,3 +162,24 @@ class TestReconcilePendingEvaluations:
             Evaluation.no_workspace_objects.get(id=old.id).status
             == StatusChoices.FAILED
         )
+
+
+def test_reconciler_runs_every_five_minutes_as_a_registered_activity():
+    from tfc.temporal.common import registry
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import ALL_SCHEDULES
+
+    task = reconciler.reconcile_pending_evaluations
+    (config,) = [
+        schedule
+        for schedule in ALL_SCHEDULES
+        if schedule.schedule_id == "reconcile-pending-evaluations"
+    ]
+    assert config.activity_name == task._activity_name
+    assert config.interval_seconds == 300
+    assert config.queue == "default"
+    assert task._metadata["queue"] == "default"
+    modules = registry.TEMPORAL_ACTIVITY_MODULES
+    assert "model_hub.tasks.sdk_evaluation_reconciler" in modules
+    default_activities = registry.get_activities_for_queue("default")
+    assert _ACTIVITY_WRAPPERS[task.name] in default_activities
