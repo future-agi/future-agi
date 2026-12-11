@@ -165,17 +165,82 @@ def test_reset_verified_by_the_last_store_with_the_collectors_stopped(
     assert "(verified: the last store a collector named)" in out.getvalue()
 
 
-def test_reset_refuses_a_redis_with_no_store_id(reset_redis_url, monkeypatch):
-    """Emptied while the collectors were down, or not their store: the
-    refusal says so, and says an emptied store needs no reset."""
+CHECK_SETTING = (
+    "check that FI_TRAJECTORY_SEEN_REDIS_URL names the Redis of the collectors' "
+    "FI_TRAJECTORY_SEEN_REDIS_ADDR"
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "separate", "running"),
+    [
+        # The backend has no setting while the collectors use a store of
+        # their own: the reset would act on the collectors' Redis.
+        ("backend unset", False, True),
+        ("backend unset, collectors stopped", False, False),
+        # The backend names another Redis, or another database of the
+        # collectors' store Redis, after a restore with the collectors down.
+        ("another Redis", True, True),
+        ("another database", True, False),
+    ],
+)
+def test_reset_on_a_redis_the_collectors_never_used_gives_the_setting_advice(
+    reset_redis_url, monkeypatch, case, separate, running
+):
+    """A Redis the collectors never used holds no store id. The refusal
+    leads with the setting to check, never with "start the collectors" alone,
+    and changes nothing."""
     url, client = reset_redis_url
     client.sadd("traj:seen:own:1", "h")
+    client.set(EPOCH_KEY, "old-epoch")
+    if separate:
+        shared = FakeRedis()
+        _collectors_name(shared, "store-b", running=running)
+        monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
+        settings = {"FI_TRAJECTORY_SEEN_REDIS_URL": url}
+    else:
+        _collectors_name(client, "store-b", running=running)
+        settings = {
+            "REDIS_URL": url,
+            "FI_TRAJECTORY_SEEN_REDIS_DB": 14,
+            "FI_TRAJECTORY_SEEN_REDIS_URL": "",
+        }
+    with (
+        override_settings(**settings),
+        pytest.raises(CommandError) as refused,
+    ):
+        call_command("trajectory_seen_reset", stdout=io.StringIO())
+    message = str(refused.value)
+    assert "seen_store_has_no_id" in message, case
+    assert CHECK_SETTING in message, case
+    # With the collectors stopped, naming the store again takes the gate
+    # closed first, or they would write against seen sets not yet reset.
+    assert ("trajectory_store_gate --close" in message) is not running, case
+    assert client.exists("traj:seen:own:1")
+    assert client.get(EPOCH_KEY) == "old-epoch"
+
+
+@pytest.mark.parametrize(
+    ("names", "code", "advice"),
+    [
+        (("",), "seen_store_id_unreadable", "could not read its own seen store's id"),
+        (("store-a", "store-b"), "seen_store_location_split", "repoint in progress"),
+    ],
+)
+def test_reset_refusal_texts_for_running_collectors(
+    reset_redis_url, monkeypatch, names, code, advice
+):
+    url, client = reset_redis_url
+    client.sadd("traj:seen:own:1", "h")
+    client.set(STORE_ID_KEY, "store-a")
     shared = FakeRedis()
-    _collectors_name(shared, "store-a", running=False)
+    for n, name in enumerate(names):
+        body = {"store": name, "written_at": int(time.time())}
+        shared.hset(STORE_LOCATION_KEY, f"collector-{n}", json.dumps(body))
     monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
     with (
         override_settings(FI_TRAJECTORY_SEEN_REDIS_URL=url),
-        pytest.raises(CommandError, match="seen_store_has_no_id.*needs no reset"),
+        pytest.raises(CommandError, match=f"{code}: .*{re.escape(advice)}"),
     ):
         call_command("trajectory_seen_reset", stdout=io.StringIO())
     assert client.exists("traj:seen:own:1")

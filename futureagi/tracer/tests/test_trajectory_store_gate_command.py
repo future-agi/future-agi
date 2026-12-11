@@ -441,6 +441,29 @@ def test_status_says_unverified_when_no_collector_named_a_store(monkeypatch):
     assert report["detail"]["location_basis"] == "none"
 
 
+@pytest.mark.parametrize(
+    ("names", "store_id", "code"),
+    [
+        # A Redis the collectors never used holds no store id.
+        (("store-b",), None, "seen_store_has_no_id"),
+        # A running collector could not read its own store's id.
+        (("",), "store-a", "seen_store_id_unreadable"),
+    ],
+)
+def test_open_and_status_report_a_missing_or_unreadable_store_id(
+    monkeypatch, names, store_id, code
+):
+    shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    _locate(shared, store, *names, store_id=store_id)
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _refused(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["refusals"] == [code]
+    status = _run(monkeypatch, shared, SchemaProbe().probe, "--status")
+    assert status["detail"]["seen_store_location"] == code
+
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 

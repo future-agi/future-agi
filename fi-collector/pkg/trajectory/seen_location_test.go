@@ -151,6 +151,27 @@ func TestWriteLocationReadsAnExistingIDWithoutWriting(t *testing.T) {
 	}
 }
 
+// An empty stored id names no store: it is reported as an error on every
+// write, and the field names no store, which the backend refuses.
+func TestWriteLocationRefusesAnEmptyStoredID(t *testing.T) {
+	storeMr, store := locationRedis(t)
+	sharedMr, shared := locationRedis(t)
+	if err := storeMr.Set(SeenStoreIDKey, ""); err != nil {
+		t.Fatal(err)
+	}
+	pod := locationPod(store, "pod-a")
+	pod.PublishLocationTo(shared)
+	if err := pod.WriteLocation(context.Background()); err == nil {
+		t.Fatal("an empty store id must be reported")
+	}
+	if l, ok := readLocation(t, sharedMr, "pod-a"); !ok || l.Store != "" {
+		t.Fatalf("the field must name no store: %+v", l)
+	}
+	if sharedMr.Exists(SeenStoreLastKey) {
+		t.Fatal("an empty id must not become the last named store")
+	}
+}
+
 // With the store's Redis unreadable, the field still goes out naming no
 // store (the backend refuses that), the last named store is kept, and the
 // error is returned.

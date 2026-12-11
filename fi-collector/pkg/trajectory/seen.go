@@ -1547,7 +1547,7 @@ func (s *SeenStore) WriteLocation(ctx context.Context) error {
 func (s *SeenStore) storeID(ctx context.Context) (string, error) {
 	id, err := s.rdb.Get(ctx, SeenStoreIDKey).Result()
 	if err == nil {
-		return id, nil
+		return nonEmptyStoreID(id)
 	}
 	if !errors.Is(err, redis.Nil) {
 		return "", err
@@ -1561,6 +1561,16 @@ func (s *SeenStore) storeID(ctx context.Context) (string, error) {
 	}
 	if id, err = s.rdb.Get(ctx, SeenStoreIDKey).Result(); err != nil {
 		return "", err
+	}
+	return nonEmptyStoreID(id)
+}
+
+// nonEmptyStoreID refuses an empty SeenStoreIDKey (only a hand-written SET
+// leaves one): it names no store, and SET NX would never replace it, so it is
+// reported on every write until someone removes it.
+func nonEmptyStoreID(id string) (string, error) {
+	if id == "" {
+		return "", errors.New("trajectory: the seen store's id (" + SeenStoreIDKey + ") is empty; delete it so a collector writes a new one")
 	}
 	return id, nil
 }
