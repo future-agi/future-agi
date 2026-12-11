@@ -10,11 +10,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 
 from simulate.models import (
     CallLogEntry,
     ChatMessageModel,
+    HostedHarnessAttempt,
+    HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
@@ -1144,12 +1146,7 @@ def attempt_detail(
     meta = _scenario_metadata(target, [key])
     title, _ = meta.get(key, (key, None))
     credits_map = rl_credits.hosted_execution_credits([execution])
-    has_log = execution.call_execution_id is not None and (
-        CallLogEntry.objects.filter(
-            call_execution_id=execution.call_execution_id
-        ).exists()
-        or bool(_hosted_sandbox_log_lines(execution))
-    )
+    has_log = _hosted_has_log(execution)
     run_meta = (run.payload or {}).get("metadata") or {}
     return {
         "attempt_ref": f"e_{execution.call_execution_id}",
@@ -1204,6 +1201,106 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
         else:
             lines.append({"at": None, "level": "info", "text": str(row)})
     return lines
+
+
+def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
+    """Cheap existence check for whether a hosted execution has call or harness logs."""
+    if execution.call_execution_id is None:
+        return False
+    if CallLogEntry.objects.filter(
+        call_execution_id=execution.call_execution_id
+    ).exists():
+        return True
+    return (
+        HostedHarnessAttempt.no_workspace_objects.filter(job_id=execution.job_id)
+        .filter(
+            Q(events__accepted=True)
+            | (Q(diagnostics_object_key__isnull=False) & ~Q(diagnostics_object_key=""))
+        )
+        .exists()
+    )
+
+
+def _hosted_fallback_log_counts(
+    missing_execs: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
+) -> dict[uuid.UUID, int]:
+    """Compute fallback error counts per call_execution_id in constant queries."""
+    job_ids = {run.id for run, _ in missing_execs}
+    if not job_ids:
+        return {}
+    scenario_counts = Counter(
+        (run.id, ex.source_scenario.scenario_key)
+        for run, ex in missing_execs
+        if ex.source_scenario_id is not None
+    )
+    event_rows = (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            attempt__job_id__in=job_ids,
+            accepted=True,
+        )
+        .values("attempt__job_id", trial_key=F("payload__trial_key"))
+        .annotate(
+            total=Count("event_id"),
+            errors=Count(
+                "event_id",
+                filter=(
+                    Q(payload__level__iexact="error")
+                    | Q(payload__level__iexact="critical")
+                    | Q(payload__level__iexact="fatal")
+                    | Q(payload__severity__iexact="error")
+                    | Q(payload__severity__iexact="critical")
+                    | Q(payload__severity__iexact="fatal")
+                ),
+            ),
+        )
+    )
+    events_by_job_trial: dict[tuple[uuid.UUID, str], tuple[int, int]] = {}
+    for item in event_rows:
+        tkey = item["trial_key"]
+        if not tkey:
+            continue
+        k = (item["attempt__job_id"], str(tkey))
+        prev_tot, prev_err = events_by_job_trial.get(k, (0, 0))
+        events_by_job_trial[k] = (prev_tot + item["total"], prev_err + item["errors"])
+
+    diag_job_ids = set(
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id__in=job_ids,
+            diagnostics_object_key__isnull=False,
+        )
+        .exclude(diagnostics_object_key="")
+        .values_list("job_id", flat=True)
+    )
+
+    result: dict[uuid.UUID, int] = {}
+    for run, ex in missing_execs:
+        if ex.call_execution_id is None:
+            continue
+        sc_key = (
+            ex.source_scenario.scenario_key
+            if ex.source_scenario_id is not None
+            else None
+        )
+        keys = {
+            k
+            for k in (
+                ex.execution_key,
+                str(ex.call_execution_id),
+                sc_key if sc_key and scenario_counts[(run.id, sc_key)] <= 1 else None,
+            )
+            if k
+        }
+        total = 0
+        errors = 0
+        for key in keys:
+            t_cnt, e_cnt = events_by_job_trial.get((run.id, key), (0, 0))
+            total += t_cnt
+            errors += e_cnt
+        if total > 0:
+            result[ex.call_execution_id] = errors
+        elif run.id in diag_job_ids:
+            result[ex.call_execution_id] = 0
+    return result
 
 
 def _hosted_sandbox_log_lines(
@@ -1344,8 +1441,8 @@ def run_logs(
             }
         )
 
-    call_ids = [
-        ex.call_execution_id
+    allowed_executions = [
+        (run, ex)
         for run, ex in executions
         if ex.call_execution_id is not None
         and _is_allowed_train_key(
@@ -1356,7 +1453,7 @@ def run_logs(
             lock_obj=run.locked_version,
         )
     ]
-    allowed_call_ids = set(call_ids)
+    call_ids = [ex.call_execution_id for _, ex in allowed_executions]
     if call_ids:
         log_counts = {
             item["call_execution_id"]: (item["total"], item["errors"])
@@ -1370,21 +1467,22 @@ def run_logs(
                 ),
             )
         }
-        for run, execution in executions:
-            if execution.call_execution_id not in allowed_call_ids:
-                continue
+        missing_execs = [
+            (run, ex)
+            for run, ex in allowed_executions
+            if not (log_counts.get(ex.call_execution_id) or (0, 0))[0]
+        ]
+        fallback_errors = (
+            _hosted_fallback_log_counts(missing_execs) if missing_execs else {}
+        )
+        for run, execution in allowed_executions:
             counts = log_counts.get(execution.call_execution_id)
             if counts and counts[0] > 0:
                 error_count = counts[1]
+            elif execution.call_execution_id in fallback_errors:
+                error_count = fallback_errors[execution.call_execution_id]
             else:
-                fallback_lines = _hosted_sandbox_log_lines(execution)
-                if not fallback_lines:
-                    continue
-                error_count = sum(
-                    1
-                    for line in fallback_lines
-                    if line["level"] in ("error", "critical", "fatal")
-                )
+                continue
             key = execution.source_scenario.scenario_key
             result_label, _, _, _, _ = _hosted_result(run, execution)
             receipt = getattr(execution, "receipt", None)

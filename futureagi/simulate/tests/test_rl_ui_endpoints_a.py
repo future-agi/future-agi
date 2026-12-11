@@ -764,8 +764,11 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert run_logs.json()["results"][0]["errors"] == 1
 
 
-def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(lock, user, workspace):
+def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(
+    lock, user, workspace, monkeypatch
+):
     from simulate.models import HostedHarnessAttempt, HostedHarnessEvent
+    from simulate.services import sandbox_logs
     from simulate.services.harness_versioning.locked_versions import (
         locked_version_splits,
     )
@@ -775,10 +778,12 @@ def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(lock, user, work
     base = f"/simulate/api/rl-ui/{environment.id}"
     splits = locked_version_splits(lock.id).splits
     train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
-    sc = train_keys[0]
-    run, execs = _create_hosted_run(lock, scenario_keys=[sc])
+    sc_list = train_keys[:2]
+    run, execs = _create_hosted_run(lock, scenario_keys=sc_list)
+    for ex in execs:
+        _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
     ex = execs[0]
-    _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
+    ex2 = execs[1] if len(execs) > 1 else None
 
     attempt = (
         HostedHarnessAttempt.no_workspace_objects.filter(job=run)
@@ -820,11 +825,43 @@ def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(lock, user, work
         digest="sha256:" + "2" * 64,
         emitted_at=timezone.now(),
     )
+    if ex2 is not None:
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"ev-{uuid.uuid4().hex[:12]}",
+            attempt=attempt,
+            sequence=3,
+            stage="executing",
+            event_type="log",
+            payload={
+                "message": "Second trial ok",
+                "level": "info",
+                "trial_key": ex2.execution_key,
+            },
+            digest="sha256:" + "3" * 64,
+            emitted_at=timezone.now(),
+        )
 
-    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
-    assert detail.status_code == 200
-    assert detail.json()["has_log"] is True
+    orig_build = sandbox_logs.build_trial_sandbox_logs
 
+    def _forbid_build(*args, **kwargs):
+        raise AssertionError("build_trial_sandbox_logs must not be called here")
+
+    with monkeypatch.context() as m:
+        m.setattr(sandbox_logs, "build_trial_sandbox_logs", _forbid_build)
+        detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+        assert detail.status_code == 200
+        assert detail.json()["has_log"] is True
+
+        run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
+        assert run_logs.status_code == 200
+        expected_count = 2 if ex2 is not None else 1
+        assert run_logs.json()["count"] == expected_count
+        by_ref = {r["attempt_ref"]: r for r in run_logs.json()["results"]}
+        assert by_ref[f"e_{ex.call_execution_id}"]["errors"] == 1
+        if ex2 is not None:
+            assert by_ref[f"e_{ex2.call_execution_id}"]["errors"] == 0
+
+    assert sandbox_logs.build_trial_sandbox_logs is orig_build
     log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
     assert log_res.status_code == 200
     lines = log_res.json()["lines"]
@@ -834,12 +871,6 @@ def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(lock, user, work
     assert any(
         ln["level"] == "error" and "Tool call failed" in ln["text"] for ln in lines
     )
-
-    run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
-    assert run_logs.status_code == 200
-    assert run_logs.json()["count"] == 1
-    assert run_logs.json()["results"][0]["attempt_ref"] == f"e_{ex.call_execution_id}"
-    assert run_logs.json()["results"][0]["errors"] == 1
 
 
 def test_labelled_run_filters_and_checkpoint_narrowing(lock, user, workspace):
