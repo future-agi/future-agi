@@ -112,7 +112,9 @@ def versioned_trace(observe_project: Any) -> Iterator[Callable[..., str]]:
             trace_id, None, "conversation", linked_attributes(None), start
         )
         root["resource_attributes"] = {}
-        later = seeded.start + timedelta(seconds=1)
+        # Strictly after the earlier version's own write, so the later one
+        # holds the higher version whichever start time it has.
+        later = start + timedelta(seconds=1)
         moved = {}
         if apart is not None:
             moved = {
@@ -217,6 +219,10 @@ def test_a_shared_trace_reads_every_identity_of_a_span_stored_at_two_start_times
     assert resolved.status_code == status.HTTP_200_OK, resolved.content
     data = resolved.json()["data"]
     assert data["summary"]["total_spans"] == 1
+    # The latest version, which names nothing, is the one served: only the
+    # evidence read can see the earlier version's link.
+    (entry,) = data["observation_spans"]
+    assert entry["observation_span"]["name"] == "latest content"
     assert "://" not in _served(data)
     # The trace detail refuses a span id under two live identities: no URL on
     # either side.
