@@ -18,7 +18,11 @@ from tfc.utils.evaluation_denials import (
     raise_if_evaluation_denied,
 )
 
-from .direct_evaluator import ExecutionModelCallFailed
+from .direct_evaluator import (
+    ExecutionModelCallFailed,
+    error_log_fields,
+    neutral_provider_error_reason,
+)
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -1442,10 +1446,13 @@ class FixYourAgent:
                 logger.warning("baseline_model_calls_failed", code=failed.code)
                 raise
             except Exception as e:
-                logger.error(f"Baseline evaluation failed: {e}", exc_info=True)
+                reason = neutral_provider_error_reason(
+                    e, default="baseline evaluation failed"
+                )
+                logger.error("Baseline evaluation failed", **error_log_fields(e))
                 # Step 2: Failed
                 update_agent_optimiser_run_step(
-                    agent_optimiser_run_steps, 2, status="failed", error=str(e)
+                    agent_optimiser_run_steps, 2, status="failed", error=reason
                 )
                 # Create a dummy baseline if it fails
                 baseline_history = IterationHistory(
@@ -1539,16 +1546,19 @@ class FixYourAgent:
             logger.warning("optimization_evaluation_denied", code=denial.code)
             raise
         except Exception as exc:
+            reason = neutral_provider_error_reason(exc, default="optimization failed")
             logger.error(
-                f"Optimization failed for {optimizer_type}: {exc}", exc_info=True
+                "Optimization failed",
+                optimizer_type=optimizer_type,
+                **error_log_fields(exc),
             )
             # Step 3: Failed
             update_agent_optimiser_run_step(
-                agent_optimiser_run_steps, 3, status="failed", error=str(exc)
+                agent_optimiser_run_steps, 3, status="failed", error=reason
             )
             raise RuntimeError(
-                f"[FixYourAgent] Optimization failed for {optimizer_type}: {exc}"
-            )
+                f"[FixYourAgent] Optimization failed for {optimizer_type}: {reason}"
+            ) from None
 
         # logger.info(f"Best score: {result.final_score:.4f}")
         # logger.info(
