@@ -632,6 +632,25 @@ def seed_ready_bundle(
         stale = stale.exclude(state=HarnessAssembledBundle.State.READY)
     if stale.update(**values, updated_at=timezone.now()):
         bundle.refresh_from_db()
+    elif values["rl_certify_data"] is not None:
+        # A build writes rl-serve.json after its certificate, so the first snapshot of this
+        # same bundle can lack it: the kept row takes it once a later snapshot holds it.
+        without = model._base_manager.filter(
+            id=bundle.id,
+            state=HarnessAssembledBundle.State.READY,
+            bundle_digest=digest,
+            rl_certify_data__isnull=True,
+        )
+        if without.update(
+            rl_certify_data=values["rl_certify_data"], updated_at=timezone.now()
+        ):
+            logger.info(
+                "harness_bundle_cache",
+                outcome="rl_serve_data_added",
+                environment_id=str(job.id),
+                assembly_key=key,
+            )
+            bundle.refresh_from_db()
     return bundle
 
 

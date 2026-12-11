@@ -1472,6 +1472,64 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
 
 
 @pytest.mark.django_db
+def test_rl_serve_written_after_the_certificate_is_frozen_again(
+    organization, monkeypatch
+):
+    """The build writes rl-serve.json last, after the certificate a snapshot was already
+    frozen with: the snapshot follows it once, so the lock knows what a sandbox serves."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-rl-serve"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/generic-harness/certification.json": b'{"certified":true}',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"certified-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"certified-authoring"]
+
+        files["/work/authoring/rl-serve.json"] = (
+            b'{"version":1,"unserved":{"one":"kept as written for policy_conflict"}}'
+        )
+        files["/tmp/authoring-rerun.tar.gz"] = b"served-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"certified-authoring", b"served-authoring"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("supports", "freezes"),
     [({"cases": 2, "asked": 3, "written": 2}, True), (None, False)],

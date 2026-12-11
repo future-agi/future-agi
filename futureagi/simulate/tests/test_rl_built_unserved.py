@@ -400,6 +400,53 @@ def test_seed_from_build_sets_rl_certify_data(lock, monkeypatch):
     }
 
 
+def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock):
+    """A build writes rl-serve.json after its certificate, so its first snapshot seeds the
+    bundle row without it. The next snapshot of the same bundle must fill it in, or every
+    unservable train task stays listed until a first sandbox has booted."""
+    built = authored(lock, "late-rl-serve")
+    _attach_agent_runtime(built.environment, commit="late-1", lock=built)
+    train_key = sorted(
+        k
+        for k, split in rl_sessions.Playable.of(built).roster.items()
+        if split == TaskSplit.TRAIN
+    )[0]
+    late = _sealed_payload({train_key: "kept as written for policy_conflict"})
+    early = {path: body for path, body in late.items() if path != "rl-serve.json"}
+
+    first = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=early,
+        object_key="harness-sealed/early.tar.gz",
+        sha256="c" * 64,
+        size=10,
+    )
+    assert first is not None and first.rl_certify_data is None
+    cache.clear()
+    assert rl_built.unserved_known(built) is False
+    assert train_key in rl_sessions.Playable.of(built).train_tasks()
+
+    second = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=late,
+        object_key="harness-sealed/late.tar.gz",
+        sha256="d" * 64,
+        size=20,
+    )
+    assert second is not None and second.id == first.id
+    # The bundle is the same one: only what it serves is new.
+    assert second.object_key == "harness-sealed/early.tar.gz"
+    assert rl_built.unserved_known(built) is True
+    assert rl_built.unserved(built) == {
+        train_key: "kept as written for policy_conflict"
+    }
+    assert train_key not in rl_sessions.Playable.of(built).train_tasks()
+
+
 def test_lock_after_build_serves_unserved_with_zero_boots(
     lock, monkeypatch, django_capture_on_commit_callbacks
 ):
