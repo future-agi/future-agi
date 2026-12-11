@@ -2371,6 +2371,11 @@ FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
 # uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
 # names.
 FI_TRAJECTORY_SEEN_REDIS_DB = 0
+# The trajectory seen store's own Redis, when the collectors give it one
+# (their FI_TRAJECTORY_SEEN_REDIS_ADDR): a redis:// or rediss:// URL with its
+# database. Empty: the store shares the collectors' FI_AUTH_REDIS_ADDR Redis.
+# The dedup gate key stays on that shared Redis either way.
+FI_TRAJECTORY_SEEN_REDIS_URL = os.getenv("FI_TRAJECTORY_SEEN_REDIS_URL", "").strip()
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401

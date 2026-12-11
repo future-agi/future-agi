@@ -207,9 +207,15 @@ def open_gate(
     require_cluster: bool = False,
     opened_by: str = "",
     now_s: float | None = None,
+    store_client=None,
 ) -> GateReport:
     """Set the gate key if every precondition holds (see the module doc).
-    Writes nothing when any refusal is reported."""
+    Writes nothing when any refusal is reported.
+
+    ``store_client`` is the seen store's own Redis when it has one: the
+    reuse contract and the legacy keys are read there, and the gate key is
+    written to ``client`` (the collectors' Redis) either way."""
+    store = client if store_client is None else store_client
     if expect_collectors < 1:
         raise ValueError("expect_collectors must be at least 1")
     cluster = (cluster if cluster is not None else _probe_cluster()).strip()
@@ -228,7 +234,7 @@ def open_gate(
     if _kill_switch():
         refusals.append("hydration_kill_switch_on")
 
-    writers, error = read_contract_writers(client, now_s=now_s)
+    writers, error = read_contract_writers(store, now_s=now_s)
     detail["contract_writers"] = [asdict(w) for w in writers]
     if error:
         refusals.append(error)
@@ -241,7 +247,7 @@ def open_gate(
             refusals.append("too_few_contract_writers")
         detail["fresh_contract_writers"] = len(fresh)
         detail["expected_collectors"] = expect_collectors
-    if legacy_seen_keys_present(client):
+    if legacy_seen_keys_present(store):
         refusals.append("legacy_seen_keys_present")
 
     if refusals:
@@ -281,15 +287,22 @@ def close_gate(client) -> GateReport:
 
 
 def gate_status(
-    *, client, probe: ReadStateProbe | None, cluster: str | None = None
+    *,
+    client,
+    probe: ReadStateProbe | None,
+    cluster: str | None = None,
+    store_client=None,
 ) -> GateReport:
-    """Report the key, the contract writers and the readers' schema state."""
+    """Report the key, the contract writers and the readers' schema state.
+    The contract and the legacy keys are read on ``store_client`` when the
+    seen store has its own Redis, the key on ``client``."""
+    store = client if store_client is None else store_client
     detail: dict[str, Any] = {"gate_open": gate_open(client)}
-    writers, error = read_contract_writers(client)
+    writers, error = read_contract_writers(store)
     detail["contract_writers"] = [asdict(w) for w in writers]
     if error:
         detail["contract_error"] = error
-    detail["legacy_seen_keys_present"] = legacy_seen_keys_present(client)
+    detail["legacy_seen_keys_present"] = legacy_seen_keys_present(store)
     if probe is not None:
         cluster = (cluster if cluster is not None else _probe_cluster()).strip()
         refusals, schema_detail = _schema_refusals(probe, cluster)

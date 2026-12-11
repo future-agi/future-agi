@@ -27,6 +27,11 @@ while the collectors never see the key (the gate stays closed). The report's
 ``redis_target`` gives the host, port and database used, with no
 credentials, to compare with the collectors' ``FI_AUTH_REDIS_ADDR``.
 
+When the seen store has a Redis of its own (``FI_TRAJECTORY_SEEN_REDIS_URL``,
+the collectors' ``FI_TRAJECTORY_SEEN_REDIS_ADDR``), ``--open`` and
+``--status`` read the reuse contract and the legacy keys there, and the gate
+key stays where it is above; ``seen_redis_target`` names that Redis.
+
 Prints one JSON report. Exits non-zero when --open is refused.
 """
 
@@ -41,7 +46,10 @@ from django.core.management.base import BaseCommand, CommandError
 
 from tracer.services import trajectory_gate
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
-from tracer.services.trajectory_seen_contract import open_seen_redis
+from tracer.services.trajectory_seen_contract import (
+    open_seen_redis,
+    open_separate_seen_redis,
+)
 
 
 def _hosted_production() -> bool:
@@ -115,9 +123,13 @@ class Command(BaseCommand):
         ):
             raise CommandError("--expect-collectors must be at least 1")
         client = open_seen_redis()
+        # The seen store's own Redis, when it has one: its contract and
+        # legacy keys are read there. The gate key stays on ``client``.
+        store = open_separate_seen_redis()
         # Read before close(): which Redis the key went to, with no
         # credentials. Printed with the report, refused or not.
         redis_target = _redis_target(client)
+        seen_target = None if store is None else _redis_target(store)
         try:
             if options["close"]:
                 report = trajectory_gate.close_gate(client)
@@ -129,17 +141,23 @@ class Command(BaseCommand):
                     cluster=options.get("cluster"),
                     require_cluster=_hosted_production(),
                     opened_by=_operator(),
+                    store_client=store,
                 )
             else:
                 report = trajectory_gate.gate_status(
                     client=client,
                     probe=trajectory_gate.backend_read_probe(),
                     cluster=options.get("cluster"),
+                    store_client=store,
                 )
         finally:
             client.close()
+            if store is not None:
+                store.close()
         printed = report.as_dict()
         printed["redis_target"] = redis_target
+        if seen_target is not None:
+            printed["seen_redis_target"] = seen_target
         self.stdout.write(json.dumps(printed, sort_keys=True, default=str))
         if report.status == "refused":
             raise CommandError(

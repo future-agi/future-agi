@@ -110,7 +110,9 @@ def open_seen_redis():
     The host comes from ``REDIS_URL``. The database is always
     ``FI_TRAJECTORY_SEEN_REDIS_DB`` (0, the collector's ``FI_AUTH_REDIS_ADDR``
     database), whatever database ``REDIS_URL`` names: the post-restore reset
-    must act on the collector's keyspace.
+    must act on the collector's keyspace. The dedup gate key is always here;
+    the seen store's keys are here unless the store has a Redis of its own
+    (``open_separate_seen_redis``).
     """
     import redis
     from django.conf import settings
@@ -129,6 +131,30 @@ def open_seen_redis():
     return client
 
 
+def open_separate_seen_redis():
+    """A client on the seen store's own Redis, or None when the store shares
+    the collector's Redis (``open_seen_redis``).
+
+    ``FI_TRAJECTORY_SEEN_REDIS_URL`` names it, database included: the Redis
+    of the collectors' ``FI_TRAJECTORY_SEEN_REDIS_ADDR``. The store's keys
+    live there (the seen sets, ``traj:epoch``, the reservation ledger and the
+    reuse contract); the dedup gate key does not.
+    """
+    from django.conf import settings
+
+    url = str(getattr(settings, "FI_TRAJECTORY_SEEN_REDIS_URL", "") or "").strip()
+    if not url:
+        return None
+    import redis
+
+    return redis.Redis.from_url(
+        url,
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=30,
+    )
+
+
 __all__ = [
     "ALL_SEEN_KEYS_PATTERN",
     "BUDGET_LEDGER_KEY",
@@ -142,6 +168,7 @@ __all__ = [
     "SEEN_KEY_PREFIX",
     "SEEN_V2_KEY_PREFIX",
     "open_seen_redis",
+    "open_separate_seen_redis",
     "reset_seen_store",
     "scan_unlink",
 ]

@@ -269,6 +269,73 @@ def test_open_with_scripted_ready_schema_sets_key(monkeypatch):
     assert set(body) == {"opened_at", "opened_by", "read_endpoint", "contract_writers"}
 
 
+# --------------------------------------------------------------------------- #
+# A seen store with a Redis of its own (FI_TRAJECTORY_SEEN_REDIS_URL): its
+# contract and legacy keys are read there; the gate key stays on the
+# collectors' Redis, so --close never depends on the new setting.
+# --------------------------------------------------------------------------- #
+def test_open_with_a_separate_seen_redis_reads_the_contract_there(monkeypatch):
+    shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _run(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["status"] == "opened"
+    assert GATE_KEY in shared.strings and GATE_KEY not in store.strings
+    assert "seen_redis_target" in report and "redis_target" in report
+    assert shared.closed and store.closed
+
+
+def test_open_with_a_separate_seen_redis_ignores_a_contract_left_on_the_shared_one(
+    monkeypatch,
+):
+    """Contract entries written before the store moved do not count."""
+    shared, store = _redis_with_writers(("collector-0", {})), FakeRedis()
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _refused(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["refusals"] == ["too_few_contract_writers"]
+
+
+def test_open_with_a_separate_seen_redis_checks_legacy_keys_there(monkeypatch):
+    shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    store.set("traj:seen:11111111-1111-4111-8111-111111111111:sess", "x")
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _refused(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["refusals"] == ["legacy_seen_keys_present"]
+
+
+def test_close_with_a_separate_seen_redis_deletes_only_the_shared_key(monkeypatch):
+    shared, store = FakeRedis(), FakeRedis()
+    shared.set(GATE_KEY, "{}")
+    shared.calls.clear()
+
+    def no_probe():
+        raise AssertionError("--close must not build a ClickHouse probe")
+
+    monkeypatch.setattr(command, "open_seen_redis", lambda: shared)
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    monkeypatch.setattr(trajectory_gate, "backend_read_probe", no_probe)
+    call_command("trajectory_store_gate", "--close", stdout=io.StringIO())
+    assert GATE_KEY not in shared.strings
+    assert shared.calls == ["delete"] and store.calls == []
+    assert shared.closed and store.closed
+
+
+def test_status_with_a_separate_seen_redis_reads_each_key_where_it_lives(monkeypatch):
+    shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    shared.set(GATE_KEY, "{}")
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _run(monkeypatch, shared, SchemaProbe().probe, "--status")
+    writers = [w["writer"] for w in report["detail"]["contract_writers"]]
+    assert report["detail"]["gate_open"] is True
+    assert writers == ["collector-0"]
+    assert report["detail"]["legacy_seen_keys_present"] is False
+
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 

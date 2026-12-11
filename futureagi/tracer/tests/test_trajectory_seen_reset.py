@@ -75,6 +75,37 @@ def test_trajectory_seen_reset_changes_epoch_and_removes_only_traj_seen_keys(
     assert "traj:" not in out.getvalue() and epoch not in out.getvalue()
 
 
+def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url):
+    """With FI_TRAJECTORY_SEEN_REDIS_URL the reset clears the store's own
+    Redis and leaves the collectors' shared Redis alone."""
+    import redis
+
+    url, client = reset_redis_url
+    shared_url = url.rsplit("/", 1)[0] + "/15"
+    shared = redis.Redis.from_url(shared_url, decode_responses=True, socket_timeout=5)
+    shared.flushdb()
+    try:
+        client.sadd("traj:seen:own:1", "h")
+        client.set(EPOCH_KEY, "old-epoch")
+        shared.sadd("traj:seen:shared:1", "h")
+        shared.set(EPOCH_KEY, "shared-epoch")
+        out = io.StringIO()
+        with override_settings(
+            REDIS_URL=shared_url,
+            FI_TRAJECTORY_SEEN_REDIS_DB=15,
+            FI_TRAJECTORY_SEEN_REDIS_URL=url,
+        ):
+            call_command("trajectory_seen_reset", stdout=out)
+        assert not client.exists("traj:seen:own:1")
+        assert client.get(EPOCH_KEY) not in (None, "old-epoch")
+        assert shared.exists("traj:seen:shared:1")
+        assert shared.get(EPOCH_KEY) == "shared-epoch"
+        assert "removed 1 seen-set keys" in out.getvalue()
+    finally:
+        shared.flushdb()
+        shared.close()
+
+
 def _run_reset(url):
     out = io.StringIO()
     with override_settings(REDIS_URL=url, FI_TRAJECTORY_SEEN_REDIS_DB=14):
