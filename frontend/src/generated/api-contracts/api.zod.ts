@@ -3795,8 +3795,16 @@ export const AgentPlaygroundNodeTemplatesReadResponse = zod.object({
  */
 
 export const agentccAccountPoolsListResponseAccountsItemModelsDefault = [];
+export const agentccAccountPoolsListResponseAccountsItemUserModelsDefault = [];
+export const agentccAccountPoolsListResponseAccountsItemDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsListResponseAccountsItemDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 export const agentccAccountPoolsListResponseAccountsDefault = [];
@@ -3816,6 +3824,22 @@ export const AgentccAccountPoolsListResponse = zod.object({
           models: zod
             .array(zod.string().min(1))
             .default(agentccAccountPoolsListResponseAccountsItemModelsDefault),
+          user_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsListResponseAccountsItemUserModelsDefault,
+            ),
+          discovered_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsListResponseAccountsItemDiscoveredModelsDefault,
+            ),
+          models_verified: zod
+            .boolean()
+            .default(
+              agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault,
+            ),
+          models_status: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -3847,12 +3871,21 @@ export const AgentccAccountPoolsCreateBody = zod.object({
   owner_user_id: zod.string().optional(),
   credentials: zod.record(zod.string(), zod.string()).optional(),
   models: zod.array(zod.string().min(1)).optional(),
+  user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
 });
 
 export const agentccAccountPoolsCreateResponseAccountModelsDefault = [];
+export const agentccAccountPoolsCreateResponseAccountUserModelsDefault = [];
+export const agentccAccountPoolsCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsCreateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 
@@ -3871,6 +3904,18 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsCreateResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsCreateResponseAccountUserModelsDefault),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -3976,8 +4021,17 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
 
 export const agentccAccountPoolsHealthListResponseAccountsItemModelsDefault =
   [];
+export const agentccAccountPoolsHealthListResponseAccountsItemUserModelsDefault =
+  [];
+export const agentccAccountPoolsHealthListResponseAccountsItemDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsHealthListResponseAccountsItemDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 export const agentccAccountPoolsHealthListResponseAccountsDefault = [];
@@ -4000,6 +4054,22 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
             .default(
               agentccAccountPoolsHealthListResponseAccountsItemModelsDefault,
             ),
+          user_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemUserModelsDefault,
+            ),
+          discovered_models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemDiscoveredModelsDefault,
+            ),
+          models_verified: zod
+            .boolean()
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault,
+            ),
+          models_status: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -4045,8 +4115,17 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
 
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault =
   [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 
@@ -4067,6 +4146,22 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
         .default(
           agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault,
         ),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -4149,6 +4244,7 @@ export const AgentccAccountPoolsPartialUpdateBody = zod.object({
   scope: zod.string().optional(),
   paused: zod.boolean().optional(),
   models: zod.array(zod.string().min(1)).optional(),
+  user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
   priority: zod.number().optional(),
   weight: zod.number().optional(),
@@ -4164,8 +4260,17 @@ export const AgentccAccountPoolsPartialUpdateBody = zod.object({
 });
 
 export const agentccAccountPoolsPartialUpdateResponseAccountModelsDefault = [];
+export const agentccAccountPoolsPartialUpdateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsPartialUpdateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsPartialUpdateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 
@@ -4184,6 +4289,22 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsPartialUpdateResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -4205,8 +4326,16 @@ export const AgentccAccountPoolsDeleteParams = zod.object({
 });
 
 export const agentccAccountPoolsDeleteResponseAccountModelsDefault = [];
+export const agentccAccountPoolsDeleteResponseAccountUserModelsDefault = [];
+export const agentccAccountPoolsDeleteResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsDeleteResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 
@@ -4225,6 +4354,18 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       models: zod
         .array(zod.string().min(1))
         .default(agentccAccountPoolsDeleteResponseAccountModelsDefault),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsDeleteResponseAccountUserModelsDefault),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsDeleteResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -4246,8 +4387,17 @@ export const AgentccAccountPoolsOauthRefreshCreateBody = zod.object({});
 
 export const agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault =
   [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountUserModelsDefault =
+  [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountDiscoveredModelsDefault =
+  [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault =
+  false;
 export const agentccAccountPoolsOauthRefreshCreateResponseAccountDefault = {
   models: [],
+  user_models: [],
+  discovered_models: [],
+  models_verified: false,
   created_at: null,
 };
 
@@ -4268,6 +4418,22 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
         .default(
           agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault,
         ),
+      user_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountUserModelsDefault,
+        ),
+      discovered_models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountDiscoveredModelsDefault,
+        ),
+      models_verified: zod
+        .boolean()
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault,
+        ),
+      models_status: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),

@@ -50,6 +50,29 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
   const [clientForm, setClientForm] = useState({ client_id: "", client_secret: "" });
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({ daily_token_cap: "", monthly_usd_cap: "" });
+  const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        window.localStorage?.getItem("agentcc_oauth_only_notice_dismissed") ===
+          "true"
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissOwnerNotice = () => {
+    setOwnerNoticeDismissed(true);
+    try {
+      window.localStorage?.setItem(
+        "agentcc_oauth_only_notice_dismissed",
+        "true",
+      );
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  };
 
   const insecureOrigin = typeof window !== "undefined" && window.location.protocol !== "https:";
   const httpBlocked = insecureOrigin && provider !== "openai-codex";
@@ -179,6 +202,17 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
         </Box>
       )}
 
+      {!ownerNoticeDismissed && (
+        <Alert
+          severity="info"
+          onClose={dismissOwnerNotice}
+          data-testid="oauth-only-owner-notice"
+        >
+          Connected Accounts is OAuth-only. Any legacy API-key connections must
+          be configured under Gateway Providers (BYOK).
+        </Alert>
+      )}
+
       {error && <Alert severity="error">{error}</Alert>}
       {actionError && <Alert severity="error">{actionError}</Alert>}
 
@@ -227,11 +261,22 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                     <Typography variant="caption">{formatLimits(acc)}</Typography>
                   </TableCell>
                   <TableCell>
-                    {acc.needs_reconnect ? (
-                      <Chip size="small" color="error" label="Reconnect needed" />
-                    ) : (
-                      <Chip size="small" color={acc.paused ? "warning" : "success"} label={acc.paused ? "Paused" : "Active"} />
-                    )}
+                    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap">
+                      {acc.needs_reconnect ? (
+                        <Chip size="small" color="error" label="Reconnect needed" />
+                      ) : (
+                        <Chip size="small" color={acc.paused ? "warning" : "success"} label={acc.paused ? "Paused" : "Active"} />
+                      )}
+                      {(acc.models_status === "unverified" ||
+                        acc.models_verified === false) && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label="Models unverified"
+                          data-testid="models-unverified-chip"
+                        />
+                      )}
+                    </Stack>
                   </TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={1} justifyContent="flex-end">

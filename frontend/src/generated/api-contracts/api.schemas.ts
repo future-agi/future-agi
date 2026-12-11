@@ -2462,6 +2462,10 @@ export interface AccountPoolItemApi {
   owner_user_id?: string;
   paused?: boolean;
   models?: string[];
+  user_models?: string[];
+  discovered_models?: string[];
+  models_verified?: boolean;
+  models_status?: string;
   oauth_provider?: string;
   owner_name?: string;
   owner_email?: string;
@@ -2490,6 +2494,7 @@ export interface AccountPoolCreateRequestApi {
   owner_user_id?: string;
   credentials?: AccountPoolCreateRequestApiCredentials;
   models?: string[];
+  user_models?: string[];
   oauth_provider?: string;
 }
 
@@ -2650,6 +2655,7 @@ export interface AccountPoolUpdateRequestApi {
   scope?: string;
   paused?: boolean;
   models?: string[];
+  user_models?: string[];
   oauth_provider?: string;
   priority?: number;
   weight?: number;

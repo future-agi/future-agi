@@ -257,5 +257,35 @@ describe("ConnectedAccountsPage", () => {
         ),
       );
     });
+
+    it("displays explicit 'Models unverified' state and dismissible OAuth-only owner notice", async () => {
+      window.localStorage.removeItem("agentcc_oauth_only_notice_dismissed");
+      accountsResponse([
+        {
+          id: "acc_unverified_1",
+          label: "Unverified Codex",
+          provider: "openai-codex",
+          scope: "personal",
+          paused: false,
+          models: ["custom-model-1"],
+          user_models: ["custom-model-1"],
+          discovered_models: [],
+          models_verified: false,
+          models_status: "unverified",
+        },
+      ]);
+      renderPage();
+
+      expect(await screen.findByText("Unverified Codex")).toBeTruthy();
+      expect(screen.getByTestId("models-unverified-chip")).toBeTruthy();
+      expect(screen.getByText("Models unverified")).toBeTruthy();
+
+      const notice = screen.getByTestId("oauth-only-owner-notice");
+      expect(notice).toBeTruthy();
+      expect(notice.textContent).toMatch(/OAuth-only/i);
+      const closeBtn = notice.querySelector("button");
+      fireEvent.click(closeBtn);
+      expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
+    });
   });
 });

@@ -1073,3 +1073,169 @@ def test_admin_analytics_hides_other_users_personal_account_usage():
         assert "personal" in sql_no_caller
         assert "NOT" in sql_no_caller
 
+
+def test_explicit_user_models_preserved_separately_from_discovery_and_rehydrate():
+    from types import SimpleNamespace
+
+    from agentcc.services import account_pool_persistence as persistence
+
+    stored = SimpleNamespace(
+        gateway_account_id="acc_explicit_1",
+        provider="openai-codex",
+        label="Explicit Models Account",
+        auth_type="oauth",
+        scope="personal",
+        owner_user_id="user-1",
+        models_list=["custom-user-model"],
+        user_models=["custom-user-model"],
+        discovered_models=[],
+        models_verified=False,
+        paused=False,
+        oauth_provider="openai-codex",
+        priority=0,
+        weight=1,
+        daily_token_cap=0,
+        monthly_usd_cap=0.0,
+        encrypted_credentials=_encrypt_payload({"access_token": "tok-1"}),
+        created_at=None,
+        save=MagicMock(),
+    )
+
+    qs = MagicMock()
+    qs.first.return_value = stored
+    qs.__iter__ = lambda self: iter([stored])
+
+    with patch(
+        "agentcc.services.account_pool_persistence.AgentccAccountPoolRecord.objects.filter",
+        return_value=qs,
+    ):
+        # Discovery refresh updates discovered_models without wiping user_models.
+        persistence.update_persisted_account(
+            "org-1",
+            "acc_explicit_1",
+            {"discovered_models": ["gpt-5-codex"], "models_verified": True},
+        )
+        assert stored.user_models == ["custom-user-model"]
+        assert stored.discovered_models == ["gpt-5-codex"]
+        assert stored.models_list == ["custom-user-model", "gpt-5-codex"]
+        assert stored.models_verified is True
+
+        # Empty/failed discovery refresh marks unverified but keeps user_models.
+        persistence.update_persisted_account(
+            "org-1",
+            "acc_explicit_1",
+            {"discovered_models": [], "models_verified": False},
+        )
+        assert stored.user_models == ["custom-user-model"]
+        assert stored.discovered_models == []
+        assert stored.models_list == ["custom-user-model"]
+        assert stored.models_verified is False
+
+        listed = persistence.list_persisted_accounts("org-1", role="admin")
+        assert listed[0]["user_models"] == ["custom-user-model"]
+        assert listed[0]["discovered_models"] == []
+        assert listed[0]["models_verified"] is False
+        assert listed[0]["models_status"] == "unverified"
+
+        # Rehydrate preserves user_models in the replayed payload.
+        gw_client = MagicMock()
+        gw_client.account_pools_request.return_value = (200, {"id": "acc_explicit_1"})
+        rehydrated = persistence.rehydrate_org_accounts_to_gateway(
+            gw_client, "org-1", {"X-Org-ID": "org-1"}, existing_ids=[]
+        )
+        assert rehydrated == 1
+        replay_body = gw_client.account_pools_request.call_args.kwargs["json_body"]
+        assert replay_body["models"] == ["custom-user-model"]
+        assert replay_body["user_models"] == ["custom-user-model"]
+        assert replay_body["models_verified"] is False
+
+
+def test_top_level_api_key_rejected_on_post_and_patch():
+    from agentcc.views.account_pools import _oauth_create_error, _oauth_patch_error
+
+    create_resp = _oauth_create_error(
+        {
+            "provider": "openai",
+            "auth_type": "oauth",
+            "api_key": "sk-legacy-top-level",
+            "credentials": {"access_token": "tok-1"},
+        }
+    )
+    assert create_resp is not None
+    assert create_resp.status_code == 400
+    assert create_resp.data["error"]["code"] == "oauth_only_required"
+
+    patch_resp = _oauth_patch_error({"api_key": "sk-legacy-patch"})
+    assert patch_resp is not None
+    assert patch_resp.status_code == 400
+    assert patch_resp.data["error"]["code"] == "oauth_only_required"
+
+
+def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
+    from types import SimpleNamespace
+
+    from agentcc.management.commands.migrate_legacy_account_pool_api_keys import (
+        migrate_legacy_account_pool_records,
+    )
+
+    legacy_api_key = SimpleNamespace(
+        gateway_account_id="acc_legacy_key",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="openai",
+        label="Legacy Key",
+        auth_type="api_key",
+        encrypted_credentials=_encrypt_payload({"api_key": "sk-old"}),
+        deleted=False,
+        save=MagicMock(),
+    )
+    legacy_empty_auth = SimpleNamespace(
+        gateway_account_id="acc_legacy_empty",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="anthropic",
+        label="Empty Auth",
+        auth_type="",
+        encrypted_credentials=b"",
+        deleted=False,
+        save=MagicMock(),
+    )
+    valid_oauth = SimpleNamespace(
+        gateway_account_id="acc_valid_oauth",
+        organization_id="org-1",
+        owner_user_id="user-1",
+        provider="openai-codex",
+        label="Valid OAuth",
+        auth_type="oauth",
+        encrypted_credentials=_encrypt_payload({"access_token": "tok-valid"}),
+        deleted=False,
+        save=MagicMock(),
+    )
+
+    records = [legacy_api_key, legacy_empty_auth, valid_oauth]
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=records,
+    ):
+        dry = migrate_legacy_account_pool_records(dry_run=True)
+        assert dry["flagged_count"] == 2
+        assert dry["removed_from_mirror"] == 0
+        assert dry["removed_from_gateway"] == 0
+        assert legacy_api_key.deleted is False
+        assert legacy_empty_auth.deleted is False
+
+        gw_client = MagicMock()
+        gw_client.account_pools_request.return_value = (200, {"status": "deleted"})
+        with patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=gw_client,
+        ):
+            applied = migrate_legacy_account_pool_records(dry_run=False)
+
+    assert applied["flagged_count"] == 2
+    assert applied["removed_from_mirror"] == 2
+    assert applied["removed_from_gateway"] == 2
+    assert legacy_api_key.deleted is True
+    assert legacy_empty_auth.deleted is True
+    assert valid_oauth.deleted is False
+    assert gw_client.account_pools_request.call_count == 2

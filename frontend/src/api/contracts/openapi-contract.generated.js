@@ -65589,6 +65589,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         oauth_provider: {
           title: "Oauth provider",
           type: "string",
@@ -65834,6 +65841,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
           type: "array",
           items: {
             type: "string",
@@ -126594,6 +126608,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
         oauth_provider: {
           title: "Oauth provider",
           type: "string",
@@ -126634,6 +126673,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       default: {
         models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
         created_at: null,
       },
     },

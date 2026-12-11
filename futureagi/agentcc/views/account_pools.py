@@ -116,11 +116,20 @@ def _credentials_have_api_key(creds):
     )
 
 
+def _payload_has_api_key(data):
+    """Detect non-OAuth API-key fields at top-level or nested under credentials."""
+    if not isinstance(data, dict):
+        return False
+    return _credentials_have_api_key(data) or _credentials_have_api_key(
+        data.get("credentials")
+    )
+
+
 def _oauth_create_error(data):
     """Return an error Response when a create payload is not a real OAuth account."""
     auth_type = str(data.get("auth_type") or "").strip().lower()
     creds = data.get("credentials")
-    if auth_type not in _OAUTH_AUTH_TYPES or _credentials_have_api_key(creds):
+    if auth_type not in _OAUTH_AUTH_TYPES or _payload_has_api_key(data):
         return _pool_error(
             status.HTTP_400_BAD_REQUEST,
             "oauth_only_required",
@@ -148,7 +157,7 @@ def _oauth_patch_error(patch_data):
     if (
         "auth_type" in patch_data
         and str(patch_data["auth_type"]).strip().lower() not in _OAUTH_AUTH_TYPES
-    ) or _credentials_have_api_key(patch_data.get("credentials")):
+    ) or _payload_has_api_key(patch_data):
         return _pool_error(
             status.HTTP_400_BAD_REQUEST,
             "oauth_only_required",
@@ -167,6 +176,52 @@ def _is_oauth_listing(account):
 
 def _oauth_only(accounts):
     return [a for a in accounts if _is_oauth_listing(a)]
+
+
+def _attach_model_metadata(accounts, persisted):
+    """Merge separate user-chosen vs discovered model stores and explicit verification state."""
+    by_id = {str(p.get("id")): p for p in (persisted or []) if isinstance(p, dict)}
+    out = []
+    for acc in accounts:
+        if not isinstance(acc, dict):
+            continue
+        p = by_id.get(str(acc.get("id")), {})
+        user_models = list(
+            acc.get("user_models")
+            if isinstance(acc.get("user_models"), list)
+            else p.get("user_models") or []
+        )
+        discovered_models = list(
+            acc.get("discovered_models")
+            if isinstance(acc.get("discovered_models"), list)
+            else p.get("discovered_models") or []
+        )
+        gw_models = list(acc.get("models") or [])
+        if not discovered_models and gw_models and not user_models:
+            discovered_models = gw_models
+        merged = []
+        seen = set()
+        for m in [*user_models, *discovered_models, *gw_models]:
+            s = str(m or "").strip()
+            if s and s not in seen:
+                seen.add(s)
+                merged.append(s)
+        verified = bool(
+            acc.get("models_verified")
+            if "models_verified" in acc
+            else p.get("models_verified", False)
+        )
+        out.append(
+            {
+                **acc,
+                "models": merged,
+                "user_models": user_models,
+                "discovered_models": discovered_models,
+                "models_verified": verified,
+                "models_status": "verified" if verified else "unverified",
+            }
+        )
+    return out
 
 
 def _enrich_owner_names(org_id, accounts):
@@ -307,20 +362,32 @@ class AccountPoolsCollectionView(APIView):
                 return Response(
                     {
                         **body,
-                        "accounts": _enrich_owner_names(
-                            org_id,
-                            _oauth_only(gateway_accounts + missing),
+                        "accounts": _attach_model_metadata(
+                            _enrich_owner_names(
+                                org_id,
+                                _oauth_only(gateway_accounts + missing),
+                            ),
+                            persisted,
                         ),
                         "rehydrated": role in ("admin", "owner"),
                     }
                 )
             return Response(
-                {**body, "accounts": _enrich_owner_names(org_id, gateway_accounts)},
+                {
+                    **body,
+                    "accounts": _attach_model_metadata(
+                        _enrich_owner_names(org_id, gateway_accounts),
+                        persisted,
+                    ),
+                },
                 status=gw_status,
             )
         return Response(
             {
-                "accounts": _enrich_owner_names(org_id, _oauth_only(persisted)),
+                "accounts": _attach_model_metadata(
+                    _enrich_owner_names(org_id, _oauth_only(persisted)),
+                    persisted,
+                ),
                 "source": "persisted",
             }
         )
@@ -358,6 +425,11 @@ class AccountPoolsCollectionView(APIView):
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
             acc_id = str(acc.get("id") or payload.get("id") or "").strip()
             if acc_id:
+                explicit_models = (
+                    payload.get("user_models")
+                    if isinstance(payload.get("user_models"), list)
+                    else payload.get("models")
+                )
                 persist_account_record(
                     org_id,
                     acc_id,
@@ -368,6 +440,10 @@ class AccountPoolsCollectionView(APIView):
                     scope=acc.get("scope") or payload.get("scope", "personal"),
                     credentials=payload.get("credentials"),
                     models_list=acc.get("models") or payload.get("models"),
+                    user_models=explicit_models
+                    if isinstance(explicit_models, list)
+                    else [],
+                    models_verified=False,
                     oauth_provider=acc.get("oauth_provider")
                     or payload.get("oauth_provider", ""),
                 )

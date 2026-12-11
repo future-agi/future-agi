@@ -14,6 +14,14 @@ class AccountPoolItemSerializer(serializers.Serializer):
     models = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
     )
+    user_models = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    discovered_models = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    models_verified = serializers.BooleanField(required=False, default=False)
+    models_status = serializers.CharField(required=False, allow_blank=True)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
     owner_name = serializers.CharField(required=False, allow_blank=True)
     owner_email = serializers.CharField(required=False, allow_blank=True)
@@ -42,6 +50,7 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
     owner_user_id = serializers.CharField(required=False, allow_blank=True)
     credentials = serializers.DictField(required=False, allow_null=True)
     models = serializers.ListField(child=serializers.CharField(), required=False)
+    user_models = serializers.ListField(child=serializers.CharField(), required=False)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -51,6 +60,7 @@ class AccountPoolUpdateRequestSerializer(serializers.Serializer):
     scope = serializers.CharField(required=False, allow_blank=True)
     paused = serializers.BooleanField(required=False)
     models = serializers.ListField(child=serializers.CharField(), required=False)
+    user_models = serializers.ListField(child=serializers.CharField(), required=False)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
     priority = serializers.IntegerField(required=False)
     weight = serializers.IntegerField(required=False)
