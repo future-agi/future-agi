@@ -62,6 +62,11 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     user_id = serializers.CharField(required=False, allow_blank=True)
     session_id = serializers.CharField(required=False, allow_blank=True)
     api_key_id = _api_key_id_field()
+    account_pool_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated connected account pool IDs.",
+    )
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."

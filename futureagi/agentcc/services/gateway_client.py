@@ -278,6 +278,58 @@ class GatewayClient:
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
 
+    # --- Account Pools (Connected Accounts) ---
+
+    def account_pools_request(
+        self,
+        method,
+        path,
+        *,
+        headers=None,
+        params=None,
+        json_body=None,
+        timeout=20.0,
+    ):
+        """Forward a Connected Accounts request to the gateway admin route."""
+        if not self.admin_token:
+            raise GatewayClientError(
+                "Gateway admin token is not configured.",
+                status_code=503,
+                error_code="gateway_unavailable",
+            )
+        url = f"{self.base_url}{path}"
+        request_headers = self._headers()
+        request_headers["X-Gateway-Admin-Token"] = self.admin_token
+        for name, value in (headers or {}).items():
+            if name.lower() not in ("authorization", "x-gateway-admin-token"):
+                request_headers[name] = value
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.request(
+                    method,
+                    url,
+                    headers=request_headers,
+                    params=params,
+                    json=json_body,
+                )
+            try:
+                body = resp.json() if resp.content else {}
+            except ValueError:
+                body = None
+            return resp.status_code, body
+        except httpx.TimeoutException as e:
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}",
+                status_code=504,
+                error_code="timeout",
+            ) from e
+        except httpx.HTTPError as e:
+            raise GatewayClientError(
+                f"Gateway request failed: {e}",
+                status_code=502,
+                error_code="gateway_unavailable",
+            ) from e
+
     # --- Metrics ---
 
     def get_metrics(self):
