@@ -59,6 +59,35 @@ func TestStore_OrgIsolation(t *testing.T) {
 	}
 }
 
+func TestStore_EmptyOrgIsolation(t *testing.T) {
+	s := NewStore()
+
+	// File owned by org-1.
+	meta := s.Upload("org-1", "secret.txt", "batch", []byte("secret"))
+
+	// A request with no org ID must not see another org's file.
+	if got := s.Get(meta.ID, ""); got != nil {
+		t.Error("expected nil for empty org requesting org-owned file")
+	}
+	if got := s.Get(meta.ID, "org-2"); got != nil {
+		t.Error("expected nil for different org")
+	}
+
+	// File with no org ID must not be visible to an org request.
+	meta2 := s.Upload("", "unowned.txt", "batch", []byte("unowned"))
+	if got := s.Get(meta2.ID, "org-1"); got != nil {
+		t.Error("expected nil for org requesting unowned file")
+	}
+
+	// List must not leak org-owned files to an empty-org request.
+	files := s.List("", "")
+	for _, f := range files {
+		if f.ID == meta.ID {
+			t.Error("List('','') leaked org-1 file")
+		}
+	}
+}
+
 func TestStore_List(t *testing.T) {
 	s := NewStore()
 

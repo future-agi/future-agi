@@ -65,7 +65,7 @@ func (s *Store) Get(id, orgID string) *StoredFile {
 	if f == nil {
 		return nil
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return nil
 	}
 	return f
@@ -79,7 +79,7 @@ func (s *Store) List(orgID, purpose string) []models.FileObject {
 	var result []models.FileObject
 	for _, f := range s.files {
 		// Filter by org.
-		if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+		if f.OrgID != orgID {
 			continue
 		}
 		// Filter by purpose if specified.
@@ -100,7 +100,7 @@ func (s *Store) Delete(id, orgID string) bool {
 	if f == nil {
 		return false
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return false
 	}
 	delete(s.files, id)
