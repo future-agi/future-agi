@@ -44,9 +44,6 @@ func CheckL1(c *Catalog) error {
 			errs = append(errs, checkProviderL1(p)...)
 		}
 	}
-	if err := CheckDuplicates(c); err != nil {
-		errs = append(errs, err)
-	}
 	return errors.Join(errs...)
 }
 
@@ -95,7 +92,6 @@ func checkProviderL1(p *Provider) []error {
 	}
 	errs = append(errs, checkScopeUnion(p, tools)...)
 	errs = append(errs, checkRestDemoOrigins(p, tools)...)
-	errs = append(errs, checkRestSpecQuality(p, tools)...)
 	if p.Tools.Source == ToolsOperations || p.Quality.Tier == "optimized" {
 		if n := ToolListTokens(tools); n > ToolListTokenBudget {
 			errs = append(errs, fmt.Errorf("%s: tools/list is about %d tokens; the budget is %d", p.path, n, ToolListTokenBudget))

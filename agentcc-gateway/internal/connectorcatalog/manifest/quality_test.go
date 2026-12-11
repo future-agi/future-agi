@@ -47,7 +47,7 @@ func TestFindDoubledWord(t *testing.T) {
 	}
 }
 
-func TestL1RefusesDocsRootSpecAndDoubledWords(t *testing.T) {
+func TestAuditQualityFlagsDocsRootSpecAndDoubledWordsWithoutBlockingRuntimeL1(t *testing.T) {
 	p := &Provider{
 		ID:        "futureagi-rest",
 		Kind:      KindREST,
@@ -76,18 +76,31 @@ func TestL1RefusesDocsRootSpecAndDoubledWords(t *testing.T) {
 		},
 		path: "apps/abacum/providers/futureagi-rest.yaml",
 	}
-	errs := checkProviderL1(p)
-	joined := ""
-	for _, e := range errs {
-		joined += e.Error() + "\n"
+	// Runtime L1 must stay load-safe on catalog hygiene issues (duplicates, docs-root URLs,
+	// doubled words); strict audit enforces them in CI.
+	if errs := checkProviderL1(p); len(errs) != 0 {
+		t.Fatalf("runtime L1 should not reject spec-URL/doubled-word hygiene, got: %v", errs)
 	}
+	cat := &Catalog{
+		Apps: []*App{{
+			ID:        "abacum",
+			Name:      "Abacum",
+			Lifecycle: Lifecycle{Status: "active"},
+			Providers: []*Provider{p},
+		}},
+	}
+	if err := CheckL1(cat); err != nil {
+		t.Fatalf("CheckL1 should not fail on hygiene issues, got: %v", err)
+	}
+	rep := AuditQuality(cat)
+	joined := strings.Join(rep.RestSpecIssues, "\n")
 	for _, want := range []string{
 		"site root or HTML docs page",
 		`title "List Abacum abacum datasets" repeats the word "abacum"`,
 		`description repeats the word "abacum"`,
 	} {
 		if !strings.Contains(joined, want) {
-			t.Errorf("expected L1 error containing %q, got:\n%s", want, joined)
+			t.Errorf("expected AuditQuality RestSpecIssues containing %q, got:\n%s", want, joined)
 		}
 	}
 }
