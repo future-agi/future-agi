@@ -100,11 +100,7 @@ const rawHits = sweep(files, INSTALL_WORDS);
 const hits = rawHits.filter((hit) => !isYankConsequence(hit));
 const others = sources().filter((file) => {
   const rel = relative(file);
-  return (
-    !rel.startsWith(HUB) &&
-    !rel.startsWith("sandboxes/") &&
-    !rel.startsWith("deployments/")
-  );
+  return !rel.startsWith(HUB);
 });
 const otherHits = sweep(others, [INSTALL_WORDS[0]]);
 const countBy = (list) =>

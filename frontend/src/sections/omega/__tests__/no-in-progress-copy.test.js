@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { relative, sources, sweep } from "./copy-sweep";
 
-// HIDE-UNFINISHED-FA (owner, 2026-10-19: "I don't want anything gimmicky / in
-// progress / preview / coming soon"): no text a customer can read in the
-// Omega tabs announces work in progress. A part that does not work is hidden
-// (omega_rollout/readiness.py), never labelled. Empty states such as
-// "No deployments yet" describe the customer's data, not our roadmap, and
-// stay allowed.
+// Customer-facing copy in Omega tabs must not announce work in progress. A
+// part that does not work is hidden via rollout readiness, never labelled as
+// coming soon or preview. Empty states such as "No deployments yet" describe
+// the customer's data and stay allowed.
 //
 // The sweep reads every non-test source file under sections/omega with its
 // comments removed (copy-sweep.js), so a doc comment may still explain what

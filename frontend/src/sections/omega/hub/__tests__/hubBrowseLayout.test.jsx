@@ -11,20 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-function focusPageSearch() {
-  const main = document.querySelector("main") ?? document.body;
-  const candidates = main.querySelectorAll(
-    'input[type="search"], input[aria-label*="earch" i], input[placeholder*="earch" i]',
-  );
-  const el = [...candidates].find((node) => {
-    const r = node.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  });
-  if (!el) return false;
-  el.focus();
-  el.select?.();
-  return true;
-}
+import { focusPageSearch } from "../lib/focusPageSearch";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
 import { palette } from "src/theme/palette";

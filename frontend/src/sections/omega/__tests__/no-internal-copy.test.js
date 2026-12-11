@@ -22,7 +22,14 @@ import {
 // `operator.images` or `provider.bindingId` are code, so the patterns match the
 // words only in the shapes a sentence uses.
 
-const SKIP_FILES = new Set(["shared/customerSafe.js"]);
+const SKIP_FILES = new Set([
+  "shared/customerSafe.js",
+  // Server-error pattern translators that match raw backend text to rewrite
+  // it into customer-safe copy.
+  "sandboxes/api/queries.js",
+  "sandboxes/api/sandboxesApi.js",
+  "sandboxes/lib/offerCopy.js",
+]);
 
 const INTERNAL = [
   /\b(?:your|the|an?|this|deployment(?:'|&apos;)s)\s+operators?\b/i,
@@ -47,14 +54,7 @@ const ALLOWED_EXACT_COPY = new Map([
   [DISCLOSURE, "deployments/components/DeploymentPreviewNotice.jsx"],
 ]);
 
-const files = sources().filter((file) => {
-  const rel = relative(file);
-  return (
-    !SKIP_FILES.has(rel) &&
-    !rel.startsWith("sandboxes/") &&
-    !rel.startsWith("deployments/")
-  );
-});
+const files = sources().filter((file) => !SKIP_FILES.has(relative(file)));
 
 /**
  * Mask only approved complete literals, before comment/regex stripping can

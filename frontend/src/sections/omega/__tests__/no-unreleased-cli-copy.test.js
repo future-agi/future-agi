@@ -16,11 +16,11 @@ import { readCode, relative, sources, sweep } from "./copy-sweep";
 // ruling of 2026-10-19 (#4) and `omega dev` is its install path, which lane
 // p-studio-install owns (the release publishes the CLI with it).
 
-const SKIP_PREFIXES = ["studio/", "embed/", "sandboxes/", "deployments/"];
+const SKIP_PREFIXES = ["studio/", "embed/"];
 
 const CLI_WORDS = [
   /\bomega\s+(?:hub|deploy)\b/,
-  /\bCLI\b/,
+  /(?<!Docker\s)\bCLI\b/,
   /\b(?:your|the|a)\s+terminal\b/i,
   // Calls, imports and references: aliases must not make a producer invisible.
   /\bhubCommand\b/,
