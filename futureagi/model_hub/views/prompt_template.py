@@ -3709,16 +3709,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     MixpanelEvents.SDK_PROMPT_GENERATE.value, properties
                 )
 
-            prompt_generator = PromptGenerator()
+            org_id = str(
+                (
+                    getattr(request, "organization", None) or request.user.organization
+                ).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
+            prompt_generator = PromptGenerator(
+                organization_id=org_id,
+                workspace_id=ws_id,
+            )
 
             generation_payload = {
                 "description": statement,
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
+                "workspace_id": ws_id,
                 "generation_id": f"generate_{uuid.uuid4()}",
                 "mixpanel_uid": uid,
                 "user_id": str(request.user.id),
@@ -3837,7 +3846,20 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except Exception:
                 pass  # Metering failure must not break the action
 
-            prompt_improvement_agent = PromptGenerator()
+            org_id = str(
+                (
+                    getattr(request, "organization", None) or request.user.organization
+                ).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
+            prompt_improvement_agent = PromptGenerator(
+                organization_id=org_id,
+                workspace_id=ws_id,
+            )
             uid = None
             if request.headers.get("X-Api-Key") is not None:
                 uid = str(uuid.uuid4())
@@ -3852,12 +3874,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "original_prompt": existing_prompt,
                 "improvement_suggestions": improvement_requirements,
                 "improve_id": f"improve_{uuid.uuid4()}",
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
+                "workspace_id": ws_id,
                 "user_id": str(request.user.id),
                 "mixpanel_uid": uid,
             }
@@ -4025,7 +4043,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             payload = {"prompt": prompt, "example": example, "feedback": explanation}
 
-            prompt_agent = PromptSuggestionGenerator()
+            org_obj = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            ws_obj = getattr(request, "workspace", None)
+            prompt_agent = PromptSuggestionGenerator(
+                organization_id=str(org_obj.id) if org_obj is not None else None,
+                workspace_id=str(ws_obj.id) if ws_obj is not None else None,
+            )
             optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
 
             # Return the analysis results

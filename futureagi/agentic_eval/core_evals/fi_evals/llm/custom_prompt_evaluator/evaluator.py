@@ -139,6 +139,8 @@ class CustomPromptEvaluator(LLM):
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
+            workspace_id=kwargs.get("workspace_id"),
             # One key: a managed binding resolved by the caller puts the
             # judge in managed-route mode; each judge call is admitted on
             # its own, with the binding's organization and workspace.

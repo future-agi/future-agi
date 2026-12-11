@@ -50,6 +50,7 @@ class MonitorMetricTypeChoices(models.TextChoices):
 
     # Other metrics
     EVALUATION_METRICS = "evaluation_metrics", "Evaluation metrics"
+    DERIVED_METRIC = "derived_metric", "Derived metric"
     # Human and end-user scores on one annotation label of the project
     # (``metric`` holds the label id): the share of thumbs-up, the average of a
     # numeric or star label, or the share holding one categorical option.

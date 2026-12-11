@@ -44,7 +44,7 @@ export default function GeneratePromptDrawer({
 }) {
   const theme = useTheme();
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
-  const promptStreamUrl = usePromptStreamUrl();
+  const getPromptStreamUrl = usePromptStreamUrl();
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const [streamedText, setStreamedText] = useState("");
 
@@ -73,7 +73,25 @@ export default function GeneratePromptDrawer({
   };
 
   const { mutate: generatePrompt } = useMutation({
-    mutationFn: (prompt) => {
+    mutationFn: async (prompt) => {
+      const resetGenerationState = () => {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+      };
+      let url;
+      try {
+        url = await getPromptStreamUrl();
+      } catch (err) {
+        resetGenerationState();
+        if (err?.name !== "AbortError") {
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+        }
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -82,11 +100,6 @@ export default function GeneratePromptDrawer({
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
-        };
-        const resetGenerationState = () => {
-          setIsGeneratingPrompt(false);
-          setLoadingStage("");
-          setGeneratedPrompt("");
         };
         const completeGeneration = (message, promptText) => {
           if (settled || !promptText) return;
@@ -99,7 +112,7 @@ export default function GeneratePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url,
           payload: {
             statement: prompt,
             type: "generate_prompt",
@@ -125,15 +138,16 @@ export default function GeneratePromptDrawer({
             }
             const status = generatePromptData?.status;
             if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to generate prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
+              const errorMessage =
+                generatePromptData?.error || "Failed to generate prompt";
+              enqueueSnackbar(errorMessage, {
+                variant: "error",
+              });
+              resetGenerationState();
+              if (!settled) {
+                settled = true;
+                reject(new Error(errorMessage));
+              }
               return;
             }
             if (

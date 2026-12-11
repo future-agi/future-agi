@@ -8,10 +8,10 @@ These functions take explicit parameters instead of reading from `self`.
 """
 
 import structlog
-from agentic_eval.core_evals.run_prompt.litellm_models import InvalidCustomModelKeyError
-from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
+from agentic_eval.core_evals.run_prompt.litellm_models import InvalidCustomModelKeyError
 from evaluations.constants import SERVING_EMBEDDING_EVAL_TYPES
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
 logger = structlog.get_logger(__name__)
 _DEFAULT_MODEL = object()
@@ -785,9 +785,16 @@ def _get_api_key(model, organization_id, workspace_id=None, *, allow_managed=Fal
     admitted) instead of the refusal.
     """
     from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-    from model_hub.services.model_route import OP_CUSTOM_PROMPT_EVAL
+    from model_hub.services.model_route import (
+        OP_CUSTOM_PROMPT_EVAL,
+        is_managed_route_binding,
+    )
 
-    model_manager = LiteLLMModelManager(model, exclude_providers="custom")
+    model_manager = LiteLLMModelManager(
+        model,
+        organization_id=organization_id,
+        exclude_providers="custom",
+    )
     api_key = model_manager.get_api_key(
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -797,11 +804,13 @@ def _get_api_key(model, organization_id, workspace_id=None, *, allow_managed=Fal
 
     if not api_key:
         raise ValueError(f"No API key found for organization {organization_id}")
+    if is_managed_route_binding(api_key):
+        return api_key
     if not model_manager.credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
 
-    return api_key, model_manager.credential_provider
+    return api_key
 
 
 def _require_single_meter_judge(config, managed_judge_billing):
@@ -1076,9 +1085,13 @@ def prepare_eval_config(
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
-        # A playground selection can cross providers; derive auth for that model.
+        # A playground or caller model selection can cross providers; derive auth for that model.
+        template_model_cfg = eval_template.config.get("model")
+        model_switched = bool(model_override) or bool(
+            model and model != template_model_cfg
+        )
         config["provider"] = (
-            None if model_override else eval_template.config.get("provider")
+            None if model_switched else eval_template.config.get("provider")
         )
         config["rule_prompt"] = (
             config["rule_prompt"]
@@ -1372,6 +1385,8 @@ def create_eval_instance(
     model_override=None,
     strict_summary=False,
     keep_model=False,
+    use_working_copy=False,
+    resolved_version=_UNSET_VERSION,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -1412,15 +1427,16 @@ def create_eval_instance(
 
     Returns: (eval_instance, criteria) where criteria may be set by version or config.
     """
-    from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import (
         is_template_version_copy,
-        template_as_of_version,
     )
     from model_hub.utils.function_eval_params import (
         has_function_params_schema,
         normalize_eval_runtime_config,
     )
+
+    if use_working_copy and version_number is not None:
+        raise ValueError("Cannot specify version_number when use_working_copy=True.")
 
     # The evaluator's settings are prepared on a copy: the settings the caller
     # hands in (a binding's own settings among them) are left as given.
@@ -1428,7 +1444,11 @@ def create_eval_instance(
 
     # Only an unpinned playground selection overrides the default-version model.
     # Resolve it before provider/key preparation, never by mutating a saved version.
-    if version_number is None and not preview_current_definition:
+    if (
+        version_number is None
+        and not preview_current_definition
+        and not use_working_copy
+    ):
         version_number = version_number_from_runtime_config(runtime_config)
     if version_number is not None:
         model_override = None
@@ -1443,12 +1463,18 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    resolved_version = resolve_version(eval_template, version_number, org)
+    if use_working_copy:
+        resolved_version = None
+    elif resolved_version is _UNSET_VERSION:
+        if is_template_version_copy(eval_template):
+            resolved_version = None
+        else:
+            resolved_version = resolve_version(eval_template, version_number, org)
     # A pinned run reads configuration solely from the pinned version's snapshot
     # so later edits on the live template do not leak into execution.
     effective_template = (
         _PinnedTemplateView(eval_template, resolved_version)
-        if resolved_version is not None
+        if resolved_version is not None and not is_template_version_copy(eval_template)
         else eval_template
     )
 

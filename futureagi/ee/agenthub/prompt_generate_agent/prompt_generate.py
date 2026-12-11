@@ -220,21 +220,68 @@ async def _get_llm_response_async(
 class PromptGenerator:
     _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
 
-    def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
+    def __init__(self, organization_id=None, workspace_id=None):
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
+        self.llm: LLM | None = None
+        if organization_id is not None:
+            self._ensure_llm(
+                organization_id=organization_id, workspace_id=workspace_id
+            )
+        else:
+            try:
+                self._ensure_llm()
+            except ValueError:
+                # Defer raising until generate/improve runs with tenant context.
+                self.llm = None
+
+    def _ensure_llm(self, organization_id=None, workspace_id=None) -> LLM:
+        org_id = organization_id or self.organization_id
+        ws_id = workspace_id or self.workspace_id
+        if org_id:
+            self.organization_id = org_id
+        if ws_id:
+            self.workspace_id = ws_id
+        if self.llm is not None and (self.llm.model_name or "").strip():
+            return self.llm
+        from ee.agenthub.prompt_generate_agent.model_resolver import (
+            resolve_prompt_generate_llm_config,
+        )
+
+        resolved = resolve_prompt_generate_llm_config(
+            default_model_name=self._config.model_name,
+            default_provider=self._config.provider,
             temperature=self._config.temperature,
             max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
         )
-        self.organization_id = None
+        self.llm = LLM(
+            model_name=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            api_key=resolved.api_key,
+            org_id=str(self.organization_id) if self.organization_id else None,
+            workspace_id=str(self.workspace_id) if self.workspace_id else None,
+        )
+        return self.llm
 
     def generate_prompt(self, payload, call_log_row) -> dict[str, Any]:
+        generation_id = payload.get("generation_id")
+        message: dict[str, Any] = {
+            "generation_id": generation_id,
+            "type": "generate_prompt",
+        }
         try:
             self.organization_id = (
                 payload.get("organization_id")
                 if payload.get("organization_id")
                 else self.organization_id
+            )
+            self._ensure_llm(
+                organization_id=self.organization_id,
+                workspace_id=payload.get("workspace_id"),
             )
 
             description = payload.get("description", "")
@@ -243,9 +290,7 @@ class PromptGenerator:
                 raise ValueError("Description is required")
 
             # Step 1: Analyze and plan (combined analysis + validation)
-            generation_id = None
-            if payload.get("generation_id"):
-                generation_id = payload.get("generation_id")
+            if generation_id:
                 message = {
                     "generation_id": generation_id,
                     "current_activity": "analyze_prompt_description",
@@ -352,6 +397,10 @@ class PromptGenerator:
             payload.get("organization_id")
             if payload.get("organization_id")
             else self.organization_id
+        )
+        self._ensure_llm(
+            organization_id=organization_id,
+            workspace_id=payload.get("workspace_id"),
         )
         user_id = payload.get("user_id")
         uid = payload.get("mixpanel_uid")
@@ -601,6 +650,13 @@ class PromptGenerator:
         Uses a 3-step improvement flow with template variable validation.
         """
         try:
+            if self.llm is None or not (self.llm.model_name or "").strip():
+                from channels.db import database_sync_to_async
+
+                await database_sync_to_async(self._ensure_llm)(
+                    organization_id=organization_id or self.organization_id,
+                    workspace_id=self.workspace_id,
+                )
             # Extract template variables from original prompt for validation
             original_variables = _extract_template_variables(original_prompt)
             logger.info(
@@ -800,6 +856,14 @@ class PromptGenerator:
             if not description:
                 raise ValueError("Description is required")
 
+            if self.llm is None or not (self.llm.model_name or "").strip():
+                from channels.db import database_sync_to_async
+
+                await database_sync_to_async(self._ensure_llm)(
+                    organization_id=organization_id or self.organization_id,
+                    workspace_id=self.workspace_id,
+                )
+
             # Step 1: Analyze the prompt description
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_activity_message(
@@ -919,6 +983,10 @@ class PromptGenerator:
             )
 
         try:
+            self._ensure_llm(
+                organization_id=organization_id or self.organization_id,
+                workspace_id=self.workspace_id,
+            )
             # Extract template variables from original prompt for validation
             original_variables = _extract_template_variables(original_prompt)
             logger.info(
@@ -1704,12 +1772,27 @@ class PromptGenerator:
 class PromptSuggestionGenerator:
     _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
 
-    def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
+    def __init__(self, organization_id=None, workspace_id=None):
+        from ee.agenthub.prompt_generate_agent.model_resolver import (
+            resolve_prompt_generate_llm_config,
+        )
+
+        resolved = resolve_prompt_generate_llm_config(
+            default_model_name=self._config.model_name,
+            default_provider=self._config.provider,
             temperature=self._config.temperature,
             max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+        self.llm = LLM(
+            model_name=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            api_key=resolved.api_key,
+            org_id=str(organization_id) if organization_id else None,
+            workspace_id=str(workspace_id) if workspace_id else None,
         )
 
     def _prompt_suggestion(self, payload):
@@ -1735,7 +1818,7 @@ class PromptSuggestionGenerator:
                         ),
                     }
                 ],
-                model=self._config.model_name,
+                model=self.llm.model_name,
             )
             return parse_xml_tag(response=response, tag="analysis")
         except Exception as e:

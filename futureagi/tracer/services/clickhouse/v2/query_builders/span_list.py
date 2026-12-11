@@ -928,6 +928,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             is_trajectory_store_read_enabled,
         )
 
+        if not is_trajectory_store_read_enabled():
+            return packed
+        pointers = set(_TRAJECTORY_POINTER_REFERENCE_RE.findall(rewritten))
+        return packed + tuple(
+            column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
+        )
+
     def _scan_clause(self, scope_sql, where_sql=""):
         """The row restriction for a scan of ``self.TABLE``.
 
@@ -965,7 +972,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
         if logical_span_key:
             # Closed span samples follow a logical span even when a correction
             # changes its physical hour, service or type. Return those fields
@@ -975,6 +982,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         else:
             keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
             group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            {self._scan_clause(scope_sql)}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -987,7 +1001,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                        argMax(tuple({", ".join(packed)}), _version) AS _physical_winner
                 FROM {self.TABLE}
                 {self._scan_clause(scope_sql)}
-                GROUP BY {_PHYSICAL_SPAN_GROUP_BY_SQL}
+                GROUP BY {group_by_sql}
             ) AS replayed_{alias}
         ) AS {alias}"""
 

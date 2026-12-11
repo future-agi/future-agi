@@ -49,7 +49,7 @@ export default function ImprovePromptDrawer({
   const scrollTimeoutRef = useRef(null);
   const improvedPromptCloseClicked = useRef(false);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
-  const promptStreamUrl = usePromptStreamUrl();
+  const getPromptStreamUrl = usePromptStreamUrl();
 
   const {
     control,
@@ -64,7 +64,24 @@ export default function ImprovePromptDrawer({
   });
 
   const { mutate: improvePrompt } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
+      const resetImprovementState = () => {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+      };
+      let url;
+      try {
+        url = await getPromptStreamUrl();
+      } catch (err) {
+        resetImprovementState();
+        if (err?.name !== "AbortError") {
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+        }
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -73,10 +90,6 @@ export default function ImprovePromptDrawer({
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
-        };
-        const resetImprovementState = () => {
-          setIsImprovingPrompt(false);
-          setLoadingStage("");
         };
         const completeImprovement = (message, promptText) => {
           if (settled || !promptText) return;
@@ -91,7 +104,7 @@ export default function ImprovePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url,
           payload: {
             existing_prompt: data?.existingPrompt,
             improvement_requirements: data?.prompt,
@@ -118,16 +131,18 @@ export default function ImprovePromptDrawer({
             }
             const status = generatePromptData?.status;
             if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to improve prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsImprovingPrompt(false);
-              setLoadingStage("");
+              const errorMessage =
+                generatePromptData?.error || "Failed to improve prompt";
+              enqueueSnackbar(errorMessage, {
+                variant: "error",
+              });
+              resetImprovementState();
               if (promptHistory.length > 0) {
                 setCurrentPrompt(promptHistory.length - 1);
+              }
+              if (!settled) {
+                settled = true;
+                reject(new Error(errorMessage));
               }
               return;
             }

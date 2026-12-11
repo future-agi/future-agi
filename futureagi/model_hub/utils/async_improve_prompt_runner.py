@@ -65,7 +65,11 @@ async def improve_prompt_async(
                 )
                 return
 
-        prompt_generator = PromptGenerator()
+        workspace_id = str(workspace.id) if workspace is not None else None
+        prompt_generator = await database_sync_to_async(PromptGenerator)(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
         prompt_generator.organization_id = organization_id
 
         # Create a call_log_row for tracking

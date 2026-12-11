@@ -9040,6 +9040,12 @@ class EvalPlayGroundAPIView(APIView):
                 logger.warning("eval_playground_summary_template_unavailable")
                 return self._gm.bad_request(SUMMARY_TEMPLATE_UNAVAILABLE_MESSAGE)
             except Exception as exc:
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        missing_provider_key_message(exc.provider)
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",

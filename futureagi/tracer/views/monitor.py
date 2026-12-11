@@ -829,6 +829,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in (
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    MonitorMetricTypeChoices.DERIVED_METRIC.value,
                 )
             ]
 
