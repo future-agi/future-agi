@@ -1538,10 +1538,9 @@ export default function ScenariosStep({
       );
       return { refused, failed: false };
     } catch (error) {
-      enqueueSnackbar(refusalText(error, "Couldn't save. Try again"), {
-        variant: "error",
-      });
-      return { refused: [], failed: true };
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
@@ -1993,6 +1992,7 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        worldSurface={env?.worldSurface || null}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,

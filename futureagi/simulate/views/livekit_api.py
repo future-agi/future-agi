@@ -13,7 +13,6 @@ Two authentication modes:
 
 from __future__ import annotations
 
-import inspect
 import json
 import re
 import secrets
@@ -58,6 +57,7 @@ from simulate.services.voice_call_tokens import (
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.async_views import AsyncAPIView
 from tfc.utils.base_viewset import without_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
@@ -167,52 +167,6 @@ class ValidateLiveKitCredentialsResultSerializer(serializers.Serializer):
 class ValidateLiveKitCredentialsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = ValidateLiveKitCredentialsResultSerializer()
-
-
-# ---------------------------------------------------------------------------
-# Async-aware DRF APIView base
-# ---------------------------------------------------------------------------
-
-
-class AsyncAPIView(APIView):
-    """APIView subclass that correctly awaits async handler methods.
-
-    DRF's ``APIView.dispatch()`` does not await async handlers, causing
-    them to return coroutine objects instead of Response instances.
-    This override detects async handlers and awaits them.
-    """
-
-    async def dispatch(self, request, *args, **kwargs):
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        try:
-            self.initial(request, *args, **kwargs)
-            await self.initial_async(request, *args, **kwargs)
-
-            if request.method.lower() in self.http_method_names:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-            else:
-                handler = self.http_method_not_allowed
-
-            response = handler(request, *args, **kwargs)
-            if inspect.isawaitable(response):
-                response = await response
-
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
-
-    async def initial_async(self, request: Request, *args, **kwargs) -> None:
-        """Checks that need the database, run after ``initial()``."""
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1002,13 +956,16 @@ class LiveCallListenerTokenView(APIView):
         },
     )
     def get(self, request: Request, call_id: str) -> Response:
-        from accounts.utils import get_request_organization
         from tfc.ee_gates import voice_sim_gate_response
 
-        # The request's organization: gated here, and the scope of the lookup.
-        user_organization = get_request_organization(request)
-        if not user_organization:
-            refused: Response = self.gm.not_found("Call not found")
+        # The request's organization, which authentication resolved (always set
+        # outside /accounts/), not the legacy User.organization FK: gated here,
+        # and the scope of the lookup.
+        user_organization = getattr(request, "organization", None)
+        if user_organization is None:
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
             return refused
         denial = voice_sim_gate_response(user_organization)
         if denial is not None:
@@ -1131,7 +1088,14 @@ class ValidateLiveKitCredentialsView(APIView):
     def post(self, request: Request) -> Response:
         from tfc.ee_gates import voice_sim_gate_response
 
-        denial = voice_sim_gate_response(request.user.organization)
+        # The plan of the organization authentication resolved, as above.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            no_organization: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return no_organization
+        denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial
 

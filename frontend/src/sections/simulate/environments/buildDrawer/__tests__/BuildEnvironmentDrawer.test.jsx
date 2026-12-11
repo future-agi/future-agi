@@ -419,6 +419,60 @@ describe("agent reading availability", () => {
     await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
     expect(createHarnessJob.mock.calls[0][0].source).toMatchObject(source);
   });
+
+  it("keeps Connect and build environment in the bottom footer with preflight above it", async () => {
+    const { uploadHarnessSource } = await import("src/api/harness/harness");
+    uploadHarnessSource.mockResolvedValue({ source_id: "src-1" });
+    startScan.mockImplementation((_source, handlers) =>
+      handlers.onSuccess({ id: "scan-1" }),
+    );
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 1, requirements: [], probe: [] },
+    });
+    render();
+    const file = new File(["pass"], "agent.py");
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "support/agent.py",
+    });
+    fireEvent.change(
+      document.querySelector('input[type="file"][webkitdirectory]'),
+      { target: { files: [file] } },
+    );
+    fireEvent.click(
+      within(await screen.findByTestId("found-agent-Support")).getByRole(
+        "radio",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    const card = screen.getByTestId("form-card");
+    const footer = within(card).getByTestId("form-footer");
+    const build = screen.getByRole("button", {
+      name: "Connect and build environment",
+    });
+    expect(footer).toContainElement(build);
+    expect(card.lastElementChild).toBe(footer);
+
+    const preflight = within(card).getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    const follows = (a, b) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const sourceLine = within(card).getByTestId("form-source-line");
+    const name = within(card).getByPlaceholderText("Support agent");
+    expect(follows(sourceLine, name)).toBe(true);
+    expect(follows(name, preflight)).toBe(true);
+    expect(follows(preflight, footer)).toBe(true);
+
+    fireEvent.click(
+      within(preflight).getByRole("button", { name: "Run preflight" }),
+    );
+    await within(card).findByText("Ready to build");
+    expect(follows(within(card).getByTestId("preflight-row"), footer)).toBe(
+      true,
+    );
+    expect(build).toBeEnabled();
+  });
 });
 
 describe("BuildEnvironmentDrawer catalog", () => {
@@ -445,9 +499,10 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(row("Vapi")).toBeInTheDocument();
     expect(row("Retell AI")).toBeInTheDocument();
     expect(screen.queryByRole("listitem", { name: "ElevenLabs" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways 2/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways 3/ }));
     expect(row("LiveKit project")).toBeInTheDocument();
     expect(row("Phone number")).toBeInTheDocument();
+    expect(row("Remote CUA endpoint")).toBeInTheDocument();
     expect(
       screen.queryByRole("listitem", { name: "Agent endpoint" }),
     ).toBeNull();
@@ -642,14 +697,114 @@ describe("BuildEnvironmentDrawer setup", () => {
     ["upload", "support"],
     ["github", "billing"],
   ])(
-    "blocks a %s build for %s when another agent shares the source",
-    (way, name) => {
+    "runs preflight for a %s build of %s when another agent shares the source",
+    async (way, name) => {
+      preflightHarnessJob.mockResolvedValue({
+        ready_to_submit: true,
+        credentials: { scanned_files: 2, requirements: [], probe: [] },
+      });
+      const preflight = chooseScannedAgent(way, ["support", "billing"], name);
+      expect(preflight).toBeEnabled();
+      expect(screen.queryByText(/single agent/i)).not.toBeInTheDocument();
+      fireEvent.click(preflight);
+      await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+      expect(preflightHarnessJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ agent_entry: `${name}.py` }),
+        }),
+      );
+    },
+  );
+
+  it.each(["upload", "github"])(
+    "picks neither of two agents a fresh %s scan finds, then builds the one picked with its own keys",
+    async (way) => {
+      startScan.mockClear();
+      startScan.mockImplementation((_source, handlers) =>
+        handlers.onSuccess({ id: "scan-1" }),
+      );
+      scan.data = {
+        status: "found",
+        truncated: false,
+        commitSha: "a".repeat(40),
+        agents: [
+          {
+            name: "support",
+            entry: "support.py",
+            subfolder: "",
+            envNames: ["SUPPORT_API_KEY"],
+            requiredEnvNames: ["SUPPORT_API_KEY"],
+          },
+          {
+            name: "billing",
+            entry: "billing.py",
+            subfolder: "",
+            envNames: ["BILLING_API_KEY"],
+            requiredEnvNames: ["BILLING_API_KEY"],
+          },
+        ],
+      };
+      sessionStorage.setItem(
+        `environments.build.${way}.flow`,
+        JSON.stringify({
+          stage: "pick",
+          mode: "link",
+          link: "acme/agent",
+          linkBranch: "main",
+          folder: { name: "agents", files: 2, sourceId: "archive-1" },
+        }),
+      );
+      preflightHarnessJob.mockResolvedValue({
+        ready_to_submit: true,
+        credentials: { scanned_files: 2, requirements: [], probe: [] },
+      });
+      createHarnessJob.mockReturnValue(new Promise(() => {}));
+      render({ way });
+
+      await screen.findByTestId("found-agent-billing");
+      expect(startScan).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+      expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
       expect(
-        chooseScannedAgent(way, ["support", "billing"], name),
-      ).toBeDisabled();
-      expect(screen.getByText(/single agent/i)).toBeInTheDocument();
-      expect(preflightHarnessJob).not.toHaveBeenCalled();
-      expect(createHarnessJob).not.toHaveBeenCalled();
+        screen.queryByRole("button", { name: "Run preflight" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Connect and build environment/ }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(
+        within(screen.getByTestId("found-agent-billing")).getByRole("radio"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+      expect(
+        within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+          "required-mark",
+        ),
+      ).toHaveTextContent("*");
+      expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+      fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+        target: { value: "sk-billing" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+      await screen.findByText("Ready to build");
+      expect(preflightHarnessJob).toHaveBeenCalledTimes(1);
+      expect(preflightHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
+        "billing.py",
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Connect and build environment/ }),
+      );
+      await waitFor(() => expect(createHarnessJob).toHaveBeenCalledOnce());
+      const created = createHarnessJob.mock.calls[0][0];
+      expect(created.metadata.agent_entry).toBe("billing.py");
+      expect(created.credential_values).toEqual({
+        BILLING_API_KEY: "sk-billing",
+      });
     },
   );
 
@@ -698,7 +853,11 @@ describe("BuildEnvironmentDrawer setup", () => {
     );
   });
 
-  it("blocks a github build when two agents share the same subfolder", () => {
+  it("runs preflight for a github agent that shares its subfolder, sending its entry", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 2, requirements: [], probe: [] },
+    });
     const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
       agents: [
         {
@@ -715,8 +874,17 @@ describe("BuildEnvironmentDrawer setup", () => {
         },
       ],
     });
-    expect(preflight).toBeDisabled();
-    expect(screen.getByText(/single agent/i)).toBeInTheDocument();
+    expect(preflight).toBeEnabled();
+    fireEvent.click(preflight);
+    await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+    expect(preflightHarnessJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ subfolder: "agents/shared" }),
+        metadata: expect.objectContaining({
+          agent_entry: "agents/shared/billing.py",
+        }),
+      }),
+    );
   });
 
   it.each(["upload", "github"])(
@@ -801,10 +969,10 @@ describe("BuildEnvironmentDrawer setup", () => {
     },
   );
 
-  it("does not treat a truncated scan as a single-agent source", () => {
+  it("allows a build from a truncated scan", () => {
     expect(
       chooseScannedAgent("upload", ["support"], "support", { truncated: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   });
 
   it("reopens GitHub on its details with the name, and asks for values again", () => {
@@ -834,7 +1002,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Run preflight" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
     expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
     expect(
@@ -862,6 +1030,26 @@ describe("BuildEnvironmentDrawer setup", () => {
     expect(
       screen.getByRole("button", { name: "Select Knowledge Base" }),
     ).toBeEnabled();
+  });
+
+  it("titles a restored ZIP upload with no kind Upload a ZIP", () => {
+    sessionStorage.setItem(
+      "environments.build.upload.form",
+      JSON.stringify({
+        picked: {
+          folderName: "data-analyst-agent.zip",
+          source: { archive_artifact_id: "archive-1" },
+          entry: "agent.py",
+          envNames: [],
+          name: "Support",
+        },
+        form: { name: "Support" },
+      }),
+    );
+    render({ way: "upload" });
+    expect(screen.getByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.queryByText("Upload a folder or ZIP")).toBeNull();
+    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
   it("starts a way afresh when it is picked from the list", () => {
@@ -936,7 +1124,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
     await screen.findByText("Ready to build");
     fireEvent.click(screen.getByRole("button", { name: /Build environment/ }));
-    await screen.findByText("Building…");
+    await screen.findByText("Building the environment…");
     expect(
       screen.getByRole("button", { name: "Back to build environment" }),
     ).toBeDisabled();

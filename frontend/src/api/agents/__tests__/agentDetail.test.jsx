@@ -232,6 +232,26 @@ describe("mapAgentDetail", () => {
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
   });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
 });
 
 describe("mapVersionDetail", () => {

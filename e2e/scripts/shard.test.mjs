@@ -18,8 +18,12 @@ import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
   DB_REUSE_LOADS,
+  LAST_SHARD_LOADS,
   SPEC_GLOBS,
+  listEntitledErrorFeedSpecs,
+  listSkillsCohortOnlySpecs,
   listSpecFiles,
+  listStandaloneSkippedSpecs,
   parseShard,
   planShards,
   readDurations,
@@ -38,8 +42,11 @@ import {
   fileDurations,
   checkStackImages,
   ghDownload,
+  ghDownloadAsync,
   ghJson,
   JOBS_PAGE_SIZE,
+  mapConcurrent,
+  RECEIPT_DOWNLOAD_CONCURRENCY,
   readRuntimeSkips,
   receiptArtifact,
   runAttempt,
@@ -95,43 +102,49 @@ test("the split balances time, not test or file count", () => {
   );
 });
 
-test("only a run that restores starts shards 2 and 3 with load", () => {
-  // Shard 2 still boots from zero; shard 3 compares the dump after its suite.
+test("the last shard always carries once-per-stack load; restoring runs add shards 2 and 3", () => {
+  // Shard 2 still boots from zero; shard 3 compares the dump after its suite;
+  // the last shard runs the flow catalog check and Python/TS SDK live suites.
   assert.deepEqual(
     startingLoads(8, "distributed", "true"),
-    [0, 660, 870, 0, 0, 0, 0, 0],
+    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
   );
   for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(
       startingLoads(8, "distributed", restores),
-      new Array(8).fill(0),
+      [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
     );
-  // A run restores only with both of those legs.
-  assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
+  // Two shards carry only the last-shard load; DB reuse requires shards 2 and 3.
+  assert.deepEqual(
+    startingLoads(2, "distributed", "true"),
+    [0, LAST_SHARD_LOADS.distributed],
+  );
+  assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
   assert.deepEqual(
     startingLoads(6, "standalone", "true"),
-    [0, 820, 900, 0, 0, 0],
+    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
   );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
   assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+  assert.deepEqual(Object.keys(LAST_SHARD_LOADS), ["distributed", "standalone"]);
 });
 
 test("whether a run restores is read from the environment unless it is given", () => {
   // Set and cleared here: a leg of a restoring run has it set when these tests run.
   const { E2E_DB_RESTORES } = process.env;
-  const none = new Array(8).fill(0);
+  const nonRestore = [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed];
   try {
     process.env.E2E_DB_RESTORES = "true";
     assert.deepEqual(
       startingLoads(8, "distributed"),
       startingLoads(8, "distributed", "true"),
     );
-    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    assert.deepEqual(startingLoads(8, "distributed", "false"), nonRestore);
     process.env.E2E_DB_RESTORES = "false";
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
     delete process.env.E2E_DB_RESTORES;
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
   } finally {
     if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
     else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
@@ -191,7 +204,7 @@ test("a starting load never leaves a leg of a small suite without a file", () =>
   }
 });
 
-test("a leg's share carries the starting loads only in a run that restores", () => {
+test("a leg's share carries DB reuse loads only in a run that restores, and always carries the last-shard load", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
   const { E2E_STACK, E2E_DB_RESTORES } = process.env;
   try {
@@ -206,19 +219,20 @@ test("a leg's share carries the starting loads only in a run that restores", () 
     const legs = [1, 2, 3, 4];
     process.env.E2E_STACK = "distributed";
     process.env.E2E_DB_RESTORES = "true";
-    const loads = startingLoads(4, "distributed", "true");
+    const restoreLoads = startingLoads(4, "distributed", "true");
     assert.deepEqual(
       legs.map(share),
-      planShards([...files].sort(), durations, 4, loads),
+      planShards([...files].sort(), durations, 4, restoreLoads),
     );
     assert.notDeepEqual(
       legs.map(share),
       planShards([...files].sort(), durations, 4),
     );
     process.env.E2E_DB_RESTORES = "false";
+    const baseLoads = startingLoads(4, "distributed", "false");
     assert.deepEqual(
       legs.map(share),
-      planShards([...files].sort(), durations, 4),
+      planShards([...files].sort(), durations, 4, baseLoads),
     );
   } finally {
     for (const [name, value] of Object.entries({
@@ -230,6 +244,71 @@ test("a leg's share carries the starting loads only in a run that restores", () 
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry zero weight", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-weights-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { E2E_STACK, E2E_DB_RESTORES, SKILLS_COHORT, E2E_INCLUDE_ERROR_FEED_STACK } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({
+      E2E_STACK,
+      E2E_DB_RESTORES,
+      SKILLS_COHORT,
+      E2E_INCLUDE_ERROR_FEED_STACK,
+    })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const write = (rel, body) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), body);
+  };
+  write("flows/a.spec.ts", "test('ordinary a', () => {});");
+  write("flows/b.spec.ts", "test('ordinary b', () => {});");
+  write("flows/c.spec.ts", "test('ordinary c', () => {});");
+  write(
+    "flows/error-feed/entitled.spec.ts",
+    "import { test } from '../../lib/error-feed-fixtures';",
+  );
+  write(
+    "flows/error-feed/dist-only.spec.ts",
+    "test.skip(process.env.E2E_STACK === 'standalone', 'dist only');",
+  );
+  write("flows/skills/cohort.spec.ts", "test('SKILLS-E2E-001: x', () => {});");
+  write("harness/unit.spec.ts", "test('harness', () => {});");
+  write("scripts/skills-coverage.json", JSON.stringify({ host: ["SKILLS-E2E-001"] }));
+  const recorded = path.join(dir, ".test-durations.json");
+  writeFileSync(
+    recorded,
+    JSON.stringify({
+      "flows/a.spec.ts": 100,
+      "flows/b.spec.ts": 100,
+      "flows/c.spec.ts": 100,
+      "flows/error-feed/dist-only.spec.ts": 500,
+      "harness/unit.spec.ts": 1,
+    }),
+  );
+  assert.deepEqual(listEntitledErrorFeedSpecs(dir), ["flows/error-feed/entitled.spec.ts"]);
+  assert.deepEqual(listStandaloneSkippedSpecs(dir), ["flows/error-feed/dist-only.spec.ts"]);
+  assert.deepEqual(listSkillsCohortOnlySpecs(dir), ["flows/skills/cohort.spec.ts"]);
+
+  process.env.E2E_STACK = "standalone";
+  process.env.E2E_DB_RESTORES = "false";
+  process.env.SKILLS_COHORT = "ordinary";
+  delete process.env.E2E_INCLUDE_ERROR_FEED_STACK;
+  const shares = [1, 2].map((i) => shardTestMatch(`${i}/2`, dir, recorded, [0, 0]));
+  assert.ok(!flat(shares).includes("flows/error-feed/entitled.spec.ts"));
+  assert.ok(flat(shares).includes("flows/error-feed/dist-only.spec.ts"));
+  assert.ok(flat(shares).includes("flows/skills/cohort.spec.ts"));
+  // Because dist-only (500s on dist) and cohort (unrecorded) both weigh 0 here,
+  // the three 100s ordinary specs split 2-vs-1 across the two shards rather than
+  // dumping all three onto one shard opposite dist-only.
+  const ordinaryCounts = shares.map(
+    (g) => g.filter((f) => /^flows\/[abc]\.spec\.ts$/.test(f)).length,
+  );
+  assert.deepEqual(ordinaryCounts.sort(), [1, 2]);
 });
 
 test("the plan does not depend on the order the files are listed in", () => {
@@ -727,7 +806,7 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
 });
 
 test("the receipts cutoff ends every read's retries", () => {
-  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60);
   // Only `receipts` sets it, from its own start.
   assert.match(
     readFileSync(
@@ -798,6 +877,93 @@ test("a download cut short is fetched again until it matches its digest, in one 
       () =>
         ghDownload(["a/zip"], file, digest, {
           run: mismatch.run,
+          hash,
+          ...quiet(clock),
+        }),
+      new RegExp(`does not match ${digest}, after 14 tries in 300 s$`),
+    );
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mapConcurrent caps in-flight work, keeps result order, and waits for in-flight workers on error", async () => {
+  assert.ok(RECEIPT_DOWNLOAD_CONCURRENCY >= 2);
+  let active = 0;
+  let peak = 0;
+  const items = [10, 20, 30, 40, 50, 60, 70, 80];
+  const out = await mapConcurrent(items, 3, async (value, index) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, (items.length - index) * 2));
+    active -= 1;
+    return value * 2;
+  });
+  assert.equal(peak, 3);
+  assert.deepEqual(out, items.map((v) => v * 2));
+
+  // On failure: no new items are claimed after the error, and in-flight work
+  // finishes before mapConcurrent rejects so temp-dir cleanup cannot race.
+  const started = [];
+  let inflightFinished = false;
+  await assert.rejects(
+    () =>
+      mapConcurrent([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item);
+        if (item === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          inflightFinished = true;
+          return item;
+        }
+        if (item === 1) throw new Error("boom");
+        return item;
+      }),
+    /boom/,
+  );
+  assert.equal(inflightFinished, true);
+  assert.deepEqual(started, [0, 1]);
+  await assert.rejects(() => mapConcurrent([1], 0, async (x) => x), /positive integer/);
+});
+
+test("ghDownloadAsync retries transient failures and digest mismatches within one budget and cleans up on error", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gh-download-async-"));
+  try {
+    const file = path.join(dir, "artifact.zip");
+    const whole = "whole async archive";
+    const sha = (data) => createHash("sha256").update(data).digest("hex");
+    const digest = `sha256:${sha(whole)}`;
+    const hash = async (target) => sha(readFileSync(target));
+    const asyncClock = () => {
+      const clock = fakeClock();
+      return {
+        ...clock,
+        sleep: async (ms) => {
+          clock.sleep(ms);
+        },
+      };
+    };
+    let clock = asyncClock();
+    const { run, calls } = fakeGh(
+      [1, "", CUT],
+      [0, "cut short", ""],
+      [0, whole, ""],
+    );
+    await ghDownloadAsync(["a/zip"], file, digest, {
+      run: async (...args) => run(...args),
+      hash,
+      ...quiet(clock),
+    });
+    assert.equal(readFileSync(file, "utf8"), whole);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.sleeps, [2000, 4000]);
+
+    clock = asyncClock();
+    const mismatch = fakeGh(...Array(14).fill([0, "bad bytes", ""]));
+    await assert.rejects(
+      () =>
+        ghDownloadAsync(["a/zip"], file, digest, {
+          run: async (...args) => mismatch.run(...args),
           hash,
           ...quiet(clock),
         }),
@@ -883,12 +1049,12 @@ test("the report reads both listings again until they show every shard and recei
   );
   assert.equal(
     SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
-    90,
+    180,
   );
   assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
   assert.match(
     s.error.message,
-    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+    /^after 180 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
   );
   // Every job listed, one receipt not yet: it waits for that receipt too.
   s = settle({
@@ -1685,8 +1851,9 @@ test("the jobs that retry GitHub reads have room for the retries", () => {
   // The receipts step: no retry pause after 540 s, one try in flight and
   // about 90 s of downloads, inside its own limit and then the job's.
   const receipts = jobs.report.steps.find(
-    (s) => s.run === "node scripts/shard-report.mjs receipts",
+    (s) => s.name === "Download verified shard and once-per-stack receipts",
   );
+  assert.match(receipts.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
   assert.equal(receipts["timeout-minutes"], 13);
   assert.ok(
     API_RETRY_CUTOFF_SECONDS + API_ATTEMPT_TIMEOUT_SECONDS + 90 <= 13 * 60,
@@ -1870,7 +2037,6 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   assert.deepEqual(receipts.needs, [
     "changes",
     "skill-packages",
-    "application-wheels",
     "skills",
     "campaign-executor",
     "skills-journeys",
@@ -1904,6 +2070,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),
     );
+    needs["skill-packages"].outputs = { application_result: "success" };
     needs.changes.outputs = { any: "true", journeys };
     Object.assign(needs, overrides);
     return (
@@ -1927,12 +2094,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     false,
   );
   assert.equal(result({}, "[]"), false);
-  for (const id of [
-    "skill-packages",
-    "application-wheels",
-    "skills",
-    "campaign-executor",
-  ]) {
+  for (const id of ["skill-packages", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
       assert.equal(
         result({ [id]: { result: outcome } }, '["j3"]'),
@@ -1940,6 +2102,21 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
         `${id} ${outcome}`,
       );
     }
+  }
+  for (const outcome of ["failure", "skipped", "cancelled", ""]) {
+    assert.equal(
+      result(
+        {
+          "skill-packages": {
+            result: "success",
+            outputs: { application_result: outcome },
+          },
+        },
+        '["j3"]',
+      ),
+      false,
+      `skill-packages.outputs.application_result ${outcome}`,
+    );
   }
 });
 
@@ -2118,13 +2295,61 @@ test("the report job requires proof that the once-per-stack steps ran and passed
     "once-per-stack-${{ matrix.stack }}-attempt-${{ github.run_attempt }}",
   );
   assert.equal(upload.with["if-no-files-found"], "error");
+  // Report job uses sparse checkout of e2e/ only (no full monorepo checkout).
+  const checkout = jobs.report.steps.find((entry) =>
+    entry.uses?.startsWith("actions/checkout@"),
+  );
+  assert.equal(checkout.with["sparse-checkout"], "e2e");
   // A missing record fails the download; a record with a skip fails the check.
   const download = step(
     jobs.report,
     "Download verified shard and once-per-stack receipts",
   );
-  assert.equal(download.run, "node scripts/shard-report.mjs receipts");
+  assert.match(download.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
+  assert.match(download.run, /\bnpx playwright test --list --reporter json\b/);
+  assert.match(download.run, /\bnpx playwright merge-reports --reporter html,json all-blob-reports\b/);
   assert.equal(download.if, undefined);
+  // Overlapped receipts + merge-reports + playwright --list must fail closed if
+  // ANY of the three commands exits non-zero.
+  const overlapDir = mkdtempSync(path.join(tmpdir(), "e2e-report-overlap-"));
+  try {
+    mkdirSync(path.join(overlapDir, "bin"));
+    writeFileSync(
+      path.join(overlapDir, "bin", "node"),
+      '#!/usr/bin/env bash\nexit "${FAKE_RECEIPTS_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      path.join(overlapDir, "bin", "npx"),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"--list"* ]]; then exit "${FAKE_LIST_RC:-0}"; fi\nexit "${FAKE_MERGE_RC:-0}"\n',
+      { mode: 0o755 },
+    );
+    for (const [rcReceipts, rcMerge, rcList, expected] of [
+      [0, 0, 0, 0],
+      [7, 0, 0, 7],
+      [0, 8, 0, 8],
+      [0, 0, 9, 9],
+      [7, 0, 9, 7],
+    ]) {
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", download.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${path.join(overlapDir, "bin")}${path.delimiter}${process.env.PATH}`,
+          FAKE_RECEIPTS_RC: String(rcReceipts),
+          FAKE_MERGE_RC: String(rcMerge),
+          FAKE_LIST_RC: String(rcList),
+        },
+      });
+      assert.equal(
+        res.status,
+        expected,
+        `receipts=${rcReceipts} merge=${rcMerge} list=${rcList}: ${res.stderr}`,
+      );
+    }
+  } finally {
+    rmSync(overlapDir, { recursive: true, force: true });
+  }
   const check = step(
     jobs.report,
     "The flow catalog check and the SDK suites ran and passed",

@@ -1,55 +1,39 @@
-import { request, type APIResponse, type Page } from '@playwright/test';
+import { request, type APIResponse } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { authInitScript } from '../../lib/auth';
 import { provisionActor } from '../../lib/provisioning';
-// GuardrailManagementSection.jsx TAB_SLUGS ("policies") and paths.dashboard.gateway.guardrails.policies.
-const POLICIES_ROUTE = '/dashboard/gateway/guardrails/policies';
-// agentcc/urls.py: AgentccGuardrailPolicyViewSet and AgentccOrgConfigViewSet.
-const POLICIES = '/agentcc/guardrail-policies/';
-const CONFIGS = '/agentcc/org-configs/';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-004.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
-// The AWS documentation's example key; the built-in Secret Detection finds it
-// (agentcc-gateway/internal/server/guardrail_routes_test.go awsKey).
-const AWS_KEY = 'AKIAIOSFODNN7EXAMPLE';
-// agentcc-gateway/internal/middleware/requestid.go; stored as agentcc_request_log.request_id.
-const REQUEST_ID_HEADER = 'x-agentcc-request-id';
-// agentcc-gateway/internal/server/handlers.go: set only when a guardrail acted on the request.
-const TRIGGERED_HEADER = 'x-agentcc-guardrail-triggered';
-// handlers.go parses the namespace and emits CacheStatus; plugins/cache/plugin.go
-// uses miss/hit_exact and skip_key_policy (selected policies never read or store).
-const CACHE_NAMESPACE_HEADER = 'x-agentcc-cache-namespace';
-const CACHE_HEADER = 'x-agentcc-cache';
-// The gateway posts each request log to the backend webhook; ingestion is synchronous,
-// the poll only absorbs the gateway's flush interval.
-const LOG_VISIBLE = POLL.ASYNC_JOB;
-const UI_READY = 60_000;
+import {
+  ADMIN_TOKEN,
+  AWS_KEY,
+  CACHE_HEADER,
+  CACHE_NAMESPACE_HEADER,
+  CONFIGS,
+  LOG_VISIBLE,
+  POLICIES,
+  POLICIES_ROUTE,
+  PROVIDER,
+  PUSH_POLL,
+  REQUEST_ID_HEADER,
+  TRIGGERED_HEADER,
+  UI_READY,
+  blockExternalTraffic,
+  capturePolicyScreenshot,
+  savePolicy,
+  type Check,
+  type CreatedKey,
+  type Envelope,
+  type GatewayConfigs,
+  type Policy,
+  type RequestLog,
+  type StoredPolicy,
+} from './key-guardrail-policy.parts';
 
-type Envelope<T> = { result: T };
-type Policy = { id: string; name: string; scope: string; mode: string; applied_keys: string[]; gateway_synced: boolean };
-type Check = { name: string; enabled: boolean; action: string; config: Record<string, unknown>; threshold: number };
-type StoredPolicy = { id: string; organization: string; name: string; description: string; scope: string; mode: string; applied_keys: string[]; checks: Check[]; is_active: boolean; runs_on_gateway: boolean };
-type KeyPolicyWire = { id: string; name: string; mode: string; key_ids: string[]; checks: Record<string, { enabled: boolean; action: string; confidence_threshold: number; config?: Record<string, unknown> }> };
-// guardrailChecks.js SELECTORS/selectedConfigErrors/BUILTIN_CONFIG_HELP and
-// AgentccGuardrailPolicySerializer: independent invalid/valid authored examples.
-const BUILTIN_CASES: Array<{ name: string; label: string; invalid: Record<string, unknown>; valid: Record<string, unknown>; error: string; help: string }> = [
-  { name: 'pii-detection', label: 'PII Detection', invalid: { entities: [42] }, valid: { entities: ['email'] }, error: 'entities must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
-  { name: 'content-moderation', label: 'Content Moderation', invalid: { categories: [42] }, valid: { categories: ['toxicity'] }, error: 'categories must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
-  { name: 'secret-detection', label: 'Secret Detection', invalid: { types: [42] }, valid: { types: ['github_token'] }, error: 'types must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
-  { name: 'language-detection', label: 'Language Detection', invalid: { allowed_scripts: 'latin' }, valid: { allowed_scripts: ['latin'] }, error: 'allowed_scripts must be an array of strings.', help: 'Empty settings impose no restriction.' },
-  { name: 'topic-restriction', label: 'Topic Restriction', invalid: { forbidden_topics: [{ name: 'synthetic', keywords: 'forbidden-marker' }] }, valid: { forbidden_topics: [{ name: 'synthetic', keywords: ['forbidden-marker'] }] }, error: 'forbidden_topics keywords must be a nonempty array of strings.', help: 'Empty settings impose no restriction.' },
-  { name: 'input-validation', label: 'Input Validation', invalid: { deny_patterns: ['['] }, valid: { min_message_length: 0, max_message_length: 200, max_total_length: 400, deny_patterns: ['forbidden-marker'], require_patterns: ['plain'] }, error: 'deny_patterns: Pattern has an unterminated character class.', help: 'zero disables a limit.' },
-];
-type GatewayConfigs = { data: Record<string, { cache?: { enabled: boolean }; guardrails?: { key_policies?: KeyPolicyWire[] } }> };
-// agentcc/models/request_log.py and services/log_ingestion.py: api_key_id is the
-// gateway key ID, not the API key model's primary key; cache_hit is a PG boolean.
-type RequestLog = { request_id: string; api_key_id: string; status_code: number; cache_hit: boolean; guardrail_results: GuardrailEntry[] | null };
-type GuardrailEntry = { name: string; action: string; policy_name?: string; policy_scope?: string; mode?: string; outcome?: string; would_action?: string };
-
+// Companion spec key-guardrail-policy-builtins.spec.ts runs the six built-in
+// JSON families (checks 9–11), Prompt Injection (check 13), and Content
+// Moderation threshold correction (check 14) on separate fresh orgs in parallel.
 test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first monitoring and then enforcing it', {
   tag: ['@flow'],
   annotation: flowAnnotation({
@@ -92,11 +76,9 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
     ],
   }),
 }, async ({ browser, probe }, testInfo) => {
-  test.setTimeout(3_780_000);
-  // Original12: 1260s + six families x four UI_READY groups 1440s
-  // + batched config push 60s + refusal log flush 60s + headroom 60s = 2880s.
-  // Checks13–15: eleven UI_READY groups 660s + two config pushes 120s
-  // + API/navigation headroom 120s = 900s more; finite whole-flow ceiling 3780s.
+  test.setTimeout(1_800_000);
+  // Checks 1–9, 12, 15: rollout/cache/org-wide + keyword validation/recovery +
+  // native Responses refusal + alias collision, with generous CI headroom.
   // An organization of this test's own, so its policies and org-wide block never reach
   // other specs on the worker's shared actor (as GW-E2E-004 does).
   const accounts = await request.newContext({ baseURL: E2E.apiUrl });
@@ -109,46 +91,49 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
     workspaceId: actor.workspaceId,
   });
   const page = await context.newPage();
-  const blockedURLs: string[] = [];
-  await context.route('**/*', route => {
-    const host = new URL(route.request().url()).hostname;
-    if (['localhost', '127.0.0.1', 'backend', 'frontend', 'mock-llm', 'agentcc-gateway'].includes(host)) return route.continue();
-    blockedURLs.push(route.request().url());
-    return route.abort();
-  });
+  const blockedURLs = await blockExternalTraffic(context);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const policyName = `e2e-rollout-${suffix}`;
-  // gateway.e2e.yaml's `openai` entry is the managed mock (see GW-E2E-004).
-  const provider = 'openai';
-  // Bodies pinned from the provider credential and API key serializers.
-  const credential = await actor.api.post<Envelope<{ id: string }>>('/agentcc/provider-credentials/', {
-    provider_name: provider,
-    credentials: { api_key: 'synthetic-local-only' },
-    api_format: 'openai',
-    models_list: ['gpt-4o-mini'],
-  });
-  type CreatedKey = { id: string; key: string; gateway_key_id: string; name: string };
-  const keyA = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-key-a-${suffix}` })).result;
-  const keyB = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-key-b-${suffix}` })).result;
   const cacheNamespace = `e2e-gw7-cache-${suffix}`;
-  // AgentccOrgConfigWriteSerializer creates a new immutable config version;
-  // org_config_defaults.py pins TTL in seconds and max_entries.
-  const cacheConfig = await actor.api.post<Envelope<{ id: string }>>(CONFIGS, {
-    cache: { enabled: true, default_ttl: 1800, max_entries: 10000 },
-    change_description: `${policyName}-cache`,
-  });
+  // Bodies pinned from the provider credential, API key, and org-config serializers.
+  // Bounded to 4 concurrent writes across independent tables/rows.
+  const [credential, keyAResp, keyBResp, cacheConfig] = await Promise.all([
+    actor.api.post<Envelope<{ id: string }>>('/agentcc/provider-credentials/', {
+      provider_name: PROVIDER,
+      credentials: { api_key: 'synthetic-local-only' },
+      api_format: 'openai',
+      models_list: ['gpt-4o-mini'],
+    }),
+    actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-key-a-${suffix}` }),
+    actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-key-b-${suffix}` }),
+    // AgentccOrgConfigWriteSerializer creates a new immutable config version;
+    // org_config_defaults.py pins TTL in seconds and max_entries.
+    actor.api.post<Envelope<{ id: string }>>(CONFIGS, {
+      cache: { enabled: true, default_ttl: 1800, max_entries: 10000 },
+      change_description: `${policyName}-cache`,
+    }),
+  ]);
+  const [keywordKeyResp, collisionKeyResp] = await Promise.all([
+    actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-keyword-key-${suffix}` }),
+    actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-r4-collision-key-${suffix}` }),
+  ]);
+  const keyA = keyAResp.result;
+  const keyB = keyBResp.result;
+  const keywordKey = keywordKeyResp.result;
+  const collisionKey = collisionKeyResp.result;
   await testInfo.attach('seeded-ids', {
     body: JSON.stringify({ organization: actor.organizationId, provider: credential.result.id, keyA: keyA.id, keyAGateway: keyA.gateway_key_id, keyB: keyB.id, keyBGateway: keyB.gateway_key_id, policyName, cacheNamespace, cacheConfig: cacheConfig.result.id }),
     contentType: 'application/json',
   });
   const requestIds: Record<string, string> = {};
   const gateway = await request.newContext({ baseURL: E2E.gatewayUrl, timeout: 30_000 });
+  const screenshot = (name: string) => capturePolicyScreenshot(page, testInfo, name);
   try {
     const prompt = `${policyName} deploy with ${AWS_KEY}`;
     const send = async (label: string, key: CreatedKey) => {
       const res = await gateway.post('/v1/chat/completions', {
         headers: { Authorization: `Bearer ${key.key}`, [CACHE_NAMESPACE_HEADER]: cacheNamespace },
-        data: { model: `${provider}/gpt-4o-mini`, messages: [{ role: 'user', content: prompt }] },
+        data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content: prompt }] },
       });
       const id = res.headers()[REQUEST_ID_HEADER];
       if (!id) {
@@ -192,14 +177,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
         const org = wire.data[actor.organizationId];
         const found = org?.guardrails?.key_policies?.find(p => p.name === policyName);
         return found ? { mode: found.mode, key_ids: found.key_ids, action: found.checks['secret-detection']?.action, cacheEnabled: org.cache?.enabled } : null;
-      }, POLL.ASYNC_JOB).toEqual({ mode: expected.mode, key_ids: [keyA.gateway_key_id], action: 'block', cacheEnabled: expected.cacheEnabled });
-    };
-    const savePolicy = async (current: Page) => {
-      const saved = current.waitForResponse(res => res.url().includes(POLICIES) && ['POST', 'PATCH'].includes(res.request().method()), { timeout: UI_READY });
-      await current.getByRole('button', { name: 'Save policy', exact: true }).click();
-      const res = await saved;
-      expect(res.status()).toBe(200);
-      return (await res.json() as Envelope<Policy>).result;
+      }, PUSH_POLL).toEqual({ mode: expected.mode, key_ids: [keyA.gateway_key_id], action: 'block', cacheEnabled: expected.cacheEnabled });
     };
     const editMode = async (mode: 'Enforce' | 'Monitor (log only)') => {
       await page.goto(POLICIES_ROUTE);
@@ -333,14 +311,8 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       const keywordName = `e2e-gw7-keyword-${suffix}`;
       const keyword = `e2e-keyword-${suffix}`;
       const keywordDescription = `e2e-keyword-description-${suffix}`;
-      const keywordKey = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-keyword-key-${suffix}` })).result;
       const keywordConfig = { words: [keyword], max_matches: 1 };
       const keywordChecks = [{ name: 'keyword-blocklist', enabled: true, action: 'block', config: keywordConfig, threshold: 0.8 }];
-      const screenshot = async (name: string) => {
-        const path = testInfo.outputPath(`${name}.png`);
-        await page.screenshot({ path, fullPage: true, animations: 'disabled', mask: [page.locator('.MuiAutocomplete-root')] });
-        await testInfo.attach(name, { path, contentType: 'image/png' });
-      };
       await page.goto(POLICIES_ROUTE);
       await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
@@ -379,24 +351,28 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
         [keywordPolicy.id, actor.organizationId],
       );
       const expectedKeyword = { name: keywordName, description: keywordDescription, scope: 'key', mode: 'enforce', applied_keys: [keywordKey.id], checks: keywordChecks, is_active: true, runs_on_gateway: true };
-      await expect.poll(storedKeyword, POLL.ASYNC_JOB).toEqual([expectedKeyword]);
-      await expect.poll(async () => {
-        const res = await gateway.get('/-/orgs/configs', { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
-        expect(res.status()).toBe(200);
-        const wire = await res.json() as GatewayConfigs;
-        const policy = wire.data[actor.organizationId]?.guardrails?.key_policies?.find(p => p.id === keywordPolicy.id);
-        return policy ? { mode: policy.mode, key_ids: policy.key_ids, check: policy.checks['keyword-blocklist'] } : null;
-      }, POLL.ASYNC_JOB).toEqual({ mode: 'enforce', key_ids: [keywordKey.gateway_key_id], check: expect.objectContaining({ action: 'block', config: { words: [keyword], max_matches: 1 } }) });
+      await Promise.all([
+        expect.poll(storedKeyword, PUSH_POLL).toEqual([expectedKeyword]),
+        expect.poll(async () => {
+          const res = await gateway.get('/-/orgs/configs', { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
+          expect(res.status()).toBe(200);
+          const wire = await res.json() as GatewayConfigs;
+          const policy = wire.data[actor.organizationId]?.guardrails?.key_policies?.find(p => p.id === keywordPolicy.id);
+          return policy ? { mode: policy.mode, key_ids: policy.key_ids, check: policy.checks['keyword-blocklist'] } : null;
+        }, PUSH_POLL).toEqual({ mode: 'enforce', key_ids: [keywordKey.gateway_key_id], check: expect.objectContaining({ action: 'block', config: { words: [keyword], max_matches: 1 } }) }),
+      ]);
       const keywordRequest = async (key: CreatedKey, content: string) => gateway.post('/v1/chat/completions', {
         headers: { Authorization: `Bearer ${key.key}` },
-        data: { model: `${provider}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
+        data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
       });
-      await expectBlocked(await keywordRequest(keywordKey, keyword));
-      for (const [key, content] of [[keyA, keyword], [keywordKey, `e2e-clean-${suffix}`]] as const) {
-        const res = await keywordRequest(key, content);
-        expect(res.status(), await res.text()).toBe(200);
-        expect((await res.json()).choices[0].message.content).toBe(`echo: ${content}`);
-      }
+      await Promise.all([
+        (async () => { await expectBlocked(await keywordRequest(keywordKey, keyword)); })(),
+        ...([[keyA, keyword], [keywordKey, `e2e-clean-${suffix}`]] as const).map(async ([key, content]) => {
+          const res = await keywordRequest(key, content);
+          expect(res.status(), await res.text()).toBe(200);
+          expect((await res.json()).choices[0].message.content).toBe(`echo: ${content}`);
+        }),
+      ]);
 
       // 9. DRF rejects malformed writes before changing any policy/assignment fields.
       const malformedChecks = [{ ...keywordChecks[0], config: { words: keyword } }];
@@ -408,8 +384,9 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
         description: `${keywordDescription}-rejected`, applied_keys: [keyA.id], checks: malformedChecks,
       } });
       expect(invalidPatch.status(), await invalidPatch.text()).toBe(400);
-      expect((await storedKeyword())[0].description).toBe(keywordDescription);
-      expect(await storedKeyword()).toEqual([expectedKeyword]);
+      const storedAfterInvalid = await storedKeyword();
+      expect(storedAfterInvalid[0].description).toBe(keywordDescription);
+      expect(storedAfterInvalid).toEqual([expectedKeyword]);
 
       await page.goto(POLICIES_ROUTE);
       await page.getByRole('button', { name: `Actions for ${keywordName}`, exact: true }).click({ timeout: UI_READY });
@@ -451,150 +428,11 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       await expect(page.getByTestId(`guardrail-policy-row-${keywordPolicy.id}`)).toBeVisible({ timeout: UI_READY });
       await screenshot('keyword-recovered');
 
-      // Checks 9–11: independent selected keys keep each corrected family observable.
-      // No malformed draft is sent to the server; disabling only saves it locally.
-      const correctedFamilies: Array<{ item: typeof BUILTIN_CASES[number]; key: CreatedKey; stored: StoredPolicy }> = [];
-      for (const item of BUILTIN_CASES) {
-        const name = `e2e-gw7-${item.name}-${suffix}`;
-        const description = `e2e-description-${item.name}-${suffix}`;
-        const key = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-${item.name}-key-${suffix}` })).result;
-        const marker = `e2e-config-${item.name}-${suffix}`;
-        const valid = { ...item.valid, synthetic_note: { marker, keep: [1, 'plain'] } };
-        const invalid = { ...item.invalid, synthetic_note: { marker, keep: [1, 'plain'] } };
-        const checks: Check[] = [{ name: item.name, enabled: true, action: 'block', config: valid, threshold: 0.8 }];
-        const parent = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Name', exact: true }) });
-        const editor = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: `${item.label} configuration (JSON)`, exact: true }) });
-        const json = editor.getByRole('textbox', { name: `${item.label} configuration (JSON)`, exact: true });
-        const familyWrites: string[] = [];
-        const observeFamilyWrite = (req: import('@playwright/test').Request) => {
-          if (new URL(req.url()).pathname.startsWith(POLICIES) && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method())) familyWrites.push(req.method());
-        };
-        page.on('request', observeFamilyWrite);
-        try {
-          await test.step(`${item.label}: retain syntax and schema drafts without writing`, async () => {
-            await page.goto(POLICIES_ROUTE);
-            await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
-            await expect(parent).toBeVisible({ timeout: UI_READY });
-            await parent.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-            await parent.getByRole('textbox', { name: 'Description', exact: true }).fill(description);
-            await parent.getByRole('combobox', { name: 'API keys', exact: true }).fill(key.name);
-            await page.getByRole('option', { name: new RegExp(`^${key.name} \\(`) }).click({ timeout: UI_READY });
-            await parent.getByRole('radio', { name: 'Enforce', exact: true }).check();
-            await parent.getByRole('checkbox', { name: item.label, exact: true }).check();
-            await parent.getByRole('button', { name: `Configure ${item.label}`, exact: true }).click();
-            await expect(json).toHaveValue('{}', { timeout: UI_READY });
-            await expect(editor.getByText(item.help, { exact: false })).toBeVisible({ timeout: UI_READY });
-            const syntaxDraft = '{\n  "synthetic_note": \n}';
-            await json.fill(syntaxDraft);
-            await editor.getByRole('button', { name: 'Save', exact: true }).click();
-            await expect(json).toHaveValue(syntaxDraft, { timeout: UI_READY });
-            await expect(json).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-            await expect(editor.getByText('Enter valid JSON. Original edits are kept for correction.', { exact: true })).toBeVisible({ timeout: UI_READY });
-            expect(familyWrites).toEqual([]);
-            const rawDraft = `\n  ${JSON.stringify(invalid, null, 2)}  \n`;
-            await json.fill(rawDraft);
-            await editor.getByRole('button', { name: 'Save', exact: true }).click();
-            await expect(json).toHaveValue(rawDraft, { timeout: UI_READY });
-            await expect(json).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-            await expect(editor.getByText(item.error, { exact: true })).toBeVisible({ timeout: UI_READY });
-            expect(familyWrites).toEqual([]);
-            await screenshot(`${item.name}-invalid-draft`);
-          }, { timeout: UI_READY });
-
-          await test.step(`${item.label}: disabled draft cannot be re-enabled uncorrected`, async () => {
-            await editor.getByRole('checkbox', { name: 'Enabled', exact: true }).uncheck();
-            await editor.getByRole('button', { name: 'Save', exact: true }).click();
-            await expect(editor).toBeHidden({ timeout: UI_READY });
-            await expect(parent.getByRole('checkbox', { name: item.label, exact: true })).not.toBeChecked({ timeout: UI_READY });
-            expect(familyWrites).toEqual([]);
-            await parent.getByRole('checkbox', { name: item.label, exact: true }).check();
-            await parent.getByRole('button', { name: 'Save policy', exact: true }).click();
-            await expect(parent.getByText(`${item.label}: ${item.error} Open Configure to correct it, or disable the check.`, { exact: true })).toBeVisible({ timeout: UI_READY });
-            await expect(parent.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name, { timeout: UI_READY });
-            await expect(parent.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(description, { timeout: UI_READY });
-            // The selected chip uses the same existing key-name label as the picker.
-            await expect(parent.getByText(new RegExp(`^${key.name} \\(`))).toBeVisible({ timeout: UI_READY });
-            expect(familyWrites).toEqual([]);
-            expect(await probe.pg('SELECT id FROM agentcc_guardrail_policy WHERE organization_id=$1 AND name=$2', [actor.organizationId, name])).toEqual([]);
-            await screenshot(`${item.name}-parent-refusal`);
-          }, { timeout: UI_READY });
-
-          let saved: Policy;
-          await test.step(`${item.label}: correct and persist the exact intended configuration`, async () => {
-            await parent.getByRole('button', { name: `Configure ${item.label}`, exact: true }).click();
-            await expect(json).toBeVisible({ timeout: UI_READY });
-            expect(JSON.parse(await json.inputValue())).toEqual(invalid);
-            await json.fill(JSON.stringify(valid, null, 2));
-            await editor.getByRole('button', { name: 'Save', exact: true }).click();
-            await expect(editor).toBeHidden({ timeout: UI_READY });
-            saved = await savePolicy(page);
-            expect(saved).toMatchObject({ name, scope: 'key', mode: 'enforce', applied_keys: [key.id], gateway_synced: true });
-            expect(familyWrites).toEqual(['POST']);
-            await testInfo.attach(`${item.name}-seeded-ids`, { contentType: 'application/json', body: JSON.stringify({ organization: actor.organizationId, policy: saved.id, key: key.id, gatewayKey: key.gateway_key_id, name, marker }) });
-            const expected: StoredPolicy = { id: saved.id, organization: actor.organizationId, name, description, scope: 'key', mode: 'enforce', applied_keys: [key.id], checks, is_active: true, runs_on_gateway: true };
-            // Separate expectation anchor: fallibility changes only this expected
-            // marker, never the JSON authored in the browser.
-            const expectedPersisted = { ...expected, checks: [{ ...checks[0], config: { ...valid, synthetic_note: { marker, keep: [1, 'plain'] } } }] };
-            const detail = (await actor.api.get<Envelope<StoredPolicy>>(`${POLICIES}${saved.id}/`)).result;
-            const actual = { id: detail.id, organization: detail.organization, name: detail.name, description: detail.description, scope: detail.scope, mode: detail.mode, applied_keys: detail.applied_keys, checks: detail.checks, is_active: detail.is_active, runs_on_gateway: detail.runs_on_gateway };
-            expect(actual, 'check 9: exact persisted API configuration').toEqual(expectedPersisted);
-            const rows = await probe.pg<StoredPolicy>('SELECT id, organization_id AS organization, name, description, scope, mode, applied_keys, checks, is_active, runs_on_gateway FROM agentcc_guardrail_policy WHERE id=$1 AND organization_id=$2 AND deleted=false', [saved.id, actor.organizationId]);
-            expect(rows, 'check 9: exact persisted PostgreSQL configuration').toEqual([expectedPersisted]);
-            correctedFamilies.push({ item, key, stored: expected });
-          }, { timeout: UI_READY });
-
-          await test.step(`${item.label}: reload and reopen the saved JSON`, async () => {
-            await page.reload();
-            await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click({ timeout: UI_READY });
-            await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-            await expect(parent.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(description, { timeout: UI_READY });
-            await expect(parent.getByText(new RegExp(`^${key.name} \\(`))).toBeVisible({ timeout: UI_READY });
-            await parent.getByRole('button', { name: `Configure ${item.label}`, exact: true }).click();
-            // PostgreSQL jsonb may reorder object keys; compare the complete authored
-            // value, not its insertion-order serialization. Arrays and values stay exact.
-            await expect.poll(async () => JSON.parse(await json.inputValue()), { timeout: UI_READY }).toEqual(valid);
-            await expect(json).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-            await screenshot(`${item.name}-saved-reopened`);
-            expect(familyWrites).toEqual(['POST']);
-          }, { timeout: UI_READY });
-        } finally {
-          page.off('request', observeFamilyWrite);
-        }
-      }
-
-      // config_push._project_key_check maps threshold -> confidence_threshold.
-      // The admin response is projected to only this flow's policies, never attached raw.
-      const expectedPushed = correctedFamilies.map(({ item, key, stored }) => ({
-        id: stored.id, name: stored.name, mode: 'enforce', key_ids: [key.gateway_key_id],
-        checks: { [item.name]: { enabled: true, action: 'block', confidence_threshold: 0.8, config: stored.checks[0].config } },
-      })).sort((a, b) => a.id.localeCompare(b.id));
-      await expect.poll(async () => {
-        const res = await gateway.get('/-/orgs/configs', { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
-        expect(res.status()).toBe(200);
-        const wire = await res.json() as GatewayConfigs;
-        const ids = new Set(correctedFamilies.map(family => family.stored.id));
-        return wire.data[actor.organizationId]?.guardrails?.key_policies?.filter(policy => ids.has(policy.id))
-          .map(({ id, name, mode, key_ids, checks }) => ({ id, name, mode, key_ids, checks }))
-          .sort((a, b) => a.id.localeCompare(b.id));
-      }, { ...POLL.ASYNC_JOB, message: 'check 10: exact pushed configuration and assignment' }).toEqual(expectedPushed);
-      for (const { item, key } of correctedFamilies) {
-        const content = `plain calm message ${item.name} ${suffix}`;
-        const res = await keywordRequest(key, content);
-        expect(res.status(), await res.text()).toBe(200);
-        expect((await res.json()).choices[0].message.content, 'check 11: exact safe selected-key echo').toBe(`echo: ${content}`);
-        expect(res.headers()[TRIGGERED_HEADER]).toBeUndefined();
-        expect(res.headers()[CACHE_HEADER]).toBe('skip_key_policy');
-        const id = res.headers()[REQUEST_ID_HEADER];
-        expect(id).toBeTruthy();
-        expect(Object.values(requestIds)).not.toContain(id);
-        requestIds[`safe-${item.name}`] = id;
-      }
-
-      // handlers_inspection_r3_test.go responses-reference and guardrail_text.go:
+      // 12. handlers_inspection_r3_test.go responses-reference and guardrail_text.go:
       // history behind previous_response_id cannot be completely inspected locally.
       const refused = await gateway.post('/v1/responses', {
         headers: { Authorization: `Bearer ${keywordKey.key}` },
-        data: { model: `${provider}/gpt-4o-mini`, input: `plain native ${suffix}`, previous_response_id: `e2e-prior-${suffix}` },
+        data: { model: `${PROVIDER}/gpt-4o-mini`, input: `plain native ${suffix}`, previous_response_id: `e2e-prior-${suffix}` },
       });
       expect(refused.status(), await refused.text()).toBe(403);
       const refusal = await refused.json();
@@ -605,40 +443,35 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       expect(refusedId).toBeTruthy();
       expect(Object.values(requestIds)).not.toContain(refusedId);
       requestIds.nativeRefusal = refusedId;
-      await expectLogs([{ request_id: refusedId, api_key_id: keywordKey.gateway_key_id, status_code: 403, cache_hit: false, guardrail_results: [
-        expect.objectContaining({ name: 'keyword-blocklist', action: 'block', policy_name: keywordName, policy_scope: 'key', mode: 'enforce', outcome: 'blocked' }),
-      ] }]);
       const afterContent = `plain after refusal ${suffix}`;
-      const after = await keywordRequest(keywordKey, afterContent);
-      expect(after.status(), await after.text()).toBe(200);
-      expect((await after.json()).choices[0].message.content).toBe(`echo: ${afterContent}`);
-      expect(after.headers()[TRIGGERED_HEADER]).toBeUndefined();
-      expect(after.headers()[CACHE_HEADER]).toBe('skip_key_policy');
+      await Promise.all([
+        expectLogs([{ request_id: refusedId, api_key_id: keywordKey.gateway_key_id, status_code: 403, cache_hit: false, guardrail_results: [
+          expect.objectContaining({ name: 'keyword-blocklist', action: 'block', policy_name: keywordName, policy_scope: 'key', mode: 'enforce', outcome: 'blocked' }),
+        ] }]),
+        (async () => {
+          const after = await keywordRequest(keywordKey, afterContent);
+          expect(after.status(), await after.text()).toBe(200);
+          expect((await after.json()).choices[0].message.content).toBe(`echo: ${afterContent}`);
+          expect(after.headers()[TRIGGERED_HEADER]).toBeUndefined();
+          expect(after.headers()[CACHE_HEADER]).toBe('skip_key_policy');
+        })(),
+      ]);
 
-      // Checks13–15 extend, rather than replace, the original twelve anchors above.
-      // Wire fields: AgentccGuardrailPolicySerializer; SQL: AgentccGuardrailPolicy.
+      // 15. Serializer duplicate_check_identity includes disabled aliases. The
+      // PolicyDialog rejects at Save, not toggle time; inactive saves keep raw rows.
       const storedR4 = (id: string) => probe.pg<StoredPolicy>(
         'SELECT id, organization_id AS organization, name, description, scope, mode, applied_keys, checks, is_active, runs_on_gateway FROM agentcc_guardrail_policy WHERE id=$1 AND organization_id=$2 AND deleted=false',
         [id, actor.organizationId],
       );
       const expectStoredR4 = async (expected: StoredPolicy, check: number) => {
-        const detail = (await actor.api.get<Envelope<StoredPolicy>>(`${POLICIES}${expected.id}/`)).result;
+        const [detailResp, rows] = await Promise.all([
+          actor.api.get<Envelope<StoredPolicy>>(`${POLICIES}${expected.id}/`),
+          storedR4(expected.id),
+        ]);
+        const detail = detailResp.result;
         const actual = { id: detail.id, organization: detail.organization, name: detail.name, description: detail.description, scope: detail.scope, mode: detail.mode, applied_keys: detail.applied_keys, checks: detail.checks, is_active: detail.is_active, runs_on_gateway: detail.runs_on_gateway };
         expect(actual, `check ${check}: exact persisted API configuration`).toEqual(expected);
-        expect(await storedR4(expected.id), `check ${check}: exact persisted PostgreSQL configuration`).toEqual([expected]);
-      };
-      // config_push._project_key_check preserves config and maps the outer threshold.
-      const expectPushedR4 = async (stored: StoredPolicy, key: CreatedKey, check: number) => {
-        await expect.poll(async () => {
-          const res = await gateway.get('/-/orgs/configs', { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
-          expect(res.status()).toBe(200);
-          const wire = await res.json() as GatewayConfigs;
-          const policy = wire.data[actor.organizationId]?.guardrails?.key_policies?.find(item => item.id === stored.id);
-          return policy ? { id: policy.id, name: policy.name, mode: policy.mode, key_ids: policy.key_ids, checks: policy.checks } : null;
-        }, { ...POLL.ASYNC_JOB, message: `check ${check}: exact pushed configuration and assignment` }).toEqual({
-          id: stored.id, name: stored.name, mode: 'enforce', key_ids: [key.gateway_key_id],
-          checks: Object.fromEntries(stored.checks.map(item => [item.name, { enabled: item.enabled, action: item.action, confidence_threshold: item.threshold, config: item.config }])),
-        });
+        expect(rows, `check ${check}: exact persisted PostgreSQL configuration`).toEqual([expected]);
       };
       const parentR4 = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Name', exact: true }) });
       const r4Writes: string[] = [];
@@ -647,152 +480,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       };
       page.on('request', observeR4Write);
       try {
-        // 13. injection.New/defaultDetectors and guardrailChecks.js SELECTORS:
-        // instruction_override is supported; sensitivity is case-insensitive, not coerced on save.
-        const injectionName = `e2e-gw7-r4-injection-${suffix}`;
-        const injectionDescription = `e2e-r4-injection-description-${suffix}`;
-        const injectionMarker = `e2e-config-r4-injection-${suffix}`;
-        const injectionKey = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-r4-injection-key-${suffix}` })).result;
-        await testInfo.attach('r4-injection-seeded-key', { contentType: 'application/json', body: JSON.stringify({ organization: actor.organizationId, key: injectionKey.id, gatewayKey: injectionKey.gateway_key_id, name: injectionName, marker: injectionMarker }) });
-        const injectionMetadata = { marker: injectionMarker, keep: [1, 'plain'] };
-        const injectionConfig = { categories: ['instruction_override'], sensitivity: 'HIGH', synthetic_note: injectionMetadata };
-        const injectionEditor = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Prompt Injection configuration (JSON)', exact: true }) });
-        const injectionJson = injectionEditor.getByRole('textbox', { name: 'Prompt Injection configuration (JSON)', exact: true });
-        await test.step('check 13: open Prompt Injection and retain malformed JSON', async () => {
-          await page.goto(POLICIES_ROUTE);
-          await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
-          await expect(parentR4).toBeVisible({ timeout: UI_READY });
-          await parentR4.getByRole('textbox', { name: 'Name', exact: true }).fill(injectionName);
-          await parentR4.getByRole('textbox', { name: 'Description', exact: true }).fill(injectionDescription);
-          await parentR4.getByRole('combobox', { name: 'API keys', exact: true }).fill(injectionKey.name);
-          await page.getByRole('option', { name: new RegExp(`^${injectionKey.name} \\(`) }).click({ timeout: UI_READY });
-          await parentR4.getByRole('radio', { name: 'Enforce', exact: true }).check();
-          await parentR4.getByRole('checkbox', { name: 'Prompt Injection', exact: true }).check();
-          await parentR4.getByRole('button', { name: 'Configure Prompt Injection', exact: true }).click();
-          await expect(injectionJson).toHaveValue('{}', { timeout: UI_READY });
-          const syntaxDraft = '{\n  "categories": [\n  "sensitivity":\n}';
-          await injectionJson.fill(syntaxDraft);
-          await injectionEditor.getByRole('button', { name: 'Save', exact: true }).click();
-          await expect(injectionJson).toHaveValue(syntaxDraft, { timeout: UI_READY });
-          await expect(injectionJson).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          await expect(injectionEditor.getByText('Enter valid JSON. Original edits are kept for correction.', { exact: true })).toBeVisible({ timeout: UI_READY });
-          expect(r4Writes).toEqual([]);
-        }, { timeout: UI_READY });
-        await test.step('check 13: retain invalid categories and sensitivity without writing', async () => {
-          const rawDraft = `\n  ${JSON.stringify({ categories: [42], sensitivity: 42, synthetic_note: injectionMetadata }, null, 2)}  \n`;
-          await injectionJson.fill(rawDraft);
-          await injectionEditor.getByRole('button', { name: 'Save', exact: true }).click();
-          await expect(injectionJson).toHaveValue(rawDraft, { timeout: UI_READY });
-          await expect(injectionJson).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          // GuardrailCheckDialog joins selectedConfigErrors values in field order.
-          await expect(injectionEditor.getByText('categories must be an array of supported detector names. Sensitivity must be high, medium or low (case-insensitive).', { exact: true })).toBeVisible({ timeout: UI_READY });
-          expect(r4Writes).toEqual([]);
-          expect(await probe.pg('SELECT id FROM agentcc_guardrail_policy WHERE organization_id=$1 AND name=$2', [actor.organizationId, injectionName])).toEqual([]);
-          await screenshot('r4-injection-invalid-draft');
-        }, { timeout: UI_READY });
-        const injectionStored = await test.step('check 13: correct and persist Prompt Injection', async () => {
-          await injectionJson.fill(JSON.stringify(injectionConfig, null, 2));
-          await injectionEditor.getByRole('button', { name: 'Save', exact: true }).click();
-          await expect(injectionEditor).toBeHidden({ timeout: UI_READY });
-          const saved = await savePolicy(page);
-          expect(saved).toMatchObject({ name: injectionName, scope: 'key', mode: 'enforce', applied_keys: [injectionKey.id], gateway_synced: true });
-          expect(r4Writes).toEqual(['POST']);
-          await testInfo.attach('r4-injection-policy-id', { contentType: 'application/json', body: JSON.stringify({ policy: saved.id, key: injectionKey.id, gatewayKey: injectionKey.gateway_key_id, name: injectionName, marker: injectionMarker }) });
-          // FALLIBILITY-13: change only this expected literal HIGH -> low, never injectionConfig.
-          const expectedSensitivity13 = 'HIGH';
-          const expected: StoredPolicy = {
-            id: saved.id, organization: actor.organizationId, name: injectionName, description: injectionDescription,
-            scope: 'key', mode: 'enforce', applied_keys: [injectionKey.id], is_active: true, runs_on_gateway: true,
-            checks: [{ name: 'prompt-injection', enabled: true, action: 'block', threshold: 0.8, config: { ...injectionConfig, sensitivity: expectedSensitivity13 } }],
-          };
-          await expectStoredR4(expected, 13);
-          return expected;
-        }, { timeout: UI_READY });
-        await expectPushedR4(injectionStored, injectionKey, 13);
-        await test.step('check 13: reload and reopen the exact Prompt Injection JSON', async () => {
-          await page.reload();
-          await page.getByRole('button', { name: `Actions for ${injectionName}`, exact: true }).click({ timeout: UI_READY });
-          await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-          await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(injectionDescription, { timeout: UI_READY });
-          await expect(parentR4.getByText(new RegExp(`^${injectionKey.name} \\(`))).toBeVisible({ timeout: UI_READY });
-          await parentR4.getByRole('button', { name: 'Configure Prompt Injection', exact: true }).click();
-          await expect.poll(async () => JSON.parse(await injectionJson.inputValue()), { timeout: UI_READY }).toEqual(injectionConfig);
-          await expect(injectionJson).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          expect(r4Writes).toEqual(['POST']);
-          await screenshot('r4-injection-saved-reopened');
-        }, { timeout: UI_READY });
-        const injectionContent = `plain calm message r4 injection ${suffix}`;
-        const injectionEcho = await keywordRequest(injectionKey, injectionContent);
-        expect(injectionEcho.status(), await injectionEcho.text()).toBe(200);
-        expect((await injectionEcho.json()).choices[0].message.content, 'check 13: exact safe selected-key echo').toBe(`echo: ${injectionContent}`);
-        expect(injectionEcho.headers()[TRIGGERED_HEADER]).toBeUndefined();
-        expect(injectionEcho.headers()[CACHE_HEADER]).toBe('skip_key_policy');
-        const injectionRequestId = injectionEcho.headers()[REQUEST_ID_HEADER];
-        expect(injectionRequestId).toBeTruthy();
-        expect(Object.values(requestIds)).not.toContain(injectionRequestId);
-        requestIds.r4InjectionSafe = injectionRequestId;
-
-        // 14. Reuse the original Content Moderation policy and its unknown metadata.
-        // guardrailChecks.js moderationErrors: toxicity has15 phrases; 15/50 < outer .8.
-        const moderation = correctedFamilies.find(family => family.item.name === 'content-moderation')!;
-        const moderationConfig = { ...moderation.stored.checks[0].config, categories: ['toxicity'], category_threshold: 3 };
-        const moderationEditor = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Content Moderation configuration (JSON)', exact: true }) });
-        const moderationJson = moderationEditor.getByRole('textbox', { name: 'Content Moderation configuration (JSON)', exact: true });
-        r4Writes.length = 0;
-        await test.step('check 14: reopen the existing Content Moderation configuration', async () => {
-          await page.goto(POLICIES_ROUTE);
-          await page.getByRole('button', { name: `Actions for ${moderation.stored.name}`, exact: true }).click({ timeout: UI_READY });
-          await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-          await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(moderation.stored.description, { timeout: UI_READY });
-          await expect(parentR4.getByText(new RegExp(`^${moderation.key.name} \\(`))).toBeVisible({ timeout: UI_READY });
-          await parentR4.getByRole('button', { name: 'Configure Content Moderation', exact: true }).click();
-          await expect.poll(async () => JSON.parse(await moderationJson.inputValue()), { timeout: UI_READY }).toEqual(moderation.stored.checks[0].config);
-          await expect(moderationEditor.getByText('Confidence Threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
-        }, { timeout: UI_READY });
-        await test.step('check 14: retain an unreachable count without writing', async () => {
-          const rawDraft = `\n  ${JSON.stringify({ ...moderationConfig, category_threshold: 50 }, null, 2)}  \n`;
-          await moderationJson.fill(rawDraft);
-          await moderationEditor.getByRole('button', { name: 'Save', exact: true }).click();
-          await expect(moderationJson).toHaveValue(rawDraft, { timeout: UI_READY });
-          await expect(moderationJson).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          await expect(moderationEditor.getByText('category_threshold and weights cannot exceed the confidence threshold.', { exact: true })).toBeVisible({ timeout: UI_READY });
-          expect(r4Writes).toEqual([]);
-          await expectStoredR4(moderation.stored, 14);
-          await screenshot('r4-moderation-unreachable-draft');
-        }, { timeout: UI_READY });
-        const moderationStored = await test.step('check 14: correct count to 3 and preserve the original policy', async () => {
-          await moderationJson.fill(JSON.stringify(moderationConfig, null, 2));
-          await moderationEditor.getByRole('button', { name: 'Save', exact: true }).click();
-          await expect(moderationEditor).toBeHidden({ timeout: UI_READY });
-          const saved = await savePolicy(page);
-          expect(saved).toMatchObject({ id: moderation.stored.id, name: moderation.stored.name, scope: 'key', mode: 'enforce', applied_keys: [moderation.key.id], gateway_synced: true });
-          expect(r4Writes).toEqual(['PATCH']);
-          await testInfo.attach('r4-moderation-preserved-ids', { contentType: 'application/json', body: JSON.stringify({ policy: saved.id, key: moderation.key.id, gatewayKey: moderation.key.gateway_key_id, metadata: moderation.stored.checks[0].config.synthetic_note }) });
-          // FALLIBILITY-14: change only this expected literal 3 -> 4, never moderationConfig.
-          const expectedCount14 = 3;
-          const expected: StoredPolicy = { ...moderation.stored, checks: [{ ...moderation.stored.checks[0], config: { ...moderationConfig, category_threshold: expectedCount14 } }] };
-          await expectStoredR4(expected, 14);
-          return expected;
-        }, { timeout: UI_READY });
-        await expectPushedR4(moderationStored, moderation.key, 14);
-        await test.step('check 14: reload and reopen count 3 with the previous metadata', async () => {
-          await page.reload();
-          await page.getByRole('button', { name: `Actions for ${moderation.stored.name}`, exact: true }).click({ timeout: UI_READY });
-          await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-          await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(moderation.stored.description, { timeout: UI_READY });
-          await expect(parentR4.getByText(new RegExp(`^${moderation.key.name} \\(`))).toBeVisible({ timeout: UI_READY });
-          await parentR4.getByRole('button', { name: 'Configure Content Moderation', exact: true }).click();
-          await expect.poll(async () => JSON.parse(await moderationJson.inputValue()), { timeout: UI_READY }).toEqual(moderationConfig);
-          await expect(moderationJson).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          await expect(moderationEditor.getByText('Confidence Threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
-          expect(r4Writes).toEqual(['PATCH']);
-          await screenshot('r4-moderation-saved-reopened');
-        }, { timeout: UI_READY });
-
-        // 15. Serializer duplicate_check_identity includes disabled aliases. The
-        // PolicyDialog rejects at Save, not toggle time; inactive saves keep raw rows.
         const collisionName = `e2e-gw7-r4-collision-${suffix}`;
-        const collisionKey = (await actor.api.post<Envelope<CreatedKey>>('/agentcc/api-keys/', { name: `e2e-r4-collision-key-${suffix}` })).result;
         const collisionChecks: Check[] = [
           { name: 'pii-detector', enabled: true, action: 'block', threshold: 0.8, config: { entities: ['email'], remediation: 'redact', synthetic_note: { marker: `e2e-r4-alias-${suffix}`, keep: [1, 'plain'] } } },
           { name: 'pii-detection', enabled: false, action: 'log', threshold: 0.6, config: { entities: ['phone'], remediation: 'mask', synthetic_note: { marker: `e2e-r4-canonical-${suffix}`, keep: [2, 'plain'] } } },
@@ -849,10 +537,12 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       await docsApi.dispose();
     }
   } finally {
-    await testInfo.attach('request-ids', { body: JSON.stringify({ cacheNamespace, requests: requestIds }), contentType: 'application/json' });
-    await testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' });
-    await gateway.dispose();
-    await context.close();
-    await accounts.dispose();
+    await Promise.allSettled([
+      testInfo.attach('request-ids', { body: JSON.stringify({ cacheNamespace, requests: requestIds }), contentType: 'application/json' }),
+      testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' }),
+      gateway.dispose(),
+      context.close(),
+      accounts.dispose(),
+    ]);
   }
 });

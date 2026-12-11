@@ -13,6 +13,8 @@ _FAILURE_DOMAINS = (
     "grading",
     "artifact",
     "platform_sync",
+    "policy",
+    "trainer",
 )
 
 

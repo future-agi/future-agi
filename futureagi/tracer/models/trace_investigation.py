@@ -383,6 +383,9 @@ class TraceInvestigationFinding(BaseModel):
     group_label = models.CharField(max_length=100, null=True, blank=True)
     fix_layer = models.CharField(max_length=50, null=True, blank=True)
     confidence = models.CharField(max_length=2, null=True, blank=True)
+    severity = models.CharField(max_length=16, null=True, blank=True)
+    title = models.CharField(max_length=512, null=True, blank=True)
+    rca = models.JSONField(null=True, blank=True)
     requirement = models.ForeignKey(
         TraceInvestigationRequirementCheck,
         on_delete=models.SET_NULL,

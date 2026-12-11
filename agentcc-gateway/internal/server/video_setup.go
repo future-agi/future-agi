@@ -106,7 +106,7 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	}
 	if s.cfg.OTel.Enabled {
 		if s.cfg.OTel.Exporter == "otlp" {
-			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers})
+			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers, FlushInterval: s.cfg.OTel.FlushInterval})
 			if err != nil {
 				return fmt.Errorf("video trace exporter unavailable")
 			}

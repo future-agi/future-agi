@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
@@ -13,7 +14,10 @@ from agentcc.serializers.api_key import (
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -25,6 +29,13 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     queryset = AgentccAPIKey.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action == "create":
+            # A session support started for the user may not mint a gateway key.
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
+
     def get_queryset(self):
         """
         API keys are org-scoped, not workspace-scoped.  Keys created via
@@ -34,15 +45,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         from a non-default workspace.
         """
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
-
-        organization = getattr(self.request, "organization", None)
-        if not organization and hasattr(self.request, "user"):
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
-        if organization:
-            qs = qs.filter(organization=organization)
-
+        qs = for_request_organization(qs, getattr(self, "request", None))
         return qs.select_related("project", "user")
 
     def list(self, request, *args, **kwargs):

@@ -5,7 +5,11 @@ from openai import OpenAI
 from retrying import retry
 
 import structlog
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    is_blank,
+    require_choice,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.fi_model import Model
@@ -87,7 +91,7 @@ class OpenAiService(AbstractLlmService):
             else:
                 prompt_response = response.choices[0].message.content
 
-                if not prompt_response:
+                if is_blank(prompt_response):
                     if response.choices[0].message.tool_calls:
                         tool_calls = [
                             call.model_dump()

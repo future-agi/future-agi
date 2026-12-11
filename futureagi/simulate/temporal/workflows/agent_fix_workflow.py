@@ -43,10 +43,14 @@ _WATCH_RETRY = RetryPolicy(
 _WATCH_PAUSE = timedelta(seconds=15)
 # Before an engine is started again: long enough for a model or platform blip to pass.
 _RELAUNCH_PAUSE = timedelta(minutes=2)
-# Before a fix held back by the running-fix caps asks again.
+# Before a fix held back by the running-fix caps asks again (legacy pre-signal patch).
 _QUEUE_PAUSE = timedelta(minutes=1)
+# Safety fallback timer while waiting for an admission signal.
+_QUEUE_FALLBACK_PAUSE = timedelta(minutes=10)
 # Fixes started before the first step existed replay without it.
 _VARIATIONS_PATCH = "agent-fix-variations"
+# Fixes started before admission signaling replay with the legacy 1-minute pause.
+_ADMISSION_SIGNAL_PATCH = "agent-fix-admission-signal"
 
 
 @workflow.defn
@@ -59,10 +63,15 @@ class AgentFixWorkflow:
 
     def __init__(self) -> None:
         self.cancel_requested = False
+        self.admitted = False
 
     @workflow.signal
     def cancel(self) -> None:
         self.cancel_requested = True
+
+    @workflow.signal
+    def admit(self) -> None:
+        self.admitted = True
 
     @workflow.run
     async def run(self, input: AgentFixInput) -> AgentFixOutput:
@@ -111,7 +120,7 @@ class AgentFixWorkflow:
             if step == VariationsStep.STOPPING:
                 return Observation.STOPPING
             if step == VariationsStep.WAITING:
-                await self._wait(_QUEUE_PAUSE)
+                await self._wait_for_slot()
                 continue
             began = began or workflow.now()
             cap = result.minutes
@@ -152,13 +161,15 @@ class AgentFixWorkflow:
                 await self._close(input, "failed", "fix_sandbox_failed", _cause(exc))
                 return Observation.ENDED
             if launch.observation == Observation.WAITING:
-                await self._wait(_QUEUE_PAUSE)
+                await self._wait_for_slot()
                 continue
             if launch.observation != Observation.RUNNING:
                 return launch.observation
             observation = await self._watch(
                 AgentFixWatchInput(
-                    fix_run_id=input.fix_run_id, command_id=launch.command_id
+                    fix_run_id=input.fix_run_id,
+                    command_id=launch.command_id,
+                    segment=input.segment,
                 )
             )
             if observation != Observation.ENGINE_GONE:
@@ -175,6 +186,23 @@ class AgentFixWorkflow:
             await workflow.wait_condition(lambda: self.cancel_requested, timeout=pause)
         except TimeoutError:
             pass
+
+    async def _wait_for_slot(self) -> None:
+        """Wait until promoted by ``admit`` signal, cancelled, or fallback expires."""
+        if workflow.patched(_ADMISSION_SIGNAL_PATCH):
+            if self.admitted:
+                self.admitted = False
+                return
+            try:
+                await workflow.wait_condition(
+                    lambda: self.cancel_requested or self.admitted,
+                    timeout=_QUEUE_FALLBACK_PAUSE,
+                )
+            except TimeoutError:
+                pass
+            self.admitted = False
+        else:
+            await self._wait(_QUEUE_PAUSE)
 
     async def _watch(self, input: AgentFixWatchInput) -> Observation:
         """Watch the engine until something changes."""
@@ -234,7 +262,11 @@ class AgentFixWorkflow:
         await workflow.execute_activity(
             "close_agent_fix_run",
             AgentFixCloseInput(
-                fix_run_id=input.fix_run_id, state=state, code=code, message=message
+                fix_run_id=input.fix_run_id,
+                state=state,
+                code=code,
+                message=message,
+                segment=input.segment,
             ),
             task_queue=QUEUE_RUNNER,
             start_to_close_timeout=timedelta(minutes=1),
