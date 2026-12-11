@@ -44,6 +44,7 @@ from tracer.utils.skill_files_read import (
     file_attributes_as_sent,
     nonspan_attributes,
     nonspan_attributes_as_sent,
+    reserved,
     reserved_keys,
     sanitize_skill_files_read,
     stored_events,
@@ -69,6 +70,27 @@ def test_namespace_is_allowlisted_without_changing_other_attributes():
     }
     result = sanitize_skill_files_read({**load, **evidence, **unknown})
     assert result == {**load, **evidence}
+
+
+# COPY drops NUL characters from jsonb keys, so each of these is stored inside
+# the namespace and is matched as it is stored.
+NUL_SPLIT_KEYS = [
+    "fi.skill.files\x00_read.path",
+    "\x00fi.skill.files_read.ordinal",
+    "fi.skill.files_read\x00",
+]
+
+
+@pytest.mark.parametrize("key", NUL_SPLIT_KEYS)
+def test_a_key_split_by_nul_characters_is_matched_as_stored(key):
+    assert reserved(key)
+    attributes = {key: PATHS[0], "normal": "kept"}
+    assert sanitize_skill_files_read(attributes) == {"normal": "kept"}
+
+
+def test_a_container_key_split_by_nul_characters_is_checked():
+    attributes = {"fi.sk\x00ill": {"files_read": {"path": PATHS[0]}, "other": 1}}
+    assert sanitize_skill_files_read(attributes) == {"fi.sk\x00ill": {"other": 1}}
 
 
 @pytest.mark.parametrize(

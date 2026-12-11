@@ -28,9 +28,11 @@ RESERVED_KEY_MESSAGE = "Skill file-read evidence keys cannot be requested."
 
 
 def reserved(key: Any) -> bool:
-    return isinstance(key, str) and (
-        key == "fi.skill.files_read" or key.startswith(PREFIX)
-    )
+    if not isinstance(key, str):
+        return False
+    # COPY drops NUL characters from jsonb keys: match a key as it is stored.
+    key = key.replace("\x00", "")
+    return key == "fi.skill.files_read" or key.startswith(PREFIX)
 
 
 # The exact keys that hold the evidence namespace as a nested value: a stored
@@ -65,7 +67,8 @@ def _without_file_evidence(attributes, prefix=""):
     from what it reads as, so no earlier copy of a value stays."""
     result = attributes
     for key, value in attributes.items():
-        path = f"{prefix}{key}"
+        # As stored: a container key split by NUL characters is still one.
+        path = f"{prefix}{key}".replace("\x00", "")
         if path in CONTAINER_KEYS and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
             cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
