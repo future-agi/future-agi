@@ -219,8 +219,7 @@ def test_graph_socket_null_workspace_project_without_default_workspace():
         )
         owner_ws = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/graphs/?token={quote(owner_token, safe='')}"
-            f"&organization_id={org.pk}",
+            f"/ws/graphs/?token={quote(owner_token, safe='')}&organization_id={org.pk}",
         )
         try:
             assert (await member_ws.connect(timeout=10))[0] is True
@@ -342,8 +341,7 @@ def test_simulation_socket_scopes_run_test_by_workspace():
 
     async def run():
         path = (
-            f"/ws/simulation-updates/?test_id={run_test_b.pk}"
-            f"&organization_id={org.pk}"
+            f"/ws/simulation-updates/?test_id={run_test_b.pk}&organization_id={org.pk}"
         )
         denied = WebsocketCommunicator(APPLICATION, path, subprotocols=_offer(token_a))
         spoofed = WebsocketCommunicator(
@@ -455,8 +453,7 @@ def test_simulation_socket_closes_when_workspace_seat_revoked(settings):
 
     async def run():
         path = (
-            f"/ws/simulation-updates/?test_id={run_test_b.pk}"
-            f"&organization_id={org.pk}"
+            f"/ws/simulation-updates/?test_id={run_test_b.pk}&organization_id={org.pk}"
         )
         member_ws = WebsocketCommunicator(
             APPLICATION, path, subprotocols=_offer(token_b)
