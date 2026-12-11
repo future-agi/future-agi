@@ -141,7 +141,9 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
             if not accepts_any:
                 unexpected_keys = sorted(set(inputs.keys()) - set(accepted))
                 if unexpected_keys:
-                    provided = f"Unexpected keys provided: {', '.join(unexpected_keys)}."
+                    provided = (
+                        f"Unexpected keys provided: {', '.join(unexpected_keys)}."
+                    )
                     if named:
                         message = f"{provided} Accepted keys are: {', '.join(named)}"
                     else:
