@@ -142,6 +142,12 @@ WRITERS = {
     "simulate/services/evaluation_denials.py::record_evaluation_denial": Filed(
         GRADES, "the grader's outcome when grading is refused for usage or credits"
     ),
+    "simulate/utils/processing_outcomes.py::record_missing_eval_input": Filed(
+        GRADES,
+        "the grader's outcome when an eval's input is empty: a not-graded row "
+        "through store_eval_row, so a harness result keeps its place; "
+        "dispatched as the graders above",
+    ),
     "simulate/services/alk_simulate_ingestion.py::_apply_harness_evaluation_outputs": Filed(
         GRADES, "the harness's own verdicts, arriving with the call's result"
     ),
