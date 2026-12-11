@@ -582,11 +582,14 @@ _ROUTER_HOLDER: list[ConnectorToolRouter | None] = [None]
 
 
 def get_connector_tool_router() -> ConnectorToolRouter:
-    if _ROUTER_HOLDER[0] is not None:
-        return _ROUTER_HOLDER[0]
+    router = _ROUTER_HOLDER[0]
+    if router is not None:
+        return router
     with _ROUTER_LOCK:
-        if _ROUTER_HOLDER[0] is None:
+        router = _ROUTER_HOLDER[0]
+        if router is None:
             with gzip.open(INDEX_PATH, "rb") as gz:
                 payload = json.loads(gz.read().decode("utf-8"))
-            _ROUTER_HOLDER[0] = ConnectorToolRouter(payload)
-        return _ROUTER_HOLDER[0]
+            router = ConnectorToolRouter(payload)
+            _ROUTER_HOLDER[0] = router
+        return router
