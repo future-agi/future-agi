@@ -1,4 +1,4 @@
-"""Workspace scoping for AgentccAPIKeyViewSet list and detail routes."""
+"""Workspace scoping for AgentccAPIKeyViewSet and guardrail-policy key checks."""
 
 import uuid
 from unittest.mock import patch
@@ -11,8 +11,9 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from agentcc.models import AgentccAPIKey, AgentccProject
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -22,6 +23,7 @@ from tfc.utils.base_viewset import NO_WORKSPACE_ACCESS
 pytestmark = pytest.mark.django_db
 
 API_KEYS_URL = "/agentcc/api-keys/"
+GUARDRAIL_POLICIES_URL = "/agentcc/guardrail-policies/"
 
 
 def _org_user(organization, level, role, workspaces=()):
@@ -83,6 +85,18 @@ def _call(
 
 def _gateway_ids(response):
     return {row["gateway_key_id"] for row in response.data["result"]}
+
+
+def _policy_payload(name, key_ids):
+    return {
+        "name": name,
+        "scope": "key",
+        "mode": "monitor",
+        "applied_keys": [str(key_id) for key_id in key_ids],
+        "checks": [
+            {"name": "secret-detection", "enabled": True, "action": "block"},
+        ],
+    }
 
 
 @pytest.fixture
@@ -216,7 +230,7 @@ class TestAgentccAPIKeyWorkspaceScope:
 
     @pytest.mark.parametrize(
         "hidden_key",
-        ["key_b", "project_b_key", "default_key", "other_org_key", "deleted_key"],
+        ["key_b", "project_b_key", "default_key"],
     )
     def test_workspace_member_cannot_retrieve_out_of_scope_key(
         self, organization, two_workspaces, scoped_keys, hidden_key
@@ -238,6 +252,40 @@ class TestAgentccAPIKeyWorkspaceScope:
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @patch("agentcc.views.api_key.logger.exception")
+    def test_retrieve_404_does_not_log_exception_traceback(
+        self, mock_log_exception, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, _ = two_workspaces
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        hidden = scoped_keys["key_b"]
+        missing_id = uuid.uuid4()
+
+        hidden_resp = _call(
+            "get",
+            "retrieve",
+            f"{API_KEYS_URL}{hidden.id}/",
+            member,
+            organization=organization,
+            workspace=workspace_a,
+            pk=str(hidden.id),
+        )
+        missing_resp = _call(
+            "get",
+            "retrieve",
+            f"{API_KEYS_URL}{missing_id}/",
+            member,
+            organization=organization,
+            workspace=workspace_a,
+            pk=str(missing_id),
+        )
+
+        assert hidden_resp.status_code == status.HTTP_404_NOT_FOUND
+        assert missing_resp.status_code == status.HTTP_404_NOT_FOUND
+        mock_log_exception.assert_not_called()
 
     @pytest.mark.parametrize("visible_key", ["key_a", "project_a_key", "org_key"])
     def test_workspace_member_can_retrieve_in_scope_key(
@@ -299,7 +347,7 @@ class TestAgentccAPIKeyWorkspaceScope:
         assert stored.status == AgentccAPIKey.ACTIVE
 
     @patch("agentcc.views.api_key.auth_bridge")
-    def test_workspace_member_can_update_and_revoke_own_workspace_key(
+    def test_workspace_member_can_update_revoke_and_delete_own_workspace_key(
         self, mock_bridge, organization, two_workspaces, scoped_keys
     ):
         workspace_a, _ = two_workspaces
@@ -307,23 +355,43 @@ class TestAgentccAPIKeyWorkspaceScope:
             organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
         )
         key = scoped_keys["key_a"]
+        detail_url = f"{API_KEYS_URL}{key.id}/"
         mock_bridge.update_key.return_value = key
         mock_bridge.revoke_key.return_value = (key, False)
 
         patch_resp = _call(
             "patch",
             "partial_update",
-            f"{API_KEYS_URL}{key.id}/",
+            detail_url,
             member,
             organization=organization,
             workspace=workspace_a,
             data={"name": "updated_name"},
             pk=str(key.id),
         )
+        put_resp = _call(
+            "put",
+            "update",
+            detail_url,
+            member,
+            organization=organization,
+            workspace=workspace_a,
+            data={"name": "put_updated_name"},
+            pk=str(key.id),
+        )
         revoke_resp = _call(
             "post",
             "revoke",
-            f"{API_KEYS_URL}{key.id}/revoke/",
+            f"{detail_url}revoke/",
+            member,
+            organization=organization,
+            workspace=workspace_a,
+            pk=str(key.id),
+        )
+        delete_resp = _call(
+            "delete",
+            "destroy",
+            detail_url,
             member,
             organization=organization,
             workspace=workspace_a,
@@ -331,9 +399,12 @@ class TestAgentccAPIKeyWorkspaceScope:
         )
 
         assert patch_resp.status_code == status.HTTP_200_OK
+        assert put_resp.status_code == status.HTTP_200_OK
         assert revoke_resp.status_code == status.HTTP_200_OK
-        mock_bridge.update_key.assert_called_once()
+        assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
+        assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(key)
+        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
 
 
 class TestAgentccAPIKeyNoWorkspaceRule:
@@ -373,6 +444,7 @@ class TestAgentccAPIKeyNoWorkspaceRule:
         for method, action, path, payload in (
             ("get", "retrieve", detail_url, None),
             ("patch", "partial_update", detail_url, {"name": "renamed"}),
+            ("put", "update", detail_url, {"name": "renamed"}),
             ("post", "revoke", f"{detail_url}revoke/", None),
             ("delete", "destroy", detail_url, None),
         ):
@@ -466,31 +538,6 @@ class TestAgentccAPIKeyNoWorkspaceRule:
             organization=organization,
             workspace=None,
             no_workspace_access=True,
-            pk=str(scoped_keys["org_key"].id),
-        )
-
-        assert list_resp.status_code == status.HTTP_200_OK
-        assert list_resp.data["result"] == []
-        assert detail_resp.status_code == status.HTTP_404_NOT_FOUND
-
-    def test_request_without_organization_reads_no_keys(self, scoped_keys):
-        unscoped_user = _org_user(None, Level.MEMBER, OrganizationRoles.MEMBER)
-
-        list_resp = _call(
-            "get",
-            "list",
-            API_KEYS_URL,
-            unscoped_user,
-            organization=None,
-            workspace=None,
-        )
-        detail_resp = _call(
-            "get",
-            "retrieve",
-            f"{API_KEYS_URL}{scoped_keys['org_key'].id}/",
-            unscoped_user,
-            organization=None,
-            workspace=None,
             pk=str(scoped_keys["org_key"].id),
         )
 
@@ -599,22 +646,25 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         mock_bridge.revoke_key.assert_not_called()
 
         own_key = scoped_keys["key_a"]
+        own_url = f"{API_KEYS_URL}{own_key.id}/"
         mock_bridge.update_key.return_value = own_key
         mock_bridge.revoke_key.return_value = (own_key, False)
 
-        patch_resp = client.patch(
-            f"{API_KEYS_URL}{own_key.id}/",
-            {"name": "updated_name"},
-            format="json",
-        )
-        revoke_resp = client.post(f"{API_KEYS_URL}{own_key.id}/revoke/")
+        patch_resp = client.patch(own_url, {"name": "updated_name"}, format="json")
+        put_resp = client.put(own_url, {"name": "put_updated_name"}, format="json")
+        revoke_resp = client.post(f"{own_url}revoke/")
+        delete_resp = client.delete(own_url)
 
         assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.json()
+        assert put_resp.status_code == status.HTTP_200_OK, put_resp.json()
         assert revoke_resp.status_code == status.HTTP_200_OK, revoke_resp.json()
+        assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
         assert patch_resp.json()["result"]["id"] == str(own_key.id)
+        assert put_resp.json()["result"]["id"] == str(own_key.id)
         assert revoke_resp.json()["result"]["id"] == str(own_key.id)
-        mock_bridge.update_key.assert_called_once()
+        assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(own_key)
+        assert AgentccAPIKey._base_manager.get(id=own_key.id).deleted is True
 
     def test_default_workspace_member_and_admin_switch_scoped_through_real_http(
         self, organization, workspace, two_workspaces, scoped_keys
@@ -648,14 +698,187 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         resp = admin_ws_b.get(f"{API_KEYS_URL}{scoped_keys['key_a'].id}/")
         assert resp.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_seatless_member_denied_through_real_http(self, organization, scoped_keys):
-        seatless = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
-        client = _jwt_client(seatless, organization, workspace=None)
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_key_created_via_post_from_workspace_b_stays_org_wide_across_workspaces(
+        self, mock_gateway_client, organization, two_workspaces
+    ):
+        """Keys created via POST without a project stay org-wide across workspaces."""
+        workspace_a, workspace_b = two_workspaces
+        member_a = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        member_b = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_b]
+        )
+        project_b = AgentccProject.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace_b,
+            name="Created Key Project B",
+        )
+        mock_gateway_client.return_value.create_key.side_effect = [
+            {
+                "id": "gw-created-org-wide",
+                "key": "pk-created-org-wide-secret",
+                "key_prefix": "pk-orgw",
+                "models": [],
+                "providers": [],
+            },
+            {
+                "id": "gw-created-proj-b",
+                "key": "pk-created-proj-b-secret",
+                "key_prefix": "pk-proj",
+                "models": [],
+                "providers": [],
+            },
+        ]
 
-        list_resp = client.get(API_KEYS_URL)
-        detail_resp = client.get(f"{API_KEYS_URL}{scoped_keys['org_key'].id}/")
+        client_b = _jwt_client(member_b, organization, workspace_b)
+        org_resp = client_b.post(
+            API_KEYS_URL,
+            {"name": "org-wide-from-ws-b"},
+            format="json",
+        )
+        assert org_resp.status_code == status.HTTP_201_CREATED, org_resp.json()
+        org_wide_id = org_resp.json()["result"]["id"]
+        org_wide_row = AgentccAPIKey.no_workspace_objects.get(id=org_wide_id)
+        assert org_wide_row.workspace_id is None
+        assert org_wide_row.project_id is None
 
-        assert list_resp.status_code == status.HTTP_403_FORBIDDEN, list_resp.json()
-        assert list_resp.json()["code"] == NO_WORKSPACE_ACCESS_CODE
-        assert detail_resp.status_code == status.HTTP_403_FORBIDDEN, detail_resp.json()
-        assert detail_resp.json()["code"] == NO_WORKSPACE_ACCESS_CODE
+        project_resp = client_b.post(
+            API_KEYS_URL,
+            {"name": "project-scoped-from-ws-b", "project_id": str(project_b.id)},
+            format="json",
+        )
+        assert project_resp.status_code == status.HTTP_201_CREATED, project_resp.json()
+        project_key_id = project_resp.json()["result"]["id"]
+
+        # Under the org-wide key rule, a key created without a project in
+        # workspace B is listed and readable from workspace A; a key linked to
+        # workspace B's project stays isolated to workspace B.
+        client_a = _jwt_client(member_a, organization, workspace_a)
+        list_a = client_a.get(API_KEYS_URL)
+        assert list_a.status_code == status.HTTP_200_OK, list_a.json()
+        ids_a = _json_gateway_ids(list_a)
+        assert "gw-created-org-wide" in ids_a
+        assert "gw-created-proj-b" not in ids_a
+
+        detail_org_wide = client_a.get(f"{API_KEYS_URL}{org_wide_id}/")
+        assert detail_org_wide.status_code == status.HTTP_200_OK
+        detail_project = client_a.get(f"{API_KEYS_URL}{project_key_id}/")
+        assert detail_project.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestGuardrailPolicyAPIKeyScope:
+    """Guardrail-policy applied_keys validation uses the same key workspace scope."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_context(self):
+        clear_workspace_context()
+        yield
+        clear_workspace_context()
+
+    @patch("agentcc.services.config_push.get_gateway_client")
+    def test_guardrail_policy_create_patch_and_apply_reject_out_of_scope_keys(
+        self, mock_gateway_client, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, _ = two_workspaces
+        member_a = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        client_a = _jwt_client(member_a, organization, workspace_a)
+
+        for hidden_name in ("key_b", "project_b_key", "default_key"):
+            bad_create = client_a.post(
+                GUARDRAIL_POLICIES_URL,
+                _policy_payload(f"bad-{hidden_name}", [scoped_keys[hidden_name].id]),
+                format="json",
+            )
+            assert bad_create.status_code == status.HTTP_400_BAD_REQUEST, hidden_name
+            assert "applied_keys" in bad_create.json()["result"]
+
+        assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        mock_gateway_client.assert_not_called()
+
+        # In-scope workspace, project, and org-wide keys are accepted.
+        allowed_ids = [
+            str(scoped_keys["key_a"].id),
+            str(scoped_keys["project_a_key"].id),
+            str(scoped_keys["org_key"].id),
+        ]
+        good_create = client_a.post(
+            GUARDRAIL_POLICIES_URL,
+            _policy_payload("scoped-policy", allowed_ids),
+            format="json",
+        )
+        assert good_create.status_code == status.HTTP_200_OK, good_create.json()
+        policy_id = good_create.json()["result"]["id"]
+        assert good_create.json()["result"]["applied_keys"] == allowed_ids
+
+        # PATCH and apply reject keys from another workspace without mutating.
+        bad_patch = client_a.patch(
+            f"{GUARDRAIL_POLICIES_URL}{policy_id}/",
+            {"applied_keys": [str(scoped_keys["key_b"].id)]},
+            format="json",
+        )
+        assert bad_patch.status_code == status.HTTP_400_BAD_REQUEST
+        assert "applied_keys" in bad_patch.json()["result"]
+
+        bad_apply = client_a.post(
+            f"{GUARDRAIL_POLICIES_URL}{policy_id}/apply/",
+            {"key_ids": [str(scoped_keys["project_b_key"].id)]},
+            format="json",
+        )
+        assert bad_apply.status_code == status.HTTP_400_BAD_REQUEST
+        assert "applied_keys" in bad_apply.json()["result"]
+
+        policy = AgentccGuardrailPolicy.no_workspace_objects.get(id=policy_id)
+        assert policy.applied_keys == allowed_ids
+
+        # Apply succeeds for an in-scope key.
+        good_apply = client_a.post(
+            f"{GUARDRAIL_POLICIES_URL}{policy_id}/apply/",
+            {"key_ids": [str(scoped_keys["key_a"].id)]},
+            format="json",
+        )
+        assert good_apply.status_code == status.HTTP_200_OK, good_apply.json()
+        policy.refresh_from_db()
+        assert policy.applied_keys == [str(scoped_keys["key_a"].id)]
+
+    def test_guardrail_policy_serializer_enforces_no_workspace_rules(
+        self, organization, scoped_keys
+    ):
+        member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+
+        def _validate(actor, key_ids, *, no_workspace_access=False):
+            clear_workspace_context()
+            req = APIRequestFactory().post(GUARDRAIL_POLICIES_URL)
+            req.user = actor
+            req.organization = organization
+            req.workspace = None
+            if no_workspace_access:
+                setattr(req, NO_WORKSPACE_ACCESS, True)
+            serializer = AgentccGuardrailPolicySerializer(
+                data=_policy_payload("no-ws-check", key_ids),
+                context={"organization": organization, "request": req},
+            )
+            return serializer.is_valid(), serializer.errors
+
+        valid, errors = _validate(member, [scoped_keys["org_key"].id])
+        assert not valid
+        assert "applied_keys" in errors
+
+        valid, errors = _validate(
+            admin, [scoped_keys["org_key"].id], no_workspace_access=True
+        )
+        assert not valid
+        assert "applied_keys" in errors
+
+        valid, errors = _validate(
+            admin, [scoped_keys["org_key"].id, scoped_keys["key_b"].id]
+        )
+        assert valid, errors

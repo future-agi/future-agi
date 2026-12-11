@@ -12,6 +12,7 @@ from agentcc.guardrail_config_validation import (
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     SENSITIVE_KEYS,
@@ -120,14 +121,15 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             elif parsed not in normalized:
                 normalized.append(parsed)
         org = self.context.get("organization")
+        request = self.context.get("request")
         known = set()
         if org is not None and normalized:
-            known = {
-                str(key_id)
-                for key_id in AgentccAPIKey.no_workspace_objects.filter(
-                    organization=org, deleted=False, id__in=normalized
-                ).values_list("id", flat=True)
-            }
+            keys = AgentccAPIKey.no_workspace_objects.filter(
+                organization=org, deleted=False, id__in=normalized
+            )
+            if request is not None:
+                keys = scope_api_keys_for_request(keys, request)
+            known = {str(key_id) for key_id in keys.values_list("id", flat=True)}
         invalid = malformed + [key_id for key_id in normalized if key_id not in known]
         if invalid:
             raise serializers.ValidationError(
