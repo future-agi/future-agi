@@ -609,6 +609,7 @@ class _UnionRead:
 
         self.fetched = []
         self.evidence = []
+        self.memo: dict = {}
         keys_by_field = dict(keys_by_field)
 
         def fetch(project_ids, metric_name, metric_type, **kwargs):
@@ -769,6 +770,70 @@ def test_the_union_read_reads_nothing_where_no_field_would_read_evidence(
     )
 
     assert len(fake.fetched) == 2
+    assert fake.evidence == []
+
+
+def _union_in_organization(monkeypatch, organization_has_calls):
+    from simulate.utils import recording_visibility
+
+    monkeypatch.setattr(
+        recording_visibility, "organization_has_calls", organization_has_calls
+    )
+    fake = _UnionRead(monkeypatch, KEYS)
+    ai_filter._read_union_recording_evidence(
+        [PROJECT_ID],
+        TWO_ATTRIBUTES,
+        deadline=ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS),
+        organization=SimpleNamespace(id="organization"),
+        recording_memo=fake.memo,
+    )
+    return fake
+
+
+def test_the_union_read_collects_nothing_in_an_organization_with_no_run(
+    monkeypatch,
+):
+    # Fails where the fields are collected whatever the organization holds:
+    # with no run or hosted job a field's check reads evidence only where a
+    # value names a link, so each field reads its own, none twice.
+    asked = []
+
+    def no_run(organization, memo=None):
+        asked.append(memo)
+        return False
+
+    fake = _union_in_organization(monkeypatch, no_run)
+
+    assert fake.fetched == []
+    assert fake.evidence == []
+    # Asked once, with the request's memo, where a field's own check finds it.
+    (memo,) = asked
+    assert memo is fake.memo
+
+
+def test_the_union_read_collects_where_the_organization_has_a_run(monkeypatch):
+    # Fails where the collecting is left out for an organization with a run:
+    # its fields are collected and their evidence read in one statement.
+    fake = _union_in_organization(monkeypatch, lambda organization, memo=None: True)
+
+    assert [read[0] for read in fake.fetched] == ["final_status", "review_status"]
+    (read,) = fake.evidence
+    assert read["keys"] == [("p", "t1"), ("p", "t2"), ("p", "t3")]
+
+
+def test_the_union_read_is_left_out_where_the_organization_lookup_fails(
+    monkeypatch,
+):
+    # A failed lookup refuses nothing here: the union is left out, and each
+    # field's own check asks it again and refuses where it needs a verdict.
+    from tracer.services import simulation_recordings
+
+    def lookup_fails(organization, memo=None):
+        raise simulation_recordings.RecordingLookupUnavailable("lookup")
+
+    fake = _union_in_organization(monkeypatch, lookup_fails)
+
+    assert fake.fetched == []
     assert fake.evidence == []
 
 

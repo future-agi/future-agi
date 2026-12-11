@@ -505,13 +505,16 @@ def _read_union_recording_evidence(
     fields the model asked for together, in one turn. A recording check costs
     one evidence statement, whatever its size, and a field whose traces the
     shared memo does not hold sends its own; two such statements can overrun
-    the request wall. So, with two or more custom attributes asked:
+    the request wall. So, with two or more custom attributes asked, in an
+    organization where a check reads evidence whatever its values name (it
+    has any simulation run or hosted job, or is unknown: ``spans_may_link_a_call``
+    asked of no span, the organization lookup kept in the request's memo):
 
     1. Collect. Each is read as it will be (``_fetch_trace_field_values``),
        but its recording check only adds the trace keys it would read evidence
        for to a set (``recording_keys_sink``) and its values are discarded.
        Its attribute statements run twice in all, once here and once in the
-       read that follows, at some tens of milliseconds each. Every value that
+       read that follows. Every value that
        holds a URL is left out here, so this read never stops at a page the
        later one stops at for a kept URL: it walks the same pages in the same
        order and may walk further ones, so it sees every trace the later read
@@ -530,6 +533,12 @@ def _read_union_recording_evidence(
     in it and sends no statement. A key the memo does not hold (the data
     changed between the reads, or the collecting read stopped sooner) is read
     by the field itself, as before.
+
+    Elsewhere the union is left out, and no attribute statement runs twice: a
+    field's check then reads evidence only where one of its values names a
+    link or a row's span has a resource mark, and each field reads its own,
+    as before. A lookup that fails leaves the union out too: each field's own
+    check asks it again and refuses where it needs a verdict.
 
     The read's page budget (``EVIDENCE_PAGE_ROWS``) is judged over the union's
     pool: where every field's traces together exceed it, the largest are set
@@ -563,6 +572,14 @@ def _read_union_recording_evidence(
         ReadDeadlineExceeded,
     )
 
+    try:
+        # Asked of no span: whether the organization has any run or hosted
+        # job, or is unknown (kept in the request's memo).
+        if not recordings.spans_may_link_a_call(organization, [], recording_memo):
+            return
+    except recordings.RecordingLookupUnavailable:
+        logger.warning("smart_filter_union_lookup_unavailable")
+        return
     keys: set[tuple[str, str]] = set()
     for metric_name, metric_type, search_query in attribute_reads:
         try:

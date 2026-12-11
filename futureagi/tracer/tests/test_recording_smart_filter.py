@@ -690,6 +690,60 @@ def test_the_union_read_sets_aside_by_the_page_budget_of_every_fields_traces(
     assert isinstance(entries[seeded.trace_ids["third"]], tuple)
 
 
+# --- An organization with no run ----------------------------------------------------
+
+
+def record_collecting_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record the attribute each collecting value read (one given
+    ``recording_keys_sink``) reads, in order."""
+    collected: list[str] = []
+    fetch = ai_filter._fetch_trace_field_values
+
+    def recorded(project_ids: Any, metric_name: str, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("recording_keys_sink") is not None:
+            collected.append(metric_name)
+        return fetch(project_ids, metric_name, *args, **kwargs)
+
+    monkeypatch.setattr(ai_filter, "_fetch_trace_field_values", recorded)
+    return collected
+
+
+def test_fields_in_an_organization_with_no_run_are_not_collected_first(
+    auth_client, seeded, organization, workspace, grounding, monkeypatch
+):
+    # Fails where the fields are collected whatever the organization holds:
+    # with no run or hosted job and no value naming a link no check reads
+    # evidence, so collecting first would only run each attribute statement
+    # twice.
+    recording, link = recording_url("plain"), link_url("plain")
+    seed_trace(seeded, "plain", {RECORDINGS_KEY: [recording], LINKS_KEY: [link]})
+    faults = install_faults(monkeypatch)
+    collected = record_collecting_reads(monkeypatch)
+
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY, LINKS_KEY)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert_complete(grounding)
+    assert grounding.refusals == []
+    # No check reads evidence: every value is served, its URL included.
+    assert grounding.values == {RECORDINGS_KEY: [recording], LINKS_KEY: [link]}
+    assert collected == []
+    assert faults.sent == []
+
+    # Twin, which fails where the collecting is left out for an organization
+    # with a run: a check then reads evidence whatever its values name, so both
+    # fields are collected first and the evidence of their one trace is read in
+    # one statement. The trace links no call, so its values are served as
+    # before.
+    linked_call(organization, workspace, "full")
+    response = grounding.ask(auth_client, seeded, RECORDINGS_KEY, LINKS_KEY)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert grounding.values == {RECORDINGS_KEY: [recording], LINKS_KEY: [link]}
+    assert len(collected) == 2
+    assert evidence_reads(faults) == [{seeded.trace_ids["plain"]}]
+
+
 # --- A failed read is not kept as a verdict -----------------------------------------
 
 

@@ -325,6 +325,29 @@ def test_a_selector_with_a_sink_collects_nothing_where_no_check_would_read(
     assert reads == []
 
 
+def test_a_selector_with_a_sink_collects_the_keys_of_resource_marked_rows(
+    monkeypatch,
+):
+    # Guard: where a row's span has a resource mark the check reads evidence
+    # whatever the organization holds and its values name, so a collecting
+    # selector collects the row's key and withholds it, and reads no evidence.
+    reads = stand_in_recordings(monkeypatch, links_a_call=False)
+    sink: set[tuple[str, str]] = set()
+    selector = AttributeReadSelector(
+        executor=SimpleNamespace(), wall_timeout_ms=4000, recording_keys_sink=sink
+    )
+    selector._begin_operation()
+
+    withheld = selector._withheld_trace_keys(
+        [{"key": "a"}], [("project", "one")], resource_marked=True
+    )
+
+    assert sink == {("project", "one")}
+    assert withheld == {("project", "one")}
+    assert reads == []
+    assert selector._values_unverified is False
+
+
 def test_a_selector_with_no_sink_reads_its_evidence_as_before(monkeypatch):
     # The default is unchanged: no sink, and the check reads the evidence of its
     # keys (here it fails, so no verdict: the values are unverified).
