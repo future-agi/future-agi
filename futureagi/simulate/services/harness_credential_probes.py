@@ -533,8 +533,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
     ),
 }
 
-# Model providers: when code reads several of their keys via nullable env lookups
-# (such as JS/TS ``process.env``), supplying any one satisfies the choice.
+# Model providers: supplying one detected key satisfies a multi-provider nullable OR
+# choice (e.g. JS/TS ``process.env``) and waives a required Vertex ADC file.
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
     for name in ("openai", "anthropic", "gemini", "agentcc")

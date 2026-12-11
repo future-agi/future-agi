@@ -26,6 +26,7 @@ export const OVERVIEW_COPY = {
     imageDigest: "Image digest",
     inspected: "Inspected",
     runtime: "Runtime",
+    suppliedArtifacts: "Supplied artifacts",
     reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
@@ -221,6 +222,10 @@ export const ENV_SHAPE = PropTypes.shape({
     digest: PropTypes.string,
     runtime: PropTypes.string,
     inspectedAt: PropTypes.string,
+    artifactSources: PropTypes.shape({
+      tables: PropTypes.string,
+      tools: PropTypes.string,
+    }),
   }),
   benchmarkRelease: PropTypes.object,
   upstreamUpdate: PropTypes.object,

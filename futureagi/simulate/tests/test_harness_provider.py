@@ -989,6 +989,603 @@ def test_daytona_launch_guard_rejects_missing_detected_vertex_file():
     assert "upload GOOGLE_APPLICATION_CREDENTIALS JSON" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("off_value", ["false", "0", "no", " FALSE "])
+@pytest.mark.parametrize("channel", ["environment_values", "credential_values"])
+def test_launch_guard_waives_vertex_file_when_vertex_is_off(off_value, channel):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    values = None
+    if channel == "environment_values":
+        payload["source"]["environment_values"] = {
+            "GOOGLE_GENAI_USE_VERTEXAI": off_value
+        }
+    else:
+        values = {"GOOGLE_GENAI_USE_VERTEXAI": off_value}
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+    ):
+        analysis = _validate_required_credential_files(
+            SimpleNamespace(), payload, values=values
+        )
+
+    assert analysis == ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7)
+
+
+def test_launch_guard_ignores_lowercase_vertex_key():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(
+            SimpleNamespace(),
+            payload,
+            values={"google_genai_use_vertexai": "false"},
+        )
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
+
+
+@pytest.mark.parametrize("on_value", ["true", "1", ""])
+def test_launch_guard_still_requires_vertex_file_when_vertex_is_on(on_value):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(
+            SimpleNamespace(),
+            payload,
+            values={"GOOGLE_GENAI_USE_VERTEXAI": on_value},
+        )
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
+
+
+def test_preflight_ready_without_vertex_file_when_vertex_is_off():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "false"}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    assert response.data["credential_files"] == []
+    assert not any(
+        item.get("kind") == "file"
+        for item in response.data["credentials"]["requirements"]
+    )
+    file_check = next(
+        c for c in response.data["checks"] if c["id"] == "credential_files"
+    )
+    assert file_check["status"] == "skipped"
+
+
+def test_preflight_ready_when_connected_version_vault_turns_vertex_off():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    runtime = SimpleNamespace(
+        agent_version_id="ver-123",
+        source_kind="github",
+        credential_names=["GOOGLE_GENAI_USE_VERTEXAI", "OPENAI_API_KEY"],
+        credential_fingerprints={},
+        agent_payload={"connector": "auto", "config": {}},
+        preflight_report={},
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider._reused_build_runtime",
+            return_value=runtime,
+        ),
+        patch(
+            "simulate.services.harness_provider._with_reused_agent_names",
+            side_effect=lambda _rt, data: data,
+        ),
+        patch(
+            "simulate.services.harness_provider._check_connected_agent_keys",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.version_definition_id",
+            return_value="agent-123",
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value={
+                "GOOGLE_GENAI_USE_VERTEXAI": "false",
+                "OPENAI_API_KEY": "sk-stored",
+            },
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ) as probe_mock,
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    assert response.data["credential_files"] == []
+    file_check = next(
+        c for c in response.data["checks"] if c["id"] == "credential_files"
+    )
+    assert file_check["status"] == "skipped"
+    # Stored vault secrets must never be injected into the live credential probe.
+    probed_payload = probe_mock.call_args.args[0]
+    assert "OPENAI_API_KEY" not in (probed_payload.get("credential_values") or {})
+
+
+def test_preflight_skips_vault_read_when_scan_needs_no_adc_file():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    runtime = SimpleNamespace(
+        agent_version_id="ver-123",
+        source_kind="github",
+        credential_names=["OPENAI_API_KEY"],
+        credential_fingerprints={},
+        agent_payload={"connector": "auto", "config": {}},
+        preflight_report={},
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider._reused_build_runtime",
+            return_value=runtime,
+        ),
+        patch(
+            "simulate.services.harness_provider._with_reused_agent_names",
+            side_effect=lambda _rt, data: data,
+        ),
+        patch(
+            "simulate.services.harness_provider._check_connected_agent_keys",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.version_definition_id",
+            return_value="agent-123",
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+        ) as stored_mock,
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], [], 7),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    stored_mock.assert_not_called()
+
+
+def _secret_ref(name: str) -> dict[str, str]:
+    return {
+        "manager": "platform-vault",
+        "key": f"harness-agent-version:{name}",
+        "version": "1",
+        "purpose": "target_provider",
+    }
+
+
+@pytest.mark.parametrize(
+    (
+        "secret_refs",
+        "environment_values",
+        "required_api_keys",
+        "optional_api_keys",
+        "nullable_api_keys",
+        "waived",
+    ),
+    [
+        pytest.param(
+            {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            {},
+            [],
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            [],
+            True,
+            id="optional-model-key-via-secret-refs",
+        ),
+        pytest.param(
+            {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            {},
+            ["OPENAI_API_KEY"],
+            [],
+            [],
+            True,
+            id="required-model-key-via-secret-refs",
+        ),
+        pytest.param(
+            {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            {},
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            [],
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            True,
+            id="nullable-multi-llm-choice-waives-vertex",
+        ),
+        pytest.param(
+            {},
+            {"OPENAI_API_KEY": "sk-test"},
+            [],
+            ["OPENAI_API_KEY"],
+            [],
+            True,
+            id="model-key-via-environment-values",
+        ),
+        pytest.param(
+            {},
+            {},
+            [],
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            [],
+            False,
+            id="no-model-key-given",
+        ),
+        pytest.param(
+            {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            {},
+            [],
+            [],
+            [],
+            False,
+            id="model-key-not-read-by-code",
+        ),
+        pytest.param(
+            {"DEEPGRAM_API_KEY": _secret_ref("DEEPGRAM_API_KEY")},
+            {},
+            [],
+            ["DEEPGRAM_API_KEY"],
+            [],
+            False,
+            id="voice-key-does-not-waive-vertex",
+        ),
+    ],
+)
+def test_preflight_vertex_adc_waiver(
+    settings,
+    secret_refs,
+    environment_values,
+    required_api_keys,
+    optional_api_keys,
+    nullable_api_keys,
+    waived,
+):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    payload = _v1_payload()
+    if environment_values:
+        payload["source"]["environment_values"] = environment_values
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": secret_refs,
+    }
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=(
+            [],
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+            7,
+            required_api_keys,
+            optional_api_keys,
+            nullable_api_keys,
+        ),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is waived
+    file_check = next(
+        item for item in response.data["checks"] if item["id"] == "credential_files"
+    )
+    requirement = next(
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["environment_name"] == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+    )
+    if waived:
+        assert file_check["status"] == "skipped"
+        assert requirement["required"] is False
+        assert requirement["status"] == "optional"
+    else:
+        assert file_check["status"] == "failed"
+        assert file_check["missing"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+        assert requirement["required"] is True
+        assert requirement["status"] == "missing"
+    assert response.data["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+
+
+def test_preflight_vertex_off_and_other_llm_key_compose_cleanly(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+    }
+    payload["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "false"}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=(
+            [],
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+            7,
+            [],
+            ["OPENAI_API_KEY"],
+            [],
+        ),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    assert response.data["credential_files"] == []
+    file_check = next(
+        item for item in response.data["checks"] if item["id"] == "credential_files"
+    )
+    assert file_check["status"] == "skipped"
+
+
+@pytest.mark.parametrize(
+    ("secret_refs", "environment_values", "available_names"),
+    [
+        pytest.param(
+            {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            {},
+            (),
+            id="via-secret-refs",
+        ),
+        pytest.param(
+            {},
+            {"OPENAI_API_KEY": "sk-test"},
+            (),
+            id="via-environment-values",
+        ),
+        pytest.param(
+            {},
+            {},
+            ("OPENAI_API_KEY",),
+            id="via-available-names",
+        ),
+    ],
+)
+def test_launch_guard_accepts_vertex_source_when_a_read_model_key_is_given(
+    secret_refs, environment_values, available_names
+):
+    payload = _v1_payload()
+    if environment_values:
+        payload["source"]["environment_values"] = environment_values
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=(
+            [],
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+            7,
+            [],
+            ["OPENAI_API_KEY"],
+            [],
+        ),
+    ):
+        _validate_required_credential_files(
+            SimpleNamespace(), payload, available_names=available_names
+        )
+
+
+def test_launch_guard_still_rejects_vertex_source_without_a_model_key():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=(
+                [],
+                ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+                7,
+                [],
+                ["OPENAI_API_KEY"],
+                [],
+            ),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(SimpleNamespace(), payload)
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
+
+
+@pytest.mark.parametrize(
+    (
+        "required_api_keys",
+        "optional_api_keys",
+        "nullable_api_keys",
+        "expected_required",
+    ),
+    [
+        pytest.param(
+            [], ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"], [], [], id="optional-key"
+        ),
+        pytest.param(["OPENAI_API_KEY"], [], [], ["OPENAI_API_KEY"], id="required-key"),
+        pytest.param(
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            [],
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            ["OPENAI_API_KEY"],
+            id="nullable-multi-llm-choice",
+        ),
+    ],
+)
+def test_check_creation_credentials_omits_waived_vertex_file_from_required_names(
+    required_api_keys, optional_api_keys, nullable_api_keys, expected_required
+):
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        check_creation_credentials,
+    )
+
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+    }
+    submitted = SubmittedCredentials(
+        secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
+        provider_secrets={},
+    )
+    source_analysis = (
+        [],
+        ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        7,
+        required_api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[],
+    ):
+        result = check_creation_credentials(
+            SimpleNamespace(), payload, submitted, source_analysis
+        )
+
+    assert "GOOGLE_APPLICATION_CREDENTIALS_JSON" not in result.required_variable_names
+    assert result.required_variable_names == expected_required
+
+
+def test_check_creation_credentials_omits_vertex_file_when_vertex_is_off():
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        check_creation_credentials,
+    )
+
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    submitted = SubmittedCredentials(
+        secret_set=CredentialSet(env={"GOOGLE_GENAI_USE_VERTEXAI": "false"}),
+        provider_secrets={},
+    )
+    source_analysis = (
+        [],
+        ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        7,
+        [],
+        [],
+        [],
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[],
+    ):
+        result = check_creation_credentials(
+            SimpleNamespace(), payload, submitted, source_analysis
+        )
+
+    assert result.required_variable_names == []
+
+
+def test_check_creation_credentials_rejects_missing_vertex_file_without_model_key():
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        check_creation_credentials,
+    )
+
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    submitted = SubmittedCredentials(
+        secret_set=CredentialSet(),
+        provider_secrets={},
+    )
+    source_analysis = (
+        [],
+        ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        7,
+        [],
+        ["OPENAI_API_KEY"],
+        [],
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        check_creation_credentials(
+            SimpleNamespace(), payload, submitted, source_analysis
+        )
+
+    assert exc_info.value.code == "agent_preflight_failed"
+    assert exc_info.value.status_code == 422
+
+
 def test_auto_source_submission_does_not_require_unrelated_voice_credentials():
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}

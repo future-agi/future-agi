@@ -1336,6 +1336,9 @@ def _connector_credential_readiness(
     source_api_keys=(),
     optional_source_api_keys=(),
     nullable_source_api_keys=(),
+    *,
+    values: Mapping[str, Any] | None = None,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -1358,12 +1361,28 @@ def _connector_credential_readiness(
     detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
     missing = [] if remote else missing_provider_credentials(agent, detected)
     present = present_provider_aliases(agent)
-    required_files = set() if remote else set(required_credential_files)
-    missing.extend(sorted(required_files - present))
     provided = present | {
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
+    file_aliases = (
+        set()
+        if remote
+        else set(
+            _required_files_for(
+                payload,
+                required_credential_files,
+                values,
+                stored_secrets=stored_secrets,
+            )
+        )
+    )
+    required_files = _required_credential_files(
+        file_aliases,
+        [*source_api_keys, *optional_source_api_keys, *nullable_source_api_keys],
+        provided,
+    )
+    missing.extend(sorted(required_files - present))
     from simulate.services.harness_credential_probes import (
         LLM_API_KEYS,
         PROVIDER_PROBES,
@@ -1440,10 +1459,14 @@ def _connector_credential_readiness(
             "provider": "Google Vertex AI",
             "purpose": "Agent service-account credential file",
             "kind": "file",
-            "required": True,
-            "status": "configured" if alias in present else "missing",
+            "required": alias in required_files,
+            "status": (
+                "configured"
+                if alias in present
+                else ("missing" if alias in required_files else "optional")
+            ),
         }
-        for alias in sorted(required_files)
+        for alias in sorted(file_aliases)
     )
     requirements.extend(
         {
@@ -1492,6 +1515,7 @@ def _connector_credential_readiness(
         )
     return {
         "missing": [*missing, *api_missing],
+        "required_files": sorted(required_files),
         "report": {
             "scanned_files": scanned_files,
             "detected_connectors": detected if connector == "auto" else [connector],
@@ -1566,20 +1590,107 @@ def scan_parts(
     )
 
 
+_VERTEX_OFF = frozenset({"0", "false", "no", "off"})
+
+
+def _stored_secrets_for(runtime: Any) -> Callable[[], Mapping[str, Any]] | None:
+    """Deferred reader for a connected version's vault, called only if ADC gating needs it."""
+    if runtime is None or runtime.agent_version_id is None:
+        return None
+    version_id = runtime.agent_version_id
+
+    def _load() -> Mapping[str, Any]:
+        from simulate.services.harness_agent_versions import stored_version_values
+
+        return stored_version_values(version_id)
+
+    return _load
+
+
+def _required_files_for(
+    payload: Mapping[str, Any],
+    required_files: Iterable[str],
+    values: Mapping[str, Any] | None = None,
+    *,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+) -> list[str]:
+    """The scan's credential files, less Google ADC when GOOGLE_GENAI_USE_VERTEXAI is off."""
+    from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
+
+    files = list(required_files)
+    if TARGET_GOOGLE_ADC_ALIAS not in files:
+        return files
+    vault_secrets = stored_secrets() if callable(stored_secrets) else stored_secrets
+    # Precedence matches launch/version preflight: source.environment_values < vault < request credential_values.
+    configured_secrets = {
+        **(payload.get("source", {}).get("environment_values") or {}),
+        **(vault_secrets or {}),
+        **(payload.get("credential_values") or {} if values is None else values),
+    }
+    raw_vertex = configured_secrets.get("GOOGLE_GENAI_USE_VERTEXAI")
+    vertex = str(raw_vertex).strip().lower() if raw_vertex is not None else None
+    if vertex in _VERTEX_OFF:
+        return [f for f in files if f != TARGET_GOOGLE_ADC_ALIAS]
+    return files
+
+
+def _required_credential_files(file_aliases, source_api_keys, carried) -> set[str]:
+    """The scanned credential files a run must upload.
+
+    Heuristic (shortcut): waive the Vertex ADC file when the run carries a
+    model-provider key its code reads (required or optional). Multi-provider
+    repos commonly read fallback keys via nullable ``os.getenv`` alongside
+    Vertex and run on whichever provider is configured; a Vertex-primary repo
+    that also reads another provider's key (e.g. for embeddings) will pass
+    preflight under this waiver and fail at runtime if only that key is given.
+    """
+    from simulate.services.harness_credential_probes import LLM_API_KEYS
+    from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
+
+    detected_keys = {str(name).upper() for name in source_api_keys}
+    carried_keys = {str(name).upper() for name in carried}
+    if LLM_API_KEYS & detected_keys & carried_keys:
+        return set(file_aliases) - {TARGET_GOOGLE_ADC_ALIAS}
+    return set(file_aliases)
+
+
 def _validate_required_credential_files(
-    organization, payload, workspace_id=None, available_names=()
+    organization,
+    payload,
+    workspace_id=None,
+    available_names=(),
+    *,
+    values: Mapping[str, Any] | None = None,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
     analysis = _preflight_source_connectors(organization, payload, workspace_id)
-    required_files = scan_parts(analysis)[1]
+    (
+        _,
+        file_aliases,
+        _,
+        api_keys,
+        optional_api_keys,
+        nullable_api_keys,
+    ) = scan_parts(analysis)
     present = {
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
     }
-    missing = sorted(set(required_files) - present)
+    carried = present | {
+        str(name).upper()
+        for name in (payload["source"].get("environment_values") or {})
+    }
+    required = _required_credential_files(
+        file_aliases, [*api_keys, *optional_api_keys, *nullable_api_keys], carried
+    )
+    required = set(
+        _required_files_for(payload, required, values, stored_secrets=stored_secrets)
+    )
+    missing = sorted(required - present)
     if missing:
         raise HostedHarnessError(
             "credential_file_required",
@@ -1956,7 +2067,12 @@ def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> lis
 
 
 def run_preflight_checks(
-    organization, secret_payload, analysis=None, workspace_id=None
+    organization,
+    secret_payload,
+    analysis=None,
+    workspace_id=None,
+    *,
+    stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
 ):
     """The build preflight's checks of a payload; ``analysis`` (detected connectors,
     required files, scanned files) stands for scanning its source again.
@@ -1991,6 +2107,7 @@ def run_preflight_checks(
         api_keys,
         optional_api_keys,
         nullable_api_keys,
+        stored_secrets=stored_secrets,
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -1999,7 +2116,7 @@ def run_preflight_checks(
         source_error,
         scanned,
         secret_readiness["missing"],
-        required_files,
+        secret_readiness["required_files"],
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
@@ -2990,10 +3107,71 @@ class HostedHarnessProvider:
             request, organization, payload, data["idempotency_key"]
         )
 
+    def create_image_world_design(self, request, inspection) -> Response:
+        """Start a hosted design job from a reviewed `HarnessImageWorldInspection`."""
+        from simulate.models import HostedHarnessJob
+        from simulate.services.harness_image_worlds import (
+            bind_image_world_build,
+            claim_image_world_build,
+            release_image_world_claim,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        organization = request_organization(request)
+        if organization is None:
+            return Response(
+                build_error_envelope(
+                    "Organization not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            build = claim_image_world_build(
+                inspection,
+                name=request.validated_data.get("name"),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        if build.existing_job is not None:
+            return Response(
+                serialize_job(build.existing_job), status=status.HTTP_202_ACCEPTED
+            )
+        if build.payload is None:
+            release_image_world_claim(inspection)
+            return Response(
+                build_error_envelope(
+                    "Container image build payload was not prepared.",
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    code="build_payload_missing",
+                ),
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        try:
+            response = self._submit_design(
+                request, organization, build.payload, build.idempotency_key
+            )
+        except Exception:
+            release_image_world_claim(inspection)
+            raise
+        if response.status_code != status.HTTP_202_ACCEPTED:
+            release_image_world_claim(inspection)
+            return response
+        job_id = (response.data.get("job") or {}).get("job_id")
+        if job_id:
+            job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+            bind_image_world_build(inspection, job)
+        return response
+
     def continue_design(self, request, pk) -> Response:
         """Continue a design that stopped at an unanswered question or out of time, from its
         last checkpoint, as a new design job."""
+        from simulate.models import HostedHarnessJob
         from simulate.services.harness_designs import continued_payload
+        from simulate.services.harness_image_worlds import (
+            bind_image_world_build,
+            reclaim_image_world_build,
+            release_image_world_claim,
+        )
         from simulate.services.hosted_harness import HostedHarnessError
 
         organization = request_organization(request)
@@ -3007,11 +3185,29 @@ class HostedHarnessProvider:
             )
         try:
             payload = continued_payload(organization, job)
+            claimed_inspection = reclaim_image_world_build(job)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        return self._submit_design(
-            request, organization, payload, request.validated_data["idempotency_key"]
-        )
+        try:
+            response = self._submit_design(
+                request,
+                organization,
+                payload,
+                request.validated_data["idempotency_key"],
+            )
+        except Exception:
+            if claimed_inspection is not None:
+                release_image_world_claim(claimed_inspection)
+            raise
+        if claimed_inspection is not None:
+            if response.status_code != status.HTTP_202_ACCEPTED:
+                release_image_world_claim(claimed_inspection)
+            else:
+                new_job_id = (response.data.get("job") or {}).get("job_id")
+                if new_job_id:
+                    new_job = HostedHarnessJob.no_workspace_objects.get(id=new_job_id)
+                    bind_image_world_build(claimed_inspection, new_job)
+        return response
 
     def upload_design_document(self, request) -> Response:
         """Store one document for a design (contract §7.9); it is parsed only in the sandbox."""
@@ -3486,6 +3682,10 @@ class HostedHarnessProvider:
                 payload,
                 getattr(workspace, "id", None),
                 available_names=available_names,
+                values=secret_values,
+                stored_secrets=_stored_secrets_for(
+                    connected_runtime if connected_build else None
+                ),
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -3827,6 +4027,7 @@ class HostedHarnessProvider:
             request_organization(request),
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
+            stored_secrets=_stored_secrets_for(built_runtime),
         )
         rejected = _rejected_names(
             probe, _check_connected_agent_keys(connected_runtime, checks)
@@ -3906,7 +4107,11 @@ class HostedHarnessProvider:
             "checks": checks,
             "credentials": credentials["report"],
             "rejected": rejected,
-            "credential_files": sorted(str(name) for name in analysis[1]),
+            "credential_files": sorted(
+                str(item["environment_name"])
+                for item in (credentials["report"].get("requirements") or [])
+                if item.get("kind") == "file" and item.get("environment_name")
+            ),
             "parallelism_enabled": not denied_at_2
             and parallel_capacity.parallelism > 1,
             "effective_parallelism": admitted,

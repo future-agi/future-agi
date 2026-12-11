@@ -9,16 +9,19 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
-import { TruncTooltip } from "../../../scenarios/ScenarioTableCells";
 import {
-  GROUP_LABEL_MAX_PX,
+  CALL_DETAILS_COL_WIDTH,
+  CHECKBOX_COL_WIDTH,
   GROUP_METRIC_COLUMNS,
   HEAD_ROW_PX,
   TRACE_HEAD_WIDTH,
+  callDetailsWidthSx,
   evalGrading,
   isBad,
   neutralCheckboxSx,
+  pinnedEdgeSx,
   pinnedLeftSx,
 } from "./traceTable.constants";
 import { CellSkeleton } from "./traceCells";
@@ -189,6 +192,11 @@ export default function TraceGroupHeaderRow({
   const numCellSx = { ...cellSx, textAlign: "left" };
 
   const descColumns = DESC_KEYS.filter((k) => show(k));
+  const pinCallDetails = show("callDetails");
+  const labelColKey = descColumns[0] || "callDetails";
+  const labelColWidth = TRACE_HEAD_WIDTH[labelColKey] || CALL_DETAILS_COL_WIDTH;
+  // px: 2 (32px) plus the 1px left divider when a checkbox cell precedes this one.
+  const labelInnerWidth = labelColWidth - (leadingCell ? 33 : 32);
   const a = group.agg || {};
   const uniqueBy = (fn) => new Set(group.rows.map(fn).filter(Boolean)).size;
   const personaCount = uniqueBy((t) => t.persona);
@@ -243,7 +251,7 @@ export default function TraceGroupHeaderRow({
       direction="row"
       alignItems="center"
       spacing={1.25}
-      sx={{ minWidth: 0, maxWidth: "100%" }}
+      sx={{ minWidth: 0, maxWidth: labelInnerWidth }}
     >
       <Iconify
         icon={
@@ -254,24 +262,25 @@ export default function TraceGroupHeaderRow({
         width={13}
         sx={{ color: "text.subtitle", flexShrink: 0 }}
       />
-      <TruncTooltip title={group.label}>
-        <Typography
-          noWrap
-          data-testid="trace-group-label"
-          sx={{
-            typography: "s2",
-            fontWeight: "fontWeightSemiBold",
-            color: "text.primary",
-            minWidth: 0,
-            flex: 1,
-          }}
-        >
-          {group.label}
-        </Typography>
-      </TruncTooltip>
-      {group.scenarioOutcomes && (
-        <ScenarioCounts counts={group.scenarioOutcomes} />
-      )}
+      <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
+        <OverflowTooltip title={group.label || ""}>
+          <Typography
+            noWrap
+            data-testid="trace-group-label"
+            sx={{
+              typography: "s2",
+              fontWeight: "fontWeightSemiBold",
+              color: "text.primary",
+              minWidth: 0,
+            }}
+          >
+            {group.label}
+          </Typography>
+        </OverflowTooltip>
+        {group.scenarioOutcomes && (
+          <ScenarioCounts counts={group.scenarioOutcomes} />
+        )}
+      </Stack>
     </Stack>
   );
 
@@ -283,9 +292,12 @@ export default function TraceGroupHeaderRow({
           sx={{
             ...cellSx,
             ...pinnedLeftSx,
+            ...(!pinCallDetails && pinnedEdgeSx),
             zIndex: 3,
             px: 1,
-            width: 44,
+            width: CHECKBOX_COL_WIDTH,
+            minWidth: CHECKBOX_COL_WIDTH,
+            maxWidth: CHECKBOX_COL_WIDTH,
             textAlign: "center",
           }}
         >
@@ -310,41 +322,49 @@ export default function TraceGroupHeaderRow({
             ...cellSx,
             pl: 2,
             overflow: "hidden",
-            minWidth: TRACE_HEAD_WIDTH.callDetails,
-            maxWidth: GROUP_LABEL_MAX_PX,
+            width: CALL_DETAILS_COL_WIDTH,
+            maxWidth: CALL_DETAILS_COL_WIDTH,
           }}
         >
           {label}
         </TableCell>
       ) : (
-        descColumns.map((key, i) => (
-          <TableCell
-            key={key}
-            data-testid={i === 0 ? "trace-group-label-cell" : undefined}
-            sx={{
-              ...cellSx,
-              overflow: "hidden",
-              ...(i === 0
-                ? {
-                    minWidth:
-                      TRACE_HEAD_WIDTH[key] || TRACE_HEAD_WIDTH.callDetails,
-                    maxWidth: GROUP_LABEL_MAX_PX,
-                  }
-                : {}),
-            }}
-          >
-            {i === 0 ? (
-              label
-            ) : (
-              <Typography
-                noWrap
-                sx={{ typography: "s3", color: "text.subtitle" }}
-              >
-                {descSummary(key)}
-              </Typography>
-            )}
-          </TableCell>
-        ))
+        descColumns.map((key, i) => {
+          const isPinnedCallDetails = key === "callDetails";
+          const colWidth = TRACE_HEAD_WIDTH[key] || CALL_DETAILS_COL_WIDTH;
+          return (
+            <TableCell
+              key={key}
+              data-testid={i === 0 ? "trace-group-label-cell" : undefined}
+              sx={{
+                ...cellSx,
+                overflow: "hidden",
+                ...(i === 0 && {
+                  width: colWidth,
+                  maxWidth: colWidth,
+                }),
+                ...(isPinnedCallDetails && {
+                  ...callDetailsWidthSx,
+                  ...pinnedLeftSx,
+                  ...pinnedEdgeSx,
+                  left: leadingCell ? CHECKBOX_COL_WIDTH : 0,
+                  zIndex: 3,
+                }),
+              }}
+            >
+              {i === 0 ? (
+                label
+              ) : (
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.subtitle" }}
+                >
+                  {descSummary(key)}
+                </Typography>
+              )}
+            </TableCell>
+          );
+        })
       )}
       {GROUP_METRIC_COLUMNS.map(
         (c) =>

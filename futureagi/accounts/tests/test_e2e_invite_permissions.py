@@ -1083,7 +1083,9 @@ class TestRemovedMemberInvite:
                 organization=organization, target_email=address
             )
             assert invite.status == InviteStatus.PENDING
-            assert invite.is_expired is expired
+            # A resend refreshes the invite's expiry, whether or not it had
+            # expired, the same way for both addresses.
+            assert invite.is_expired is False
         first_body, second_body = (
             set(answers[a].json().get("result", answers[a].json())) for a in addresses
         )

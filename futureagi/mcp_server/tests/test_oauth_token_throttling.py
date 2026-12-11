@@ -1,5 +1,7 @@
 """Tests for MCP OAuth token endpoint throttling."""
 
+import hashlib
+import json
 import os
 import time
 import uuid
@@ -1328,6 +1330,78 @@ def test_invalid_client_secret_returns_oauth_error_without_crashing(
 
     assert response.status_code == 401
     assert response.data["error"] == "invalid_client"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=5,
+)
+def test_non_ascii_client_secret_hash_returns_oauth_error_without_crashing(
+    api_client, oauth_client_app
+):
+    # A stored hash that is 64 characters but not a hex digest used to be
+    # routed to the legacy constant-time compare, which raises on non-ASCII
+    # input; the client must get 401 instead of a 500.
+    MCPOAuthClient.objects.filter(pk=oauth_client_app.pk).update(
+        client_secret_hash="\u00e9" * 64
+    )
+
+    response = _post_token(
+        api_client,
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": "malformed-token",
+            "client_id": oauth_client_app.client_id,
+            "client_secret": CLIENT_SECRET,
+        },
+        remote_addr="203.0.113.52",
+    )
+
+    assert response.status_code == 401
+    assert response.data["error"] == "invalid_client"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=5,
+)
+@pytest.mark.parametrize("legacy_hash", [True, False], ids=["legacy", "salted"])
+def test_unencodable_secret_is_refused_before_the_client_is_checked(
+    api_client, oauth_client_app, legacy_hash
+):
+    # A JSON "\ud800" escape decodes to a lone surrogate. The token request's
+    # client_secret CharField refuses surrogate characters, so the request is
+    # an invalid_request before the client or its stored hash is read: the
+    # answer is the same whichever hash format the client has.
+    if legacy_hash:
+        MCPOAuthClient.objects.filter(pk=oauth_client_app.pk).update(
+            client_secret_hash=hashlib.sha256(CLIENT_SECRET.encode()).hexdigest()
+        )
+    body = json.dumps(
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": "malformed-token",
+            "client_id": oauth_client_app.client_id,
+            "client_secret": "\ud800",
+        }
+    )
+    assert "\\ud800" in body
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        response = api_client.post(
+            TOKEN_URL,
+            data=body,
+            content_type="application/json",
+            REMOTE_ADDR="203.0.113.53",
+        )
+
+    assert response.status_code == 400
+    assert response.data["error"] == "invalid_request"
+    verify.assert_not_called()
 
 
 @override_settings(
