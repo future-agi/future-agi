@@ -14,6 +14,7 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from structlog.testing import capture_logs
 
 import model_hub.views.eval_runner as runner_module
