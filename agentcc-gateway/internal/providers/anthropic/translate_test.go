@@ -3,6 +3,7 @@ package anthropic
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -1217,8 +1218,9 @@ func TestStreamParse_InvalidJSON(t *testing.T) {
 	data := `{not valid json`
 
 	chunk, done, err := state.parseSSELine("content_block_delta", data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v (should be silently ignored)", err)
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("err = %T (%v), want *json.SyntaxError", err, err)
 	}
 	if done {
 		t.Error("done should be false")
