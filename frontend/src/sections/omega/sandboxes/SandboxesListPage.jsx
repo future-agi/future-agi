@@ -41,6 +41,7 @@ import SandboxInstrumentStrip from "./components/SandboxInstrumentStrip";
 import SandboxPageFrame from "./components/SandboxPageFrame";
 import SandboxSdkModal from "./components/SandboxSdkModal";
 import ImageRegistryView from "./images/ImageRegistryView";
+import { isSandboxRouteEnabled } from "./lib/routeCapabilities";
 import SandboxesUnavailable, {
   useListRecoveryViewer,
 } from "./components/SandboxesUnavailable";
@@ -722,7 +723,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     content = (
       <SandboxErrorState error={listError} onRetry={() => list.refetch()} />
     );
-  else if (activeSurface === "images") {
+  else if (activeSurface === "images" && isSandboxRouteEnabled(caps, "images")) {
     content = (
       <ImageRegistryView
         caps={caps}
@@ -878,7 +879,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ref={frameFocus}
         sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}
       >
-        {!off && !listError && data && (
+        {!off && !listError && data && isSandboxRouteEnabled(caps, "images") && (
           <Box
             sx={{
               display: "flex",

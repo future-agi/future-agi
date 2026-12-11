@@ -200,7 +200,7 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      <InteractiveTerminal sandbox={sandbox} />
+      <InteractiveTerminal sandbox={sandbox} caps={caps} />
       <Box
         sx={{
           pt: 1.5,
@@ -312,7 +312,7 @@ export default function RunTab({ sandbox }) {
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
       )}
-      <CodeInterpreterPanel sandbox={sandbox} />
+      <CodeInterpreterPanel sandbox={sandbox} caps={caps} />
       </Box>
     </Box>
   );

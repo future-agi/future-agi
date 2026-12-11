@@ -9,13 +9,19 @@ import Typography from "@mui/material/Typography";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 
 /**
  * Outbound Egress Firewall & Auth Proxy Inspector backed by the real sandbox auth-proxy API.
  * Never pre-seeds fake rules or pretends in-memory rules are enforced on live container egress.
  */
-export default function AuthProxyPanel({ sandbox }) {
+export default function AuthProxyPanel({ sandbox, caps = null }) {
   const api = useSandboxesApi();
+  const authProxyAllowed = isSandboxRouteEnabled(caps, "authProxy");
   const [rules, setRules] = useState([]);
   const [enforced, setEnforced] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -43,6 +49,13 @@ export default function AuthProxyPanel({ sandbox }) {
 
   const loadRules = useCallback(
     async (signal) => {
+      if (!authProxyAllowed) {
+        setRules([]);
+        setEnforced(false);
+        setLoading(false);
+        setUnavailableReason(gatewayRefusalCopy("Outbound auth proxy rules"));
+        return;
+      }
       if (!sandbox?.id || typeof api?.getAuthProxy !== "function") {
         setRules([]);
         setEnforced(false);
@@ -62,14 +75,16 @@ export default function AuthProxyPanel({ sandbox }) {
         setRules([]);
         setEnforced(false);
         setUnavailableReason(
-          err?.message ||
-            "Outbound auth proxy rules are not available for this sandbox.",
+          isRouteRefusedByGateway(err)
+            ? gatewayRefusalCopy("Outbound auth proxy rules")
+            : err?.message ||
+                "Outbound auth proxy rules are not available for this sandbox.",
         );
       } finally {
         setLoading(false);
       }
     },
-    [api, sandbox?.id],
+    [api, sandbox?.id, authProxyAllowed],
   );
 
   useEffect(() => {
@@ -290,4 +305,5 @@ export default function AuthProxyPanel({ sandbox }) {
 
 AuthProxyPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
 };

@@ -231,9 +231,9 @@ export default function OverviewTab({ sandbox, caps }) {
             {provider.isolationStatement}
           </Typography>
         </Section>
-        <IsolationBillingPanel sandbox={sandbox} provider={provider} />
+        <IsolationBillingPanel sandbox={sandbox} provider={provider} caps={caps} />
         <LivePreviewPanel sandbox={sandbox} />
-        <AuthProxyPanel sandbox={sandbox} />
+        <AuthProxyPanel sandbox={sandbox} caps={caps} />
         <PortsPanel sandbox={sandbox} caps={caps} />
         {/* Only agent-run sandboxes carry runs today, and those leave the list
             when their run ends: an always-empty panel is hidden. */}

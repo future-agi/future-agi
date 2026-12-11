@@ -10,6 +10,11 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 
 function sdkSnippetFor(image) {
   const imageRef = image.baseImage || image.id;
@@ -32,7 +37,10 @@ function sdkSnippetFor(image) {
  */
 export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
   const api = useSandboxesApi();
+  const imagesRouteEnabled = isSandboxRouteEnabled(caps, "images");
+  const [routeRefused, setRouteRefused] = useState(false);
   const builderEnabled = useMemo(() => {
+    if (!imagesRouteEnabled || routeRefused) return false;
     if (caps && typeof caps === "object") {
       return Boolean(
         caps.imageBuilder === true ||
@@ -41,7 +49,7 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
       );
     }
     return typeof api?.buildImage === "function";
-  }, [caps, api]);
+  }, [caps, api, imagesRouteEnabled, routeRefused]);
   const [images, setImages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -59,6 +67,13 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
 
   const fetchImages = useCallback(
     async (signal) => {
+      if (!imagesRouteEnabled) {
+        setImages([]);
+        setLoading(false);
+        setRouteRefused(true);
+        setLoadError(gatewayRefusalCopy("The image registry"));
+        return;
+      }
       if (typeof api?.listImages !== "function") {
         setImages([]);
         setLoading(false);
@@ -67,6 +82,7 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
       }
       setLoading(true);
       setLoadError("");
+      setRouteRefused(false);
       try {
         const list = await api.listImages({ signal });
         const normalized = Array.isArray(list) ? list : [];
@@ -79,15 +95,21 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
       } catch (err) {
         if (err?.name === "AbortError") return;
         setImages([]);
-        setLoadError(
-          err?.message ||
-            "Could not load workspace sandbox images from the server.",
-        );
+        if (isRouteRefusedByGateway(err)) {
+          setRouteRefused(true);
+          setBuildingOpen(false);
+          setLoadError(gatewayRefusalCopy("The image registry"));
+        } else {
+          setLoadError(
+            err?.message ||
+              "Could not load workspace sandbox images from the server.",
+          );
+        }
       } finally {
         setLoading(false);
       }
     },
-    [api],
+    [api, imagesRouteEnabled],
   );
 
   useEffect(() => {
@@ -177,15 +199,17 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
           </Typography>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => fetchImages()}
-            disabled={loading}
-          >
-            Refresh
-          </Button>
+          {!routeRefused && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => fetchImages()}
+              disabled={loading}
+            >
+              Refresh
+            </Button>
+          )}
           {builderEnabled ? (
             <Button
               size="small"
@@ -196,7 +220,7 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
             >
               {buildingOpen ? "Close builder" : "Build custom image"}
             </Button>
-          ) : (
+          ) : !routeRefused ? (
             <Typography
               typography="s3"
               color="text.secondary"
@@ -204,7 +228,7 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
             >
               Custom image builds are disabled on this host.
             </Typography>
-          )}
+          ) : null}
         </Box>
       </Box>
 
@@ -316,9 +340,11 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
           severity="info"
           data-testid="image-registry-unavailable"
           action={
-            <Button color="inherit" size="small" onClick={() => fetchImages()}>
-              Retry
-            </Button>
+            routeRefused ? undefined : (
+              <Button color="inherit" size="small" onClick={() => fetchImages()}>
+                Retry
+              </Button>
+            )
           }
         >
           {loadError}

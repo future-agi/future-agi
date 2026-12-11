@@ -11,6 +11,11 @@ import { OmegaError } from "src/sections/omega/shared";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 
 function shellSingleQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -190,6 +195,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
 
 function shouldFallbackToExec(err) {
   if (!err) return false;
+  if (isRouteRefusedByGateway(err)) return true;
   return (
     err.code === "code_interpreter_unavailable" ||
     err.status === 404 ||
@@ -203,8 +209,9 @@ function shouldFallbackToExec(err) {
  * Code runner backed by the real sandbox SSE code-interpreter & exec APIs
  * (never fabricates local output or exit codes).
  */
-export default function CodeInterpreterPanel({ sandbox }) {
+export default function CodeInterpreterPanel({ sandbox, caps = null }) {
   const api = useSandboxesApi();
+  const codeRunnerAllowed = isSandboxRouteEnabled(caps, "codeRunner");
   const [language, setLanguage] = useState("python");
   const [snippet, setSnippet] = useState(
     'import platform\nprint("python", platform.python_version())',
@@ -212,10 +219,11 @@ export default function CodeInterpreterPanel({ sandbox }) {
   const [cells, setCells] = useState([]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState("");
+  const [routeRefused, setRouteRefused] = useState(false);
 
   const handleRunCell = async () => {
     const trimmed = snippet.trim();
-    if (!trimmed) return;
+    if (!trimmed || !codeRunnerAllowed || routeRefused) return;
     setRunning(true);
     setRunError("");
     const started = performance.now();
@@ -267,16 +275,35 @@ export default function CodeInterpreterPanel({ sandbox }) {
         ...prev,
       ]);
     } catch (err) {
-      setRunError(
-        err?.message ||
-          "Could not execute code in this sandbox. Verify the sandbox is running.",
-      );
+      if (isRouteRefusedByGateway(err)) {
+        setRouteRefused(true);
+        setRunError(gatewayRefusalCopy("Code runner"));
+      } else {
+        setRunError(
+          err?.message ||
+            "Could not execute code in this sandbox. Verify the sandbox is running.",
+        );
+      }
     } finally {
       setRunning(false);
     }
   };
 
   if (sandbox?.state === "destroyed") return null;
+
+  if (!codeRunnerAllowed || routeRefused) {
+    return (
+      <Section
+        title="Code runner"
+        caption="Run Python, JavaScript, or Bash directly inside this sandbox via the workspace code-interpreter and exec streams."
+        testId="sandbox-code-interpreter"
+      >
+        <Alert severity="info" data-testid="code-interpreter-unavailable">
+          {runError || gatewayRefusalCopy("Code runner")}
+        </Alert>
+      </Section>
+    );
+  }
 
   return (
     <Section
@@ -486,4 +513,5 @@ export default function CodeInterpreterPanel({ sandbox }) {
 
 CodeInterpreterPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
 };

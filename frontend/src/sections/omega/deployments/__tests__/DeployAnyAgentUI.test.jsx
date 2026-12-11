@@ -29,12 +29,31 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     },
   };
 
-  it("renders DeployInstrumentStrip with real operational telemetry", () => {
-    render(<DeployInstrumentStrip deployments={[sampleDeployment]} />);
-    expect(screen.getByTestId("deploy-instrument-strip")).toBeTruthy();
+  it("renders DeployInstrumentStrip with real operational telemetry and no fixed capability claims", () => {
+    const { container, rerender } = render(
+      <DeployInstrumentStrip deployments={[]} />,
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <DeployInstrumentStrip
+        deployments={[
+          {
+            ...sampleDeployment,
+            framework: "LangGraph",
+            metrics: { reqPerMin: 42 },
+            replicas: { ready: 2 },
+          },
+        ]}
+      />,
+    );
+    const strip = screen.getByTestId("deploy-instrument-strip");
+    expect(strip).toBeTruthy();
     expect(screen.getByText(/1 live/)).toBeTruthy();
     expect(screen.getByText(/1 active canary/)).toBeTruthy();
-    expect(screen.getByText(/13 frameworks/)).toBeTruthy();
+    expect(screen.getByText(/42 req\/min/)).toBeTruthy();
+    expect(screen.getByText(/LangGraph/)).toBeTruthy();
+    expect(strip.textContent).not.toMatch(/250 replicas|BYOK markup|13 frameworks|Managed Memory|Progressive 1/);
   });
 
   it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, and real omega CLI", () => {

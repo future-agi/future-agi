@@ -26,6 +26,7 @@ import {
   ttlOptions,
 } from "../lib/createForm";
 import { networkOffText } from "../lib/offerCopy";
+import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
@@ -483,44 +484,46 @@ export default function CreateSandboxForm({
         )}
       </Group>
 
-      <Group label="Persistent volume" testId="create-volume">
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            gap: 2,
-          }}
-        >
-          <Box>
-            <Typography typography="s1" color="text.primary">
-              Attach persistent workspace volume
-            </Typography>
-            <Typography typography="s2" color="text.secondary">
-              Keep data mounted across container restarts and hibernate cycles. First 5 GiB free.
-            </Typography>
-          </Box>
-          <Switch
-            checked={Boolean(form.persistentVolume)}
-            onChange={(event) =>
-              onChange({ persistentVolume: event.target.checked })
-            }
-            inputProps={{
-              "aria-label": "Persistent volume",
-              "data-testid": "create-volume-toggle",
+      {isSandboxRouteEnabled(caps, "volumes") && (
+        <Group label="Persistent volume" testId="create-volume">
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: 2,
             }}
-          />
-        </Box>
-        {form.persistentVolume && (
-          <TextField
-            size="small"
-            label="Mount path"
-            value={form.volumeMountPath || "/workspace/data"}
-            onChange={set("volumeMountPath")}
-            inputProps={{ "data-testid": "create-volume-mount" }}
-          />
-        )}
-      </Group>
+          >
+            <Box>
+              <Typography typography="s1" color="text.primary">
+                Attach persistent workspace volume
+              </Typography>
+              <Typography typography="s2" color="text.secondary">
+                Keep data mounted across container restarts and hibernate cycles. First 5 GiB free.
+              </Typography>
+            </Box>
+            <Switch
+              checked={Boolean(form.persistentVolume)}
+              onChange={(event) =>
+                onChange({ persistentVolume: event.target.checked })
+              }
+              inputProps={{
+                "aria-label": "Persistent volume",
+                "data-testid": "create-volume-toggle",
+              }}
+            />
+          </Box>
+          {form.persistentVolume && (
+            <TextField
+              size="small"
+              label="Mount path"
+              value={form.volumeMountPath || "/workspace/data"}
+              onChange={set("volumeMountPath")}
+              inputProps={{ "data-testid": "create-volume-mount" }}
+            />
+          )}
+        </Group>
+      )}
 
       <Group
         label="Idle timeout"

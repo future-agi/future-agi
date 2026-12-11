@@ -16,6 +16,11 @@ import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import { openSandboxPtySession } from "../lib/channelClient";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -60,12 +65,14 @@ function makeLine(kind, text) {
  * - Automatic fallback: live SSE streaming `POST /workspace/sandboxes/:id/exec` shell with
  *   command history, working directory tracking, and streaming stdout/stderr.
  */
-export default function InteractiveTerminal({ sandbox }) {
+export default function InteractiveTerminal({ sandbox, caps = null }) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
   const { currentWorkspaceId } = useWorkspace();
   const scope = currentWorkspaceId ?? "none";
 
+  const ptyAllowedByCaps = isSandboxRouteEnabled(caps, "pty");
+  const [ptyRefused, setPtyRefused] = useState(false);
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
   const [geometry, setGeometry] = useState(GEOMETRY_PRESETS[1]);
@@ -81,7 +88,9 @@ export default function InteractiveTerminal({ sandbox }) {
     ),
     makeLine(
       "system",
-      "Type any shell command below or click Connect Live PTY for a full interactive TTY.",
+      ptyAllowedByCaps
+        ? "Type any shell command below or click Connect Live PTY for a full interactive TTY."
+        : "Single-command SSE shell ready (interactive PTY is not offered on this deployment).",
     ),
   ]);
 
@@ -169,10 +178,18 @@ export default function InteractiveTerminal({ sandbox }) {
     } catch (error) {
       setPtyStatus("fallback");
       setTransport("sse");
-      appendOutput(
-        "system",
-        `Live PTY unavailable (${error?.message || "using SSE exec"}). Streaming SSE shell ready.`,
-      );
+      if (isRouteRefusedByGateway(error)) {
+        setPtyRefused(true);
+        appendOutput(
+          "system",
+          `${gatewayRefusalCopy("Interactive PTY")} Using single-command SSE shell.`,
+        );
+      } else {
+        appendOutput(
+          "system",
+          `Live PTY unavailable (${error?.message || "using SSE exec"}). Streaming SSE shell ready.`,
+        );
+      }
     }
   }, [api, sandbox.id, geometry.cols, geometry.rows, appendOutput]);
 
@@ -334,7 +351,8 @@ export default function InteractiveTerminal({ sandbox }) {
     }
   };
 
-  const canConnectPty = typeof api.channelToken === "function";
+  const canConnectPty =
+    typeof api.channelToken === "function" && ptyAllowedByCaps && !ptyRefused;
 
   return (
     <Box
@@ -381,29 +399,31 @@ export default function InteractiveTerminal({ sandbox }) {
           />
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <TextField
-            select
-            size="small"
-            aria-label="Terminal size"
-            value={geometry.label}
-            onChange={(event) => {
-              const found = GEOMETRY_PRESETS.find(
-                (item) => item.label === event.target.value,
-              );
-              if (found) handleResize(found);
-            }}
-            sx={{ minWidth: 100 }}
-            inputProps={{
-              "data-testid": "terminal-geometry",
-              style: { paddingTop: 4, paddingBottom: 4, fontSize: 12 },
-            }}
-          >
-            {GEOMETRY_PRESETS.map((preset) => (
-              <MenuItem key={preset.label} value={preset.label}>
-                {preset.label}
-              </MenuItem>
-            ))}
-          </TextField>
+          {(canConnectPty || transport === "pty") && (
+            <TextField
+              select
+              size="small"
+              aria-label="Terminal size"
+              value={geometry.label}
+              onChange={(event) => {
+                const found = GEOMETRY_PRESETS.find(
+                  (item) => item.label === event.target.value,
+                );
+                if (found) handleResize(found);
+              }}
+              sx={{ minWidth: 100 }}
+              inputProps={{
+                "data-testid": "terminal-geometry",
+                style: { paddingTop: 4, paddingBottom: 4, fontSize: 12 },
+              }}
+            >
+              {GEOMETRY_PRESETS.map((preset) => (
+                <MenuItem key={preset.label} value={preset.label}>
+                  {preset.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           {canConnectPty &&
             (transport === "pty" ? (
               <Button
@@ -605,4 +625,5 @@ export default function InteractiveTerminal({ sandbox }) {
 
 InteractiveTerminal.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
 };

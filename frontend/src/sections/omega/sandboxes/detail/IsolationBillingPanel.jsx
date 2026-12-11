@@ -12,6 +12,11 @@ import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
 import { formatBytes, formatDuration } from "../lib/format";
 import { formatUsd } from "../lib/pricing";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 
 const mono = {
   fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
@@ -147,10 +152,12 @@ MeterBar.propTypes = {
  * Runtime-reported isolation facts + live CPU/RAM metrics + server-reported
  * compute billing summary for an active or hibernated sandbox.
  */
-export default function IsolationBillingPanel({ sandbox, provider }) {
+export default function IsolationBillingPanel({ sandbox, provider, caps = null }) {
   const api = useSandboxesApi();
   const isActive = sandbox.state === "active" && !sandbox.pausedAt;
-  const metrics = useSandboxMetrics(sandbox.id, isActive);
+  const metricsAllowed = isSandboxRouteEnabled(caps, "metrics");
+  const metrics = useSandboxMetrics(sandbox.id, isActive && metricsAllowed);
+  const metricsRefused = !metricsAllowed || isRouteRefusedByGateway(metrics.error);
   const [kernelProof, setKernelProof] = useState(null);
   const [probing, setProbing] = useState(false);
 
@@ -378,6 +385,10 @@ export default function IsolationBillingPanel({ sandbox, provider }) {
                   />
                 )}
               </>
+            ) : metricsRefused ? (
+              <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
+                {gatewayRefusalCopy("Live container metrics")}
+              </Typography>
             ) : metrics.isLoading ? (
               <Typography typography="s2" color="text.secondary">
                 Sampling live container CPU and memory...
@@ -397,4 +408,5 @@ export default function IsolationBillingPanel({ sandbox, provider }) {
 IsolationBillingPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
   provider: PropTypes.object,
+  caps: PropTypes.object,
 };

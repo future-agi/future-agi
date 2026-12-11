@@ -3,32 +3,93 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+function readyReplicasOf(deployment) {
+  const ready = Number(
+    deployment?.replicas?.ready ??
+      deployment?.readyReplicas ??
+      deployment?.activeRevision?.readyReplicas,
+  );
+  return Number.isFinite(ready) && ready > 0 ? ready : 0;
+}
+
+function frameworkOf(deployment) {
+  const raw =
+    deployment?.framework ??
+    deployment?.detectedFramework ??
+    deployment?.runtime?.framework ??
+    deployment?.spec?.framework;
+  if (typeof raw !== "string") return "";
+  return raw.trim();
+}
+
 /**
- * Future AGI Instrument Panel status strip for Deployments:
- * hairline-bounded operational telemetry showing live fleet, active eval-gated canaries,
- * AI Gateway 0% BYOK budget notch bar, and multi-framework zero-lock-in coverage.
+ * Operational telemetry strip for Deployments driven strictly from live
+ * deployment records. Hidden when the deployment list is empty.
  */
 export default function DeployInstrumentStrip({ deployments = [] }) {
-  const liveCount = deployments.filter(
+  const list = Array.isArray(deployments) ? deployments.filter(Boolean) : [];
+  if (list.length === 0) return null;
+
+  const liveCount = list.filter(
     (d) => d.status === "live" && !d.stopped,
   ).length;
-  const buildingCount = deployments.filter((d) =>
+  const buildingCount = list.filter((d) =>
     ["building", "deploying", "queued"].includes(d.status),
   ).length;
-  const stoppedCount = deployments.filter(
+  const stoppedCount = list.filter(
     (d) => d.stopped || d.status === "stopped",
   ).length;
-  const activeCanaries = deployments.filter(
+
+  const totalReadyReplicas = list.reduce(
+    (acc, d) => acc + readyReplicasOf(d),
+    0,
+  );
+  const replicaSummary =
+    totalReadyReplicas > 0
+      ? `${totalReadyReplicas} ready ${totalReadyReplicas === 1 ? "replica" : "replicas"} across ${list.length} ${list.length === 1 ? "deployment" : "deployments"}`
+      : `${list.length} ${list.length === 1 ? "deployment" : "deployments"} in workspace`;
+
+  const activeCanaryRows = list.filter(
     (d) => d?.canary && d.canary.status === "active",
-  ).length;
-  const totalReqPerMin = deployments.reduce((acc, d) => {
+  );
+  const activeCanaries = activeCanaryRows.length;
+  const canaryPcts = activeCanaryRows
+    .map((d) => Number(d.canary.trafficPct))
+    .filter((pct) => Number.isFinite(pct) && pct > 0);
+  const canarySubline =
+    activeCanaries > 0 && canaryPcts.length > 0
+      ? `Canary traffic split: ${canaryPcts.map((pct) => `${pct}%`).join(", ")}`
+      : activeCanaries > 0
+        ? "Traffic split active on staged revisions"
+        : "Single-revision traffic routing";
+
+  let totalReqPerMin = 0;
+  let reportingTrafficCount = 0;
+  for (const d of list) {
     const rpm = Number(d?.metrics?.reqPerMin);
-    return Number.isFinite(rpm) && rpm > 0 ? acc + rpm : acc;
-  }, 0);
+    if (Number.isFinite(rpm) && rpm > 0) {
+      totalReqPerMin += rpm;
+      reportingTrafficCount += 1;
+    }
+  }
   const trafficSummary =
-    totalReqPerMin > 0
-      ? `${totalReqPerMin.toLocaleString()} req/min · 0% BYOK markup`
-      : "— · 0% BYOK markup";
+    totalReqPerMin > 0 ? `${totalReqPerMin.toLocaleString()} req/min` : "—";
+  const trafficSubline =
+    reportingTrafficCount > 0
+      ? `Reported by ${reportingTrafficCount} ${reportingTrafficCount === 1 ? "deployment" : "deployments"}`
+      : "No traffic metrics reported";
+
+  const detectedFrameworks = Array.from(
+    new Set(list.map(frameworkOf).filter(Boolean)),
+  );
+  const frameworkSummary =
+    detectedFrameworks.length > 0
+      ? `${detectedFrameworks.length} ${detectedFrameworks.length === 1 ? "framework" : "frameworks"}`
+      : "—";
+  const frameworkSubline =
+    detectedFrameworks.length > 0
+      ? detectedFrameworks.slice(0, 3).join(" · ")
+      : "Reported per deployment";
 
   return (
     <Box
@@ -67,7 +128,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          Max 250 replicas · SIGTERM graceful drain
+          {replicaSummary}
         </Typography>
       </Box>
 
@@ -81,7 +142,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
         }}
       >
         <Typography typography="s3" color="text.secondary">
-          Eval-gated canaries
+          Canaries
         </Typography>
         <Typography
           typography="s1"
@@ -93,7 +154,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
             : "No active canaries"}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          Progressive 1→5→25→50→100% traffic split
+          {canarySubline}
         </Typography>
       </Box>
 
@@ -106,7 +167,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
         }}
       >
         <Typography typography="s3" color="text.secondary">
-          AI Gateway & storage
+          Request rate
         </Typography>
         <Typography
           typography="s1"
@@ -116,19 +177,19 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
           {trafficSummary}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          Managed Memory · Postgres · Redis · S3
+          {trafficSubline}
         </Typography>
       </Box>
 
       <Box sx={{ px: 2, py: 1.25 }}>
         <Typography typography="s3" color="text.secondary">
-          Universal framework runtime
+          Detected frameworks
         </Typography>
         <Typography typography="s1" fontWeight={600} sx={{ mt: 0.5 }}>
-          13 frameworks · Zero lock-in
+          {frameworkSummary}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          Auto-exposed /studio/v1 · /mcp · /a2a
+          {frameworkSubline}
         </Typography>
       </Box>
     </Box>

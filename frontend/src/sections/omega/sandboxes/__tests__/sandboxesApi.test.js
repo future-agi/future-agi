@@ -6,14 +6,14 @@ import {
   sandboxRoutes,
 } from "../api/sandboxesApi";
 
-function setup(reply = {}) {
+function setup(reply = {}, extraDeps = {}) {
   const omegaJson = vi.fn(async () => reply);
   const openOmegaStream = vi.fn(() => ({
     close: vi.fn(),
     done: Promise.resolve({ ended: true }),
   }));
   return {
-    api: createSandboxesApi({ omegaJson, openOmegaStream }),
+    api: createSandboxesApi({ omegaJson, openOmegaStream, ...extraDeps }),
     omegaJson,
     openOmegaStream,
   };
@@ -276,11 +276,14 @@ describe("sandboxes client: W21-CON-001 create payload & Small preset parity", (
     );
   });
 
-  it("maps fallback Small preset in caps normalization to 0.5 vCPU · 1 GiB matching EE SANDBOX_SIZE_PRESETS", async () => {
-    const { api } = setup({
-      sandboxes: [],
-      caps: { canCreate: true, images: ["omega-real-sandbox:v1"] },
-    });
+  it("maps fallback Small preset in prototype caps normalization to 0.5 vCPU · 1 GiB matching EE SANDBOX_SIZE_PRESETS", async () => {
+    const { api } = setup(
+      {
+        sandboxes: [],
+        caps: { canCreate: true, images: ["omega-real-sandbox:v1"] },
+      },
+      { prototypeBuild: true },
+    );
     const list = await api.list();
     const small = list.caps.sizes.find((s) => s.id === "small");
     expect(small).toMatchObject({
