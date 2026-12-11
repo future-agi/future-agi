@@ -239,6 +239,10 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"resp_replica_1","object":"response","status":"completed","model":"gpt-4o","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello from responses"}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}`))
 		case "/v1/chat/completions":
 			chatCalls.Add(1)
+			// Net/http watches for a closed client connection only after the
+			// request body is read, so drain it for r.Context() to observe the
+			// gateway canceling its upstream call.
+			_, _ = io.Copy(io.Discard, r.Body)
 			if slowMode.Load() {
 				select {
 				case slowStarted <- struct{}{}:
