@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, NamedTuple
 
@@ -40,15 +40,16 @@ from simulate.pydantic_schemas.agent_fix import (
     FailureOwner,
 )
 from simulate.selectors.agent_fix import (
+    VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
     committed_usd,
+    effective_usd_per_execution,
     fix_lineage,
     graded_check_runs,
     is_graded_label,
     is_outside_attempt,
     runs_lacking_verdicts,
-    worst_case_usd_per_execution,
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_runs import close_fix_run
@@ -64,6 +65,10 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.websocket_notifications import (
+    notify_epoch_update,
+    schedule_epoch_update,
+)
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -347,6 +352,7 @@ def add_candidate(
                     attempt=attempt,
                     agent_version=str(candidate.agent_version_id),
                 )
+                schedule_epoch_update(locked, event="stage_changed")
     if candidate.patch_object_key != patch_key and not (
         _has_legacy_key(candidate) and _checked_files(candidate) == files
     ):
@@ -550,9 +556,18 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
         )
     environment = fix_run.environment
     kind = agent_kind(environment)
-    parallelism = check_run_parallelism(fix_run)
+    is_variations = request.label == VARIATIONS_LABEL
+    options = kind.run_options(fix_run, version_id)
+    parallelism = (
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+        if is_variations
+        else check_run_parallelism(fix_run)
+    )
     finished = _finished_earlier(
-        fix_run, request, kind.run_options(fix_run, version_id), parallelism
+        fix_run,
+        request,
+        options,
+        None if is_variations else parallelism,
     )
     idempotency_key = f"fix:{fix_run.id}:{request.label}"
     replay = (
@@ -569,7 +584,15 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
         require_harness_call_usage(environment)
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        if not is_variations:
+            locked_parallelism = check_run_parallelism(locked)
+            if locked_parallelism != parallelism:
+                parallelism = locked_parallelism
+                finished = _finished_earlier(locked, request, options, parallelism)
         if finished is not None:
+            if not is_variations:
+                _latch_parallelism(locked, parallelism)
+                fix_run.engine_notes = locked.engine_notes
             # Read under the fix's lock: the same request, sent twice at once, adopts once.
             adopted_by, graded_at = (
                 HostedHarnessJob.no_workspace_objects.filter(id=finished.id)
@@ -590,7 +613,10 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
                 )
                 finished.graded_for = locked
             return finished
-        if not replay:
+        if not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment,
+            idempotency_key=run_idempotency_key(environment, idempotency_key),
+        ).exists():
             _require_budget(locked, executions)
         run, created = create_selected_harness_run(
             environment,
@@ -613,6 +639,19 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     return run
 
 
+def _latch_parallelism(locked: AgentFixRun, parallelism: int) -> None:
+    """Pin a fix's reused baseline parallelism on its own row so a mid-run snapshot
+    upgrade cannot split later repeats or candidates onto a higher parallelism."""
+    notes = (
+        dict(locked.engine_notes) if isinstance(locked.engine_notes, Mapping) else {}
+    )
+    if notes.get("check_run_parallelism") == parallelism:
+        return
+    notes["check_run_parallelism"] = parallelism
+    locked.engine_notes = notes
+    locked.save(update_fields=["engine_notes", "updated_at"])
+
+
 def _repeat_seed(fix_run: AgentFixRun, repeat: int) -> int:
     """One seed for a repeat, in both arms: the arms stay paired and the repeats differ. A
     retry keeps the seeds of the fix it retries, so it pairs with what it reuses."""
@@ -624,12 +663,12 @@ def _finished_earlier(
     fix_run: AgentFixRun,
     request: CheckRunRequest,
     options: dict[str, Any],
-    parallelism: int,
+    parallelism: int | None,
 ) -> HostedHarnessJob | None:
     """The same check, finished by a failed fix this one retries: the user paid for it
     once, so it is read again instead of run again. Same label (or the label the engine asked
-    again under), versions, scenarios, trials and parallelism; a run that failed or was
-    canceled is run again."""
+    again under), versions, scenarios, trials, parallelism, and usable trial results; a run
+    that failed, was canceled, or ended with too many errored trials is run again."""
     earlier = fix_lineage(fix_run)[1:]
     picks = options.get("picks")
     if not earlier or picks is None:
@@ -690,8 +729,8 @@ def _fail_unscheduled(run: HostedHarnessJob) -> None:
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
     budget = Decimal(str(fix_run.request["budget_usd"]))
-    worst = worst_case_usd_per_execution()
-    needed = committed_usd(fix_run) + executions * worst
+    worst = effective_usd_per_execution(fix_run)
+    needed = committed_usd(fix_run, per_execution_usd=worst) + executions * worst
     if needed > budget:
         raise HostedHarnessError(
             "fix_budget_exhausted",
@@ -765,12 +804,18 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         # winner. The dispatch runs once the report commits, so the claim comes after it.
         if any(one["queued"] or one["skipped_existing"] for one in counts.values()):
             transaction.on_commit(
-                _graded_once_dispatched(run.id, [str(one.id) for one in configs]),
+                _graded_once_dispatched(
+                    run.id,
+                    [str(one.id) for one in configs],
+                    fix_run_id=fix_run.id,
+                ),
                 robust=True,
             )
 
 
-def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], None]:
+def _graded_once_dispatched(
+    run_id: Any, config_ids: list[str], *, fix_run_id: Any = None
+) -> Callable[[], None]:
     def mark() -> None:
         """Claim the run once its grading reached a call: the winner's Epoch then pays
         for its evals and keeps its read. Whether a finished call still lacks a verdict
@@ -784,6 +829,22 @@ def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], 
             return
         HostedHarnessJob.no_workspace_objects.filter(id=run_id).update(
             graded_at=timezone.now()
+        )
+        target_id = fix_run_id or run.graded_for_id or run.fix_run_id
+        if target_id is None:
+            return
+        target = AgentFixRun.no_workspace_objects.filter(id=target_id).first()
+        if target is None:
+            return
+        notify_epoch_update(
+            fix_run_id=target.id,
+            organization_id=target.organization_id,
+            environment_id=target.environment_id,
+            workspace_id=target.workspace_id,
+            event="eval_grading_updated",
+            state=str(target.state),
+            stage=str(target.stage or ""),
+            step=str(target.step or ""),
         )
 
     return mark
@@ -821,6 +882,23 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        prev_stage = locked.stage
+        prev_step = locked.step
+        prev_plan = locked.plan
+        prev_diagnosis = locked.diagnosis
+        track_candidates = report.ending is None and bool(
+            report.candidates or report.winner_candidate_id
+        )
+        prev_candidates = (
+            {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            if track_candidates
+            else None
+        )
         locked.stage = report.stage
         locked.heartbeat_at = timezone.now()
         # An engine that does not send them keeps what an earlier report said.
@@ -878,6 +956,24 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             ).exclude(id__in=[one.candidate_id for one in report.candidates]).update(
                 outcome=CandidateOutcome.REJECTED, updated_at=timezone.now()
             )
+        candidates_changed = False
+        if track_candidates:
+            curr_candidates = {
+                row["id"]: (row["outcome"], row["verdict"])
+                for row in AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked
+                ).values("id", "outcome", "verdict")
+            }
+            candidates_changed = curr_candidates != prev_candidates
+        meaningful_change = (
+            locked.stage != prev_stage
+            or locked.step != prev_step
+            or locked.plan != prev_plan
+            or locked.diagnosis != prev_diagnosis
+            or candidates_changed
+        )
+        if report.ending is None and meaningful_change:
+            schedule_epoch_update(locked, event="stage_changed")
     if report.ending is None:
         return locked
     return close_fix_run(
