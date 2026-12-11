@@ -37,6 +37,7 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     colliding_check_names,
     gateway_check_action,
+    guardrail_check_config_error,
 )
 from agentcc.guardrail_settings import normalize_saved_guardrail_settings
 from agentcc.models import AgentccOrgConfig
@@ -451,6 +452,18 @@ def _collision_view(entry, default_action):
     }
 
 
+def _list_rule_config(rule: dict[str, Any]) -> dict[str, Any]:
+    raw_cfg = rule.get("config")
+    if raw_cfg is None:
+        return {}
+    if not isinstance(raw_cfg, dict):
+        raise OrgConfigRejected(
+            "The gateway cannot accept this config. "
+            "Guardrail check config must be a JSON object."
+        )
+    return dict(raw_cfg)
+
+
 def _transform_guardrails(
     guardrails_data, org_id=None, *, policies=None, refuse_collisions=False
 ):
@@ -496,7 +509,7 @@ def _transform_guardrails(
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
             list_spellings.setdefault(registry_name, []).append(rule_name)
-            cfg = dict(rule.get("config") or {})
+            cfg = _list_rule_config(rule)
             if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
                 cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
             _normalize_eval_ids(cfg)
@@ -580,7 +593,7 @@ def _transform_guardrails(
         rule_name = rule.get("name", "")
         registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
         rule_spellings.setdefault(registry_name, []).append(rule_name)
-        cfg = dict(rule.get("config") or {})
+        cfg = _list_rule_config(rule)
         if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
             cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
         _normalize_eval_ids(cfg)
@@ -1840,6 +1853,8 @@ def validate_org_config(config):
     bulk sync would leave it out and running gateways would drop the org's
     providers instead.
     """
+    if reason := guardrail_check_config_error(config.guardrails):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
     try:
         body = _build_payload(
             str(config.organization_id), config, refuse_collisions=True

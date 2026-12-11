@@ -5,7 +5,10 @@ names retain their own factory contract. Regex checking is deliberately bounded:
 Go regexp compilation at the gateway, not a foreign regex engine, is authoritative.
 """
 
+import copy
 import math
+import re
+from typing import Any
 
 # Existing org-rule aliases also resolve to these builtins in config_push.
 BUILTIN_CONFIG_ALIASES = {
@@ -440,3 +443,191 @@ def builtin_config_error(name, config, threshold=None):
                     return f"{field}: {reason}; Go runtime validates remaining syntax"
         return _length_error(config)
     return None
+
+
+_GUARDRAIL_ENCRYPTED_SENTINEL = "__encrypted__"
+_GUARDRAIL_SENSITIVE_KEYS = frozenset(
+    {"api_key", "secret_key", "access_key", "password"}
+)
+_GUARDRAIL_SECRET_NAME_PARTS = (
+    "secret",
+    "password",
+    "passwd",
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "serviceaccount",
+    "credential",
+    "authorization",
+    "authtoken",
+    "accesstoken",
+    "sessiontoken",
+    "refreshtoken",
+    "bearertoken",
+)
+_GUARDRAIL_SECRET_NAMES = frozenset({"token", "bearer", "auth", "key"})
+
+
+def _is_guardrail_secret_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    if key in _GUARDRAIL_SENSITIVE_KEYS:
+        return True
+    compact = re.sub(r"[^a-z0-9]", "", key.lower())
+    return compact in _GUARDRAIL_SECRET_NAMES or any(
+        part in compact for part in _GUARDRAIL_SECRET_NAME_PARTS
+    )
+
+
+def _has_secret_value(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value not in (None, [], {})
+
+
+def is_pairs_list_config(value: object) -> bool:
+    """Whether ``value`` is a non-empty list holding any ``[key, value]`` pair."""
+    if not isinstance(value, list) or not value:
+        return False
+    return any(
+        isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[0], str)
+        for item in value
+    )
+
+
+def _collection_config_error(entries: object, path: str) -> str | None:
+    if isinstance(entries, dict):
+        items = ((f"{path}.{name}", entry) for name, entry in entries.items())
+    elif isinstance(entries, list):
+        items = ((f"{path}[{index}]", entry) for index, entry in enumerate(entries))
+    else:
+        return None
+    for entry_path, entry in items:
+        if not isinstance(entry, dict) or "config" not in entry:
+            continue
+        config = entry["config"]
+        if config is not None and not isinstance(config, dict):
+            return f"{entry_path}.config must be a JSON object."
+    return None
+
+
+def guardrail_check_config_error(
+    guardrails: object, path: str = "guardrails"
+) -> str | None:
+    """Return an error if any check or rule config is not a JSON object.
+
+    Inspects every collection in ``guardrails`` — ``checks`` (dict or list),
+    ``rules`` (list, including when ``checks`` is also present), and inline
+    ``key_policies`` / ``keyPolicies`` — so non-object configs such as
+    ``[[key, value]]`` pairs lists cannot bypass validation or encryption.
+    """
+    if isinstance(guardrails, list):
+        return _collection_config_error(guardrails, path)
+    if not isinstance(guardrails, dict):
+        return None
+    for section in ("checks", "rules"):
+        entries = guardrails.get(section)
+        if reason := _collection_config_error(entries, f"{path}.{section}"):
+            return reason
+    for field in ("key_policies", "keyPolicies"):
+        policies = guardrails.get(field)
+        if not isinstance(policies, list):
+            continue
+        for index, policy in enumerate(policies):
+            if not isinstance(policy, dict):
+                continue
+            for section in ("checks", "rules"):
+                entries = policy.get(section)
+                if reason := _collection_config_error(
+                    entries, f"{path}.{field}[{index}].{section}"
+                ):
+                    return reason
+    return None
+
+
+def _mask_check_config(config: Any) -> Any:
+    if isinstance(config, dict):
+        masked: dict[Any, Any] = {}
+        for key, value in config.items():
+            if isinstance(value, dict):
+                masked[key] = _mask_check_config(value)
+            elif (
+                _is_guardrail_secret_key(key)
+                and _has_secret_value(value)
+                and value != _GUARDRAIL_ENCRYPTED_SENTINEL
+            ):
+                masked[key] = _GUARDRAIL_ENCRYPTED_SENTINEL
+            elif isinstance(value, list):
+                masked[key] = _mask_check_config(value)
+            else:
+                masked[key] = value
+        return masked
+    if isinstance(config, list):
+        masked_list: list[Any] = []
+        for item in config:
+            if (
+                isinstance(item, (list, tuple))
+                and len(item) == 2
+                and _is_guardrail_secret_key(item[0])
+                and _has_secret_value(item[1])
+                and item[1] != _GUARDRAIL_ENCRYPTED_SENTINEL
+            ):
+                masked_list.append([item[0], _GUARDRAIL_ENCRYPTED_SENTINEL])
+            elif (
+                isinstance(item, (list, tuple))
+                and len(item) == 2
+                and isinstance(item[0], str)
+                and isinstance(item[1], (dict, list))
+            ):
+                masked_list.append([item[0], _mask_check_config(item[1])])
+            elif isinstance(item, (dict, list)):
+                masked_list.append(_mask_check_config(item))
+            else:
+                masked_list.append(item)
+        return masked_list
+    return config
+
+
+def _mask_check_entry(entry: Any) -> Any:
+    if not isinstance(entry, dict) or "config" not in entry:
+        return entry
+    return {**entry, "config": _mask_check_config(entry["config"])}
+
+
+def _mask_check_collection(entries: Any) -> Any:
+    if isinstance(entries, dict):
+        return {name: _mask_check_entry(entry) for name, entry in entries.items()}
+    if isinstance(entries, list):
+        return [_mask_check_entry(entry) for entry in entries]
+    return entries
+
+
+def mask_policy_check_secrets(checks: Any) -> Any:
+    """Return a copy of policy ``checks`` with plaintext secret config values masked."""
+    return _mask_check_collection(copy.deepcopy(checks))
+
+
+def mask_guardrail_config_secrets(guardrails: Any) -> Any:
+    """Return a copy of ``guardrails`` with plaintext secret values masked.
+
+    Masks sensitive values in both object configs and legacy ``[[key, value]]``
+    pairs lists across ``checks``, ``rules`` (including unselected siblings),
+    and inline ``key_policies`` / ``keyPolicies``.
+    """
+    if not isinstance(guardrails, dict):
+        return guardrails
+    masked = copy.deepcopy(guardrails)
+    for section in ("checks", "rules"):
+        if section in masked:
+            masked[section] = _mask_check_collection(masked[section])
+    for field in ("key_policies", "keyPolicies"):
+        policies = masked.get(field)
+        if not isinstance(policies, list):
+            continue
+        for policy in policies:
+            if not isinstance(policy, dict):
+                continue
+            for section in ("checks", "rules"):
+                if section in policy:
+                    policy[section] = _mask_check_collection(policy[section])
+    return masked
