@@ -273,7 +273,8 @@ class SyntheticTaskManager:
                 request_uuid,
             ):
                 logger.warning(
-                    f"Skipping mark_failed due to request UUID mismatch for dataset {dataset_id}"
+                    "synthetic_task_mark_failed_uuid_mismatch",
+                    dataset_id=dataset_id,
                 )
                 return False
 
@@ -283,12 +284,15 @@ class SyntheticTaskManager:
             task_data["last_updated"] = str(int(time.time()))
             cache.set(task_key, task_data, timeout=86400)
             logger.info(
-                f"Marked synthetic task failed for dataset {dataset_id}: {task_data['error']}"
+                "synthetic_task_marked_failed",
+                dataset_id=dataset_id,
+                error=task_data["error"],
             )
             return True
-        except Exception as e:
-            logger.error(
-                f"Failed to mark synthetic task failed for dataset {dataset_id}: {str(e)}"
+        except (OSError, RuntimeError, ValueError, TypeError):
+            logger.exception(
+                "synthetic_task_mark_failed_error",
+                dataset_id=dataset_id,
             )
             return False
 

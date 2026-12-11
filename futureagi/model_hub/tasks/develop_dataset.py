@@ -607,12 +607,9 @@ def create_synthetic_dataset(
 
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
-        try:
-            SyntheticTaskManager().mark_failed(
-                str(dataset_id), str(e), request_uuid=request_uuid
-            )
-        except Exception as inner_tm_e:
-            logger.error(f"Error marking synthetic task failed: {str(inner_tm_e)}")
+        SyntheticTaskManager().mark_failed(
+            str(dataset_id), str(e), request_uuid=request_uuid
+        )
         try:
             dataset = Dataset.objects.get(id=dataset_id)
             dataset.status = StatusType.FAILED.value

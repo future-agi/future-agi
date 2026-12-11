@@ -3474,7 +3474,7 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3508,7 +3508,7 @@ class GetDatasetTableView(APIView):
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
                 task_info = task_manager.get_task_info(str(dataset.id))
-                if dataset.status == StatusType.FAILED.value or (
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
                     isinstance(task_info, dict) and task_info.get("status") == "failed"
                 ):
                     response_data["synthetic_dataset_percentage"] = 100.0
