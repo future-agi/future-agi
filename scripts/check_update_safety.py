@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-ROOT =Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
 SAFE_PATTERNS = "add a nullable column, backfill in batches, add the index in its own migration"
 RISK_CLASSES = {"type_change", "not_null", "volatile_default", "index", "constraint",
@@ -1007,17 +1007,20 @@ def fk_parents(state, app, model, table, name, field):
     return [(target(remote.model), table)]
 
 
-def through_model_missing(state, app, operation):
-    """Whether a new model names an explicit through model the state lacks."""
+def through_fields_missing(state, app, operation):
+    """A new model's M2M fields whose explicit through model is not yet in state."""
     from django.db.migrations.utils import resolve_relation
 
-    for _, field in operation.fields:
+    missing = set()
+    for name, field in operation.fields:
         through = getattr(getattr(field, "remote_field", None), "through", None)
         if getattr(field, "many_to_many", False) and through is not None:
-            key = resolve_relation(through, app, operation.name_lower)
-            if key not in state.models:
-                return True
-    return False
+            # State keys pair the app label as given with the lower-cased model
+            # name; fk_parents looks targets up the same way.
+            to_app, to_model = resolve_relation(through, app, operation.name)
+            if (to_app, to_model.lower()) not in state.models:
+                missing.add(name)
+    return missing
 
 
 def operation_risks(
@@ -1115,21 +1118,31 @@ def operation_risks(
             operation.state_forwards(app, shallow)
             for name, field in operation.fields:
                 locks += fk_parents(shallow, app, operation.name, table, name, field)
+        # Django renders a model only once its explicit through models exist.
+        # Such an M2M field adds no constraint of its own, so the model is
+        # rendered without it and its other FKs are queued as usual.
+        waiting = through_fields_missing(state, app, operation)
+        create = operation
+        if waiting:
+            create = migrations.CreateModel(
+                operation.name,
+                [(n, f) for n, f in operation.fields if n not in waiting],
+                operation.options,
+                operation.bases,
+                operation.managers,
+            )
         after = state.clone()
-        operation.state_forwards(app, after)
-        # Rendering needs an explicit through model to exist already. Until it
-        # does, the new table is not counted as fresh and its FKs are not queued.
-        if not through_model_missing(after, app, operation):
-            meta = after.apps.get_model(app, operation.name)._meta
-            # Unmanaged, proxy, swapped and other-vendor models create no
-            # PostgreSQL table, so they never make a table fresh.
-            if migrates_on_postgres(meta):
-                historical = {model_table(state, a, m) for a, m in state.models}
-                if meta.db_table not in historical:
-                    fresh.add(meta.db_table)
-                    fks.original_names.pop(meta.db_table, None)
-                # PostgreSQL queues table-creation FKs until schema-editor exit.
-                fks.pending.update(model_fks(meta))
+        create.state_forwards(app, after)
+        meta = after.apps.get_model(app, operation.name)._meta
+        # Unmanaged, proxy, swapped and other-vendor models create no
+        # PostgreSQL table, so they never make a table fresh.
+        if migrates_on_postgres(meta):
+            historical = {model_table(state, a, m) for a, m in state.models}
+            if meta.db_table not in historical:
+                fresh.add(meta.db_table)
+                fks.original_names.pop(meta.db_table, None)
+            # PostgreSQL queues table-creation FKs until schema-editor exit.
+            fks.pending.update(model_fks(meta))
         for parent, via in locks:
             # A self-FK or a parent created earlier in this migration is fresh;
             # add() skips it.

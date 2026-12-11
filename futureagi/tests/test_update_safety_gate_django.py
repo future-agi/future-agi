@@ -1782,6 +1782,44 @@ class Migration(migrations.Migration):
         with self.assertRaisesRegex(gate.GateError, "constraint.*postgres:hot_events"):
             gate.lint_migrations(loader, [relative], self.root, REGISTRY)
 
+    def test_loader_reports_fk_declared_beside_a_later_through_model(self):
+        # Child's M2M names a through model created after it, so the gate
+        # renders Child without that field; its plain FK is still queued.
+        self.load_candidate(
+            "0003_child_through",
+            """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [
+        migrations.CreateModel("Child", [
+            ("id", models.AutoField(primary_key=True)),
+            ("event", models.ForeignKey(
+                "fixed_label.Event", models.CASCADE, related_name="+")),
+            ("events", models.ManyToManyField(
+                "fixed_label.Event", through="fixed_label.Membership",
+                related_name="+")),
+        ]),
+        migrations.CreateModel("Membership", [
+            ("id", models.AutoField(primary_key=True)),
+            ("child", models.ForeignKey("fixed_label.Child", models.CASCADE)),
+            ("event", models.ForeignKey("fixed_label.Event", models.CASCADE)),
+        ]),
+    ]
+""",
+        )
+        loader, relative = self.load_candidate(
+            "0004_drop_child_event",
+            """from django.db import migrations
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0003_child_through")]
+    operations = [migrations.RemoveField("child", "event")]
+""",
+        )
+        with self.assertRaisesRegex(
+            gate.GateError, "0004_drop_child_event.*constraint.*postgres:hot_events"
+        ):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+
     def test_skipped_creation_preserves_review_for_the_existing_parent(self):
         steps = self.migration_steps(
             migrations.SeparateDatabaseAndState(
