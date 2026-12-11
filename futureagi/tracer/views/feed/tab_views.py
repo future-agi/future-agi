@@ -10,6 +10,7 @@ Per-tab endpoints for the Error Feed detail view.
 """
 
 import structlog
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -36,6 +37,11 @@ from tracer.serializers.feed import (
     TrendsTabQuerySerializer,
     TrendsTabResponseSerializer,
 )
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    request_organization,
+)
 from tracer.utils import feed as feed_service
 from tracer.views.feed._permissions import (
     ErrorFeedLicenseRequired,
@@ -61,6 +67,24 @@ def _accessible_project_ids_or_response(request, gm):
     return project_ids, None
 
 
+def _recordings_unavailable_response(gm, tab: str, cluster_id: str, exc: Exception):
+    """The answer of a tab whose traces' recording gate reached no verdict
+    (a read of its traces or a recording lookup failed): nothing of it is
+    served, with the status, code and wording the trace detail answers its
+    own with."""
+    logger.warning(
+        "feed_tab_recordings_unavailable",
+        tab=tab,
+        cluster_id=cluster_id,
+        error_type=type(exc.__cause__ or exc).__name__,
+    )
+    return gm.custom_error_response(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Issue data is temporarily unavailable. Please retry.",
+        code="service_unavailable",
+    )
+
+
 class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/overview/"""
 
@@ -82,6 +106,11 @@ class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
                 cluster_id,
                 project_ids,
                 rep_limit=params.get("rep_limit", 20),
+                organization=request_organization(request),
+            )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(
+                self._gm, "overview", cluster_id, exc
             )
         except Exception:
             logger.exception("feed_overview_failed", cluster_id=cluster_id)
@@ -115,7 +144,10 @@ class FeedTracesView(ErrorFeedLicenseRequired, APIView):
                 project_ids,
                 limit=params.get("limit", 50),
                 offset=params.get("offset", 0),
+                organization=request_organization(request),
             )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)
         except Exception:
             logger.exception("feed_traces_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to fetch traces")

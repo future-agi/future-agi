@@ -6,7 +6,7 @@ Views call services here — never queries directly.
 Returns typed dataclasses from tracer.types.feed_types.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -78,18 +78,28 @@ def get_feed_stats(
 
 
 def get_feed_detail(
-    cluster_id: str, project_ids: list[str] | None = None
+    cluster_id: str, project_ids: list[str] | None = None, *, organization: Any = None
 ) -> FeedDetailCore | None:
-    """Detail core (list row fields + success/representative trace previews)."""
-    return feed_queries.get_cluster_detail(cluster_id, project_ids)
+    """Detail core (list row fields + success/representative trace previews).
+
+    The previews are served under the recording gate of their traces in
+    ``organization``; where it is ``None``, with no URL at all. The RCA is
+    always served in strict mode, with no URL at all.
+    """
+    return feed_queries.get_cluster_detail(cluster_id, project_ids, organization)
 
 
 def update_feed_issue(
     cluster_id: str,
     project_ids: list[str] | None,
     payload: FeedUpdatePayload,
+    *,
+    organization: Any = None,
 ) -> FeedDetailCore | None:
-    """Update status/severity/assignee on a cluster. Returns fresh detail."""
+    """Update status/severity/assignee on a cluster. Returns fresh detail,
+    read as ``get_feed_detail`` reads it in ``organization``; where the
+    recording gate of its traces reaches no verdict, with every preview and
+    the RCA in strict mode, as the update is already saved."""
     logger.info(
         "feed_issue_updated",
         cluster_id=cluster_id,
@@ -97,7 +107,7 @@ def update_feed_issue(
         severity=payload.severity,
         assignee=payload.assignee,
     )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload)
+    return feed_queries.update_cluster(cluster_id, project_ids, payload, organization)
 
 
 def get_overview_tab(
@@ -105,9 +115,16 @@ def get_overview_tab(
     project_ids: list[str] | None = None,
     *,
     rep_limit: int = 20,
+    organization: Any = None,
 ) -> OverviewResponse | None:
-    """Overview tab: events over time, pattern summary, representative traces."""
-    return feed_queries.get_overview(cluster_id, project_ids, rep_limit=rep_limit)
+    """Overview tab: events over time, pattern summary, representative traces.
+
+    What it serves of a trace is served under the recording gate of its
+    traces in ``organization``; where it is ``None``, with no URL at all.
+    """
+    return feed_queries.get_overview(
+        cluster_id, project_ids, rep_limit=rep_limit, organization=organization
+    )
 
 
 def get_traces_tab(
@@ -116,10 +133,15 @@ def get_traces_tab(
     *,
     limit: int = 50,
     offset: int = 0,
+    organization: Any = None,
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list."""
+    """Traces tab: aggregates + paginated trace list.
+
+    Each row's input is served under the recording gate of its trace in
+    ``organization``; where it is ``None``, with no URL at all.
+    """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset
+        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
     )
 
 
