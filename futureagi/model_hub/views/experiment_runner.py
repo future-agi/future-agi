@@ -1321,6 +1321,17 @@ class ExperimentRunner:
                 unsupported_exception = True
                 raise e
 
+            row_trace_id = str(uuid.uuid4())
+            effective_run_prompt_config = (
+                dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
+            )
+            effective_run_prompt_config.setdefault("trace_id", row_trace_id)
+            effective_run_prompt_config.setdefault(
+                "experiment_id", str(self.experiment.id)
+            )
+            effective_run_prompt_config.setdefault("row_id", str(row.id))
+            effective_run_prompt_config.setdefault("column_id", str(column.id))
+
             run_prompt = RunPrompt(
                 model=model,
                 organization_id=self.experiment.dataset.organization.id,
@@ -1334,7 +1345,7 @@ class ExperimentRunner:
                 tool_choice=model_config.get("tool_choice"),
                 tools=tools_config,
                 output_format=output_format,
-                run_prompt_config=run_prompt_config,
+                run_prompt_config=effective_run_prompt_config,
                 workspace_id=(
                     self.experiment.dataset.workspace.id
                     if self.experiment.dataset.workspace
@@ -1343,7 +1354,13 @@ class ExperimentRunner:
             )
 
             response, value_info = run_prompt.litellm_response()
+            if not isinstance(value_info, dict):
+                value_info = {}
             value_info["reason"] = value_info.get("data", {}).get("response")
+            linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+            value_info["trace_id"] = linked_trace_id
+            if isinstance(value_info.get("metadata"), dict):
+                value_info["metadata"].setdefault("trace_id", linked_trace_id)
 
         except Exception as e:
             # Expected, handled validation failure (empty messages) is user
@@ -1548,6 +1565,36 @@ class ExperimentRunner:
             self.experiment.save()
 
 
+def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
+    """Return canonical dashed trace UUID for an executed experiment row."""
+    candidates = []
+    if isinstance(value_info, dict):
+        candidates.append(value_info.get("trace_id"))
+        data_block = value_info.get("data")
+        if isinstance(data_block, dict):
+            candidates.append(data_block.get("trace_id"))
+            candidates.append(data_block.get("traceId"))
+        meta_block = value_info.get("metadata")
+        if isinstance(meta_block, dict):
+            candidates.append(meta_block.get("trace_id"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            text = raw.strip()
+            try:
+                return str(uuid.UUID(text))
+            except ValueError:
+                return text
+    try:
+        from opentelemetry import trace as otel_trace
+
+        span_ctx = otel_trace.get_current_span().get_span_context()
+        if span_ctx and span_ctx.is_valid and span_ctx.trace_id:
+            return str(uuid.UUID(int=span_ctx.trace_id))
+    except Exception:
+        pass
+    return fallback_trace_id
+
+
 # Standalone functions for Celery tasks
 def _process_row_impl(
     row_id: uuid.UUID,
@@ -1603,6 +1650,15 @@ def _process_row_impl(
             unsupported_exception = True
             raise e
 
+        row_trace_id = str(uuid.uuid4())
+        effective_run_prompt_config = (
+            dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
+        )
+        effective_run_prompt_config.setdefault("trace_id", row_trace_id)
+        effective_run_prompt_config.setdefault("experiment_id", str(experiment_id))
+        effective_run_prompt_config.setdefault("row_id", str(row_id))
+        effective_run_prompt_config.setdefault("column_id", str(column_id))
+
         run_prompt = RunPrompt(
             model=model,
             organization_id=experiment.dataset.organization.id,
@@ -1616,7 +1672,7 @@ def _process_row_impl(
             tool_choice=model_config.get("tool_choice"),
             tools=tools_config,
             output_format=output_format,
-            run_prompt_config=run_prompt_config,
+            run_prompt_config=effective_run_prompt_config,
             workspace_id=(
                 experiment.dataset.workspace.id
                 if experiment.dataset.workspace
@@ -1625,7 +1681,13 @@ def _process_row_impl(
         )
 
         response, value_info = run_prompt.litellm_response()
+        if not isinstance(value_info, dict):
+            value_info = {}
         value_info["reason"] = value_info.get("data", {}).get("response")
+        linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+        value_info["trace_id"] = linked_trace_id
+        if isinstance(value_info.get("metadata"), dict):
+            value_info["metadata"].setdefault("trace_id", linked_trace_id)
 
     except Exception as e:
         # Expected, handled validation failure (empty messages) is user

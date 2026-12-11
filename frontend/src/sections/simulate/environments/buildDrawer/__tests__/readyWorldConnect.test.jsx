@@ -242,3 +242,12 @@ it("installs GitHub in its own window and keeps the same world open", async () =
   expect(params.get("connectReady")).toBe("github");
   expect(params.get("return_to")).toBeNull();
 });
+
+it("offers Chat endpoint inside a Ready Chat environment for self-hosted workspaces", async () => {
+  window.history.replaceState({}, "", `${route}&connectReady=new`);
+  mount("chat", "world");
+  fireEvent.click(await screen.findByRole("tab", { name: /Other ways/i }));
+  expect(
+    screen.getByRole("button", { name: "Connect Chat endpoint" }),
+  ).toBeVisible();
+});
