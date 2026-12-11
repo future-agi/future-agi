@@ -7,6 +7,7 @@ import React, {
   Suspense,
 } from "react";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import {
   useDatapointDrawerStore,
   useDatapointDrawerStoreShallow,
@@ -60,6 +61,7 @@ const DoubleClickEditCell = lazy(
   () => import("./DoubleClickEditCell/DoubleClickEditCell"),
 );
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
+import { isGridApiLive } from "src/utils/gridApi";
 import logger from "src/utils/logger";
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
@@ -365,9 +367,7 @@ const getDataSource = (
 };
 
 const onRowSelectionChanged = ({ api, context, source }) => {
-  // if (EventToSkip.includes(source)) {
-  //   return;
-  // }
+  if (!isGridApiLive(api)) return;
   logger.debug("onRowSelectionChanged", { api, context, source });
   const totalRowCount = context?.totalRowCount;
   const { selectAll, toggledNodes } = api.getServerSideSelectionState();
@@ -499,7 +499,7 @@ export const getAverageColumnConfig = (columns, tableRows) => {
             }}
           >
             <Iconify
-              icon="material-symbols:schedule-outline"
+              icon="solar:clock-circle-linear"
               sx={{
                 display: "flex",
                 gap: 0.5,
@@ -522,7 +522,7 @@ export const getAverageColumnConfig = (columns, tableRows) => {
             />
             {Math.round(eachCol?.metadata?.averageTokens)}
             <Iconify
-              icon="material-symbols:attach-money"
+              icon="solar:dollar-minimalistic-linear"
               sx={{
                 display: "flex",
                 alignItems: "center",
@@ -905,11 +905,9 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   }, [tableData]);
 
   const refreshRowsManual = useCallback(async () => {
-    // The 5s polling interval can fire after the grid has been unmounted
-    // (navigation / tab switch), leaving gridApiRef.current null. Bail out
-    // instead of dereferencing .api -> 'Cannot read properties of null'.
-    if (!gridApiRef.current?.api) return;
-    const cacheBlockState = gridApiRef?.current?.api?.getCacheBlockState();
+    const api = gridApiRef.current?.api;
+    if (!isGridApiLive(api)) return;
+    const cacheBlockState = api.getCacheBlockState();
 
     // Get only loaded/active blocks
     const activePages = Object?.entries(cacheBlockState || {})
@@ -917,8 +915,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
       .map(([page]) => parseInt(page));
 
     // Get the currently visible page
-    const firstDisplayedRow =
-      gridApiRef.current.api.getFirstDisplayedRowIndex();
+    const firstDisplayedRow = api.getFirstDisplayedRowIndex();
     const pageSize = DATASET_ROWS_LIMIT;
     const currentPage = Math.floor(firstDisplayedRow / pageSize);
 
@@ -934,7 +931,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
       pagesToRefresh = [0];
     }
 
-    const columnState = gridApiRef.current.api.getColumnState();
+    const columnState = api.getColumnState();
 
     const sort = columnState.reduce((acc, { colId, sort }) => {
       if (sort) {
@@ -953,8 +950,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     const maxActivePage = activePages.length
       ? Math.max(...activePages)
       : currentPage;
-    const totalRowCount =
-      gridApiRef?.current?.api?.getGridOption("context")?.totalRowCount;
+    const totalRowCount = api.getGridOption("context")?.totalRowCount;
     const lastPage = totalRowCount
       ? Math.ceil(totalRowCount / DATASET_ROWS_LIMIT) - 1
       : maxActivePage;
@@ -995,6 +991,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             queryKey: queryOptions.queryKey,
           });
           const data = await queryOptions.queryFn();
+          // A page belongs only to the grid that requested it.
+          if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
           const result = data?.data?.result;
           const processingData = getResultIsProcessingData(result);
           const rows = processingData ? DUMMY_ROWS : result?.table;
@@ -1005,14 +1003,12 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
 
           if (getResultIsSyntheticDataset(result)) {
             const initialState = isProcessingSyntheticData.current;
-            isProcessingSyntheticData.current =
-              getResultSyntheticPercentage(result) !== 100;
-
-            gridApiRef.current.api.syntheticDatasetPercentage =
-              getResultSyntheticPercentage(result);
+            const percentage = getResultSyntheticPercentage(result);
+            isProcessingSyntheticData.current = percentage !== 100;
+            api.syntheticDatasetPercentage = percentage;
             // Need to one complete refresh coz there are no total rows set need to be set
             if (initialState !== isProcessingSyntheticData.current) {
-              gridApiRef.current.api.refreshServerSide();
+              api.refreshServerSide();
               return;
             }
           }
@@ -1035,13 +1031,13 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             useProcessingStore.getState().isProcessingData
           ) {
             queryClient.setQueryData(queryOptions.queryKey, data);
-            gridApiRef.current.api.refreshServerSide();
+            api.refreshServerSide();
             continue;
           }
 
           if (rows?.length === 0) {
-            gridApiRef.current?.api.refreshServerSide({ purge: true });
-            gridApiRef.current?.api.setGridOption("context", {
+            api.refreshServerSide({ purge: true });
+            api.setGridOption("context", {
               totalRowCount: 0,
             });
           }
@@ -1057,9 +1053,10 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             return;
           }
 
-          gridApiRef.current.api.applyServerSideTransaction(transaction);
+          api.applyServerSideTransaction(transaction);
         }
       } catch (e) {
+        if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
         // Surface enough context to distinguish this error from other
         // AG-Grid spam when `debug` is enabled — tagged so a
         // "refreshRowsManual" console filter finds it.

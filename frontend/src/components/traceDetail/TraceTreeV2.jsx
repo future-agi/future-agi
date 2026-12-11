@@ -6,7 +6,14 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
-import { Box, Collapse, IconButton, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  IconButton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
@@ -22,6 +29,11 @@ import {
 // ---------------------------------------------------------------------------
 import { getTypeConfig } from "./spanTypeConfig";
 import { getOwnEvalScores } from "./evalScores";
+import { timingSpanIds, withoutTimingSpans } from "./timingSpans";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 function getSpan(entry) {
   return entry?.observation_span || {};
@@ -70,7 +82,7 @@ function getLatencyColor(latency, rootLatency) {
   if (!rootLatency || !latency) return "text.disabled";
   const ratio = latency / rootLatency;
   if (ratio >= 0.75) return "accent.fail";
-  if (ratio >= 0.5) return "#D97706";
+  if (ratio >= 0.5) return "status.warning.fg";
   return "text.disabled";
 }
 
@@ -113,11 +125,11 @@ const TreeToolbar = ({
     <Stack direction="row" alignItems="center" justifyContent="space-between">
       <Typography
         sx={{
-          fontSize: 10.5,
+          fontSize: 12,
           fontWeight: 600,
           color: "text.disabled",
           letterSpacing: "0.03em",
-          textTransform: "uppercase",
+          textTransform: "none",
         }}
       >
         Trace Tree
@@ -132,8 +144,12 @@ const TreeToolbar = ({
             size="small"
             type="black"
           >
-            <IconButton size="small" onClick={onRefresh} sx={{ p: 0.25 }}>
-              <Iconify icon="mdi:refresh" width={14} color="text.disabled" />
+            <IconButton size="small" onClick={onRefresh}>
+              <Iconify
+                icon="solar:refresh-linear"
+                width={14}
+                color="text.disabled"
+              />
             </IconButton>
           </CustomTooltip>
         )}
@@ -148,13 +164,12 @@ const TreeToolbar = ({
           <IconButton
             size="small"
             onClick={allCollapsed ? onExpandAll : onCollapseAll}
-            sx={{ p: 0.25 }}
           >
             <Iconify
               icon={
                 allCollapsed
-                  ? "mdi:unfold-more-horizontal"
-                  : "mdi:unfold-less-horizontal"
+                  ? "solar:chevrons-up-down-linear"
+                  : "solar:chevrons-down-up-linear"
               }
               width={14}
               color="text.disabled"
@@ -169,9 +184,11 @@ const TreeToolbar = ({
           size="small"
           type="black"
         >
-          <IconButton size="small" onClick={onToggleMetrics} sx={{ p: 0.25 }}>
+          <IconButton size="small" onClick={onToggleMetrics}>
             <Iconify
-              icon={showMetrics ? "mdi:eye-outline" : "mdi:eye-off-outline"}
+              icon={
+                showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
+              }
               width={14}
               color="text.disabled"
             />
@@ -188,10 +205,10 @@ const TreeToolbar = ({
         py: 0.25,
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
+        borderRadius: "4px",
       }}
     >
-      <Iconify icon="mdi:magnify" width={11} color="text.disabled" />
+      <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
       <Box
         component="input"
         placeholder="Search"
@@ -201,7 +218,7 @@ const TreeToolbar = ({
           border: "none",
           outline: "none",
           flex: 1,
-          fontSize: 11,
+          fontSize: 12,
           color: "text.primary",
           bgcolor: "transparent",
           fontFamily: "inherit",
@@ -241,6 +258,8 @@ const TreeNodeRow = ({
   visibleMetrics,
   rootLatency,
   searchQuery,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const rowRef = useRef(null);
@@ -258,7 +277,13 @@ const TreeNodeRow = ({
   const type = span.observation_type || "unknown";
   const cfg = getTypeConfig(type);
   const latency = span.latency_ms ?? span.latency ?? 0;
-  const tokens = span.total_tokens ?? 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens ?? 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const spanName = span.name || "unnamed";
@@ -304,13 +329,12 @@ const TreeNodeRow = ({
           display: "flex",
           alignItems: "flex-start",
           cursor: "pointer",
-          bgcolor: isSelected ? "rgba(120, 87, 252, 0.1)" : "transparent",
-          borderLeft: isSelected
-            ? "2px solid #7C3AED"
-            : "2px solid transparent",
+          bgcolor: isSelected ? "action.selected" : "transparent",
+          borderLeft: "2px solid",
+          borderLeftColor: isSelected ? "primary.main" : "transparent",
           opacity: isDimmed ? 0.4 : 1,
           "&:hover": {
-            bgcolor: isSelected ? "rgba(120, 87, 252, 0.1)" : "action.hover",
+            bgcolor: isSelected ? "action.selected" : "action.hover",
             opacity: 1,
           },
           pl: `${depth * INDENT + 6}px`,
@@ -385,9 +409,9 @@ const TreeNodeRow = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 11.5,
+              fontSize: 12,
               fontWeight: isSelected ? 600 : 500,
-              lineHeight: 1.2,
+              lineHeight: "16px",
               color: "text.primary",
             }}
           >
@@ -399,14 +423,14 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 9.5,
+                    fontSize: 12,
                     color: getLatencyColor(latency, rootLatency),
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "2px",
                   }}
                 >
-                  <Iconify icon="mdi:clock-outline" width={9} />
+                  <Iconify icon="solar:clock-circle-linear" width={9} />
                   {formatLatency(latency)}
                 </Typography>
               )}
@@ -414,37 +438,37 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 9.5,
+                    fontSize: 12,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "2px",
                   }}
                 >
-                  <Iconify icon="mdi:pound" width={9} />
+                  <Iconify icon="solar:hashtag-linear" width={9} />
                   {formatTokenCount(tokens)}
                 </Typography>
               )}
-              {visibleMetrics?.cost && span.cost > 0 && (
+              {visibleMetrics?.cost && resolvedCost > 0 && (
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 9.5,
+                    fontSize: 12,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "2px",
                   }}
                 >
-                  <Iconify icon="mdi:currency-usd" width={9} />
-                  {formatCost(span.cost)}
+                  <Iconify icon="solar:dollar-minimalistic-linear" width={9} />
+                  {formatCost(resolvedCost)}
                 </Typography>
               )}
               {errorCount > 0 && (
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 9.5,
+                    fontSize: 12,
                     color: "accent.fail",
                     fontWeight: 600,
                     display: "inline-flex",
@@ -452,7 +476,7 @@ const TreeNodeRow = ({
                     gap: "2px",
                   }}
                 >
-                  <Iconify icon="mdi:alert-outline" width={9} />
+                  <Iconify icon="solar:danger-triangle-linear" width={9} />
                   {errorCount}
                 </Typography>
               )}
@@ -461,7 +485,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 9.5,
+                    fontSize: 12,
                     color: evalFailCount > 0 ? "accent.fail" : "accent.pass",
                     fontWeight: 500,
                     display: "inline-flex",
@@ -476,14 +500,14 @@ const TreeNodeRow = ({
                       ),
                     px: "3px",
                     py: "1px",
-                    borderRadius: "3px",
+                    borderRadius: "4px",
                   }}
                 >
                   <Iconify
                     icon={
                       evalFailCount > 0
-                        ? "mdi:shield-alert-outline"
-                        : "mdi:shield-check-outline"
+                        ? "solar:shield-warning-linear"
+                        : "solar:shield-check-linear"
                     }
                     width={9}
                   />
@@ -507,6 +531,7 @@ const TreeNodeRow = ({
                   const ownFail = ownEvals.length - ownPass;
                   return (
                     <CustomTooltip
+                      card
                       show
                       type="black"
                       size="small"
@@ -515,7 +540,7 @@ const TreeNodeRow = ({
                         <Box sx={{ p: 0.25, minWidth: 120 }}>
                           <Typography
                             sx={{
-                              fontSize: 10,
+                              fontSize: 12,
                               color: "rgba(255,255,255,0.5)",
                               mb: 0.25,
                             }}
@@ -544,21 +569,31 @@ const TreeNodeRow = ({
                                 <Iconify
                                   icon={
                                     pass
-                                      ? "mdi:check-circle-outline"
-                                      : "mdi:alert-circle-outline"
+                                      ? "solar:check-circle-linear"
+                                      : "solar:danger-circle-linear"
                                   }
-                                  width={10}
-                                  sx={{ color: pass ? "#4ade80" : "#f87171" }}
+                                  width={12}
+                                  sx={{
+                                    color: pass
+                                      ? "status.success.solid"
+                                      : "status.danger.solid",
+                                  }}
                                 />
                                 <Typography
-                                  sx={{ fontSize: 10, color: "#fff", flex: 1 }}
+                                  sx={{
+                                    fontSize: 12,
+                                    color: "text.primary",
+                                    flex: 1,
+                                  }}
                                 >
                                   {e.eval_name || "eval"}
                                 </Typography>
                                 <Typography
                                   sx={{
-                                    fontSize: 10,
-                                    color: pass ? "#4ade80" : "#f87171",
+                                    fontSize: 12,
+                                    color: pass
+                                      ? "status.success.solid"
+                                      : "status.danger.solid",
                                     fontWeight: 600,
                                   }}
                                 >
@@ -573,7 +608,7 @@ const TreeNodeRow = ({
                       <Typography
                         component="span"
                         sx={{
-                          fontSize: 9,
+                          fontSize: 12,
                           fontWeight: 600,
                           color: ownFail > 0 ? "accent.fail" : "accent.pass",
                           display: "inline-flex",
@@ -585,10 +620,10 @@ const TreeNodeRow = ({
                         <Iconify
                           icon={
                             ownFail > 0
-                              ? "mdi:shield-alert-outline"
-                              : "mdi:shield-check-outline"
+                              ? "solar:shield-warning-linear"
+                              : "solar:shield-check-linear"
                           }
-                          width={11}
+                          width={12}
                         />
                         {ownFail > 0 ? ownFail : ""}
                       </Typography>
@@ -607,10 +642,10 @@ const TreeNodeRow = ({
               e.stopPropagation();
               onToggleExpand(span.id);
             }}
-            sx={{ p: 0, mt: 0.25, flexShrink: 0 }}
+            sx={{ mt: 0.25, flexShrink: 0 }}
           >
             <Iconify
-              icon="mdi:chevron-down"
+              icon="solar:alt-arrow-down-linear"
               width={14}
               color="text.disabled"
               sx={{
@@ -659,6 +694,8 @@ TreeNodeRow.propTypes = {
   visibleMetrics: PropTypes.object,
   rootLatency: PropTypes.number,
   searchQuery: PropTypes.string,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -672,8 +709,23 @@ const TraceTreeV2 = ({
   visibleMetrics,
   onToggleMetrics: onToggleMetricsProp,
   onRefresh,
+  showTimingSpans: showTimingProp,
+  onTimingVisibilityChange,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const [showTimingLocal, setShowTimingLocal] = useState(false);
+  const showTimingSpans = showTimingProp ?? showTimingLocal;
+  const setShowTimingSpans = useCallback((show) => {
+    setShowTimingLocal(show);
+    onTimingVisibilityChange?.(show);
+  }, [onTimingVisibilityChange]);
+  const timingIds = useMemo(() => timingSpanIds(spans || []), [spans]);
+  const visibleSpans = useMemo(
+    () => (showTimingSpans ? spans : withoutTimingSpans(spans || [])),
+    [spans, showTimingSpans],
+  );
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
   // Use prop if provided, otherwise use local state
   const showMetrics =
@@ -685,6 +737,11 @@ const TraceTreeV2 = ({
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
   const allIds = useMemo(
     () => (spans ? collectAllIds(spans) : new Set()),
     [spans],
@@ -697,8 +754,14 @@ const TraceTreeV2 = ({
     if (spans) {
       setExpandedSet(collectAllIds(spans));
       setSearchQuery("");
+      setShowTimingSpans(false);
     }
   }, [spansKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Direct navigation to a timing span must reveal it, not strand selection.
+  useEffect(() => {
+    if (timingIds.has(selectedSpanId)) setShowTimingSpans(true);
+  }, [selectedSpanId, timingIds, spansKey, setShowTimingSpans]);
 
   const handleCollapseAll = useCallback(() => setExpandedSet(new Set()), []);
   const handleExpandAll = useCallback(
@@ -726,6 +789,8 @@ const TraceTreeV2 = ({
 
   return (
     <Box
+      role="region"
+      aria-label="Trace Tree"
       sx={{
         display: "flex",
         flexDirection: "column",
@@ -743,13 +808,31 @@ const TraceTreeV2 = ({
         showMetrics={showMetrics}
         onToggleMetrics={handleToggleMetrics}
       />
+      {timingIds.size > 0 && (
+        <Button
+          size="small"
+          color="inherit"
+          aria-pressed={showTimingSpans}
+          onClick={() => setShowTimingSpans(!showTimingSpans)}
+          startIcon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+          sx={{
+            alignSelf: "flex-start",
+            mx: 1,
+            my: 0.5,
+            color: "text.secondary",
+          }}
+        >
+          {showTimingSpans ? "Hide" : "Show"} {timingIds.size} timing{" "}
+          {timingIds.size === 1 ? "span" : "spans"}
+        </Button>
+      )}
       <Box sx={{ flex: 1, overflow: "auto" }}>
-        {spans.map((entry, idx) => (
+        {visibleSpans.map((entry, idx) => (
           <TreeNodeRow
             key={getSpan(entry).id || idx}
             entry={entry}
             depth={0}
-            isLast={idx === spans.length - 1}
+            isLast={idx === visibleSpans.length - 1}
             selectedSpanId={selectedSpanId}
             onSelect={onSelectSpan}
             expandedSet={expandedSet}
@@ -758,6 +841,8 @@ const TraceTreeV2 = ({
             visibleMetrics={visibleMetrics}
             rootLatency={rootLatency}
             searchQuery={searchQuery}
+            summaryRootSpanId={summaryRootSpanId}
+            traceSummary={traceSummary}
           />
         ))}
       </Box>
@@ -773,6 +858,10 @@ TraceTreeV2.propTypes = {
   visibleMetrics: PropTypes.object,
   onToggleMetrics: PropTypes.func,
   onRefresh: PropTypes.func,
+  showTimingSpans: PropTypes.bool,
+  onTimingVisibilityChange: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(TraceTreeV2);

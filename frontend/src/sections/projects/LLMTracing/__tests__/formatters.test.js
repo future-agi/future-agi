@@ -35,6 +35,15 @@ describe("formatLatency", () => {
     expect(formatLatency(65000)).toBe("1m 5s");
     expect(formatLatency(125000)).toBe("2m 5s");
   });
+
+  it("carries rounded seconds into the minute instead of showing 60s", () => {
+    expect(formatLatency(119600)).toBe("2m");
+    expect(formatLatency(179500)).toBe("3m");
+  });
+
+  it("formats multi-minute voice calls as minutes and seconds", () => {
+    expect(formatLatency(139833)).toBe("2m 20s");
+  });
 });
 
 describe("formatCost", () => {
@@ -71,6 +80,16 @@ describe("formatCost", () => {
   it("reads costs that would round to zero as below the smallest shown", () => {
     expect(formatCost(0.00000004)).toBe("< $0.0000001");
     expect(formatCost(1e-12)).toBe("< $0.0000001");
+  });
+
+  it("preserves sub-cent precision for costs in [$0.01, $1) without trailing zeros past cents", () => {
+    expect(formatCost(0.052542)).toBe("$0.0525");
+    expect(formatCost(0.048064)).toBe("$0.0481");
+    expect(formatCost(0.010465)).toBe("$0.0105");
+    expect(formatCost(0.05)).toBe("$0.05");
+    expect(formatCost(0.1)).toBe("$0.10");
+    expect(formatCost(0.25)).toBe("$0.25");
+    expect(formatCost(0.6)).toBe("$0.60");
   });
 
   it("formats larger values with 2 decimals", () => {

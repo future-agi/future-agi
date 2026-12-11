@@ -83,8 +83,11 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 				// Smuggle the thoughtSignature through the id like the
 				// non-streaming path (translateResponse) — without it,
 				// thinking-enabled Gemini 3+ rejects the next turn with
-				// "Function call is missing a thought_signature".
-				toolCallID := fmt.Sprintf("call_%d", s.toolCallIdx)
+				// "Function call is missing a thought_signature". The id is
+				// random for the same reason as there; Index stays the
+				// per-stream position clients key chunks by. A part holds one
+				// whole call, so each call gets exactly one id.
+				toolCallID := models.NewToolCallID()
 				if part.ThoughtSignature != "" {
 					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
 				}
@@ -92,7 +95,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 					Index: s.toolCallIdx,
 					ID:    toolCallID,
 					Type:  "function",
-					Function: &models.FunctionCall{
+					Function: &models.FunctionCallDelta{
 						Name:      part.FunctionCall.Name,
 						Arguments: string(part.FunctionCall.Args),
 					},
@@ -133,13 +136,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		chunk.Choices = []models.StreamChoice{sc}
 	}
 
-	if resp.UsageMetadata != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-	}
+	chunk.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return chunk, nil
 }

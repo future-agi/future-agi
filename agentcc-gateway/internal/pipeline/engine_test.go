@@ -1,7 +1,10 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,6 +172,108 @@ func TestEngineProviderError(t *testing.T) {
 	}
 	if !postPluginRan {
 		t.Error("post-plugins should run even when provider errors")
+	}
+}
+
+func TestEngineDecisionFailureLogOmitsVendorText(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	engine := NewEngine()
+	for _, endpoint := range []string{"decision", "chat"} {
+		logs.Reset()
+		rc := models.AcquireRequestContext()
+		rc.EndpointType = endpoint
+		engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+			return models.ErrUpstreamProvider(422, "question q1 quotes PRIVATE-STATE")
+		})
+		rc.Release()
+
+		leaked := strings.Contains(logs.String(), "PRIVATE-STATE")
+		if endpoint == "decision" && leaked {
+			t.Errorf("decision failure log carries vendor text: %s", logs.String())
+		}
+		if endpoint == "chat" && !leaked {
+			t.Errorf("chat failure log lost its error detail: %s", logs.String())
+		}
+		if !strings.Contains(logs.String(), "provider call failed") {
+			t.Errorf("%s: no failure log line: %s", endpoint, logs.String())
+		}
+	}
+}
+
+// A provider's error text can quote the request's own provider key, verbatim
+// or in a common key format. The failure log records the error without it on
+// every endpoint, and keeps the rest of the message.
+func TestEngineProviderFailureLogOmitsProviderKey(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	ownKey := "org-provider-credential-" + strings.Repeat("5", 16)
+	shapedKey := "sk-ant-api03-" + strings.Repeat("Qx9", 12)
+
+	engine := NewEngine()
+	for _, endpoint := range []string{"chat", "embedding", "anthropic_messages", "genai_generate"} {
+		for name, key := range map[string]string{"registered": ownKey, "key-shaped": shapedKey} {
+			logs.Reset()
+			rc := models.AcquireRequestContext()
+			rc.EndpointType = endpoint
+			rc.AddLogSecrets(ownKey)
+			engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+				return &models.APIError{
+					Status:  401,
+					Type:    models.ErrTypeAuthentication,
+					Code:    "provider_authentication_error",
+					Message: "invalid x-api-key: " + key,
+				}
+			})
+			rc.Release()
+
+			out := logs.String()
+			if !strings.Contains(out, "provider call failed") {
+				t.Errorf("%s/%s: no failure log line", endpoint, name)
+			}
+			if strings.Contains(out, key) {
+				t.Errorf("%s/%s: the provider key reached the failure log", endpoint, name)
+			}
+			if !strings.Contains(out, "invalid x-api-key") {
+				t.Errorf("%s/%s: the failure log lost its error detail", endpoint, name)
+			}
+		}
+	}
+}
+
+// A request served by a provider from the gateway's own config registers no
+// credential on the request. The configured key, which has no common key
+// format, is still left out of the failure log.
+func TestEngineProviderFailureLogOmitsConfiguredKey(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	configKey := "engine-config-credential-" + strings.Repeat("5", 16)
+	models.AddConfigSecrets(configKey)
+
+	rc := models.AcquireRequestContext()
+	NewEngine().Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+		return &models.APIError{Status: 401, Type: models.ErrTypeAuthentication, Code: "provider_authentication_error", Message: "invalid key " + configKey}
+	})
+	rc.Release()
+
+	out := logs.String()
+	if !strings.Contains(out, "provider call failed") {
+		t.Fatal("no failure log line")
+	}
+	if strings.Contains(out, configKey) {
+		t.Error("the configured key reached the failure log")
+	}
+	if !strings.Contains(out, "invalid key") {
+		t.Error("the failure log lost its error detail")
 	}
 }
 

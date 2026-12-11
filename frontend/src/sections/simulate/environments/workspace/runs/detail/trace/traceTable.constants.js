@@ -1,8 +1,13 @@
-import { STATUS_META } from "../../runs.constants";
+import { AGENT_TYPES } from "src/sections/agents/constants";
+import {
+  SCENARIO_RESULT_META,
+  SCORING_STATUS,
+  STATUS_META,
+} from "../../runs.constants";
 
 // Trace-table vocabulary and grouping logic, ported from the designer's
-// TraceTable. Kept hex-free (colours resolve from BUILD_TONES / theme tokens in
-// the components); this module is pure data + pure functions so the pickers,
+// TraceTable. Kept colour-free (colours are theme tokens named by status role,
+// resolved in the components); this module is pure data + pure functions so the pickers,
 // the table body and the tests read one source of truth.
 
 /*
@@ -12,12 +17,15 @@ import { STATUS_META } from "../../runs.constants";
   evaluations aren't listed here: they come from the calls API, and the picker
   offers each one on its own.
 */
+export const CHECKBOX_COL_WIDTH = 44;
+export const CALL_DETAILS_COL_WIDTH = 360;
+
 export const TRACE_COLUMNS = [
   {
     key: "callDetails",
     label: "Run details",
     defaultOn: true,
-    width: 200,
+    width: CALL_DETAILS_COL_WIDTH,
     group: "Run details",
   },
   {
@@ -115,6 +123,33 @@ export const TRACE_COLUMNS = [
 // Columns a chat run has no data for: interruptions only happen on a voice call.
 export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
 
+// A chat run has no voice metrics. Without the run's agent type, its calls
+// decide.
+export const isChatRun = (agentType, calls) =>
+  agentType
+    ? agentType === AGENT_TYPES.CHAT
+    : calls.length > 0 &&
+      calls.every((t) => t.simulationCallType === AGENT_TYPES.CHAT);
+
+// A group's numeric columns, in order: the field its aggregate reads, and how
+// that figure shows.
+export const GROUP_METRIC_COLUMNS = [
+  { key: "csat", field: "csat", metric: "csat" },
+  { key: "turns", field: "turns", metric: "turns" },
+  { key: "latency", field: "latency", suffix: "ms", metric: "latency" },
+  { key: "stopLatency", field: "stopLatency", suffix: "ms" },
+  { key: "aiInterruptions", field: "aiInterruptions" },
+  { key: "tokens", field: "tokens", aggregation: "Total" },
+];
+
+// Whether any of these calls still waits on this eval's grade.
+export const evalGrading = (calls, evalId) =>
+  calls.some((t) =>
+    t.evalResults?.some(
+      (r) => r.id === evalId && r.status === SCORING_STATUS.PENDING,
+    ),
+  );
+
 // Every group closed: the table's starting state, and Collapse all. Expand all
 // sets `all`; `expanded` holds the labels opened.
 export const CLOSED_GROUP_VIEW = { all: false, expanded: new Set() };
@@ -155,14 +190,34 @@ export const GROUPINGS = [
   { id: "", label: "No grouping", icon: "solar:list-linear" },
 ];
 
+// Only on runs whose calls have planned actors, as the Actor filter is.
+export const ACTOR_GROUPING = {
+  id: "actor",
+  label: "Actor",
+  icon: "solar:users-group-rounded-linear",
+};
+
 export const STATUS_CHIPS = [
-  { id: "all", label: "All", tone: null },
-  { id: "queued", label: "Queued", tone: null },
-  { id: "in_progress", label: "In progress", tone: "blue" },
-  { id: "failed", label: "Failed", tone: "red" },
-  { id: "error", label: "Error", tone: "amber" },
-  { id: "inconclusive", label: "Inconclusive", tone: null },
-  { id: "passed", label: "Passed", tone: "green" },
+  { id: "all", label: "All", role: null },
+  { id: "queued", label: "Queued", role: null },
+  { id: "in_progress", label: "In progress", role: "info" },
+  { id: "failed", label: "Failed", role: "danger" },
+  { id: "error", label: "Error", role: "warning" },
+  // Stopped by the user: neither an error nor a failure.
+  { id: "cancelled", label: STATUS_META.cancelled.label, role: null },
+  { id: "inconclusive", label: "Inconclusive", role: null },
+  { id: "no_score", label: STATUS_META.no_score.label, role: null },
+  { id: "passed", label: "Passed", role: "success" },
+];
+
+// The quick filter once the server counts scenarios: each chip counts
+// scenarios with that result across their trials.
+export const SCENARIO_CHIPS = [
+  { id: "all", label: "All", role: null },
+  ...["running", "failed", "flaky", "passed", "not_scored"].map((id) => {
+    const { role, label } = SCENARIO_RESULT_META[id];
+    return { id, label, role: role === "neutral" ? null : role };
+  }),
 ];
 
 export const neutralCheckboxSx = {
@@ -174,17 +229,9 @@ export const neutralCheckboxSx = {
 export const TOOLBAR_COMPACT = "@container (max-width: 1240px)";
 
 export const toolbarButtonSx = {
-  typography: "s2",
-  fontWeight: "fontWeightBold",
-  textTransform: "none",
-  height: 28,
   minWidth: 0,
-  px: 1,
   flexShrink: 0,
   whiteSpace: "nowrap",
-  color: "text.primary",
-  borderColor: "divider",
-  "&:hover": { borderColor: "text.disabled", bgcolor: "transparent" },
 };
 
 export const compactHiddenSx = { [TOOLBAR_COMPACT]: { display: "none" } };
@@ -205,12 +252,23 @@ export const pinnedLeftSx = {
   bgcolor: "background.paper",
 };
 
+// Right hairline on the last sticky-left column, drawn as a shadow so it
+// overlaps the next column's left divider rather than doubling it.
+export const pinnedEdgeSx = {
+  boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+};
+
+// Fixed width for the Run details column across band, header, group and call rows.
+export const callDetailsWidthSx = {
+  width: CALL_DETAILS_COL_WIDTH,
+  minWidth: CALL_DETAILS_COL_WIDTH,
+  maxWidth: CALL_DETAILS_COL_WIDTH,
+};
+
 export const bandCellSx = {
   typography: "s3",
-  fontWeight: "fontWeightBold",
+  fontWeight: 500,
   color: "text.subtitle",
-  textTransform: "uppercase",
-  letterSpacing: 0.4,
   whiteSpace: "nowrap",
   bgcolor: "background.paper",
   height: GROUP_BAND_PX,
@@ -265,11 +323,125 @@ export const OUTCOME_LABELS = Object.fromEntries(
   ]),
 );
 
-// Call outcomes share their labels with the filters.
+// Call outcomes share their labels with the filters. `role` is the status role
+// (render it with StatusBadge); `color` is the same role as a text token.
 export function runOutcome(status) {
   const meta = STATUS_META[status] || STATUS_META.unmeasured;
+  const chip = STATUS_CHIPS.find((c) => c.id === status);
+  const role = chip?.role ?? meta.role;
   return {
     label: OUTCOME_LABELS[status] || OUTCOME_LABELS.inconclusive,
-    color: meta.color,
+    role,
+    color: `status.${role}.fg`,
   };
 }
+
+// Calls refused by the per-run or workspace usage gate never started and are
+// not charged; render them as "Not started" rather than as an error or unmeasured.
+export const isCallNotStarted = (task) =>
+  task?.failureCode === "usage_exhausted";
+
+export function callRowOutcome(task) {
+  if (isCallNotStarted(task)) {
+    return {
+      status: "not_started",
+      label: STATUS_META.not_started.label,
+      role: STATUS_META.not_started.role,
+      color: `status.${STATUS_META.not_started.role}.fg`,
+    };
+  }
+  const outcome = runOutcome(task?.status);
+  return { ...outcome, status: task?.status };
+}
+
+export const REQUIRED_EVAL_COPY = {
+  flag: (names) =>
+    names.length === 1
+      ? `Required eval failed: ${names[0]}`
+      : `${names.length} required evals failed`,
+  tip: "A failing required eval fails the call, even when its sub-goals pass.",
+  label: "Required eval failed",
+  required: "Required",
+};
+
+export const CHECK_LINE_COPY = {
+  from: "From",
+  heading: { subGoals: "Sub-goals", evals: "Required evals" },
+  failedOf: (failed, total, someApply) =>
+    `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
+  passedOf: (kind, passed, total, someApply) =>
+    `${passed} of ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
+  allPassed: (kind, total, someApply) =>
+    `all ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
+  noneApply: (total) =>
+    total === 1 ? "does not apply" : `none of ${total} apply`,
+  notEvaluated: "not evaluated",
+  notScored: (n) => `${n} couldn't score`,
+  notMeasured: (n) => `${n} not measured`,
+  waitingAll: (total) => `${total} waiting`,
+  showMore: "Show all",
+  showLess: "Hide",
+  noSubGoals: "No sub-goals",
+  critical: "critical",
+  state: {
+    failed: "Failed",
+    passed: "Passed",
+    inconclusive: "Inconclusive",
+    unmeasured: "Unmeasured",
+    not_applicable: "Not applicable",
+    not_scored: "Couldn't score",
+    waiting: "Waiting",
+  },
+};
+
+// The free-text columns stay narrow so a collapsed table (one count per group)
+// doesn't stretch; long text is cut at four lines — the drawer has the rest.
+export const TEXT_COL_WIDTH = { long: 260, short: 200 };
+
+// The head width of each fixed column.
+export const TRACE_HEAD_WIDTH = {
+  callDetails: CALL_DETAILS_COL_WIDTH,
+  persona: 200,
+  scenario: TEXT_COL_WIDTH.long,
+  situation: TEXT_COL_WIDTH.long,
+  subGoals: TEXT_COL_WIDTH.long,
+  idealOutcome: TEXT_COL_WIDTH.long,
+  conversationBranch: TEXT_COL_WIDTH.short,
+  csat: 84,
+  turns: 92,
+  latency: 96,
+  stopLatency: 140,
+  aiInterruptions: 150,
+  tokens: 120,
+};
+
+// The fixed columns a call row renders, in column order.
+export const TRACE_CELL_KEYS = TRACE_COLUMNS.filter(
+  (c) => c.key !== "subGoalEvals",
+).map((c) => c.key);
+
+// A call still in flight — its eval cells can only be waiting. `analyzing`
+// is a finished conversation whose evals are grading (the chat path).
+export const LIVE_CALL_STATUSES = new Set([
+  "pending",
+  "queued",
+  "ongoing",
+  "analyzing",
+]);
+export const isCallLive = (task) =>
+  LIVE_CALL_STATUSES.has(task?.executionStatus);
+
+// A sub-goal's verdict, as a call outcome.
+export const subGoalOutcome = (goal) =>
+  goal.result === "not_applicable" || goal.result === "unmeasured"
+    ? { label: STATUS_META[goal.result].label, color: "text.disabled" }
+    : runOutcome(
+        goal.passed === true
+          ? "passed"
+          : goal.passed === false
+            ? "failed"
+            : "inconclusive",
+      );
+
+/** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
+export const subGoalLabel = (goal) => goal.display_name;

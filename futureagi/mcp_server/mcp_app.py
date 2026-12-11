@@ -7,19 +7,23 @@ no session affinity, survives server restarts, horizontally scalable.
 """
 
 import json
-import os
 import time
 from contextvars import ContextVar
+from urllib.parse import urlsplit
 
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from starlette.applications import Starlette
+from starlette.responses import JSONResponse
 from starlette.routing import Route
+from starlette.types import ASGIApp
 
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -28,7 +32,9 @@ from mcp_server.api_executor import (
     executor,
 )
 from mcp_server.generated_registry import registry
+from mcp_server.public_url import absolute_mcp_public_url, mcp_public_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -36,6 +42,9 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.routers import primary_required
+from tfc.utils.api_errors import ApiErrorCode
+from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 
@@ -44,18 +53,6 @@ logger = structlog.get_logger(__name__)
 _request_context: ContextVar[MCPRequestContext | None] = ContextVar(
     "mcp_request_context", default=None
 )
-
-# Build allowed hosts from MCP_SERVER_BASE_URL for DNS rebinding protection.
-_mcp_base_url = os.environ.get("MCP_SERVER_BASE_URL", "")
-_allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
-if _mcp_base_url:
-    from urllib.parse import urlparse
-
-    _parsed = urlparse(_mcp_base_url)
-    if _parsed.hostname:
-        _allowed_hosts.append(_parsed.hostname)
-        if _parsed.port:
-            _allowed_hosts.append(f"{_parsed.hostname}:{_parsed.port}")
 
 # Create the low-level MCP server so inputSchema comes directly from OpenAPI.
 mcp = Server(
@@ -67,28 +64,74 @@ mcp = Server(
     ),
 )
 
-_transport_security = TransportSecuritySettings(
-    enable_dns_rebinding_protection=True,
-    allowed_hosts=_allowed_hosts,
-)
+
+def _transport_security_settings() -> TransportSecuritySettings:
+    """Allow loopback on any port plus the MCP public URL's host, exactly.
+
+    The public host never gets a port wildcard, and nothing comes from a
+    request's Host header.
+    """
+    public = urlsplit(mcp_public_url())
+    hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
+    origins = []
+    if public.hostname:
+        host = public.hostname
+        if ":" in host:
+            host = f"[{host}]"
+        hosts.append(host)
+        authority = host
+        if public.port is not None:
+            hosts.append(f"{host}:{public.port}")
+            if (public.scheme, public.port) not in {("https", 443), ("http", 80)}:
+                authority = f"{host}:{public.port}"
+        origins.append(f"{public.scheme}://{authority}")
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=origins,
+    )
 
 
+class APIKeyExpired(Exception):
+    """The key pair matched a key whose ``expires_at`` has passed."""
+
+
+class WorkspaceDenied(Exception):
+    """The key has no usable workspace for this request."""
+
+
+@primary_required
 def _authenticate_and_set_context(
-    api_key: str, secret_key: str
+    api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
-    """Authenticate via API key and set per-request context."""
-    from accounts.models.user import OrgApiKey, User
+    """Authenticate via API key and set per-request context.
+
+    Raises ``APIKeyExpired`` for an expired key so the caller can answer with
+    the same distinct error the REST API gives instead of "Invalid credentials".
+    """
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
+    from accounts.services.api_key_user import api_key_user
+    from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
-        # Use .all() to bypass BaseModelManager workspace filtering
+        # Use .all() to skip BaseModelManager workspace filtering. Not
+        # filtered on enabled: REST auth disables a key once it expires, and
+        # that key must still read as expired here, not as a wrong key.
         org_api_key = (
             OrgApiKey.objects.all()
-            .select_related("organization", "workspace")
-            .get(api_key=api_key, secret_key=secret_key, enabled=True)
+            .select_related("organization")
+            .get(api_key=api_key, secret_key=secret_key, deleted=False)
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
+        return None
+
+    if org_api_key.is_expired:
+        logger.warning("mcp_auth_key_expired", api_key_prefix=api_key[:8])
+        raise APIKeyExpired
+    if not org_api_key.enabled:
+        logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8])
         return None
 
     # An ingest key may only write spans to the collector, even if a user was
@@ -96,19 +139,32 @@ def _authenticate_and_set_context(
     if org_api_key.type == "ingest":
         logger.warning("mcp_auth_ingest_key_refused", org=str(org_api_key.organization))
         return None
-
-    if org_api_key.type == "system":
-        user = (
-            User.objects.all()
-            .select_related("organization")
-            .filter(organization=org_api_key.organization)
-            .order_by("created_at")
-            .first()
+    # The platform's own per-workspace key only sends spans to the collector.
+    if org_api_key.type == "platform_emit":
+        logger.warning(
+            "mcp_auth_platform_emit_key_refused", org=str(org_api_key.organization)
         )
-    else:
-        user = org_api_key.user
+        return None
+    # A coding agent's key may make only the simulate calls its loop needs, and no
+    # MCP tool is one of them.
+    if org_api_key.type == "coding_agent":
+        logger.warning(
+            "mcp_auth_coding_agent_key_refused", org=str(org_api_key.organization)
+        )
+        return None
+    # An RL trainer's key may call only the RL front door.
+    if org_api_key.type == "rl_trainer":
+        logger.warning(
+            "mcp_auth_rl_trainer_key_refused", org=str(org_api_key.organization)
+        )
+        return None
 
-    if not user:
+    # A system key acts as its organization's earliest linked user and is refused
+    # if that user is deactivated or not an active member; it never acts as a later
+    # user. Any other key acts as its own user. A missing or deactivated user is
+    # refused like a wrong key pair.
+    user = api_key_user(org_api_key)
+    if user is None:
         logger.warning(
             "mcp_auth_no_user",
             key_type=org_api_key.type,
@@ -116,13 +172,50 @@ def _authenticate_and_set_context(
         )
         return None
 
+    # A user who is no longer a member of the key's organization is refused
+    # the same way, as the OAuth entry does.
     organization = org_api_key.organization
-    workspace = (
-        org_api_key.workspace
-        or Workspace.objects.all()
-        .filter(organization=organization, is_default=True, is_active=True)
-        .first()
+    membership = user.get_membership(organization)
+    if organization is None or membership is None:
+        logger.warning(
+            "mcp_auth_not_a_member",
+            key_type=org_api_key.type,
+            user_id=str(user.id),
+            org=str(organization),
+        )
+        return None
+
+    # Only a workspace-bound key is fixed to its stored workspace. The system
+    # key names its workspace like a person, and the acting user's access is
+    # checked for the one selected below.
+    bound_id = (
+        org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
     )
+    target_id = bound_id or workspace_id
+    workspaces = Workspace.objects.filter(organization=organization, is_active=True)
+    if membership.level_or_legacy < Level.ADMIN:
+        workspaces = workspaces.filter(
+            Q(memberships__organization_membership=membership)
+            | Q(memberships__organization_membership__isnull=True),
+            memberships__user=user,
+            memberships__is_active=True,
+            memberships__deleted=False,
+        )
+    elif not target_id:
+        workspaces = workspaces.filter(is_default=True)
+
+    if target_id:
+        try:
+            workspace = workspaces.filter(pk=target_id).first()
+        except (ValueError, ValidationError):
+            workspace = None
+    else:
+        # Prefer the default when it is accessible; otherwise use the
+        # member's first active workspace, without creating a membership.
+        workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+    if workspace is None:
+        logger.warning("mcp_auth_workspace_denied", org=str(organization))
+        raise WorkspaceDenied
 
     return _bind_context(
         MCPRequestContext(
@@ -136,12 +229,18 @@ def _authenticate_and_set_context(
 
 def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
+    from accounts.models.organization import Organization
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
+    from mcp_server.oauth_provider import access_token_is_revoked
     from mcp_server.oauth_utils import decrypt_oauth_token
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
+        return None
+    # The token decrypts until it expires, so a revoked one is refused here.
+    if access_token_is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
 
     try:
@@ -150,19 +249,49 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
     except User.DoesNotExist:
         return None
+    if not user.is_active:
+        logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
+        return None
 
-    organization = user.organization
+    # Resolve the tenant from the token claim, not from mutable user state: a
+    # token minted for one organization must not silently authenticate as
+    # whatever organization the user belongs to now.
+    org_id = payload.get("org_id")
+    if not org_id:
+        logger.warning("mcp_oauth_missing_org_claim", user_id=str(user.id))
+        return None
+    organization = Organization.objects.filter(id=org_id).first()
+    if organization is None or user.get_membership_level(organization) is None:
+        logger.warning(
+            "mcp_oauth_org_claim_mismatch",
+            user_id=str(user.id),
+            org_id=str(org_id),
+        )
+        return None
 
     workspace = None
-    if payload.get("workspace_id"):
+    claimed_workspace_id = payload.get("workspace_id")
+    if claimed_workspace_id:
         workspace = (
             Workspace.objects.all()
             .filter(
-                id=payload["workspace_id"], organization=organization, is_active=True
+                id=claimed_workspace_id,
+                organization=organization,
+                is_active=True,
             )
             .first()
         )
-    if not workspace:
+        if workspace is None:
+            # The workspace named by the token is gone, inactive, or belongs to
+            # another organization. Fail closed instead of falling back.
+            logger.warning(
+                "mcp_oauth_workspace_claim_invalid",
+                user_id=str(user.id),
+                org_id=str(organization.id),
+                workspace_id=str(claimed_workspace_id),
+            )
+            return None
+    else:
         workspace = (
             Workspace.objects.all()
             .filter(organization=organization, is_default=True, is_active=True)
@@ -170,8 +299,34 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
 
     return _bind_context(
-        MCPRequestContext(user=user, organization=organization, workspace=workspace)
+        MCPRequestContext(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            oauth_scopes=_parse_oauth_scopes(payload.get("scope")),
+        )
     )
+
+
+def _parse_oauth_scopes(raw) -> frozenset[str]:
+    """The tool groups an access token's ``scope`` claim grants.
+
+    Tokens carry a list of group slugs; a space- or comma-separated string is
+    accepted too. Anything else grants nothing, so a malformed claim fails
+    closed rather than falling back to every group.
+    """
+    if isinstance(raw, str):
+        items = raw.replace(",", " ").split()
+    elif isinstance(raw, (list, tuple, set, frozenset)):
+        items = [item.strip() for item in raw if isinstance(item, str)]
+    else:
+        items = []
+    return frozenset(item for item in items if item)
+
+
+def _tool_in_token_scope(context: MCPRequestContext, tool) -> bool:
+    """Whether the caller's OAuth token, if any, was granted the tool's group."""
+    return context.oauth_scopes is None or tool.group in context.oauth_scopes
 
 
 def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
@@ -207,7 +362,21 @@ def _enabled_tools_for_context(context: MCPRequestContext):
     connection = get_or_create_connection(
         context.user, context.organization, context.workspace
     )
-    return connection, get_enabled_tools(connection)
+    enabled = get_enabled_tools(connection)
+    if context.api_key is None:
+        enabled = {
+            name
+            for name in enabled
+            if (tool := registry.get(name)) is not None and not tool.requires_api_key
+        }
+    if context.oauth_scopes is not None:
+        enabled = {
+            name
+            for name in enabled
+            if (tool := registry.get(name)) is not None
+            and _tool_in_token_scope(context, tool)
+        }
+    return connection, enabled
 
 
 def _json_safe(value):
@@ -251,6 +420,13 @@ async def call_generated_tool(name: str, arguments: dict):
     tool = registry.get(name)
     if tool is None:
         return _error_result(f"Tool not found: {name}", code="NOT_FOUND")
+    # Refuse out-of-scope tools before any bookkeeping, rate limiting or dispatch.
+    if not _tool_in_token_scope(context, tool):
+        return _error_result(
+            f"Tool is outside the token's granted scopes: {name}",
+            code="FORBIDDEN",
+            data={"required_scope": tool.group},
+        )
 
     from mcp_server.exceptions import RateLimitExceededError
     from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
@@ -315,7 +491,35 @@ async def call_generated_tool(name: str, arguments: dict):
 
 _streamable_app = None
 _session_manager = None
-_oauth_app = None
+_oauth_app: ASGIApp | None = None
+
+
+class _OAuthRegistrationJSONErrorMiddleware:
+    """Turn malformed registration JSON into an OAuth metadata error.
+
+    Wraps only the registration route's app, so the route has already matched;
+    no path check here, because a mounted app keeps its prefix in scope["path"].
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        try:
+            await self.app(scope, receive, send)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            response = JSONResponse(
+                {
+                    "error": "invalid_client_metadata",
+                    "error_description": "Request body must contain valid JSON.",
+                },
+                status_code=400,
+            )
+            await response(scope, receive, send)
 
 
 def get_mcp_oauth_app():
@@ -327,8 +531,6 @@ def get_mcp_oauth_app():
     """
     global _oauth_app
     if _oauth_app is None:
-        import os
-
         from mcp.server.auth.routes import (
             create_auth_routes,
             create_protected_resource_routes,
@@ -343,13 +545,51 @@ def get_mcp_oauth_app():
         from mcp_server.constants import TOOL_GROUPS
         from mcp_server.oauth_provider import FutureAGIOAuthProvider
 
-        base_url = os.environ.get("MCP_SERVER_BASE_URL", "http://localhost:8000")
+        base_url = absolute_mcp_public_url()
+        issuer_url: AnyHttpUrl | None = None
+        if base_url is not None:
+            try:
+                issuer_url = AnyHttpUrl(base_url)
+            except ValueError:
+                issuer_url = None
+        if issuer_url is None:
+            logger.warning(
+                "MCP OAuth sign-in is unavailable: the MCP public URL "
+                "(MCP_SERVER_BASE_URL, else MCP_SERVER_HOST, else the API's "
+                "public URL) is not an absolute http(s) address."
+            )
+            _oauth_app = JSONResponse(
+                {
+                    "error": "temporarily_unavailable",
+                    "error_description": "MCP OAuth requires an absolute public URL.",
+                },
+                status_code=503,
+            )
+            return _oauth_app
+        if issuer_url.scheme == "http" and issuer_url.host not in {
+            "localhost",
+            "127.0.0.1",
+        }:
+            logger.warning(
+                "MCP OAuth sign-in is unavailable: the MCP public URL "
+                "(MCP_SERVER_BASE_URL, else MCP_SERVER_HOST, else the API's "
+                "public URL) must use HTTPS unless its host is localhost or "
+                "127.0.0.1."
+            )
+            _oauth_app = JSONResponse(
+                {
+                    "error": "temporarily_unavailable",
+                    "error_description": "MCP OAuth requires HTTPS or localhost.",
+                },
+                status_code=503,
+            )
+            return _oauth_app
 
         provider = FutureAGIOAuthProvider()
 
         auth_routes = create_auth_routes(
             provider=provider,
-            issuer_url=AnyHttpUrl(base_url),
+            issuer_url=issuer_url,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True,
                 valid_scopes=list(TOOL_GROUPS.keys()),
@@ -360,11 +600,19 @@ def get_mcp_oauth_app():
 
         resource_routes = create_protected_resource_routes(
             resource_url=AnyHttpUrl(f"{base_url}/mcp"),
-            authorization_servers=[AnyHttpUrl(base_url)],
+            authorization_servers=[issuer_url],
             scopes_supported=list(TOOL_GROUPS.keys()),
         )
 
-        _oauth_app = Starlette(routes=auth_routes + resource_routes)
+        from mcp_server.oauth_registration_limit import RegistrationLimit
+
+        app = Starlette(routes=auth_routes + resource_routes)
+        for route in auth_routes:
+            if route.path == "/register":
+                route.app = _OAuthRegistrationJSONErrorMiddleware(route.app)
+                break
+        # The limiter wraps the whole app, so malformed registrations count too.
+        _oauth_app = RegistrationLimit(app)
     return _oauth_app
 
 
@@ -381,7 +629,7 @@ def get_mcp_streamable_app():
             event_store=None,
             json_response=True,
             stateless=True,
-            security_settings=_transport_security,
+            security_settings=_transport_security_settings(),
             # MCP 1.30 defaults this to 4 MiB, which 413s tool calls carrying
             # inline base64 media (e.g. add_dataset_rows cells) that the rest
             # of the ingress path already accepts; match the same ceiling
@@ -425,9 +673,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     Supports: Bearer token (OAuth) or X-Api-Key + X-Secret-Key headers.
     """
-    import os
-
-    from asgiref.sync import sync_to_async
     from starlette.responses import Response as StarletteResponse
 
     headers = dict(scope.get("headers", []))
@@ -435,9 +680,13 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     method = scope.get("method", "GET")
 
-    # Build WWW-Authenticate header for 401 responses (RFC 9728)
-    base_url = os.environ.get("MCP_SERVER_BASE_URL", "http://localhost:8000")
-    www_auth = f'Bearer resource_metadata="{base_url}/.well-known/oauth-protected-resource/mcp"'
+    # Build WWW-Authenticate header for 401 responses (RFC 9728). Without an
+    # absolute public URL there is no resource metadata to point clients at.
+    www_auth = "Bearer"
+    public_url = absolute_mcp_public_url()
+    if public_url:
+        resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
+        www_auth = f'Bearer resource_metadata="{resource_metadata}"'
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
@@ -476,9 +725,35 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             await response(scope, receive, send)
             return
 
-        context = await sync_to_async(_authenticate_and_set_context)(
-            api_key, secret_key
-        )
+        try:
+            context = await sync_to_async(_authenticate_and_set_context)(
+                api_key, secret_key, headers_str.get("x-workspace-id") or None
+            )
+        except WorkspaceDenied:
+            response = StarletteResponse(
+                content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
+                status_code=403,
+                headers={"Content-Type": "application/json"},
+            )
+            await response(scope, receive, send)
+            return
+        except APIKeyExpired:
+            response = StarletteResponse(
+                content=json.dumps(
+                    {
+                        "error": "invalid_token",
+                        "error_description": get_error_message("API_KEY_EXPIRED"),
+                        "code": ApiErrorCode.API_KEY_EXPIRED.value,
+                    }
+                ),
+                status_code=401,
+                headers={
+                    "Content-Type": "application/json",
+                    "WWW-Authenticate": www_auth,
+                },
+            )
+            await response(scope, receive, send)
+            return
         if not context:
             response = StarletteResponse(
                 content='{"error":"invalid_token","error_description":"Invalid credentials"}',

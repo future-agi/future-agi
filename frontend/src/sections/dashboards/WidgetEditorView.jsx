@@ -1,3 +1,5 @@
+import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
   useEffect,
@@ -36,13 +38,32 @@ import {
   useTheme,
   InputAdornment,
   CircularProgress,
+  ButtonBase,
 } from "@mui/material";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import DashboardSkillValuePicker, {
+  FilterValuePickerFrame,
+} from "./DashboardSkillValuePicker";
+import {
+  buildDashboardSkillFilter,
+  dashboardSkillFields,
+  dashboardSkillLoadResult,
+  dashboardSkillOperators,
+  resolveDashboardSkillProject,
+  restoreDashboardSkillFilter,
+  skillFilterEditorOperators,
+  skillSelectionColumn,
+  supportsDashboardSkillFilter,
+} from "./dashboardSkillFilters";
 import {
   buildTimeRangePayload,
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
   resolveInitialTimeRange,
 } from "./dashboardDateRange";
 import { paths } from "src/routes/paths";
@@ -78,6 +99,12 @@ import {
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
+import { seriesColors } from "src/theme/data-colors";
+import {
+  buildChartSeriesColorMap,
+  buildSeriesColorMap,
+  getSeriesColor,
+} from "./chartColors";
 import {
   coerceFilterValue,
   FILTER_STRING_MAX_UTF8_BYTES,
@@ -115,6 +142,8 @@ import {
   getUnitRendering,
   getYAxisRangeWarning,
   getVisibleIndices,
+  getSavedSeriesAxisSide,
+  setSavedSeriesAxisSide,
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
@@ -144,6 +173,8 @@ import {
   WIDGET_PREVIEW_MAX_WAIT_MS,
 } from "./widgetEditorState";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { OBSERVE_SKILL_COPY } from "src/sections/projects/LLMTracing/skillFilters";
 
 const WIDGET_PREVIEW_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
 
@@ -208,35 +239,60 @@ function getAllowedGranularities(preset, customDays) {
 }
 
 const CHART_TYPES = [
-  { label: "Line", value: "line", icon: "mdi:chart-line", group: "line" },
+  {
+    label: "Line",
+    value: "line",
+    icon: "solar:graph-up-linear",
+    group: "line",
+  },
   {
     label: "Stacked Line",
     value: "stacked_line",
-    icon: "mdi:chart-line-stacked",
+    icon: "solar:graph-up-linear",
     group: "line",
   },
-  { label: "Column", value: "column", icon: "mdi:chart-bar", group: "column" },
+  {
+    label: "Column",
+    value: "column",
+    icon: "solar:chart-2-linear",
+    group: "column",
+  },
   {
     label: "Stacked Column",
     value: "stacked_column",
-    icon: "mdi:chart-bar-stacked",
+    icon: "solar:chart-2-linear",
     group: "column",
   },
   {
     label: "Bar",
     value: "bar",
-    icon: "mdi:chart-timeline-variant-shimmer",
+    icon: "solar:stars-minimalistic-linear",
     group: "bar",
   },
   {
     label: "Stacked Bar",
     value: "stacked_bar",
-    icon: "mdi:chart-timeline-variant-shimmer",
+    icon: "solar:stars-minimalistic-linear",
     group: "bar",
   },
-  { label: "Pie", value: "pie", icon: "mdi:chart-pie", group: "other" },
-  { label: "Table", value: "table", icon: "mdi:table", group: "other" },
-  { label: "Metric", value: "metric", icon: "mdi:pound", group: "other" },
+  {
+    label: "Pie",
+    value: "pie",
+    icon: "solar:pie-chart-2-linear",
+    group: "other",
+  },
+  {
+    label: "Table",
+    value: "table",
+    icon: "solar:table-linear",
+    group: "other",
+  },
+  {
+    label: "Metric",
+    value: "metric",
+    icon: "solar:hashtag-linear",
+    group: "other",
+  },
 ];
 
 // Curated list of unit presets shown in the widget editor's Unit
@@ -256,24 +312,24 @@ const UNIT_PRESETS = [
 ];
 
 const METRIC_CATEGORIES = [
-  { key: "all", label: "All", icon: "mdi:view-grid-outline" },
+  { key: "all", label: "All", icon: "solar:widget-4-linear" },
   {
     key: "trace",
     label: "Traces",
-    icon: "mdi:chart-timeline-variant",
+    icon: "solar:chart-2-linear",
     source: "traces",
     category: "system_metric",
   },
   {
     key: "eval_metric",
     label: "Evals",
-    icon: "mdi:check-circle-outline",
+    icon: "solar:check-circle-linear",
     category: "eval_metric",
   },
   {
     key: "prompt",
     label: "Prompts",
-    icon: "mdi:text-box-edit-outline",
+    icon: "solar:pen-new-square-linear",
     source: "traces",
     category: "system_metric",
     nameFilter: "prompt_",
@@ -281,19 +337,19 @@ const METRIC_CATEGORIES = [
   {
     key: "dataset",
     label: "Datasets",
-    icon: "mdi:table-large",
+    icon: "solar:table-linear",
     source: "datasets",
   },
   {
     key: "simulation",
     label: "Simulate",
-    icon: "mdi:robot-outline",
+    icon: "solar:bot-linear",
     source: "simulation",
   },
   {
     key: "user",
     label: "Users",
-    icon: "mdi:account-group-outline",
+    icon: "solar:users-group-rounded-linear",
     source: "traces",
     category: "system_metric",
     nameFilter: "user",
@@ -301,13 +357,13 @@ const METRIC_CATEGORIES = [
   {
     key: "annotation",
     label: "Annotations",
-    icon: "mdi:format-quote-close",
+    icon: "solar:quote-linear",
     category: "annotation_metric",
   },
   {
     key: "custom_attribute",
     label: "Trace Attributes",
-    icon: "mdi:tune-variant",
+    icon: "solar:tuning-2-linear",
     source: "traces",
     category: "custom_attribute",
   },
@@ -471,15 +527,15 @@ export function WidgetCatalogOption({ option, onSelect }) {
       sx={{ width: "100%", gap: 1, px: 1.5, py: 0.75 }}
     >
       <Iconify
-        icon={METRIC_TYPE_ICONS[option.type] || "mdi:cog-outline"}
-        width={15}
+        icon={METRIC_TYPE_ICONS[option.type] || "solar:settings-linear"}
+        width={16}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
       <Typography
         variant="body2"
         title={option.name}
         sx={{
-          fontSize: "13px",
+          fontSize: "12px",
           flex: 1,
           overflow: "hidden",
           textOverflow: "ellipsis",
@@ -495,7 +551,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
           size="small"
           variant="outlined"
           label={label}
-          sx={{ height: 18, fontSize: 10, flexShrink: 0 }}
+          sx={{ flexShrink: 0 }}
         />
       ))}
     </ListItemButton>
@@ -794,6 +850,158 @@ export function buildWidgetCursorAttributeOptions(
         }) && isWidgetPickerOptionInCategory(option, context.pickerCategory),
     );
 }
+
+// Skill-trace breakdowns (SKILL-TRACES §6.6 Dashboards, lane ST9): system
+// dimensions resolved on the server from skill load rows, so a widget can
+// split requests by skill, skill version or the agent that loaded it.
+// Cohorts overlap, so these series are never stacked into a total.
+// The breakdowns share their ids and names with the skill filter fields.
+export const SKILL_BREAKDOWN_OPTIONS = dashboardSkillFields.map((field) =>
+  Object.freeze({
+    id: field.id,
+    name: field.name,
+    type: "system",
+    category: "system_metric",
+    dataType: "string",
+    source: "traces",
+  }),
+);
+export const SKILL_BREAKDOWN_IDS = new Set(
+  SKILL_BREAKDOWN_OPTIONS.map((option) => option.id),
+);
+
+const isSkillType = (item) => item?.type === "skill";
+
+// Whether a skill filter would apply to `metric`, or to a new metric when it
+// is undefined: every global filter does, and so do the metric's own.
+function keepsSkillFilters(filters, metric) {
+  return filters.some(isSkillType) || (metric?.filters ?? []).some(isSkillType);
+}
+
+// Filter pickers: the skill fields become SKILL predicates. The catalog may
+// still carry a legacy system breakdown alias with the same id; that is not
+// a predicate and is left out, while a same-named custom attribute stays.
+function withSkillFilterFields(
+  options,
+  {
+    perMetric,
+    enabled,
+    pickerCategory,
+    search,
+    metrics,
+    metricIndex,
+    filters,
+    targetIndex,
+  },
+) {
+  const catalogOptions = options.filter(
+    (option) => option.type !== "system" || !SKILL_BREAKDOWN_IDS.has(option.id),
+  );
+  const targets = perMetric ? [metrics[metricIndex]] : metrics;
+  const offered =
+    enabled &&
+    (pickerCategory === "all" || pickerCategory === "trace") &&
+    targets.length > 0 &&
+    targets.every(supportsDashboardSkillFilter);
+  if (!offered) return catalogOptions;
+
+  // A replaced filter does not count towards the load result it is read under.
+  const siblings = perMetric ? metrics[metricIndex]?.filters : filters;
+  const replaced = siblings?.[targetIndex];
+  const loadResult = dashboardSkillLoadResult(
+    filters,
+    metrics,
+    perMetric ? metricIndex : null,
+    replaced?.group,
+    replaced,
+  );
+  const wanted = normalizeWidgetCatalogSearchText(search);
+  const skillFields = [];
+  dashboardSkillFields.forEach(({ id, name }) => {
+    const column = skillSelectionColumn(id, loadResult);
+    const matches = normalizeWidgetCatalogSearchText(`${id} ${name}`).includes(
+      wanted,
+    );
+    if (!column || !matches) return;
+    skillFields.push({
+      id,
+      name,
+      column,
+      type: "skill",
+      source: "traces",
+      dataType: "string",
+    });
+  });
+  return [...catalogOptions, ...skillFields];
+}
+
+/**
+ * Adds the dashboard skill fields to the field picker while skill traces are
+ * on: system dimensions for breakdowns and SKILL predicates for filters. The
+ * metric picker offers only metrics that keep every retained skill filter
+ * valid. Breakdowns and filters share display names, not identities.
+ */
+export function withDashboardSkillOptions(
+  options,
+  {
+    pickerMode,
+    pickerCategory = "all",
+    search = "",
+    enabled = false,
+    metrics = [],
+    metricIndex,
+    filters = [],
+    targetIndex,
+  } = {},
+) {
+  switch (pickerMode) {
+    case "metric": {
+      const retained = keepsSkillFilters(filters, metrics[targetIndex]);
+      return retained ? options.filter(supportsDashboardSkillFilter) : options;
+    }
+    case "filter":
+    case "metric_filter":
+      return withSkillFilterFields(options, {
+        perMetric: pickerMode === "metric_filter",
+        enabled,
+        pickerCategory,
+        search,
+        metrics,
+        metricIndex,
+        filters,
+        targetIndex,
+      });
+    default:
+      break;
+  }
+  if (!enabled || pickerMode !== "breakdown") return options;
+  if (!["all", "trace", undefined, null].includes(pickerCategory)) {
+    return options;
+  }
+  const query = normalizeWidgetCatalogSearchText(search);
+  const present = new Set(
+    (options || [])
+      .filter((option) => option?.type === "system")
+      .map((option) => option.id),
+  );
+  const additions = SKILL_BREAKDOWN_OPTIONS.filter(
+    (option) =>
+      !present.has(option.id) &&
+      (!query ||
+        normalizeWidgetCatalogSearchText(`${option.id} ${option.name}`).includes(
+          query,
+        )),
+  );
+  return additions.length ? [...(options || []), ...additions] : options;
+}
+
+/**
+ * The scalar `fi.skill.version_id` attribute exists only on `skill.load`
+ * spans, so a breakdown on it counts those spans, not whole requests.
+ */
+export const isSkillLoadAttributeBreakdown = (breakdown) =>
+  breakdown?.id === "fi.skill.version_id" &&
+  ["custom_attribute", "attribute"].includes(breakdown?.type);
 
 export function mergeWidgetCursorAttributeOptions(
   catalogOptions,
@@ -1346,56 +1554,64 @@ export function restoreWidgetFilterConfig(config) {
   };
 }
 
-const METRIC_TYPE_ICONS = {
-  system: "mdi:cog-outline",
-  eval_metric: "mdi:check-circle-outline",
-  annotation: "mdi:format-quote-close",
-  custom_attribute: "mdi:tune-variant",
-  custom_column: "mdi:table-column",
-};
+const COMPARISON_FILTER_OPS = new Set([
+  "greater_than",
+  "greater_than_or_equal",
+  "less_than",
+  "less_than_or_equal",
+  "between",
+  "not_between",
+]);
 
-const SERIES_COLORS = [
-  "#7B56DB", // purple (primary)
-  "#1ABCFE", // cyan
-  "#FF6B6B", // coral red
-  "#2ECB71", // emerald green
-  "#F7B731", // amber
-  "#E84393", // magenta pink
-  "#0984E3", // ocean blue
-  "#FD7E14", // tangerine orange
-  "#00CEC9", // teal
-  "#A29BFE", // lavender
-];
+/**
+ * The canonical SYSTEM_METRIC item for a legacy skill alias saved as a flat
+ * query-builder row (metric_name, operator, value), keeping its predicate as
+ * it was. The filter type comes from the row when it names one, otherwise
+ * from the operand and operator; the numeric presence checks keep the wire
+ * form they were always sent in.
+ */
+function legacySkillAliasItem(row, column) {
+  const apiOp = DASHBOARD_FILTER_OP_TO_API[row.operator] || row.operator;
+  const declaredType =
+    row.attribute_type || row.data_type || row.dataType || row.filter_type;
+  let operandType = "text";
+  if (typeof row.value === "boolean") operandType = "boolean";
+  else if (COMPARISON_FILTER_OPS.has(apiOp)) operandType = "number";
 
-const hashSeriesName = (name) => {
-  const s = String(name || "");
-  let h = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h = (h * 31 + s.charCodeAt(i)) | 0;
+  let filterType = normalizeFilterType(declaredType || operandType, row.value);
+  let filterOp = apiOp;
+  let filterValue =
+    (apiOp === "in" || apiOp === "not_in") && !Array.isArray(row.value)
+      ? [row.value]
+      : (row.value ?? null);
+  if (row.operator === "is_numeric" || row.operator === "is_not_numeric") {
+    filterType = "number";
+    filterOp = row.operator === "is_numeric" ? "not_equals" : "equals";
+    filterValue = 0;
   }
-  return Math.abs(h);
+  return {
+    column_id: column,
+    ...(row.source != null && { source: row.source }),
+    ...(row.property_id && { property_id: row.property_id }),
+    ...(row.output_type && { output_type: row.output_type }),
+    ...(row.display_name && { display_name: row.display_name }),
+    ...(row.group != null && { group: row.group }),
+    filter_config: {
+      col_type: "SYSTEM_METRIC",
+      filter_type: filterType,
+      filter_op: filterOp,
+      filter_value: filterValue,
+    },
+  };
+}
+
+const METRIC_TYPE_ICONS = {
+  system: "solar:settings-linear",
+  eval_metric: "solar:check-circle-linear",
+  annotation: "solar:quote-linear",
+  custom_attribute: "solar:tuning-2-linear",
+  custom_column: "solar:columns-3-linear",
 };
-const buildSeriesColorMap = (names) => {
-  const map = {};
-  const used = new Set();
-  (names || []).forEach((name) => {
-    const start = hashSeriesName(name) % SERIES_COLORS.length;
-    let picked = start;
-    for (let i = 0; i < SERIES_COLORS.length; i += 1) {
-      const candidate = (start + i) % SERIES_COLORS.length;
-      if (!used.has(candidate)) {
-        picked = candidate;
-        break;
-      }
-    }
-    used.add(picked);
-    map[name] = SERIES_COLORS[picked];
-  });
-  return map;
-};
-const getSeriesColor = (name, map) =>
-  (map && map[name]) ||
-  SERIES_COLORS[hashSeriesName(name) % SERIES_COLORS.length];
 
 const LETTER_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -1417,18 +1633,13 @@ function ToggleButtons({ options, value, onChange, theme }) {
             px: 1.5,
             py: 0.5,
             cursor: "pointer",
-            fontSize: "13px",
+            fontSize: "12px",
             fontWeight: value === opt.value ? 600 : 400,
             color:
               value === opt.value
                 ? theme.palette.text.primary
                 : theme.palette.text.secondary,
-            bgcolor:
-              value === opt.value
-                ? theme.palette.mode === "dark"
-                  ? "rgba(255,255,255,0.08)"
-                  : "rgba(0,0,0,0.06)"
-                : "transparent",
+            bgcolor: value === opt.value ? "action.selected" : "transparent",
             borderRight:
               i < options.length - 1
                 ? `1px solid ${theme.palette.divider}`
@@ -1437,10 +1648,7 @@ function ToggleButtons({ options, value, onChange, theme }) {
             userSelect: "none",
             transition: "all 0.15s",
             "&:hover": {
-              bgcolor:
-                theme.palette.mode === "dark"
-                  ? "rgba(255,255,255,0.05)"
-                  : "rgba(0,0,0,0.03)",
+              bgcolor: "action.hover",
             },
           }}
         >
@@ -1472,7 +1680,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
         alignItems="center"
         sx={{ mb: 1.5 }}
       >
-        <Typography variant="subtitle2" fontWeight={700}>
+        <Typography variant="subtitle2" fontWeight={600}>
           {title}
         </Typography>
         {showReset && (
@@ -1527,7 +1735,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) => onChange("label", e.target.value)}
           placeholder="e.g. Cost ($)"
           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
         />
       </Stack>
 
@@ -1552,20 +1760,14 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) =>
             onChange("unit", e.target.value === "custom" ? "" : e.target.value)
           }
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
         >
           {UNIT_PRESETS.map((opt) => (
-            <MenuItem
-              key={opt.value}
-              value={opt.value}
-              sx={{ fontSize: "13px" }}
-            >
+            <MenuItem key={opt.value} value={opt.value}>
               {opt.label}
             </MenuItem>
           ))}
-          <MenuItem value="custom" sx={{ fontSize: "13px" }}>
-            Custom
-          </MenuItem>
+          <MenuItem value="custom">Custom</MenuItem>
         </TextField>
       </Stack>
 
@@ -1674,14 +1876,14 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
             value={config.min}
             onChange={(e) => onChange("min", e.target.value)}
             placeholder="Min"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
           />
           <TextField
             size="small"
             value={config.max}
             onChange={(e) => onChange("max", e.target.value)}
             placeholder="Max"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
           />
         </Stack>
       </Stack>
@@ -1738,7 +1940,6 @@ AxisSection.propTypes = {
 function AggregationPicker({
   value,
   onChange,
-  theme,
   extraOptions,
   allowedAggregations,
 }) {
@@ -1788,9 +1989,9 @@ function AggregationPicker({
         size="small"
         variant="outlined"
         onClick={handleOpen}
-        deleteIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onDelete={handleOpen}
-        sx={{ mt: 1, cursor: "pointer", fontSize: "12px" }}
+        sx={{ mt: 1, cursor: "pointer" }}
       />
       <Popper
         open={open}
@@ -1799,15 +2000,7 @@ function AggregationPicker({
         sx={{ zIndex: 1400 }}
       >
         <ClickAwayListener onClickAway={handleClose}>
-          <Paper
-            elevation={8}
-            sx={{
-              minWidth: 180,
-              border: `1px solid ${theme.palette.divider}`,
-              borderRadius: 1,
-              overflow: "hidden",
-            }}
-          >
+          <Paper elevation={8} sx={{ minWidth: 180, overflow: "hidden" }}>
             {!showPercentiles ? (
               <List dense disablePadding>
                 {primaryAggs.map((opt) => (
@@ -1821,7 +2014,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "13px",
+                        fontSize: "12px",
                       }}
                     />
                   </ListItemButton>
@@ -1840,7 +2033,7 @@ function AggregationPicker({
                           primary={opt.label}
                           primaryTypographyProps={{
                             variant: "body2",
-                            fontSize: "13px",
+                            fontSize: "12px",
                           }}
                         />
                       </ListItemButton>
@@ -1858,7 +2051,7 @@ function AggregationPicker({
                         primary="Percentile"
                         primaryTypographyProps={{
                           variant: "body2",
-                          fontSize: "13px",
+                          fontSize: "12px",
                           fontWeight: percentileAggs.some(
                             (p) => p.value === value,
                           )
@@ -1867,7 +2060,7 @@ function AggregationPicker({
                         }}
                       />
                       <Iconify
-                        icon="mdi:chevron-right"
+                        icon="solar:alt-arrow-right-linear"
                         width={16}
                         sx={{ color: "text.secondary" }}
                       />
@@ -1882,7 +2075,7 @@ function AggregationPicker({
                   sx={{ py: 0.75 }}
                 >
                   <Iconify
-                    icon="mdi:chevron-left"
+                    icon="solar:alt-arrow-left-linear"
                     width={16}
                     sx={{ color: "text.secondary", mr: 0.5 }}
                   />
@@ -1890,7 +2083,7 @@ function AggregationPicker({
                     primary="Percentile"
                     primaryTypographyProps={{
                       variant: "body2",
-                      fontSize: "13px",
+                      fontSize: "12px",
                       fontWeight: 600,
                     }}
                   />
@@ -1907,7 +2100,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "13px",
+                        fontSize: "12px",
                       }}
                     />
                   </ListItemButton>
@@ -1924,7 +2117,6 @@ function AggregationPicker({
 AggregationPicker.propTypes = {
   value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired,
-  theme: PropTypes.object.isRequired,
   extraOptions: PropTypes.arrayOf(
     PropTypes.shape({
       label: PropTypes.string.isRequired,
@@ -2133,252 +2325,230 @@ export function FilterValuePickerPopup({
   );
 
   return (
-    <Popper
-      open={Boolean(anchorEl)}
-      anchorEl={anchorEl}
-      placement="bottom-start"
-      sx={{ zIndex: 1400 }}
-    >
-      <ClickAwayListener
-        onClickAway={(event) => {
-          // A newly added filter auto-opens this picker ~150 ms after it
-          // renders. A click on the trigger that lands after that would
-          // otherwise close the popup (click-away) in the same event that
-          // re-opens it, and the later state update wins: the picker vanishes.
-          // The trigger owns the popup, so a click on it is never "away".
-          if (anchorEl?.contains?.(event.target)) return;
-          onClose?.(event);
+    // The shared shell owns positioning, click-away and Escape handling.
+    <FilterValuePickerFrame onClose={onClose} anchorEl={anchorEl}>
+      {/* Search */}
+      <Box sx={{ p: 1.5 }}>
+        <TextField
+          size="small"
+          fullWidth
+          placeholder="Search..."
+          value={search}
+          onChange={(e) =>
+            setSearch(
+              String(e.target.value ?? "").slice(0, exactValueMaxUtf8Bytes + 1),
+            )
+          }
+          autoFocus
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <Iconify
+                  icon="solar:magnifier-linear"
+                  width={16}
+                  sx={{ color: "text.disabled" }}
+                />
+              </InputAdornment>
+            ),
+          }}
+        />
+      </Box>
+      <Divider />
+
+      {readMessage && (
+        <Stack
+          role="status"
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          sx={{ px: 1.5, py: 1 }}
+        >
+          <Typography variant="caption" color="warning.main">
+            {readMessage}
+          </Typography>
+          {cursorChainStopped && (
+            <Button
+              size="small"
+              disabled={isRetryingFreshPage}
+              onClick={() =>
+                void Promise.resolve(retryValues?.()).catch(() => {})
+              }
+            >
+              {isRetryingFreshPage ? "Retrying…" : "Retry"}
+            </Button>
+          )}
+        </Stack>
+      )}
+
+      {/* Select all */}
+      <ButtonBase
+        component="div"
+        onClick={toggleAll}
+        sx={{
+          justifyContent: "flex-start",
+          textAlign: "left",
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          px: 2,
+          py: 1,
+          cursor: "pointer",
+          bgcolor: someFilteredSelected ? "action.selected" : "transparent",
+          "&:hover": { bgcolor: "action.hover" },
         }}
       >
-        <Paper
-          elevation={8}
-          sx={{
-            width: 300,
-            display: "flex",
-            flexDirection: "column",
-            border: `1px solid ${theme.palette.divider}`,
-            borderRadius: 1,
-            bgcolor: "background.paper",
-          }}
-        >
-          {/* Search */}
-          <Box sx={{ p: 1.5 }}>
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="Search..."
-              value={search}
-              onChange={(e) =>
-                setSearch(
-                  String(e.target.value ?? "").slice(
-                    0,
-                    exactValueMaxUtf8Bytes + 1,
-                  ),
-                )
-              }
-              autoFocus
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <Iconify
-                      icon="eva:search-fill"
-                      width={18}
-                      sx={{ color: "text.disabled" }}
-                    />
-                  </InputAdornment>
-                ),
-              }}
-            />
-          </Box>
-          <Divider />
+        <Checkbox
+          size="small"
+          checked={allFilteredSelected}
+          indeterminate={someFilteredSelected && !allFilteredSelected}
+          sx={{ p: 0 }}
+        />
+        <Typography variant="body2" fontWeight={600} color="primary.main">
+          Select all in list ({filteredOptions.length})
+        </Typography>
+      </ButtonBase>
+      <Divider />
 
-          {readMessage && (
-            <Stack
-              role="status"
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              spacing={1}
-              sx={{ px: 1.5, py: 1 }}
-            >
-              <Typography variant="caption" color="warning.main">
-                {readMessage}
-              </Typography>
-              {cursorChainStopped && (
-                <Button
-                  size="small"
-                  disabled={isRetryingFreshPage}
-                  onClick={() =>
-                    void Promise.resolve(retryValues?.()).catch(() => {})
-                  }
-                >
-                  {isRetryingFreshPage ? "Retrying…" : "Retry"}
-                </Button>
-              )}
-            </Stack>
-          )}
-
-          {/* Select all */}
-          <Box
-            onClick={toggleAll}
+      {/* Options list */}
+      <Box
+        ref={valueOptionsListRef}
+        sx={{ flex: 1, overflow: "auto", maxHeight: 240 }}
+      >
+        {canSpecifyExactValue && (
+          <ButtonBase
+            component="div"
+            data-widget-filter-exact-value={exactSearchValue}
+            onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{
+              justifyContent: "flex-start",
+              textAlign: "left",
               display: "flex",
               alignItems: "center",
               gap: 1,
               px: 2,
-              py: 1,
+              py: 0.75,
               cursor: "pointer",
-              bgcolor: someFilteredSelected ? "action.selected" : "transparent",
+              bgcolor: isSelected(exactSearchValue, exactValueType)
+                ? "action.selected"
+                : "transparent",
               "&:hover": { bgcolor: "action.hover" },
             }}
           >
             <Checkbox
               size="small"
-              checked={allFilteredSelected}
-              indeterminate={someFilteredSelected && !allFilteredSelected}
+              checked={isSelected(exactSearchValue, exactValueType)}
               sx={{ p: 0 }}
             />
-            <Typography variant="body2" fontWeight={600} color="primary.main">
-              Select all in list ({filteredOptions.length})
+            <Typography
+              variant="body2"
+              noWrap
+              title={`Specify: ${exactSearchValue}`}
+              sx={{ minWidth: 0, fontSize: "12px" }}
+            >
+              Specify: <strong>{exactSearchValue}</strong>
+            </Typography>
+          </ButtonBase>
+        )}
+        {isLoading ? (
+          <Box sx={{ p: 2, textAlign: "center" }}>
+            <CircularProgress size={20} />
+          </Box>
+        ) : isError && options.length === 0 ? (
+          <Stack sx={{ p: 2 }} spacing={1} alignItems="center">
+            <Typography variant="body2" color="warning.main">
+              Values could not be loaded. Retry this exact page.
+            </Typography>
+            <Button
+              size="small"
+              disabled={isRetryingFreshPage}
+              onClick={() =>
+                void Promise.resolve(retryValues?.()).catch(() => {})
+              }
+            >
+              {isRetryingFreshPage ? "Retrying…" : "Retry"}
+            </Button>
+          </Stack>
+        ) : filteredOptions.length === 0 && !canSpecifyExactValue ? (
+          <Box sx={{ p: 2, textAlign: "center" }}>
+            <Typography variant="body2" color="text.disabled">
+              No values found
             </Typography>
           </Box>
-          <Divider />
-
-          {/* Options list */}
-          <Box
-            ref={valueOptionsListRef}
-            sx={{ flex: 1, overflow: "auto", maxHeight: 240 }}
-          >
-            {canSpecifyExactValue && (
-              <Box
-                data-widget-filter-exact-value={exactSearchValue}
-                onClick={() => toggleValue(exactSearchValue, exactValueType)}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  px: 2,
-                  py: 0.75,
-                  cursor: "pointer",
-                  bgcolor: isSelected(exactSearchValue, exactValueType)
-                    ? "action.selected"
-                    : "transparent",
-                  "&:hover": { bgcolor: "action.hover" },
-                }}
-              >
-                <Checkbox
-                  size="small"
-                  checked={isSelected(exactSearchValue, exactValueType)}
-                  sx={{ p: 0 }}
-                />
-                <Typography
-                  variant="body2"
-                  noWrap
-                  title={`Specify: ${exactSearchValue}`}
-                  sx={{ minWidth: 0, fontSize: "13px" }}
-                >
-                  Specify: <strong>{exactSearchValue}</strong>
-                </Typography>
-              </Box>
-            )}
-            {isLoading ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : isError && options.length === 0 ? (
-              <Stack sx={{ p: 2 }} spacing={1} alignItems="center">
-                <Typography variant="body2" color="warning.main">
-                  Values could not be loaded. Retry this exact page.
-                </Typography>
-                <Button
-                  size="small"
-                  disabled={isRetryingFreshPage}
-                  onClick={() =>
-                    void Promise.resolve(retryValues?.()).catch(() => {})
-                  }
-                >
-                  {isRetryingFreshPage ? "Retrying…" : "Retry"}
-                </Button>
-              </Stack>
-            ) : filteredOptions.length === 0 && !canSpecifyExactValue ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <Typography variant="body2" color="text.disabled">
-                  No values found
-                </Typography>
-              </Box>
-            ) : (
-              filteredOptions.map((opt) => (
-                <Box
-                  key={`${opt.type || ""}:${typeof opt.value}:${JSON.stringify(opt.value)}`}
-                  onClick={() => toggleValue(opt.value, optionStorageType(opt))}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    px: 2,
-                    py: 0.75,
-                    cursor: "pointer",
-                    "&:hover": { bgcolor: "action.hover" },
-                    bgcolor: isSelected(opt.value, optionStorageType(opt))
-                      ? "action.selected"
-                      : "transparent",
-                  }}
-                >
-                  <Checkbox
-                    size="small"
-                    checked={isSelected(opt.value, optionStorageType(opt))}
-                    sx={{ p: 0 }}
-                  />
-                  <Typography
-                    variant="body2"
-                    noWrap
-                    title={String(opt.label ?? opt.value ?? "")}
-                    sx={{ minWidth: 0, fontSize: "13px" }}
-                  >
-                    {opt.label || opt.value}
-                  </Typography>
-                </Box>
-              ))
-            )}
-            <BoundedCursorPaginationControl
-              key={`${filterValuePickerScopeKey(filter, source)}:${debouncedSearch}`}
-              rootRef={valueOptionsListRef}
-              testId="widget-filter-value-pagination-sentinel"
-              loadingLabel="Loading more values…"
-              retryLabel="Retry next page"
-              errorMessage="The next page failed. Loaded values remain available."
-              channels={[
-                {
-                  channelKey: "widget-filter-values",
-                  hasNextPage: Boolean(hasNextPage),
-                  continuationKey,
-                  isFetching: isFetchingNextPage,
-                  error: isFetchNextPageError,
-                  loadNextPage: fetchNextPage,
-                },
-              ]}
-            />
-          </Box>
-
-          {/* Add button */}
-          <Box sx={{ p: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
-            <Button
-              fullWidth
-              variant="contained"
-              onClick={() =>
-                onApply(
-                  selectedEntries.map(({ value }) => value),
-                  selectedEntries.map(({ type }) => type),
-                )
-              }
-              disabled={selectedEntries.length === 0}
+        ) : (
+          filteredOptions.map((opt) => (
+            <ButtonBase
+              component="div"
+              key={`${opt.type || ""}:${typeof opt.value}:${JSON.stringify(opt.value)}`}
+              onClick={() => toggleValue(opt.value, optionStorageType(opt))}
+              sx={{
+                justifyContent: "flex-start",
+                textAlign: "left",
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 2,
+                py: 0.75,
+                cursor: "pointer",
+                "&:hover": { bgcolor: "action.hover" },
+                bgcolor: isSelected(opt.value, optionStorageType(opt))
+                  ? "action.selected"
+                  : "transparent",
+              }}
             >
-              Add
-            </Button>
-          </Box>
-        </Paper>
-      </ClickAwayListener>
-    </Popper>
+              <Checkbox
+                size="small"
+                checked={isSelected(opt.value, optionStorageType(opt))}
+                sx={{ p: 0 }}
+              />
+              <Typography
+                variant="body2"
+                noWrap
+                title={String(opt.label ?? opt.value ?? "")}
+                sx={{ minWidth: 0, fontSize: "12px" }}
+              >
+                {opt.label || opt.value}
+              </Typography>
+            </ButtonBase>
+          ))
+        )}
+        <BoundedCursorPaginationControl
+          key={`${filterValuePickerScopeKey(filter, source)}:${debouncedSearch}`}
+          rootRef={valueOptionsListRef}
+          testId="widget-filter-value-pagination-sentinel"
+          loadingLabel="Loading more values…"
+          retryLabel="Retry next page"
+          errorMessage="The next page failed. Loaded values remain available."
+          channels={[
+            {
+              channelKey: "widget-filter-values",
+              hasNextPage: Boolean(hasNextPage),
+              continuationKey,
+              isFetching: isFetchingNextPage,
+              error: isFetchNextPageError,
+              loadNextPage: fetchNextPage,
+            },
+          ]}
+        />
+      </Box>
+
+      {/* Add button */}
+      <Box sx={{ p: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
+        <Button
+          fullWidth
+          variant="contained"
+          onClick={() =>
+            onApply(
+              selectedEntries.map(({ value }) => value),
+              selectedEntries.map(({ type }) => type),
+            )
+          }
+          disabled={selectedEntries.length === 0}
+        >
+          Add
+        </Button>
+      </Box>
+    </FilterValuePickerFrame>
   );
 }
 
@@ -2391,6 +2561,19 @@ FilterValuePickerPopup.propTypes = {
 };
 
 export default function WidgetEditorView() {
+  const routeParams = useParams();
+  const workspace = useWorkspace();
+  // Each workspace and widget route gets its own editor instance, so no
+  // draft, filter or value lookup carries over from the previous one.
+  const editorKey = JSON.stringify([
+    workspace.currentWorkspaceId,
+    routeParams.dashboardId,
+    routeParams.widgetId,
+  ]);
+  return <WidgetEditorBody key={editorKey} />;
+}
+
+function WidgetEditorBody() {
   const theme = useTheme();
   const navigate = useNavigate();
   const { dashboardId, widgetId } = useParams();
@@ -2452,7 +2635,17 @@ export default function WidgetEditorView() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const incomingTimePreset = searchParams.get("timePreset");
-  const dashboardDetailUrl = `${paths.dashboard.dashboards.detail(dashboardId)}${incomingTimePreset ? `?timePreset=${incomingTimePreset}` : ""}`;
+  // Exact custom bounds the dashboard linked here with. The return link
+  // carries them back unchanged, so the dashboard reopens on the same range.
+  const linkedCustomRange = useMemo(
+    () => dashboardCustomDates(searchParams),
+    [searchParams],
+  );
+  const returnSearch = dashboardTimeSearch(
+    incomingTimePreset,
+    linkedCustomRange,
+  );
+  const dashboardDetailUrl = `${paths.dashboard.dashboards.detail(dashboardId)}${returnSearch}`;
 
   const confirmDeleteWidget = () => {
     if (!isEditing) {
@@ -2477,6 +2670,8 @@ export default function WidgetEditorView() {
   const [chartType, setChartType] = useState("line");
   const [metrics, setMetrics] = useState([]);
   const [filters, setFilters] = useState([]);
+  // The widget's saved project bounds (query_config.project_ids).
+  const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
@@ -2492,6 +2687,9 @@ export default function WidgetEditorView() {
   const [pickerTargetIndex, setPickerTargetIndex] = useState(null);
   // For metric_filter picker: which metric index we're adding a filter to
   const [pickerMetricIndex, setPickerMetricIndex] = useState(null);
+  // A skill field picked for an existing filter: the value picker edits this
+  // draft, and the filter is replaced only once new values are added.
+  const [skillFieldDraft, setSkillFieldDraft] = useState(null);
   // Per-metric filter value picker state
   const [mfValueAnchor, setMfValueAnchor] = useState(null);
   const [mfValueTarget, setMfValueTarget] = useState(null); // { metricIdx, filterIdx }
@@ -2506,7 +2704,15 @@ export default function WidgetEditorView() {
   // Saved selection keys, applied once previewSeries loads.
   const pendingVisibleSeriesRef = useRef(undefined);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const [customDateRange, setCustomDateRange] = useState(null); // [startDate, endDate]
+  // The custom range as exact [start, end] wire bounds. They are sent and
+  // saved as they are until the user picks new dates.
+  const [customDateRange, setCustomDateRange] = useState(linkedCustomRange);
+  // Millisecond Dates derived from those bounds, used only by the calendar,
+  // the range label and granularity.
+  const calendarDates = useMemo(
+    () => dashboardDisplayDates(customDateRange),
+    [customDateRange],
+  );
   const customDateAnchorRef = useRef(null);
   const lineChartRef = useRef(null);
   // Stable ancestor for the tooltip-clamp observer: lineChartRef only mounts
@@ -2517,12 +2723,9 @@ export default function WidgetEditorView() {
   useEffect(() => () => clearTimeout(saveNavTimerRef.current), []);
 
   // Auto-set granularity when time preset changes
-  const customDays =
-    customDateRange && customDateRange[0] && customDateRange[1]
-      ? Math.ceil(
-          (customDateRange[1] - customDateRange[0]) / (1000 * 60 * 60 * 24),
-        )
-      : null;
+  const customDays = calendarDates
+    ? Math.ceil((calendarDates[1] - calendarDates[0]) / (1000 * 60 * 60 * 24))
+    : null;
   const allowedGranularities = useMemo(
     () => getAllowedGranularities(timePreset, customDays),
     [timePreset, customDays],
@@ -2771,8 +2974,13 @@ export default function WidgetEditorView() {
       activePropertyCatalog.error,
     ),
   });
+  // Retained skill filters narrow the metric choices here in the client, so
+  // the server's count would overstate what the picker lists.
+  const metricChoicesNarrowed =
+    pickerMode === "metric" &&
+    keepsSkillFilters(filters, metrics[pickerTargetIndex]);
   const paginatedTotal =
-    !activeRequestSettled || activeCatalogLoading
+    !activeRequestSettled || activeCatalogLoading || metricChoicesNarrowed
       ? null
       : activeUsesLegacyCatalog
         ? activeLegacyMetricCatalog.total
@@ -2878,14 +3086,39 @@ export default function WidgetEditorView() {
     [cursorAttributes, pickerMode, pickerCategory, pickerCapabilityContext],
   );
 
+  const skillTracesEnabled = useSkillTracesEnabled();
   const pickerMetricOptions = useMemo(
     () =>
-      mergeWidgetCursorAttributeOptions(
-        catalogMetricOptions,
-        cursorAttributeOptions,
-        cursorAttributePickerActive,
+      withDashboardSkillOptions(
+        mergeWidgetCursorAttributeOptions(
+          catalogMetricOptions,
+          cursorAttributeOptions,
+          cursorAttributePickerActive,
+        ),
+        {
+          pickerMode,
+          pickerCategory,
+          search: trimmedDebouncedPickerSearch,
+          enabled: skillTracesEnabled,
+          filters,
+          metrics,
+          metricIndex: pickerMetricIndex,
+          targetIndex: pickerTargetIndex,
+        },
       ),
-    [catalogMetricOptions, cursorAttributeOptions, cursorAttributePickerActive],
+    [
+      catalogMetricOptions,
+      cursorAttributeOptions,
+      cursorAttributePickerActive,
+      pickerMode,
+      pickerCategory,
+      trimmedDebouncedPickerSearch,
+      skillTracesEnabled,
+      filters,
+      metrics,
+      pickerMetricIndex,
+      pickerTargetIndex,
+    ],
   );
 
   const isPickerInventoryLoading = isPaginatedLoading;
@@ -2917,7 +3150,7 @@ export default function WidgetEditorView() {
       scale: "linear",
     },
     xAxis: { visible: true, label: "" },
-    seriesAxis: {}, // { [seriesIndex]: "left" | "right" }
+    seriesAxis: {}, // { [series key]: "left" | "right" }; see getSeriesAxisKey
   });
   // Tracks the unit value we last auto-applied to ``axisConfig.leftY``.
   // Stored (rather than a single boolean) so we can tell the difference
@@ -2932,9 +3165,16 @@ export default function WidgetEditorView() {
       ...prev,
       [axis]: { ...prev[axis], [key]: val },
     }));
-  const setSeriesAxis = (si, side) =>
+  // Saves the side under the series' stable key. `allSeries` is the unfiltered
+  // preview list, which maps any index-keyed entries onto stable keys.
+  const setSeriesAxis = (series, side, allSeries) =>
     setAxisConfig((prev) => {
-      const newSeriesAxis = { ...prev.seriesAxis, [si]: side };
+      const newSeriesAxis = setSavedSeriesAxisSide(
+        prev.seriesAxis,
+        allSeries,
+        series,
+        side,
+      );
       const hasAnyRight = Object.values(newSeriesAxis).some(
         (s) => s === "right",
       );
@@ -2948,22 +3188,35 @@ export default function WidgetEditorView() {
   // Initialize from existing widget when editing
   useEffect(() => {
     if (initialized) return;
+    // A cached dashboard from another workspace or route must never seed
+    // this editor.
+    const otherWorkspace =
+      Boolean(dashboard?.workspace) &&
+      dashboard.workspace !== currentWorkspaceId;
+    const otherRoute = Boolean(dashboard?.id) && dashboard.id !== dashboardId;
+    if (otherWorkspace || otherRoute) return;
     if (isEditing && dashboard?.widgets) {
       const widget = dashboard.widgets.find((w) => w.id === widgetId);
       if (widget) {
         setChartName(widget.name || "");
         setChartDescription(widget.description || "");
         const qc = widget.queryConfig || widget.query_config || {};
+        // The saved project bounds scope both the query and the skill value
+        // lookup, under whichever key the saved config uses.
+        const projectKey = ["project_ids", "projectIds"].find((key) =>
+          Object.hasOwn(qc, key),
+        );
+        setWidgetProjectIds(projectKey ? qc[projectKey] : []);
         const cc = widget.chartConfig || widget.chart_config || {};
         // undefined = nothing to restore; null = all visible; array = saved keys.
         pendingVisibleSeriesRef.current = cc.visible_series;
-        const { timePreset: initialPreset, customDateRange: initialRange } =
-          resolveInitialTimeRange(
-            qc.timeRange || qc.time_range,
-            searchParams.get("timePreset"),
-          );
-        setTimePreset(initialPreset);
-        if (initialRange) setCustomDateRange(initialRange);
+        const initialTime = resolveInitialTimeRange(
+          qc.timeRange || qc.time_range,
+          incomingTimePreset,
+          linkedCustomRange,
+        );
+        setTimePreset(initialTime.timePreset);
+        setCustomDateRange(initialTime.customDateRange);
         setGranularity(qc.granularity || "day");
         setChartType(cc.chartType || cc.chart_type || "line");
         // Restore axis config if saved
@@ -2984,23 +3237,23 @@ export default function WidgetEditorView() {
             : qc.workflow === "dataset"
               ? "datasets"
               : "traces";
+        // A saved filter without a source takes the workflow's source, for
+        // global and per-metric filters alike.
+        const restoreSavedFilters = (items) =>
+          (items || []).map((item) =>
+            restoreFilterPayload(item, fallbackSource),
+          );
         const savedMetrics = (qc.metrics || []).map((m) => {
           const restored = restoreWidgetQueryItem(m, fallbackSource, "number");
           // Restore per-metric filters from saved backend format
-          const restoredFilters = (m.filters || []).map((f) =>
-            restoreFilterPayload(f, restored.source),
-          );
+          const restoredFilters = restoreSavedFilters(m.filters);
           return {
             ...restored,
             filters: restoredFilters,
           };
         });
         setMetrics(savedMetrics);
-        setFilters(
-          (qc.filters || []).map((f) =>
-            restoreFilterPayload(f, fallbackSource),
-          ),
-        );
+        setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
         const savedBreakdowns = (qc.breakdowns || []).map((b) =>
@@ -3010,7 +3263,16 @@ export default function WidgetEditorView() {
         setInitialized(true);
       }
     }
-  }, [isEditing, dashboard, widgetId, initialized]);
+  }, [
+    isEditing,
+    dashboard,
+    dashboardId,
+    currentWorkspaceId,
+    widgetId,
+    initialized,
+    incomingTimePreset,
+    linkedCustomRange,
+  ]);
 
   // Map frontend type keys to backend metric_type values
   const toBackendType = (type) => {
@@ -3025,6 +3287,15 @@ export default function WidgetEditorView() {
   };
 
   const buildFilterPayload = (f) => {
+    // A skill filter is a SKILL predicate with a wire form of its own.
+    if (isSkillType(f)) return buildDashboardSkillFilter(f);
+    // A saved filter the user has not touched is written back exactly as it
+    // was read, whatever shape it was saved in.
+    const untouched =
+      f.savedItem != null &&
+      f.value === f.savedValue &&
+      f.operator === f.savedOperator;
+    if (untouched) return f.savedItem;
     const filterConfig = buildWidgetFilterConfig(f);
     if (!filterConfig) return null;
 
@@ -3038,20 +3309,52 @@ export default function WidgetEditorView() {
     };
   };
 
-  const restoreFilterPayload = (f, fallbackSource = "traces") => {
+  const restoreFilterPayload = (savedFilter, fallbackSource = "traces") => {
+    // A flattened query-builder row may carry its authoritative wire identity
+    // in canonical_filter. Its outer operand is never hydrated as free text.
+    const useCanonical =
+      !savedFilter.filter_config &&
+      Boolean(savedFilter.canonical_filter?.filter_config);
+    const f = useCanonical ? savedFilter.canonical_filter : savedFilter;
     const config = f?.filter_config;
+    const skillPredicate = config?.col_type === "SKILL";
+    if (skillPredicate) return restoreDashboardSkillFilter(f);
+
+    const filterSource = f.source ?? fallbackSource;
+    const savedKind = f.metric_type || f.metricType || f.type;
+    const filterKind = config
+      ? COL_TYPE_TO_DASHBOARD_TYPE[normalizeColumnType(config.col_type)] ||
+        "system"
+      : toDashboardFilterType(savedKind);
+    const columnId = config
+      ? f.column_id
+      : f.metric_name || f.metricName || f.id;
+
+    // A legacy skill alias (a system `skill`, `skill_version` or
+    // `skill_agent` dimension) is a trace dimension whatever the widget's
+    // workflow. Its saved predicate is held, in the canonical wire form a
+    // write needs, until scoped new values are picked for it.
+    const aliasSource = f.source ?? "traces";
+    const legacySkillField =
+      filterKind === "system" &&
+      (aliasSource === "traces" || aliasSource === "")
+        ? dashboardSkillFields.find((entry) => entry.id === columnId)
+        : undefined;
+    if (legacySkillField) {
+      const heldItem = config ? f : legacySkillAliasItem(f, columnId);
+      return restoreDashboardSkillFilter(heldItem, legacySkillField);
+    }
+
     if (!config) {
-      const backendType =
-        f.metric_type || f.metricType || f.type || "system_metric";
       return {
-        id: f.metric_name || f.metricName || f.id,
+        id: columnId,
         registryId: f.property_id || f.propertyId,
         name: f.metric_name || f.metricName || f.name || f.id || "",
-        type: toDashboardFilterType(backendType),
+        type: filterKind,
         dataType: normalizeWidgetDashboardDataType(
           f.dataType || f.data_type || "string",
         ),
-        source: f.source || fallbackSource,
+        source: filterSource,
         outputType: f.output_type || f.outputType,
         operator:
           f.operator === "is_numeric"
@@ -3063,18 +3366,25 @@ export default function WidgetEditorView() {
       };
     }
 
-    const colType = normalizeColumnType(config.col_type);
-    const dashboardType =
-      COL_TYPE_TO_DASHBOARD_TYPE[colType] || toDashboardFilterType(f.type);
-
+    const editable = restoreWidgetFilterConfig(config);
+    // The outgoing query carries no workflow, and a filter without a source
+    // reads as a trace filter. The untouched item keeps the source restored
+    // here, so writing it back keeps its meaning.
+    const savedItem =
+      f.source == null && filterSource !== "traces"
+        ? { ...f, source: filterSource }
+        : f;
     return {
       id: f.column_id,
       registryId: f.property_id || f.propertyId,
       name: f.display_name || f.column_id,
-      type: dashboardType,
-      source: f.source || fallbackSource,
+      type: filterKind,
+      source: filterSource,
       outputType: f.output_type,
-      ...restoreWidgetFilterConfig(config),
+      ...editable,
+      savedItem,
+      savedValue: editable.value,
+      savedOperator: editable.operator,
     };
   };
 
@@ -3160,7 +3470,7 @@ export default function WidgetEditorView() {
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
     return {
-      project_ids: [],
+      project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
       metrics: metrics.map((m, i) => buildMetricPayload(m, i)),
@@ -3172,9 +3482,34 @@ export default function WidgetEditorView() {
         .filter((b) => b.id)
         .map((b) => buildBreakdownPayload(b)),
     };
-  }, [timePreset, customDateRange, granularity, metrics, filters, breakdowns]);
+  }, [
+    widgetProjectIds,
+    timePreset,
+    customDateRange,
+    granularity,
+    metrics,
+    filters,
+    breakdowns,
+  ]);
 
   const previewQueryConfig = buildQueryConfig();
+  // A query the editor must not preview or save: skill filters apply only to
+  // trace metrics, and an incomplete custom range sends no time_range.
+  const skillFilterOnUnsupportedMetric = metrics.some(
+    (m) =>
+      !supportsDashboardSkillFilter(m) &&
+      filters
+        .concat(m.filters || [])
+        .some((f) => isSkillType(f) && hasWidgetFilterValue(f)),
+  );
+  let previewBlocker = null;
+  if (skillFilterOnUnsupportedMetric) {
+    previewBlocker =
+      "Choose a metric that supports the skill filter, or remove the filter.";
+  } else if (metrics.length > 0 && !previewQueryConfig.time_range) {
+    previewBlocker = "Select a valid custom date range.";
+  }
+  const canPreview = metrics.length > 0 && previewBlocker == null;
   const previewQuerySignature = JSON.stringify(previewQueryConfig);
   currentPreviewSignatureRef.current = previewQuerySignature;
 
@@ -3337,45 +3672,23 @@ export default function WidgetEditorView() {
     [mutateDashboardQuery],
   );
 
-  // Auto-preview when config changes (debounced)
+  // Debounced auto-preview, keyed on the serialized request: it runs again
+  // only when what would be sent changes, and it sends exactly that.
   const previewTimerRef = useRef(null);
   useEffect(() => {
-    const customWithoutRange = timePreset === "custom" && !customDateRange;
-    if (metrics.length > 0 && !customWithoutRange) {
-      clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = setTimeout(() => {
-        runPreviewQuery(buildQueryConfig());
-      }, 400);
-    } else {
+    // A blocked or metric-less query clears the last result instead.
+    const request = canPreview ? JSON.parse(previewQuerySignature) : null;
+    if (request === null) {
       resetDashboardQuery();
+      return undefined;
     }
+    previewTimerRef.current = setTimeout(() => runPreviewQuery(request), 400);
     return () => clearTimeout(previewTimerRef.current);
-  }, [
-    metrics.length,
-    timePreset,
-    customDateRange,
-    granularity,
-    metrics
-      .map(
-        (m) =>
-          `${m.id}:${m.aggregation}:${JSON.stringify(
-            (m.filters || [])
-              .filter((f) => f.id && hasWidgetFilterValue(f))
-              .map((f) => ({ id: f.id, op: f.operator, val: f.value })),
-          )}`,
-      )
-      .join(","),
-    JSON.stringify(
-      filters
-        .filter((f) => f.id && hasWidgetFilterValue(f))
-        .map((f) => ({ id: f.id, op: f.operator, val: f.value })),
-    ),
-    JSON.stringify(breakdowns.filter((b) => b.id).map((b) => b.id)),
-    runPreviewQuery,
-    resetDashboardQuery,
-  ]);
+  }, [canPreview, previewQuerySignature, runPreviewQuery, resetDashboardQuery]);
 
   const openPicker = (e, mode, targetIndex = null, metricIndex = null) => {
+    // Opening the field picker abandons any pending skill field draft.
+    setSkillFieldDraft(null);
     setPickerCatalogSession((session) => session + 1);
     setPickerAnchor(e.currentTarget);
     setPickerOpen(true);
@@ -3387,10 +3700,52 @@ export default function WidgetEditorView() {
     setPickerMetricIndex(metricIndex);
   };
 
+  // A skill field chosen for an existing filter opens the scoped value picker
+  // on a draft. The filter, and the preview built from it, stay as they are
+  // until new values are added.
+  const startSkillFieldDraft = (option) => {
+    const ownerIndex =
+      pickerMode === "metric_filter" ? pickerMetricIndex : null;
+    const siblings =
+      ownerIndex == null ? filters : metrics[ownerIndex]?.filters;
+    const current = siblings?.[pickerTargetIndex];
+    if (!current) return;
+    // Re-picking the same skill field keeps an operator it still offers.
+    const keepOperator =
+      isSkillType(current) &&
+      current.id === option.id &&
+      dashboardSkillOperators(option.id, option.column).some(
+        (op) => op.value === current.operator,
+      );
+    setSkillFieldDraft({
+      metricIndex: ownerIndex,
+      filterIndex: pickerTargetIndex,
+      original: current,
+      anchor: pickerAnchor,
+      draft: {
+        ...option,
+        group: current.group,
+        operator: keepOperator ? current.operator : "contains",
+        value: [],
+      },
+    });
+  };
+
   const handlePickerSelect = (option) => {
+    const replacingFilterField =
+      isSkillType(option) &&
+      pickerTargetIndex != null &&
+      (pickerMode === "filter" || pickerMode === "metric_filter");
     // option: { id: "latency", name: "Latency", type: "system" }
     // id = backend key, name = display name, type = frontend category key
-    if (pickerMode === "metric") {
+    if (replacingFilterField) {
+      startSkillFieldDraft(option);
+    } else if (pickerMode === "metric") {
+      // Every retained skill filter has to stay valid for the new metric.
+      const breaksSkillFilter =
+        keepsSkillFilters(filters, metrics[pickerTargetIndex]) &&
+        !supportsDashboardSkillFilter(option);
+      if (breaksSkillFilter) return;
       // Determine default aggregation based on output type (dataset evals)
       let defaultAgg = "avg";
       if (option.outputType && EVAL_DEFAULT_AGGREGATIONS[option.outputType]) {
@@ -3465,11 +3820,14 @@ export default function WidgetEditorView() {
         source: option.source || "traces",
         outputType: option.outputType,
         choices: option.choiceOptions || option.choices,
+        // The SKILL column a value picked for a skill field is saved under.
+        ...(isSkillType(option) && { column: option.column }),
       };
       if (pickerTargetIndex != null) {
+        // A new field starts a new filter: nothing of the replaced one, its
+        // saved wire item included, carries over.
         const updated = [...filters];
         updated[pickerTargetIndex] = {
-          ...updated[pickerTargetIndex],
           ...entry,
           operator: defaults.operator,
           value: defaults.value,
@@ -3528,6 +3886,7 @@ export default function WidgetEditorView() {
         source: option.source || "traces",
         outputType: option.outputType,
         choices: option.choiceOptions || option.choices,
+        ...(isSkillType(option) && { column: option.column }),
         operator: defaults.operator,
         value: defaults.value,
       };
@@ -3589,6 +3948,151 @@ export default function WidgetEditorView() {
     setMetrics(updated);
   };
 
+  // Props for DashboardSkillValuePicker on a global skill filter (metricIndex
+  // null) or a per-metric one. With a field draft, the picker edits the draft
+  // and the draft replaces the filter only when values are added.
+  const skillValuePickerProps = (
+    filterIndex,
+    metricIndex = null,
+    fieldDraft = null,
+  ) => {
+    const isGlobal = metricIndex == null;
+    const ownerMetric = isGlobal ? undefined : metrics[metricIndex];
+    const targets = isGlobal ? metrics : [ownerMetric];
+    const current = (isGlobal ? filters : ownerMetric?.filters)?.[filterIndex];
+    // A draft belongs to the exact filter it was opened for.
+    if (!current || (fieldDraft && fieldDraft.original !== current)) {
+      return null;
+    }
+    const edited = fieldDraft ? fieldDraft.draft : current;
+    const loadResult = dashboardSkillLoadResult(
+      filters,
+      metrics,
+      metricIndex,
+      edited.group,
+      fieldDraft?.original,
+    );
+    const column = skillSelectionColumn(edited.id, loadResult);
+    // Values must be picked afresh for a new field, a held saved predicate,
+    // or a column the targets' load result no longer backs.
+    const reselect =
+      Boolean(fieldDraft) ||
+      Boolean(edited.requiresReselection) ||
+      (edited.column != null && edited.column !== column);
+    const keepsOperator = dashboardSkillOperators(edited.id, column).some(
+      (op) => op.value === edited.operator,
+    );
+
+    // Only the dashboard that is actually loaded for this route may scope
+    // the lookup.
+    const dashboardReady =
+      !isDashboardError &&
+      !isDashboardLoading &&
+      (!isRouteEditing || initialized);
+    const projectScope = {
+      dashboard: dashboardReady ? dashboard : null,
+      dashboardId,
+      workspaceId: currentWorkspaceId,
+      projectIds: widgetProjectIds,
+      filters,
+      metricFilters: ownerMetric?.filters,
+    };
+    let projectId = resolveDashboardSkillProject(projectScope);
+    if (fieldDraft) {
+      // The filter being replaced must not be what narrows the lookup to a
+      // single project.
+      const withoutReplaced = resolveDashboardSkillProject({
+        ...projectScope,
+        filters: filters.filter((f) => f !== current),
+        metricFilters: ownerMetric?.filters?.filter((f) => f !== current),
+      });
+      if (withoutReplaced !== projectId) projectId = null;
+    }
+
+    // Closing a draft discards it; closing a chip's picker just closes it.
+    const dismiss = () => {
+      if (fieldDraft) {
+        setSkillFieldDraft(null);
+      } else if (isGlobal) {
+        setFilterValueAnchor(null);
+      } else {
+        setMfValueAnchor(null);
+      }
+    };
+    const chipOpen = isGlobal
+      ? Boolean(filterValueAnchor) && filterValueIndex === filterIndex
+      : Boolean(mfValueAnchor) &&
+        mfValueTarget?.metricIdx === metricIndex &&
+        mfValueTarget?.filterIdx === filterIndex;
+    const enabled = Boolean(
+      column &&
+        skillTracesEnabled &&
+        targets.length > 0 &&
+        targets.every(supportsDashboardSkillFilter),
+    );
+
+    const applyValues = (chosen) => {
+      const next = reselect
+        ? {
+            ...edited,
+            value: chosen,
+            column,
+            operator: keepsOperator ? edited.operator : "contains",
+            requiresReselection: false,
+            savedSkillItem: undefined,
+            savedSkillValue: undefined,
+          }
+        : { ...edited, value: chosen };
+      // Replace only the filter this picker was opened for, if it is still
+      // in its place.
+      const replaceIn = (list) =>
+        list.map((f, i) => (i === filterIndex && f === current ? next : f));
+      if (isGlobal) {
+        setFilters(replaceIn);
+      } else {
+        setMetrics((previous) =>
+          previous.map((m, i) =>
+            i === metricIndex
+              ? { ...m, filters: replaceIn(m.filters || []) }
+              : m,
+          ),
+        );
+      }
+      dismiss();
+    };
+
+    return {
+      filter: edited,
+      enabled,
+      projectId,
+      loadResult,
+      reselect,
+      timePreset,
+      customDateRange,
+      // The key changes while a field draft is open for this filter, so its
+      // chip drops resolved labels while access is checked again.
+      ownerKey: [
+        dashboardId,
+        widgetId,
+        metricIndex,
+        ownerMetric?.id,
+        filterIndex,
+        skillFieldDraft?.original === current,
+      ],
+      open: Boolean(fieldDraft) || chipOpen,
+      anchorEl: fieldDraft?.anchor,
+      onClose: dismiss,
+      onApply: applyValues,
+    };
+  };
+  const fieldDraftPickerProps = skillFieldDraft
+    ? skillValuePickerProps(
+        skillFieldDraft.filterIndex,
+        skillFieldDraft.metricIndex,
+        skillFieldDraft,
+      )
+    : null;
+
   const handleRemoveFilter = (index) => {
     setFilters(filters.filter((_, i) => i !== index));
   };
@@ -3607,6 +4111,11 @@ export default function WidgetEditorView() {
   const handleSave = async () => {
     if (metrics.length === 0) {
       enqueueSnackbar("Add at least one metric", { variant: "warning" });
+      return;
+    }
+    // Never save a query the preview refuses to run.
+    if (previewBlocker) {
+      enqueueSnackbar(previewBlocker, { variant: "warning" });
       return;
     }
 
@@ -3748,7 +4257,8 @@ export default function WidgetEditorView() {
     return previewSeries.filter((_, i) => visibleSeries.has(i));
   }, [previewSeries, visibleSeries]);
 
-  // See WidgetChart.jsx: series_axis is keyed by the unfiltered index.
+  // Unfiltered indices of the visible series. resolveWidgetAxisPlan reads a
+  // series_axis map that has only numeric keys through them.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(previewSeries, visibleSeries),
     [previewSeries, visibleSeries],
@@ -3828,30 +4338,39 @@ export default function WidgetEditorView() {
   }, [axisConfig.leftY.unit, autoAppliedLeftAxisUnit, suggestedLeftAxisUnit]);
 
   // Hash-derived colors give cross-reload stability; the map walker
-  // advances to the next free slot on collision so ≤10 series never
-  // share a color inside one widget. Built from previewSeries so hidden
-  // series keep their color when re-checked.
+  // advances to the next free slot on collision so series never share a
+  // color inside one widget until the palette runs out. Built from
+  // previewSeries so hidden series keep their color when re-checked.
+  const palette = seriesColors(theme);
   const seriesColorMap = useMemo(
-    () => buildSeriesColorMap(previewSeries.map((s) => s.name)),
-    [previewSeries],
+    () =>
+      buildChartSeriesColorMap(
+        previewSeries,
+        palette,
+        theme.palette.mode,
+        chartType,
+      ),
+    [previewSeries, palette, theme.palette.mode, chartType],
   );
   const chartColors = useMemo(
-    () => chartSeries.map((s) => getSeriesColor(s.name, seriesColorMap)),
-    [chartSeries, seriesColorMap],
+    () =>
+      chartSeries.map((s) => getSeriesColor(s.name, seriesColorMap, palette)),
+    [chartSeries, seriesColorMap, palette],
   );
 
   // Pie slices are breakdown values, which repeat across metrics — key their
   // colours by the raw breakdown name so a project stays one colour in every pie.
   const pieColorMap = useMemo(
     () =>
-      buildSeriesColorMap([
-        ...new Set(previewSeries.map((s) => s.breakdownName)),
-      ]),
-    [previewSeries],
+      buildSeriesColorMap(
+        [...new Set(previewSeries.map((s) => s.breakdownName))],
+        palette,
+      ),
+    [previewSeries, palette],
   );
   const pieColorFor = useCallback(
-    (name) => getSeriesColor(name, pieColorMap),
-    [pieColorMap],
+    (name) => getSeriesColor(name, pieColorMap, palette),
+    [pieColorMap, palette],
   );
 
   // A pie needs a category to slice by. `hasBreakdown` mirrors the filter in
@@ -4040,7 +4559,7 @@ export default function WidgetEditorView() {
       dataLabels: isHorizontal
         ? {
             enabled: true,
-            style: { fontSize: "13px", fontWeight: 500 },
+            style: { fontSize: "12px", fontWeight: 500 },
             formatter: formatVal,
             offsetX: 6,
           }
@@ -4058,7 +4577,7 @@ export default function WidgetEditorView() {
         ? {
             labels: {
               show: false,
-              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
             },
             axisBorder: { show: false },
             axisTicks: { show: false },
@@ -4070,7 +4589,7 @@ export default function WidgetEditorView() {
             ...(chartTimeWindow || {}),
             labels: {
               show: axisConfig.xAxis.visible,
-              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
               datetimeUTC: false,
               datetimeFormatter: {
                 year: "MMMM",
@@ -4129,7 +4648,7 @@ export default function WidgetEditorView() {
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
               formatter: formatVal,
             },
           };
@@ -4162,7 +4681,7 @@ export default function WidgetEditorView() {
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
               formatter: makeFormatter(cfg),
             },
           };
@@ -4194,7 +4713,7 @@ export default function WidgetEditorView() {
       markers: {
         size: markerSizes,
         strokeWidth: 2,
-        strokeColors: isDark ? theme.palette.background.paper : "#fff",
+        strokeColors: theme.palette.background.paper,
         hover: isLineChart
           ? { size: 8, sizeOffset: 2 }
           : { size: 6, sizeOffset: 3 },
@@ -4241,7 +4760,8 @@ export default function WidgetEditorView() {
             intersect: isLineChart && !isDenseSeries,
             custom: ({ series, seriesIndex, dataPointIndex, w }) => {
               const sName = w.globals.seriesNames[seriesIndex] || "";
-              const color = w.globals.colors[seriesIndex] || "#6366F1";
+              const color =
+                w.globals.colors[seriesIndex] || seriesColors(theme)[0];
               const val = series[seriesIndex]?.[dataPointIndex];
               const prevVal =
                 dataPointIndex > 0
@@ -4250,28 +4770,26 @@ export default function WidgetEditorView() {
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
               const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
               const fmtVal = formatVal(val);
-              const bg = isDark ? "#1e1e2e" : "#fff";
-              const _border = isDark
-                ? "rgba(255,255,255,0.08)"
-                : "rgba(0,0,0,0.06)";
-              const textPrimary = isDark ? "#fff" : "#1a1a2e";
-              const textSecondary = isDark
-                ? "rgba(255,255,255,0.5)"
-                : "rgba(0,0,0,0.45)";
+              const bg = theme.palette.background.paper;
+              const border = theme.palette.divider;
+              const textPrimary = theme.palette.text.primary;
+              const textSecondary = theme.palette.text.secondary;
               let changeHtml = "";
               if (prevVal != null && prevVal !== 0 && val != null) {
                 const pct = ((val - prevVal) / Math.abs(prevVal)) * 100;
                 const sign = pct >= 0 ? "+" : "";
-                const changeColor = pct >= 0 ? "#22C55E" : "#FF4842";
-                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:13px">from previous</span></div>`;
+                const changeColor = statusColors(
+                  theme,
+                  pct >= 0 ? "success" : "danger",
+                ).fg;
+                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
               }
-              return `<div style="display:flex;background:${bg};border:none;border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
-                <div style="width:4px;flex-shrink:0;background:${color}"></div>
-                <div style="padding:14px 16px;flex:1">
-                  <div style="font-weight:700;font-size:14px;color:${textPrimary};line-height:1.3">${escapeHtml(sName)}</div>
+              return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
+                                <div style="padding:14px 16px;flex:1">
+                  <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
                   <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                   <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                    <span style="font-weight:700;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                    <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                   </div>
                   ${changeHtml}
                 </div>
@@ -4326,11 +4844,6 @@ export default function WidgetEditorView() {
   const showChart = viewMode !== "table" && chartHeight > 0;
   const _showTable = true;
 
-  // A preview query only fires when there's at least one metric AND (if a custom
-  // range is chosen) a range is actually set — mirrors the auto-preview effect.
-  const canPreview =
-    metrics.length > 0 && !(timePreset === "custom" && !customDateRange);
-
   const serverPreviewState = getWidgetPreviewState(
     queryMutation.data?.data?.result,
     queryMutation,
@@ -4361,9 +4874,16 @@ export default function WidgetEditorView() {
   }, [previewActivity]);
 
   const retryPreview = useCallback(() => {
+    // Not even an explicit refresh sends a query that cannot be previewed.
+    if (metrics.length === 0 || previewBlocker) return;
     setPreviewFailed(false);
     runPreviewQuery(buildQueryConfig(), { refresh: true });
-  }, [buildQueryConfig, runPreviewQuery]);
+  }, [metrics.length, previewBlocker, buildQueryConfig, runPreviewQuery]);
+  // Refresh Data in the widget menu: the preview Retry's guard and reset.
+  const refreshFromMenu = () => {
+    setMoreMenuAnchor(null);
+    retryPreview();
+  };
 
   const previewLoading =
     !previewFailed &&
@@ -4377,7 +4897,7 @@ export default function WidgetEditorView() {
       : previewPreparing
         ? AGGREGATION_PREPARING_MESSAGE
         : "No data for this selection"
-    : "Fill in the required fields to see preview";
+    : previewBlocker || "Fill in the required fields to see preview";
 
   const cleanupDragRef = useRef(null);
   const handleDragStart = useCallback(
@@ -4470,13 +4990,13 @@ export default function WidgetEditorView() {
       >
         {/* Breadcrumb links */}
         <Breadcrumbs
-          separator={<Iconify icon="mdi:chevron-right" width={14} />}
+          separator={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           sx={{ flexShrink: 0 }}
         >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "13px" }}
+            sx={{ cursor: "pointer", fontSize: "12px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
@@ -4486,7 +5006,7 @@ export default function WidgetEditorView() {
             color="text.secondary"
             sx={{
               cursor: "pointer",
-              fontSize: "13px",
+              fontSize: "12px",
               maxWidth: 140,
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -4499,7 +5019,7 @@ export default function WidgetEditorView() {
           </Link>
         </Breadcrumbs>
         <Iconify
-          icon="mdi:chevron-right"
+          icon="solar:alt-arrow-right-linear"
           width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
@@ -4522,7 +5042,7 @@ export default function WidgetEditorView() {
               maxWidth: 350,
               "& .MuiOutlinedInput-input": {
                 py: 0.5,
-                fontSize: "14px",
+                fontSize: "12px",
                 fontWeight: 500,
               },
             }}
@@ -4531,7 +5051,7 @@ export default function WidgetEditorView() {
           <Typography
             onClick={() => !isReadOnly && setEditingName(true)}
             sx={{
-              fontSize: "14px",
+              fontSize: "12px",
               fontWeight: 500,
               cursor: isReadOnly ? "default" : "pointer",
               maxWidth: 300,
@@ -4590,14 +5110,14 @@ export default function WidgetEditorView() {
                   }}
                 >
                   <Iconify
-                    icon="mdi:text-box-outline"
+                    icon="solar:notes-linear"
                     width={14}
                     sx={{ flexShrink: 0 }}
                   />
                   <Typography
                     ref={measureRef}
                     noWrap
-                    sx={{ fontSize: "13px", minWidth: 0 }}
+                    sx={{ fontSize: "12px", minWidth: 0 }}
                   >
                     {trimmedDescription}
                   </Typography>
@@ -4608,12 +5128,10 @@ export default function WidgetEditorView() {
             !isReadOnly && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="mdi:plus" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() => setDescOpen(true)}
                 sx={{
                   flexShrink: 0,
-                  fontSize: "13px",
-                  fontWeight: 400,
                   color: "text.disabled",
                   "&:hover": { color: "text.secondary" },
                 }}
@@ -4638,10 +5156,11 @@ export default function WidgetEditorView() {
         {/* Icon buttons */}
         <IconButton
           size="small"
+          aria-label="Widget actions"
           onClick={(e) => setMoreMenuAnchor(e.currentTarget)}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="mdi:dots-horizontal" width={20} />
+          <Iconify icon="solar:menu-dots-linear" width={20} />
         </IconButton>
 
         {/* More menu */}
@@ -4651,7 +5170,7 @@ export default function WidgetEditorView() {
           onClose={() => setMoreMenuAnchor(null)}
           anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
           transformOrigin={{ vertical: "top", horizontal: "right" }}
-          slotProps={{ paper: { sx: { minWidth: 180 } } }}
+          slotProps={{ paper: { sx: { minWidth: 200 } } }}
         >
           {isEditing && canDelete && (
             <MenuItem
@@ -4659,14 +5178,9 @@ export default function WidgetEditorView() {
                 setMoreMenuAnchor(null);
                 setConfirmDeleteOpen(true);
               }}
-              sx={{ color: "error.main" }}
             >
               <ListItemIcon>
-                <Iconify
-                  icon="mdi:delete-outline"
-                  width={18}
-                  sx={{ color: "error.main" }}
-                />
+                <Iconify icon="solar:trash-bin-trash-linear" width={16} />
               </ListItemIcon>
               <ListItemText>Delete</ListItemText>
             </MenuItem>
@@ -4680,13 +5194,15 @@ export default function WidgetEditorView() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:pencil-outline" width={18} />
+                <Iconify icon="solar:pen-linear" width={16} />
               </ListItemIcon>
               <ListItemText>Rename</ListItemText>
             </MenuItem>
           )}
           {!isReadOnly && (
             <MenuItem
+              // Duplicating saves the query too, so the same block applies.
+              disabled={previewBlocker != null}
               onClick={() => {
                 setMoreMenuAnchor(null);
                 const source = dashboard?.widgets?.find(
@@ -4719,7 +5235,7 @@ export default function WidgetEditorView() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:content-copy" width={18} />
+                <Iconify icon="solar:copy-linear" width={16} />
               </ListItemIcon>
               <ListItemText>Duplicate</ListItemText>
             </MenuItem>
@@ -4759,7 +5275,7 @@ export default function WidgetEditorView() {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:download-outline" width={18} />
+              <Iconify icon="solar:download-minimalistic-linear" width={16} />
             </ListItemIcon>
             <ListItemText>Export CSV</ListItemText>
           </MenuItem>
@@ -4790,25 +5306,20 @@ export default function WidgetEditorView() {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:clipboard-outline" width={18} />
+              <Iconify icon="solar:clipboard-linear" width={16} />
             </ListItemIcon>
             <ListItemText>Copy CSV</ListItemText>
           </MenuItem>
           <Divider />
           <MenuItem
-            disabled={metrics.length === 0 || isPreviewRefreshing}
-            onClick={() => {
-              setMoreMenuAnchor(null);
-              if (metrics.length > 0) {
-                runPreviewQuery(buildQueryConfig(), { refresh: true });
-              }
-            }}
+            disabled={isPreviewRefreshing || !canPreview}
+            onClick={refreshFromMenu}
           >
             <ListItemIcon>
               {isPreviewRefreshing ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="mdi:refresh" width={18} />
+                <Iconify icon="solar:refresh-linear" width={16} />
               )}
             </ListItemIcon>
             <ListItemText>
@@ -4837,7 +5348,7 @@ export default function WidgetEditorView() {
 
         <Button
           onClick={() => navigate(dashboardDetailUrl)}
-          sx={{ color: "text.primary", fontWeight: 500 }}
+          sx={{ color: "text.primary" }}
         >
           Close
         </Button>
@@ -4856,7 +5367,7 @@ export default function WidgetEditorView() {
               color={saveStatus === "saved" ? "success" : "primary"}
               startIcon={
                 saveStatus === "saved" ? (
-                  <Iconify icon="mdi:check" width={18} />
+                  <Iconify icon="solar:check-linear" width={20} />
                 ) : undefined
               }
             >
@@ -4911,7 +5422,7 @@ export default function WidgetEditorView() {
                     px: 1.5,
                     py: 0.6,
                     cursor: "pointer",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     fontWeight: timePreset === p.value ? 600 : 400,
                     color:
                       timePreset === p.value
@@ -4919,9 +5430,7 @@ export default function WidgetEditorView() {
                         : theme.palette.text.secondary,
                     bgcolor:
                       timePreset === p.value
-                        ? theme.palette.mode === "dark"
-                          ? "rgba(255,255,255,0.08)"
-                          : "rgba(0,0,0,0.06)"
+                        ? "action.selected"
                         : "transparent",
                     borderRight:
                       i < DATE_PRESETS.length - 1
@@ -4934,18 +5443,15 @@ export default function WidgetEditorView() {
                     alignItems: "center",
                     gap: 0.5,
                     "&:hover": {
-                      bgcolor:
-                        theme.palette.mode === "dark"
-                          ? "rgba(255,255,255,0.05)"
-                          : "rgba(0,0,0,0.03)",
+                      bgcolor: "action.hover",
                     },
                   }}
                 >
                   {p.value === "custom" && (
-                    <Iconify icon="mdi:calendar-outline" width={15} />
+                    <Iconify icon="solar:calendar-linear" width={16} />
                   )}
-                  {p.value === "custom" && customDateRange
-                    ? `${format(customDateRange[0], "MMM dd")} - ${format(customDateRange[1], "MMM dd")}`
+                  {p.value === "custom" && calendarDates
+                    ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
                     : p.label}
                 </Box>
               ))}
@@ -4956,12 +5462,12 @@ export default function WidgetEditorView() {
               onClose={() => setIsDatePickerOpen(false)}
               anchorEl={customDateAnchorRef.current}
               value={customDateRange}
-              setDateFilter={(filter) => {
-                if (filter && filter[0] && filter[1]) {
-                  setCustomDateRange([
-                    new Date(filter[0]),
-                    new Date(filter[1]),
-                  ]);
+              displayValue={calendarDates}
+              setDateFilter={(range) => {
+                // Kept exactly as the calendar returns them: unchanged saved
+                // bounds come back as they were passed in.
+                if (range?.[0] && range[1]) {
+                  setCustomDateRange([range[0], range[1]]);
                 }
               }}
               setDateOption={() => setTimePreset("custom")}
@@ -4974,7 +5480,7 @@ export default function WidgetEditorView() {
               <Select
                 value={granularity}
                 onChange={(e) => setGranularity(e.target.value)}
-                sx={{ fontSize: "13px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
               >
                 {allowedGranularities.map((g) => (
                   <MenuItem key={g.value} value={g.value}>
@@ -4989,12 +5495,15 @@ export default function WidgetEditorView() {
               <Select
                 value={chartType}
                 onChange={(e) => setChartType(e.target.value)}
-                sx={{ fontSize: "13px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
                 renderValue={(val) => {
                   const ct = CHART_TYPES.find((t) => t.value === val);
                   return (
                     <Stack direction="row" alignItems="center" gap={0.5}>
-                      <Iconify icon={ct?.icon || "mdi:chart-line"} width={16} />
+                      <Iconify
+                        icon={ct?.icon || "solar:graph-up-linear"}
+                        width={16}
+                      />
                       {ct?.label || val}
                     </Stack>
                   );
@@ -5147,7 +5656,11 @@ export default function WidgetEditorView() {
                         sx={{ px: 2, pt: 2, pb: 1 }}
                       >
                         {chartSeries.map((s, i) => {
-                          const color = getSeriesColor(s.name, seriesColorMap);
+                          const color = getSeriesColor(
+                            s.name,
+                            seriesColorMap,
+                            palette,
+                          );
                           return (
                             <Stack
                               key={i}
@@ -5159,7 +5672,7 @@ export default function WidgetEditorView() {
                                 sx={{
                                   width: 10,
                                   height: 10,
-                                  borderRadius: "2px",
+                                  borderRadius: "4px",
                                   bgcolor: color,
                                   flexShrink: 0,
                                 }}
@@ -5169,7 +5682,7 @@ export default function WidgetEditorView() {
                                 sx={{
                                   color: "text.secondary",
                                   fontWeight: 500,
-                                  fontSize: "13px",
+                                  fontSize: "12px",
                                 }}
                               >
                                 {s.name}
@@ -5231,8 +5744,9 @@ export default function WidgetEditorView() {
                             {barData.rows.map((row, i) => {
                               const val = row.numericValue;
                               const color = getSeriesColor(
-                                row.name || row.label,
+                                chartSeries[i]?.name,
                                 seriesColorMap,
+                                palette,
                               );
                               const pct =
                                 maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
@@ -5258,7 +5772,7 @@ export default function WidgetEditorView() {
                                       minWidth: 160,
                                       flexShrink: 0,
                                       fontWeight: 500,
-                                      fontSize: "13px",
+                                      fontSize: "12px",
                                       color: "text.primary",
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
@@ -5284,9 +5798,7 @@ export default function WidgetEditorView() {
                                       sx={{
                                         flex: 1,
                                         height: 22,
-                                        bgcolor: isDark
-                                          ? "rgba(255,255,255,0.04)"
-                                          : "rgba(0,0,0,0.02)",
+                                        bgcolor: "action.hover",
                                         borderRadius: "4px",
                                         overflow: "hidden",
                                       }}
@@ -5307,7 +5819,7 @@ export default function WidgetEditorView() {
                                         minWidth: 70,
                                         textAlign: "right",
                                         fontWeight: 600,
-                                        fontSize: "13px",
+                                        fontSize: "12px",
                                         color: "text.primary",
                                         fontVariantNumeric: "tabular-nums",
                                         flexShrink: 0,
@@ -5344,7 +5856,7 @@ export default function WidgetEditorView() {
                                 startAdornment: (
                                   <InputAdornment position="start">
                                     <Iconify
-                                      icon="eva:search-fill"
+                                      icon="solar:magnifier-linear"
                                       width={16}
                                       sx={{ color: "text.disabled" }}
                                     />
@@ -5363,15 +5875,18 @@ export default function WidgetEditorView() {
                             <Typography
                               variant="caption"
                               color="text.secondary"
-                              sx={{ fontSize: "11px" }}
+                              sx={{ fontSize: "12px" }}
                             >
                               Metric {chartSeries.length} of{" "}
                               {previewSeries.length}
                             </Typography>
                           </Box>
                           {/* Select all */}
-                          <Box
+                          <ButtonBase
+                            component="div"
                             sx={{
+                              justifyContent: "flex-start",
+                              textAlign: "left",
                               px: 1.5,
                               pb: 0.5,
                               display: "flex",
@@ -5392,11 +5907,11 @@ export default function WidgetEditorView() {
                             />
                             <Typography
                               variant="body2"
-                              sx={{ fontWeight: 600, fontSize: "13px" }}
+                              sx={{ fontWeight: 600, fontSize: "12px" }}
                             >
                               Select all
                             </Typography>
-                          </Box>
+                          </ButtonBase>
                           {/* Individual checkboxes */}
                           <Box sx={{ flex: 1, overflow: "auto", px: 0.5 }}>
                             {previewSeries.map((s, si) => {
@@ -5413,17 +5928,21 @@ export default function WidgetEditorView() {
                               const color = getSeriesColor(
                                 s.name,
                                 seriesColorMap,
+                                palette,
                               );
                               return (
-                                <Box
+                                <ButtonBase
+                                  component="div"
                                   key={si}
                                   sx={{
+                                    justifyContent: "flex-start",
+                                    textAlign: "left",
                                     display: "flex",
                                     alignItems: "center",
                                     gap: 0.5,
                                     px: 1,
                                     py: 0.6,
-                                    borderRadius: 0.5,
+                                    borderRadius: "4px",
                                     cursor: "pointer",
                                     "&:hover": { bgcolor: "action.hover" },
                                   }}
@@ -5451,7 +5970,7 @@ export default function WidgetEditorView() {
                                   >
                                     {s.name}
                                   </Typography>
-                                </Box>
+                                </ButtonBase>
                               );
                             })}
                           </Box>
@@ -5555,7 +6074,7 @@ export default function WidgetEditorView() {
                               style={{
                                 width: "100%",
                                 borderCollapse: "collapse",
-                                fontSize: "13px",
+                                fontSize: "12px",
                               }}
                             >
                               <thead>
@@ -5623,10 +6142,11 @@ export default function WidgetEditorView() {
                                           sx={{
                                             width: 8,
                                             height: 8,
-                                            borderRadius: "2px",
+                                            borderRadius: "4px",
                                             bgcolor: getSeriesColor(
                                               s.name,
                                               seriesColorMap,
+                                              palette,
                                             ),
                                             display: "inline-block",
                                           }}
@@ -5823,19 +6343,18 @@ export default function WidgetEditorView() {
                       borderRadius: "8px",
                       overflow: "hidden",
                       bgcolor: "background.paper",
-                      boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
                     }}
                   >
                     {[
                       {
                         mode: "table",
-                        icon: "mdi:table",
+                        icon: "solar:table-linear",
                         height: 0,
                         tip: "Table",
                       },
                       {
                         mode: "split-table",
-                        icon: "mdi:page-layout-header",
+                        icon: "solar:panel-top-linear",
                         height: 180,
                         tip: "Chart + Table",
                       },
@@ -5847,7 +6366,7 @@ export default function WidgetEditorView() {
                       },
                       {
                         mode: "chart",
-                        icon: "mdi:chart-line",
+                        icon: "solar:graph-up-linear",
                         height: 600,
                         tip: "Chart only",
                       },
@@ -5862,9 +6381,6 @@ export default function WidgetEditorView() {
                           }}
                           onMouseDown={(e) => e.stopPropagation()}
                           sx={{
-                            borderRadius: 0,
-                            px: 1.2,
-                            py: 0.6,
                             bgcolor:
                               viewMode === mode
                                 ? "action.selected"
@@ -5879,7 +6395,7 @@ export default function WidgetEditorView() {
                         >
                           <Iconify
                             icon={icon}
-                            width={18}
+                            width={20}
                             sx={{
                               color:
                                 viewMode === mode
@@ -5925,7 +6441,7 @@ export default function WidgetEditorView() {
                       variant="body2"
                       sx={{
                         fontWeight: 600,
-                        fontSize: "13px",
+                        fontSize: "12px",
                         color: "text.primary",
                       }}
                     >
@@ -5935,7 +6451,7 @@ export default function WidgetEditorView() {
                       variant="caption"
                       sx={{
                         color: "text.secondary",
-                        fontSize: "11px",
+                        fontSize: "12px",
                         display: "block",
                       }}
                     >
@@ -6040,7 +6556,7 @@ export default function WidgetEditorView() {
                           startAdornment: (
                             <InputAdornment position="start">
                               <Iconify
-                                icon="eva:search-fill"
+                                icon="solar:magnifier-linear"
                                 width={16}
                                 sx={{ color: "text.disabled" }}
                               />
@@ -6050,7 +6566,7 @@ export default function WidgetEditorView() {
                         sx={{
                           flex: 1,
                           maxWidth: 300,
-                          "& .MuiOutlinedInput-root": { fontSize: "13px" },
+                          "& .MuiOutlinedInput-root": { fontSize: "12px" },
                         }}
                       />
                     </Box>
@@ -6060,7 +6576,7 @@ export default function WidgetEditorView() {
                         style={{
                           width: "100%",
                           borderCollapse: "collapse",
-                          fontSize: "13px",
+                          fontSize: "12px",
                           tableLayout: "auto",
                         }}
                       >
@@ -6185,6 +6701,7 @@ export default function WidgetEditorView() {
                             const color = getSeriesColor(
                               s.name,
                               seriesColorMap,
+                              palette,
                             );
                             return (
                               <tr
@@ -6225,7 +6742,7 @@ export default function WidgetEditorView() {
                                       style={{
                                         color: theme.palette.text.primary,
                                         fontWeight: 500,
-                                        fontSize: "13px",
+                                        fontSize: "12px",
                                       }}
                                     >
                                       {s.name}
@@ -6304,20 +6821,12 @@ export default function WidgetEditorView() {
             }}
           >
             {/* Tabs */}
-            <Tabs
-              value={rightTab}
-              onChange={(_, v) => setRightTab(v)}
-              sx={{ px: 2, minHeight: 40 }}
-            >
-              <Tab
-                label="Query"
-                sx={{ minHeight: 40, textTransform: "none" }}
-              />
-              <Tab
-                label="Chart"
-                sx={{ minHeight: 40, textTransform: "none" }}
-              />
-            </Tabs>
+            <Box sx={{ px: 2 }}>
+              <Tabs value={rightTab} onChange={(_, v) => setRightTab(v)}>
+                <Tab label="Query" />
+                <Tab label="Chart" />
+              </Tabs>
+            </Box>
             <Divider />
 
             {rightTab === 0 && (
@@ -6327,29 +6836,21 @@ export default function WidgetEditorView() {
                 {/* Metric section */}
                 <Box>
                   <Tooltip
+                    classes={{ tooltip: "ds-hovercard" }}
                     placement="left"
+                    // An illustration only: it opens over the property picker,
+                    // so let clicks through and close as soon as you move on.
+                    disableInteractive
                     arrow
                     componentsProps={{
                       tooltip: {
                         sx: {
-                          bgcolor: isDark ? "#1a1a2e" : "#fff",
-                          borderRadius: 2,
-                          p: 2,
                           maxWidth: 180,
-                          boxShadow: isDark
-                            ? "0 4px 20px rgba(0,0,0,0.5)"
-                            : "0 4px 20px rgba(0,0,0,0.12)",
-                          border: isDark ? "none" : "1px solid",
-                          borderColor: isDark ? "transparent" : "divider",
                         },
                       },
                       arrow: {
                         sx: {
-                          color: isDark ? "#1a1a2e" : "#fff",
-                          "&::before": {
-                            border: isDark ? "none" : "1px solid",
-                            borderColor: isDark ? "transparent" : "divider",
-                          },
+                          "&::before": {},
                         },
                       },
                     }}
@@ -6368,11 +6869,7 @@ export default function WidgetEditorView() {
                             y1="75"
                             x2="15"
                             y2="10"
-                            stroke={
-                              isDark
-                                ? "rgba(255,255,255,0.15)"
-                                : "rgba(0,0,0,0.1)"
-                            }
+                            stroke={theme.palette.border.default}
                             strokeWidth="1"
                           />
                           <line
@@ -6380,11 +6877,7 @@ export default function WidgetEditorView() {
                             y1="75"
                             x2="110"
                             y2="75"
-                            stroke={
-                              isDark
-                                ? "rgba(255,255,255,0.15)"
-                                : "rgba(0,0,0,0.1)"
-                            }
+                            stroke={theme.palette.border.default}
                             strokeWidth="1"
                           />
                           {/* Grid lines */}
@@ -6393,11 +6886,7 @@ export default function WidgetEditorView() {
                             y1="55"
                             x2="110"
                             y2="55"
-                            stroke={
-                              isDark
-                                ? "rgba(255,255,255,0.06)"
-                                : "rgba(0,0,0,0.04)"
-                            }
+                            stroke={theme.palette.divider}
                             strokeWidth="1"
                             strokeDasharray="3 3"
                           />
@@ -6406,11 +6895,7 @@ export default function WidgetEditorView() {
                             y1="35"
                             x2="110"
                             y2="35"
-                            stroke={
-                              isDark
-                                ? "rgba(255,255,255,0.06)"
-                                : "rgba(0,0,0,0.04)"
-                            }
+                            stroke={theme.palette.divider}
                             strokeWidth="1"
                             strokeDasharray="3 3"
                           />
@@ -6418,7 +6903,7 @@ export default function WidgetEditorView() {
                           <polyline
                             points="20,60 35,45 50,50 65,28 80,32 95,18 105,22"
                             fill="none"
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="2"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -6427,68 +6912,26 @@ export default function WidgetEditorView() {
                           <polyline
                             points="20,68 35,62 50,58 65,48 80,52 95,42 105,45"
                             fill="none"
-                            stroke={isDark ? "#5BE49B" : "#22C55E"}
+                            stroke={palette[2]}
                             strokeWidth="2"
                             strokeLinecap="round"
                             strokeLinejoin="round"
                           />
                           {/* Data points - purple */}
-                          <circle
-                            cx="20"
-                            cy="60"
-                            r="2.5"
-                            fill={isDark ? "#916BFF" : "#7C4DFF"}
-                          />
-                          <circle
-                            cx="50"
-                            cy="50"
-                            r="2.5"
-                            fill={isDark ? "#916BFF" : "#7C4DFF"}
-                          />
-                          <circle
-                            cx="65"
-                            cy="28"
-                            r="2.5"
-                            fill={isDark ? "#916BFF" : "#7C4DFF"}
-                          />
-                          <circle
-                            cx="95"
-                            cy="18"
-                            r="2.5"
-                            fill={isDark ? "#916BFF" : "#7C4DFF"}
-                          />
+                          <circle cx="20" cy="60" r="2.5" fill={palette[0]} />
+                          <circle cx="50" cy="50" r="2.5" fill={palette[0]} />
+                          <circle cx="65" cy="28" r="2.5" fill={palette[0]} />
+                          <circle cx="95" cy="18" r="2.5" fill={palette[0]} />
                           {/* Data points - teal */}
-                          <circle
-                            cx="20"
-                            cy="68"
-                            r="2.5"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
-                          />
-                          <circle
-                            cx="50"
-                            cy="58"
-                            r="2.5"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
-                          />
-                          <circle
-                            cx="65"
-                            cy="48"
-                            r="2.5"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
-                          />
-                          <circle
-                            cx="95"
-                            cy="42"
-                            r="2.5"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
-                          />
+                          <circle cx="20" cy="68" r="2.5" fill={palette[2]} />
+                          <circle cx="50" cy="58" r="2.5" fill={palette[2]} />
+                          <circle cx="65" cy="48" r="2.5" fill={palette[2]} />
+                          <circle cx="95" cy="42" r="2.5" fill={palette[2]} />
                         </svg>
                         <Typography
                           variant="caption"
                           sx={{
-                            color: isDark
-                              ? "rgba(255,255,255,0.7)"
-                              : "text.secondary",
+                            color: "text.secondary",
                             mt: 0.5,
                             display: "block",
                             lineHeight: 1.3,
@@ -6516,10 +6959,7 @@ export default function WidgetEditorView() {
                         "&:hover":
                           metrics.length < 5
                             ? {
-                                bgcolor: (t) =>
-                                  t.palette.mode === "dark"
-                                    ? "rgba(145, 107, 255, 0.12)"
-                                    : "rgba(105, 65, 198, 0.08)",
+                                bgcolor: "action.hover",
                                 "& .metric-section-title": {
                                   color: "primary.main",
                                 },
@@ -6539,8 +6979,8 @@ export default function WidgetEditorView() {
                         </Typography>
                       </Typography>
                       <Iconify
-                        icon="mdi:plus"
-                        width={18}
+                        icon="solar:add-linear"
+                        width={20}
                         sx={{
                           color:
                             metrics.length >= 5
@@ -6572,9 +7012,6 @@ export default function WidgetEditorView() {
                           variant="outlined"
                           sx={{
                             minWidth: 24,
-                            height: 24,
-                            fontSize: "12px",
-                            fontWeight: 600,
                             "& .MuiChip-label": {
                               paddingLeft: "0px !important",
                               paddingRight: "0px !important",
@@ -6584,7 +7021,9 @@ export default function WidgetEditorView() {
                           }}
                         />
                         <Iconify
-                          icon={METRIC_TYPE_ICONS[m.type] || "mdi:cog-outline"}
+                          icon={
+                            METRIC_TYPE_ICONS[m.type] || "solar:settings-linear"
+                          }
                           width={16}
                           sx={{ color: "text.secondary" }}
                         />
@@ -6613,11 +7052,6 @@ export default function WidgetEditorView() {
                               size="small"
                               color="info"
                               variant="outlined"
-                              sx={{
-                                height: 20,
-                                fontSize: "10px",
-                                "& .MuiChip-label": { px: 0.75 },
-                              }}
                             />
                           </Tooltip>
                         )}
@@ -6637,7 +7071,7 @@ export default function WidgetEditorView() {
                                   : "text.secondary",
                             }}
                           >
-                            <Iconify icon="mdi:filter-outline" width={16} />
+                            <Iconify icon="solar:filter-linear" width={16} />
                           </IconButton>
                         </Tooltip>
                         <IconButton
@@ -6649,7 +7083,7 @@ export default function WidgetEditorView() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="mdi:close" width={14} />
+                          <Iconify icon="solar:close-linear" width={14} />
                         </IconButton>
                       </Stack>
                       <AggregationPicker
@@ -6657,7 +7091,6 @@ export default function WidgetEditorView() {
                         onChange={(val) =>
                           handleUpdateMetricAggregation(i, val)
                         }
-                        theme={theme}
                         allowedAggregations={m.allowedAggregations}
                         extraOptions={
                           m.source === "datasets" ||
@@ -6670,7 +7103,15 @@ export default function WidgetEditorView() {
 
                       {/* Per-metric inline filters */}
                       {(m.filters || []).map((mf, fi) => {
-                        const mfOps = getWidgetFilterOperators(mf.dataType);
+                        // A skill filter takes its operators and its value
+                        // control from the scoped skill value picker.
+                        const mfSkill = isSkillType(mf);
+                        const MfValueControl = mfSkill
+                          ? DashboardSkillValuePicker
+                          : FilterValueLabel;
+                        const mfOps = mfSkill
+                          ? skillFilterEditorOperators(mf, m.filters)
+                          : getWidgetFilterOperators(mf.dataType);
                         const curMfOp = mfOps.find(
                           (o) => o.value === mf.operator,
                         );
@@ -6691,7 +7132,7 @@ export default function WidgetEditorView() {
                               <Iconify
                                 icon={
                                   METRIC_TYPE_ICONS[mf.type] ||
-                                  "mdi:filter-outline"
+                                  "solar:filter-linear"
                                 }
                                 width={14}
                                 sx={{ color: "primary.main" }}
@@ -6713,9 +7154,8 @@ export default function WidgetEditorView() {
                               <IconButton
                                 size="small"
                                 onClick={() => handleRemoveMetricFilter(i, fi)}
-                                sx={{ p: 0.25 }}
                               >
-                                <Iconify icon="mdi:close" width={12} />
+                                <Iconify icon="solar:close-linear" width={12} />
                               </IconButton>
                             </Stack>
                             <Stack
@@ -6726,12 +7166,16 @@ export default function WidgetEditorView() {
                             >
                               <FormControl size="small" sx={{ minWidth: 70 }}>
                                 <Select
+                                  disabled={Boolean(mf.requiresReselection)}
                                   value={mf.operator}
                                   onChange={(e) => {
                                     const newOp = e.target.value;
                                     const newDef = mfOps.find(
                                       (o) => o.value === newOp,
                                     );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
                                     let newVal = mf.value;
                                     if (newDef?.noValue) newVal = "";
                                     else if (newDef?.multi && !curMfOp?.multi)
@@ -6757,8 +7201,12 @@ export default function WidgetEditorView() {
                                   ))}
                                 </Select>
                               </FormControl>
-                              {curMfOp?.noValue ? null : curMfOp?.multi ? (
-                                <FilterValueLabel
+                              {curMfOp?.noValue ? null : mfSkill ||
+                                curMfOp?.multi ? (
+                                <MfValueControl
+                                  {...(mfSkill
+                                    ? skillValuePickerProps(fi, i)
+                                    : null)}
                                   filter={mf}
                                   source={mf.source || "traces"}
                                   disableTooltip={Boolean(
@@ -6886,9 +7334,9 @@ export default function WidgetEditorView() {
                                   mt: 0.5,
                                   px: 1,
                                   py: 0.25,
-                                  borderRadius: 0.5,
+                                  borderRadius: "4px",
                                   bgcolor: "action.hover",
-                                  fontSize: "11px",
+                                  fontSize: "12px",
                                 }}
                               >
                                 And
@@ -6915,8 +7363,8 @@ export default function WidgetEditorView() {
                     >
                       <Stack direction="row" alignItems="center" gap={0.75}>
                         <Iconify
-                          icon="mdi:plus-circle-outline"
-                          width={18}
+                          icon="solar:add-circle-linear"
+                          width={20}
                           sx={{ color: "primary.main" }}
                         />
                         <Typography variant="body2" color="primary.main">
@@ -6932,29 +7380,21 @@ export default function WidgetEditorView() {
                 {/* Filter section */}
                 <Box>
                   <Tooltip
+                    classes={{ tooltip: "ds-hovercard" }}
                     placement="left"
+                    // An illustration only: it opens over the property picker,
+                    // so let clicks through and close as soon as you move on.
+                    disableInteractive
                     arrow
                     componentsProps={{
                       tooltip: {
                         sx: {
-                          bgcolor: isDark ? "#1a1a2e" : "#fff",
-                          borderRadius: 2,
-                          p: 2,
                           maxWidth: 180,
-                          boxShadow: isDark
-                            ? "0 4px 20px rgba(0,0,0,0.5)"
-                            : "0 4px 20px rgba(0,0,0,0.12)",
-                          border: isDark ? "none" : "1px solid",
-                          borderColor: isDark ? "transparent" : "divider",
                         },
                       },
                       arrow: {
                         sx: {
-                          color: isDark ? "#1a1a2e" : "#fff",
-                          "&::before": {
-                            border: isDark ? "none" : "1px solid",
-                            borderColor: isDark ? "transparent" : "divider",
-                          },
+                          "&::before": {},
                         },
                       },
                     }}
@@ -6979,7 +7419,7 @@ export default function WidgetEditorView() {
                                 ? "rgba(145,107,255,0.25)"
                                 : "rgba(105,65,198,0.1)"
                             }
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1.5"
                           />
                           <rect
@@ -6993,7 +7433,7 @@ export default function WidgetEditorView() {
                                 ? "rgba(145,107,255,0.4)"
                                 : "rgba(105,65,198,0.18)"
                             }
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1.5"
                           />
                           <rect
@@ -7007,7 +7447,7 @@ export default function WidgetEditorView() {
                                 ? "rgba(145,107,255,0.6)"
                                 : "rgba(105,65,198,0.28)"
                             }
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1.5"
                           />
                           {/* Connecting lines */}
@@ -7016,7 +7456,7 @@ export default function WidgetEditorView() {
                             y1="26"
                             x2="25"
                             y2="34"
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1"
                             strokeDasharray="2 2"
                           />
@@ -7025,7 +7465,7 @@ export default function WidgetEditorView() {
                             y1="26"
                             x2="95"
                             y2="34"
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1"
                             strokeDasharray="2 2"
                           />
@@ -7034,7 +7474,7 @@ export default function WidgetEditorView() {
                             y1="50"
                             x2="40"
                             y2="58"
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1"
                             strokeDasharray="2 2"
                           />
@@ -7043,7 +7483,7 @@ export default function WidgetEditorView() {
                             y1="50"
                             x2="80"
                             y2="58"
-                            stroke={isDark ? "#916BFF" : "#7C4DFF"}
+                            stroke={palette[0]}
                             strokeWidth="1"
                             strokeDasharray="2 2"
                           />
@@ -7052,63 +7492,61 @@ export default function WidgetEditorView() {
                             cx="30"
                             cy="18"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="50"
                             cy="18"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="70"
                             cy="18"
                             r="2"
-                            fill={isDark ? "#FF6B6B" : "#EF4444"}
+                            fill={theme.palette.status.danger.solid}
                           />
                           <circle
                             cx="90"
                             cy="18"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="40"
                             cy="42"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="60"
                             cy="42"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="80"
                             cy="42"
                             r="2"
-                            fill={isDark ? "#FF6B6B" : "#EF4444"}
+                            fill={theme.palette.status.danger.solid}
                           />
                           <circle
                             cx="52"
                             cy="66"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                           <circle
                             cx="68"
                             cy="66"
                             r="2"
-                            fill={isDark ? "#5BE49B" : "#22C55E"}
+                            fill={theme.palette.status.success.solid}
                           />
                         </svg>
                         <Typography
                           variant="caption"
                           sx={{
-                            color: isDark
-                              ? "rgba(255,255,255,0.7)"
-                              : "text.secondary",
+                            color: "text.secondary",
                             mt: 0.5,
                             display: "block",
                             lineHeight: 1.3,
@@ -7132,10 +7570,7 @@ export default function WidgetEditorView() {
                         mx: -1,
                         transition: "background-color 0.15s",
                         "&:hover": {
-                          bgcolor: (t) =>
-                            t.palette.mode === "dark"
-                              ? "rgba(145, 107, 255, 0.12)"
-                              : "rgba(105, 65, 198, 0.08)",
+                          bgcolor: "action.hover",
                           "& .filter-section-title": {
                             color: "primary.main",
                           },
@@ -7151,8 +7586,8 @@ export default function WidgetEditorView() {
                         Filter
                       </Typography>
                       <Iconify
-                        icon="mdi:plus"
-                        width={18}
+                        icon="solar:add-linear"
+                        width={20}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -7173,7 +7608,7 @@ export default function WidgetEditorView() {
                       <Stack direction="row" alignItems="center" gap={1}>
                         <Iconify
                           icon={
-                            METRIC_TYPE_ICONS[f.type] || "mdi:filter-outline"
+                            METRIC_TYPE_ICONS[f.type] || "solar:filter-linear"
                           }
                           width={16}
                           sx={{ color: "text.secondary" }}
@@ -7198,12 +7633,20 @@ export default function WidgetEditorView() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="mdi:close" width={14} />
+                          <Iconify icon="solar:close-linear" width={14} />
                         </IconButton>
                       </Stack>
                       {f.name &&
                         (() => {
-                          const ops = getWidgetFilterOperators(f.dataType);
+                          // A skill filter takes its operators and its value
+                          // control from the scoped skill value picker.
+                          const skillRow = isSkillType(f);
+                          const RowValueControl = skillRow
+                            ? DashboardSkillValuePicker
+                            : FilterValueLabel;
+                          const ops = skillRow
+                            ? skillFilterEditorOperators(f, filters)
+                            : getWidgetFilterOperators(f.dataType);
                           const currentOp = ops.find(
                             (o) => o.value === f.operator,
                           );
@@ -7216,6 +7659,7 @@ export default function WidgetEditorView() {
                             >
                               <FormControl size="small" sx={{ minWidth: 80 }}>
                                 <Select
+                                  disabled={Boolean(f.requiresReselection)}
                                   value={f.operator}
                                   onChange={(e) => {
                                     const updated = [...filters];
@@ -7223,6 +7667,9 @@ export default function WidgetEditorView() {
                                     const newDef = ops.find(
                                       (o) => o.value === newOp,
                                     );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
                                     let newVal = f.value;
                                     if (newDef?.noValue) newVal = "";
                                     else if (newDef?.multi && !currentOp?.multi)
@@ -7241,7 +7688,7 @@ export default function WidgetEditorView() {
                                     setFilters(updated);
                                   }}
                                   variant="standard"
-                                  sx={{ fontSize: "13px" }}
+                                  sx={{ fontSize: "12px" }}
                                 >
                                   {ops.map((op) => (
                                     <MenuItem key={op.value} value={op.value}>
@@ -7250,8 +7697,12 @@ export default function WidgetEditorView() {
                                   ))}
                                 </Select>
                               </FormControl>
-                              {currentOp?.noValue ? null : currentOp?.multi ? (
-                                <FilterValueLabel
+                              {currentOp?.noValue ? null : skillRow ||
+                                currentOp?.multi ? (
+                                <RowValueControl
+                                  {...(skillRow
+                                    ? skillValuePickerProps(i)
+                                    : null)}
                                   filter={f}
                                   source={f.source || "traces"}
                                   disableTooltip={Boolean(
@@ -7296,7 +7747,7 @@ export default function WidgetEditorView() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "13px" }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
                                   />
                                   <Typography
                                     variant="caption"
@@ -7326,7 +7777,7 @@ export default function WidgetEditorView() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "13px" }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
                                   />
                                 </Stack>
                               ) : f.dataType === "boolean" ? (
@@ -7350,7 +7801,7 @@ export default function WidgetEditorView() {
                                     }}
                                     variant="standard"
                                     renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "13px" }}
+                                    sx={{ fontSize: "12px" }}
                                   >
                                     <MenuItem disabled value="">
                                       Value
@@ -7376,7 +7827,7 @@ export default function WidgetEditorView() {
                                     };
                                     setFilters(updated);
                                   }}
-                                  sx={{ flex: 1, fontSize: "13px" }}
+                                  sx={{ flex: 1, fontSize: "12px" }}
                                 />
                               )}
                             </Stack>
@@ -7391,74 +7842,51 @@ export default function WidgetEditorView() {
                 {/* Breakdown section */}
                 <Box>
                   <Tooltip
+                    classes={{ tooltip: "ds-hovercard" }}
                     placement="left"
+                    // An illustration only: it opens over the property picker,
+                    // so let clicks through and close as soon as you move on.
+                    disableInteractive
                     arrow
                     componentsProps={{
                       tooltip: {
                         sx: {
-                          bgcolor: isDark ? "#1a1a2e" : "#fff",
-                          borderRadius: 2,
-                          p: 2,
                           maxWidth: 180,
-                          boxShadow: isDark
-                            ? "0 4px 20px rgba(0,0,0,0.5)"
-                            : "0 4px 20px rgba(0,0,0,0.12)",
-                          border: isDark ? "none" : "1px solid",
-                          borderColor: isDark ? "transparent" : "divider",
                         },
                       },
                       arrow: {
                         sx: {
-                          color: isDark ? "#1a1a2e" : "#fff",
-                          "&::before": {
-                            border: isDark ? "none" : "1px solid",
-                            borderColor: isDark ? "transparent" : "divider",
-                          },
+                          "&::before": {},
                         },
                       },
                     }}
                     title={
                       <Box sx={{ textAlign: "center" }}>
                         {(() => {
-                          const teal = isDark ? "#5BE49B" : "#16A34A";
-                          const tealFill1 = isDark
-                            ? "rgba(91,228,155,0.2)"
-                            : "rgba(22,163,74,0.12)";
-                          const tealFill2 = isDark
-                            ? "rgba(91,228,155,0.3)"
-                            : "rgba(22,163,74,0.2)";
-                          const tealFill3 = isDark
-                            ? "rgba(91,228,155,0.15)"
-                            : "rgba(22,163,74,0.08)";
-                          const tealFill4 = isDark
-                            ? "rgba(91,228,155,0.25)"
-                            : "rgba(22,163,74,0.15)";
-                          const purple = isDark ? "#916BFF" : "#7C4DFF";
-                          const purpleFill1 = isDark
-                            ? "rgba(145,107,255,0.2)"
-                            : "rgba(105,65,198,0.12)";
-                          const purpleFill2 = isDark
-                            ? "rgba(145,107,255,0.3)"
-                            : "rgba(105,65,198,0.2)";
-                          const purpleFill3 = isDark
-                            ? "rgba(145,107,255,0.15)"
-                            : "rgba(105,65,198,0.08)";
-                          const purpleFill4 = isDark
-                            ? "rgba(145,107,255,0.25)"
-                            : "rgba(105,65,198,0.15)";
-                          const coral = isDark ? "#FF6B6B" : "#EF4444";
-                          const coralFill1 = isDark
-                            ? "rgba(255,107,107,0.2)"
-                            : "rgba(239,68,68,0.12)";
-                          const coralFill2 = isDark
-                            ? "rgba(255,107,107,0.3)"
-                            : "rgba(239,68,68,0.2)";
-                          const coralFill3 = isDark
-                            ? "rgba(255,107,107,0.15)"
-                            : "rgba(239,68,68,0.08)";
-                          const coralFill4 = isDark
-                            ? "rgba(255,107,107,0.25)"
-                            : "rgba(239,68,68,0.15)";
+                          const teal = palette[2];
+                          const tealFill1 = alpha(teal, isDark ? 0.2 : 0.12);
+                          const tealFill2 = alpha(teal, isDark ? 0.3 : 0.2);
+                          const tealFill3 = alpha(teal, isDark ? 0.15 : 0.08);
+                          const tealFill4 = alpha(teal, isDark ? 0.25 : 0.15);
+                          const purple = palette[0];
+                          const purpleFill1 = alpha(
+                            purple,
+                            isDark ? 0.2 : 0.12,
+                          );
+                          const purpleFill2 = alpha(purple, isDark ? 0.3 : 0.2);
+                          const purpleFill3 = alpha(
+                            purple,
+                            isDark ? 0.15 : 0.08,
+                          );
+                          const purpleFill4 = alpha(
+                            purple,
+                            isDark ? 0.25 : 0.15,
+                          );
+                          const coral = palette[4];
+                          const coralFill1 = alpha(coral, isDark ? 0.2 : 0.12);
+                          const coralFill2 = alpha(coral, isDark ? 0.3 : 0.2);
+                          const coralFill3 = alpha(coral, isDark ? 0.15 : 0.08);
+                          const coralFill4 = alpha(coral, isDark ? 0.25 : 0.15);
                           return (
                             <svg
                               width="120"
@@ -7608,9 +8036,7 @@ export default function WidgetEditorView() {
                         <Typography
                           variant="caption"
                           sx={{
-                            color: isDark
-                              ? "rgba(255,255,255,0.7)"
-                              : "text.secondary",
+                            color: "text.secondary",
                             mt: 0.5,
                             display: "block",
                             lineHeight: 1.3,
@@ -7634,10 +8060,7 @@ export default function WidgetEditorView() {
                         mx: -1,
                         transition: "background-color 0.15s",
                         "&:hover": {
-                          bgcolor: (t) =>
-                            t.palette.mode === "dark"
-                              ? "rgba(145, 107, 255, 0.12)"
-                              : "rgba(105, 65, 198, 0.08)",
+                          bgcolor: "action.hover",
                           "& .breakdown-section-title": {
                             color: "primary.main",
                           },
@@ -7653,8 +8076,8 @@ export default function WidgetEditorView() {
                         Breakdown
                       </Typography>
                       <Iconify
-                        icon="mdi:plus"
-                        width={18}
+                        icon="solar:add-linear"
+                        width={20}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -7675,8 +8098,7 @@ export default function WidgetEditorView() {
                       <Stack direction="row" alignItems="center" gap={1}>
                         <Iconify
                           icon={
-                            METRIC_TYPE_ICONS[b.type] ||
-                            "mdi:chart-timeline-variant"
+                            METRIC_TYPE_ICONS[b.type] || "solar:chart-2-linear"
                           }
                           width={16}
                           sx={{ color: "text.secondary" }}
@@ -7701,9 +8123,20 @@ export default function WidgetEditorView() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="mdi:close" width={14} />
+                          <Iconify icon="solar:close-linear" width={14} />
                         </IconButton>
                       </Stack>
+                      {skillTracesEnabled &&
+                        isSkillLoadAttributeBreakdown(b) && (
+                          <Typography
+                            variant="caption"
+                            color="warning.dark"
+                            role="note"
+                            sx={{ display: "block", mt: 0.75 }}
+                          >
+                            {OBSERVE_SKILL_COPY.widget.versionAttributeWarning}
+                          </Typography>
+                        )}
                     </Box>
                   ))}
                 </Box>
@@ -7729,7 +8162,7 @@ export default function WidgetEditorView() {
                     {/* AXIS collapsible section */}
                     <Typography
                       variant="overline"
-                      fontWeight={700}
+                      fontWeight={600}
                       sx={{ mb: 2, display: "block", letterSpacing: 1.5 }}
                     >
                       AXIS
@@ -7739,7 +8172,7 @@ export default function WidgetEditorView() {
                     <Box>
                       <Typography
                         variant="subtitle2"
-                        fontWeight={700}
+                        fontWeight={600}
                         sx={{ mb: 1.5 }}
                       >
                         Axis Assignment
@@ -7748,6 +8181,7 @@ export default function WidgetEditorView() {
                         const seriesColor = getSeriesColor(
                           s.name,
                           seriesColorMap,
+                          palette,
                         );
                         return (
                           <Stack
@@ -7767,20 +8201,20 @@ export default function WidgetEditorView() {
                                 sx={{
                                   width: 22,
                                   height: 22,
-                                  borderRadius: 0.5,
+                                  borderRadius: "4px",
                                   display: "flex",
                                   alignItems: "center",
                                   justifyContent: "center",
                                   bgcolor: seriesColor + "22",
                                   color: seriesColor,
-                                  fontSize: "11px",
-                                  fontWeight: 700,
+                                  fontSize: "12px",
+                                  fontWeight: 600,
                                 }}
                               >
                                 {LETTER_LABELS[si] || si}
                               </Box>
                               <Iconify
-                                icon="mdi:chart-line"
+                                icon="solar:graph-up-linear"
                                 width={16}
                                 sx={{
                                   color: seriesColor,
@@ -7800,8 +8234,14 @@ export default function WidgetEditorView() {
                                 { label: "L", value: "left" },
                                 { label: "R", value: "right" },
                               ]}
-                              value={axisConfig.seriesAxis[si] || "left"}
-                              onChange={(v) => setSeriesAxis(si, v)}
+                              value={getSavedSeriesAxisSide(
+                                axisConfig.seriesAxis,
+                                s,
+                                si,
+                              )}
+                              onChange={(v) =>
+                                setSeriesAxis(s, v, previewSeries)
+                              }
                               theme={theme}
                             />
                           </Stack>
@@ -7880,7 +8320,7 @@ export default function WidgetEditorView() {
                     <Box sx={{ mb: 3 }}>
                       <Typography
                         variant="subtitle2"
-                        fontWeight={700}
+                        fontWeight={600}
                         sx={{ mb: 1.5 }}
                       >
                         X-Axis
@@ -7922,7 +8362,7 @@ export default function WidgetEditorView() {
                           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
                           sx={{
                             width: 180,
-                            "& .MuiOutlinedInput-root": { fontSize: "13px" },
+                            "& .MuiOutlinedInput-root": { fontSize: "12px" },
                           }}
                         />
                       </Stack>
@@ -7950,8 +8390,6 @@ export default function WidgetEditorView() {
               maxHeight: 440,
               display: "flex",
               flexDirection: "column",
-              border: `1px solid ${theme.palette.divider}`,
-              borderRadius: 2,
             }}
           >
             {/* Search + count */}
@@ -7967,8 +8405,8 @@ export default function WidgetEditorView() {
                   startAdornment: (
                     <InputAdornment position="start">
                       <Iconify
-                        icon="eva:search-fill"
-                        width={18}
+                        icon="solar:magnifier-linear"
+                        width={16}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -7985,7 +8423,7 @@ export default function WidgetEditorView() {
                     <InputAdornment position="end">
                       <Typography
                         variant="caption"
-                        sx={{ color: "text.disabled", fontSize: 11 }}
+                        sx={{ color: "text.disabled", fontSize: 12 }}
                       >
                         {paginatedTotal} results
                       </Typography>
@@ -8015,10 +8453,13 @@ export default function WidgetEditorView() {
                   const categoryCountPresentation =
                     getWidgetCatalogCategoryCountPresentation(categoryCount);
                   return (
-                    <Box
+                    <ButtonBase
+                      component="div"
                       key={cat.key}
                       onClick={() => setPickerCategory(cat.key)}
                       sx={{
+                        justifyContent: "flex-start",
+                        textAlign: "left",
                         display: "flex",
                         alignItems: "center",
                         gap: 1,
@@ -8071,11 +8512,11 @@ export default function WidgetEditorView() {
                             : "exact count unavailable"
                         }`}
                         title={categoryCountPresentation.title || undefined}
-                        sx={{ color: "text.disabled", fontSize: 10 }}
+                        sx={{ color: "text.disabled", fontSize: 12 }}
                       >
                         {categoryCountPresentation.text}
                       </Typography>
-                    </Box>
+                    </ButtonBase>
                   );
                 })}
               </Box>
@@ -8118,7 +8559,7 @@ export default function WidgetEditorView() {
                         sx={{
                           width: 15,
                           height: 15,
-                          borderRadius: 0.5,
+                          borderRadius: "4px",
                           bgcolor: "action.hover",
                           flexShrink: 0,
                         }}
@@ -8126,7 +8567,7 @@ export default function WidgetEditorView() {
                       <Box
                         sx={{
                           height: 12,
-                          borderRadius: 0.5,
+                          borderRadius: "4px",
                           bgcolor: "action.hover",
                           flex: 1,
                           maxWidth: `${55 + Math.random() * 35}%`,
@@ -8211,29 +8652,39 @@ export default function WidgetEditorView() {
         </ClickAwayListener>
       </Popper>
 
-      {/* Filter value picker popup (global filters) */}
-      {filterValueIndex != null && filterValueAnchor && (
-        <FilterValuePickerPopup
-          anchorEl={filterValueAnchor}
-          filter={filters[filterValueIndex]}
-          source={filters[filterValueIndex]?.source || "traces"}
-          onClose={() => {
-            setFilterValueAnchor(null);
-            setFilterValueIndex(null);
-          }}
-          onApply={(selected, valueTypes) => {
-            const updated = [...filters];
-            updated[filterValueIndex] = {
-              ...updated[filterValueIndex],
-              value: selected,
-              valueTypes,
-            };
-            setFilters(updated);
-            setFilterValueAnchor(null);
-            setFilterValueIndex(null);
-          }}
-        />
+      {/* Value picker for a skill field chosen in place of a filter's field;
+          it opens from the field name. */}
+      {fieldDraftPickerProps && (
+        <DashboardSkillValuePicker {...fieldDraftPickerProps} />
       )}
+
+      {/* Filter value picker popup (global filters). A skill filter opens
+          its own picker from its value chip instead. */}
+      {filterValueIndex != null &&
+        filterValueAnchor &&
+        filters[filterValueIndex] &&
+        !isSkillType(filters[filterValueIndex]) && (
+          <FilterValuePickerPopup
+            anchorEl={filterValueAnchor}
+            filter={filters[filterValueIndex]}
+            source={filters[filterValueIndex]?.source || "traces"}
+            onClose={() => {
+              setFilterValueAnchor(null);
+              setFilterValueIndex(null);
+            }}
+            onApply={(selected, valueTypes) => {
+              const updated = [...filters];
+              updated[filterValueIndex] = {
+                ...updated[filterValueIndex],
+                value: selected,
+                valueTypes,
+              };
+              setFilters(updated);
+              setFilterValueAnchor(null);
+              setFilterValueIndex(null);
+            }}
+          />
+        )}
 
       {/* Per-metric filter value picker popup */}
       {mfValueTarget != null &&
@@ -8243,7 +8694,8 @@ export default function WidgetEditorView() {
             metrics[mfValueTarget.metricIdx]?.filters?.[
               mfValueTarget.filterIdx
             ];
-          return mfFilter ? (
+          // A skill filter opens its own picker from its value chip.
+          return mfFilter && !isSkillType(mfFilter) ? (
             <FilterValuePickerPopup
               anchorEl={mfValueAnchor}
               filter={mfFilter}

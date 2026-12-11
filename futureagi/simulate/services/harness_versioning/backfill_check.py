@@ -333,7 +333,10 @@ def _load(models: Models, job_id: Any, report: _Report) -> tuple[Any, str, str, 
         report.data["outcome"] = "not_environment"
         return None, "", "", False
     metadata = _metadata(job)
-    key = str(metadata.get("authoring_object_key") or "").strip()
+    # As the backfill: a key not written for this environment is no archive.
+    key = archives.own_key(
+        job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+    )
     if not key:
         report.data["outcome"] = "no_archive"
         return None, "", "", False

@@ -2,7 +2,7 @@ import { Box, Button, IconButton, Typography } from "@mui/material";
 import _ from "lodash";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import CellRunButton from "src/components/CellActionButton/CellRunButton";
 import {
   OriginTypes,
@@ -104,7 +104,6 @@ const FormattedReason = ({ title }) => {
             minWidth: "auto",
             color: "text.primary",
             textDecoration: "underline",
-            fontSize: "14px",
             "&:hover": {
               backgroundColor: "transparent",
             },
@@ -262,7 +261,7 @@ const EvaluationCellRenderer = (params) => {
           <Box
             p={1}
             overflow={"auto"}
-            bgcolor={isOutputEmpty && "blue.o10"}
+            bgcolor={isOutputEmpty && "status.info.bg"}
             height={"100%"}
             display={isOutputEmpty && "flex"}
             whiteSpace={"wrap"}
@@ -276,7 +275,7 @@ const EvaluationCellRenderer = (params) => {
                 alignItems={"center"}
               >
                 NA
-                <Typography color={"blue.500"}>
+                <Typography color={"status.info.fg"}>
                   (Hover and click <img src={"/assets/icons/ic_run.svg"} /> to
                   run)
                 </Typography>

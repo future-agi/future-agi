@@ -1,12 +1,14 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
   Box,
   Button,
-  CircularProgress,
+  Collapse,
+  FormControlLabel,
   LinearProgress,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -14,12 +16,14 @@ import {
   TableRow,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { useRunAnalytics } from "src/api/simulate-environments/runAnalytics";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import { STATUS_META } from "../runs.constants";
 import EmptyState from "../../../components/EmptyState";
 import {
   Bars,
-  COLORS,
   Donut,
   format,
   NoMeasurement,
@@ -32,6 +36,8 @@ import DashboardControls, {
 } from "./analytics/DashboardControls";
 import DashboardHistogram from "./analytics/DashboardHistogram";
 import { CHART_GUIDE } from "./analytics/chartGuide";
+import { REQUIRED_EVAL_COPY } from "./trace/traceTable.constants";
+import { LoadingScreen } from "src/components/loading-screen";
 
 const WIDGETS = [
   { id: "goal_outcome", title: "Goal outcome breakdown", section: "Outcomes" },
@@ -132,12 +138,14 @@ const VERDICTS = {
   not_evaluated: "Not evaluated",
 };
 const OUTCOMES = [
-  { key: "queued", label: "Queued", color: COLORS[5] },
-  { key: "in_progress", label: "In progress", color: COLORS[4] },
-  { key: "passed", label: "Passed", color: COLORS[0] },
-  { key: "failed", label: "Failed", color: COLORS[2] },
-  { key: "error", label: "Error", color: COLORS[3] },
-  { key: "inconclusive", label: "Inconclusive", color: COLORS[5] },
+  { key: "queued", label: "Queued", role: "neutral" },
+  { key: "in_progress", label: "In progress", role: "info" },
+  { key: "passed", label: "Passed", role: "success" },
+  { key: "failed", label: "Failed", role: "danger" },
+  { key: "error", label: "Error", role: "warning" },
+  { key: "cancelled", label: STATUS_META.cancelled.label, role: "neutral" },
+  { key: "inconclusive", label: "Inconclusive", role: "neutral" },
+  { key: "no_score", label: STATUS_META.no_score.label, role: "neutral" },
 ];
 const DISTRIBUTIONS = {
   latency_ms: ["Agent response time", "ms"],
@@ -147,8 +155,8 @@ const DISTRIBUTIONS = {
   turns: ["Turns per call", "number"],
 };
 const tableSx = {
-  "& th": { fontSize: 10, textTransform: "uppercase", color: "text.secondary" },
-  "& td": { fontSize: 12 },
+  "& th": { typography: "s3", fontWeight: 500, color: "text.secondary" },
+  "& td": { typography: "s1", height: ROW_HEIGHT.default },
   "& tr:last-child td": { borderBottom: 0 },
 };
 
@@ -172,12 +180,17 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const { data, isPending, isError, refetch } = useRunAnalytics(executionId);
   const printable = useRef(null);
   const [showDetails, setShowDetails] = useState(false);
-  if (isPending)
-    return (
-      <Stack alignItems="center" sx={{ py: 8 }}>
-        <CircularProgress size={26} />
-      </Stack>
-    );
+  const details = useRef(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Showing the details takes the reader to them: they open far below the button.
+  useEffect(() => {
+    if (showDetails)
+      details.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+  }, [showDetails, reduceMotion]);
+  if (isPending) return <LoadingScreen compact />;
   if (isError)
     return (
       <Stack alignItems="center">
@@ -225,7 +238,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const interval = reliability?.pass_rate_interval;
   const evalSummary = dashboard.evaluation_summary;
   const subtitles = {
-    goal_outcome: `${summary.measured} evaluated of ${summary.total} · errored and not-evaluated calls never count against the agent`,
+    goal_outcome: `${summary.measured} graded of ${summary.total} · an errored call counts as failed unless it is an environment error on its linked hosted run`,
     disconnection:
       "Every provider's end reason mapped to one list; unrecognised reasons stay visible",
     provider_success:
@@ -263,14 +276,12 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       !["provider_success", "sentiment"].includes(widget.id) ||
       breakdown(widget.id),
   );
-  // The details toggle only reveals the reliability section.
-  const widgets = availableWidgets.filter(
-    (widget) => widget.id !== "reliability" || showDetails,
-  );
+  const widgets = availableWidgets;
   const metricsByKey = Object.fromEntries(
     dashboard.metrics.map((metric) => [metric.key, metric]),
   );
   const passRate = metricsByKey.pass_rate;
+  const trialPass = metricsByKey.trial_pass;
   const dropOff = metricsByKey.drop_off;
   const costPerPass = metricsByKey.cost_per_pass;
   const comparison = dashboard.comparison;
@@ -291,7 +302,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
     `${metric.measured ?? 0} / ${metric.total ?? 0} measured`;
   // Voice-only metrics are absent from chat runs, so their tiles drop out.
   const callTiles = [
-    metricTile("total", "Total Calls", () => "this run"),
+    metricTile("total", "Total calls", () => "this run"),
     health && {
       key: "connected",
       label: "Connected",
@@ -302,14 +313,14 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
     },
     metricTile(
       "connected_rate",
-      "Calls Connected (%)",
+      "Calls connected (%)",
       (metric) => `${metric.measured ?? 0} / ${metric.total ?? 0} calls`,
     ),
-    metricTile("agent_latency", "Agent Latency", measuredOf),
+    metricTile("agent_latency", "Agent latency", measuredOf),
     metricTile("wpm", "Agent WPM", () => "words/min"),
-    metricTile("stop", "Agent Stop Latency", measuredOf),
+    metricTile("stop", "Agent stop latency", measuredOf),
     // API sends the agent's share as a percent; show it as agent/customer.
-    metricTile("talk", "Talk Ratio", () => "agent/customer", "ratio"),
+    metricTile("talk", "Talk ratio", () => "agent/customer", "ratio"),
     metricTile(
       "duration",
       "Avg duration",
@@ -322,16 +333,35 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
     ),
   ].filter(Boolean);
   const headlines = [
-    {
+    // The run's pass rate, the same number the runs list, the agent's pages and
+    // an environment's last run show; the server's note says what it counts.
+    passRate && {
       key: "pass_rate",
-      label: "Calls passed",
-      value: format(passRate?.value, "percent"),
-      reported: passRate?.value != null,
+      label: "Pass rate",
+      // no_score means nothing to score, not missing data.
+      value: passRate.no_score
+        ? STATUS_META.no_score.label
+        : format(passRate.value, "percent"),
+      reported: passRate.value != null || Boolean(passRate.no_score),
+      detail: null,
+      coverage: `${summary.outcomes?.passed ?? 0} / ${passRate.measured ?? 0} passed`,
+      note: passRate.note,
+    },
+    trialPass && {
+      key: "trial_pass",
+      // The run's trial reliability, as its header reads it; label and note served with it. The pass rate
+      // tile above is the run's pass rate, so the server labels this as reliability.
+      label: trialPass.label,
+      // no_score means nothing to score, not missing data.
+      value: trialPass.no_score
+        ? STATUS_META.no_score.label
+        : format(trialPass.value, "percent"),
+      reported: trialPass.value != null || Boolean(trialPass.no_score),
       // No range here: pass^1's range brackets the scenario average, which this
       // pooled rate need not sit inside.
       detail: null,
-      coverage: `${passRate?.measured ?? 0} / ${passRate?.total ?? 0} evaluated`,
-      note: passRate?.note,
+      coverage: `${summary.trials_passed} / ${summary.trials_evaluated} evaluated · ${summary.trials_inconclusive} inconclusive`,
+      note: trialPass.note,
     },
     {
       key: "drop_off",
@@ -378,7 +408,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       note: "Newly passing / newly failing, on scenarios evaluated in both runs",
     },
     ...callTiles,
-  ];
+  ].filter(Boolean);
   const healthIssues = [];
   const notConnected = (health?.attempted ?? 0) - (health?.connected ?? 0);
   if (notConnected)
@@ -452,7 +482,21 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             <TableBody>
               {data.evaluations.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell>{row.name}</TableCell>
+                  <TableCell>
+                    {row.name}
+                    {row.required && (
+                      <Typography
+                        component="span"
+                        sx={{
+                          typography: "s3",
+                          color: "text.tertiary",
+                          ml: 0.75,
+                        }}
+                      >
+                        {`· ${REQUIRED_EVAL_COPY.required}`}
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>
                     {row.pass_rate == null ? (
                       "-"
@@ -462,10 +506,13 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                         value={row.pass_rate}
                         sx={{
                           height: 6,
-                          borderRadius: 1,
+                          borderRadius: "4px",
                           bgcolor: "action.hover",
                           "& .MuiLinearProgress-bar": {
-                            bgcolor: row.pass_rate < 50 ? COLORS[2] : COLORS[1],
+                            bgcolor: (t) =>
+                              t.palette.status[
+                                row.pass_rate < 50 ? "danger" : "success"
+                              ].solid,
                           },
                         }}
                       />
@@ -516,7 +563,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
               ))}
             </TableBody>
           </Table>
-          <Typography sx={{ p: 2, fontSize: 11, color: "text.secondary" }}>
+          <Typography sx={{ p: 2, typography: "s3", color: "text.secondary" }}>
             ASR word-error rate: not recorded · User interruptions:{" "}
             {number(dashboard.interruptions.average)} / measured call ·{" "}
             {number(dashboard.interruptions.total, 0)} total
@@ -532,9 +579,9 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             unit="cents"
             series={[
               { key: "llm_cents", label: "LLM" },
-              { key: "tts_cents", label: "TTS", color: COLORS[4] },
-              { key: "stt_cents", label: "STT", color: COLORS[3] },
-              { key: "storage_cents", label: "Storage", color: COLORS[5] },
+              { key: "tts_cents", label: "TTS" },
+              { key: "stt_cents", label: "STT" },
+              { key: "storage_cents", label: "Storage" },
             ]}
           />
           <Stack
@@ -546,7 +593,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             {dashboard.pipeline_cost?.map((component) => (
               <Typography
                 key={component.key}
-                sx={{ fontSize: 10, color: "text.secondary" }}
+                sx={{ typography: "s3", color: "text.secondary" }}
               >
                 {component.label} {format(component.total_cents, "cents")} (
                 {format(component.share, "percent")})
@@ -554,7 +601,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             ))}
           </Stack>
           <Typography
-            sx={{ px: 2, pb: 1.5, fontSize: 10, color: "text.secondary" }}
+            sx={{ px: 2, pb: 1.5, typography: "s3", color: "text.secondary" }}
           >
             Transport cost is not recorded. Storage is shown separately.
           </Typography>
@@ -599,18 +646,12 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             const label = row.key === "latency_ms" ? latencyLabel : mapped;
             return (
               <Box key={row.key}>
-                <Typography
-                  sx={{
-                    fontSize: 10,
-                    color: "text.secondary",
-                    textTransform: "uppercase",
-                  }}
-                >
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                   {label}
                 </Typography>
                 <Typography
                   sx={{
-                    fontSize: 21,
+                    typography: "l3",
                     my: 0.5,
                     fontWeight: row.p90 == null ? 400 : 600,
                     color: row.p90 == null ? "text.disabled" : "text.primary",
@@ -619,7 +660,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                   {format(row.p90, unit)}{" "}
                   <Typography
                     component="span"
-                    sx={{ fontSize: 10, color: "text.secondary" }}
+                    sx={{ typography: "s3", color: "text.secondary" }}
                   >
                     p90
                   </Typography>
@@ -627,21 +668,17 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 {["p50", "p99", "max"].map((p) => (
                   <Stack key={p} direction="row" justifyContent="space-between">
                     <Typography
-                      sx={{
-                        fontSize: 10,
-                        color: "text.secondary",
-                        textTransform: "uppercase",
-                      }}
+                      sx={{ typography: "s3", color: "text.secondary" }}
                     >
-                      {p}
+                      {p === "max" ? "Max" : p}
                     </Typography>
-                    <Typography sx={{ fontSize: 11 }}>
+                    <Typography sx={{ typography: "s3" }}>
                       {format(row[p], unit)}
                     </Typography>
                   </Stack>
                 ))}
                 <Typography
-                  sx={{ mt: 0.5, fontSize: 10, color: "text.secondary" }}
+                  sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
                 >
                   {row.measured} measured
                 </Typography>
@@ -655,7 +692,12 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
         <Bars
           rows={dashboard.use_case_risk}
           xKey="scenario"
-          series={OUTCOMES}
+          series={OUTCOMES.filter(
+            // No score and Cancelled appear only in a run that has them.
+            (outcome) =>
+              !["no_score", "cancelled"].includes(outcome.key) ||
+              summary.outcomes?.[outcome.key],
+          )}
           horizontal
           height={330}
           legend
@@ -671,9 +713,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
           labels
           multicolor
           angled
-          series={[
-            { key: "invocations", label: "Invocations", color: COLORS[4] },
-          ]}
+          series={[{ key: "invocations", label: "Invocations", colorIndex: 1 }]}
         />
       );
     if (id === "tools_failure")
@@ -689,7 +729,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
           labelKey="failure_label"
           multicolor
           series={[
-            { key: "failure_rate", label: "Failure rate", color: COLORS[2] },
+            { key: "failure_rate", label: "Failure rate", role: "danger" },
           ]}
         />
       );
@@ -709,7 +749,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             {
               key: "value",
               label: id === "slowest" ? "Duration" : "Cost",
-              color: id === "slowest" ? COLORS[0] : "#c02f80",
+              colorIndex: id === "slowest" ? 0 : 4,
             },
           ]}
           onOpen={open}
@@ -726,19 +766,26 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             `${data.execution?.name || "Simulation run"} - Analytics`,
           )
         }
-      />
-      <Box
-        className="analytics-no-print"
-        sx={{ display: "flex", justifyContent: "flex-end", mt: -1.5, mb: 2 }}
       >
-        <Button
-          size="small"
-          variant="text"
-          onClick={() => setShowDetails((current) => !current)}
-        >
-          {showDetails ? "Hide detailed analytics" : "Show detailed analytics"}
-        </Button>
-      </Box>
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={showDetails}
+              onChange={() => setShowDetails((current) => !current)}
+            />
+          }
+          label="Detailed analytics"
+          sx={{
+            ml: 0,
+            mr: 0,
+            ".MuiFormControlLabel-label": {
+              typography: "s2",
+              whiteSpace: "nowrap",
+            },
+          }}
+        />
+      </DashboardControls>
       <Stack ref={printable} spacing={2.5}>
         {health?.show_banner && (
           <Alert severity="warning">
@@ -756,8 +803,10 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             border: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
-            borderRadius: 1.5,
+            borderRadius: "8px",
             overflow: "hidden",
+            // The outer tiles' lines slide under the grid's own border instead of doubling it.
+            "& > *": { mr: "-1px", mb: "-1px" },
           }}
         >
           {headlines.map((card) => (
@@ -773,8 +822,8 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
               >
                 <Typography
                   sx={{
-                    fontSize: 10,
-                    fontWeight: 600,
+                    typography: "s3",
+                    fontWeight: 500,
                     color: "text.secondary",
                   }}
                 >
@@ -783,22 +832,24 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 <Stack direction="row" alignItems="baseline" spacing={0.75}>
                   <Typography
                     sx={{
-                      fontSize: 22,
+                      typography: "l3",
                       mt: 0.5,
-                      fontWeight: card.reported ? 650 : 400,
+                      fontWeight: card.reported ? 600 : 400,
                       color: card.reported ? "text.primary" : "text.disabled",
                     }}
                   >
                     {card.value}
                   </Typography>
                   {card.detail && (
-                    <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                    <Typography
+                      sx={{ typography: "s3", color: "text.secondary" }}
+                    >
                       {card.detail}
                     </Typography>
                   )}
                 </Stack>
                 <Typography
-                  sx={{ fontSize: 10, color: "text.secondary", mt: 0.3 }}
+                  sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
                 >
                   {card.reported || card.key === "drop_off"
                     ? card.coverage
@@ -815,25 +866,29 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             border: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
-            borderRadius: 1.5,
+            borderRadius: "8px",
             px: 2,
             py: 1.5,
           }}
         >
-          <Typography component="h2" sx={{ fontSize: 13, fontWeight: 600 }}>
+          <Typography component="h2" sx={{ typography: "m3", fontWeight: 500 }}>
             What to look at first
           </Typography>
           {findings.length ? (
             <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5 }}>
               {findings.map((finding) => (
-                <Typography component="li" key={finding} sx={{ fontSize: 12 }}>
+                <Typography
+                  component="li"
+                  key={finding}
+                  sx={{ typography: "s1" }}
+                >
                   {finding}
                 </Typography>
               ))}
             </Box>
           ) : (
             <Typography
-              sx={{ mt: 0.75, fontSize: 12, color: "text.secondary" }}
+              sx={{ mt: 0.75, typography: "s1", color: "text.secondary" }}
             >
               No priority findings in this run.
             </Typography>
@@ -844,21 +899,43 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             (widget) => widget.section === section,
           );
           if (!visible.length) return null;
-          return (
-            <Box key={section}>
-              <Typography
-                component="h2"
+          // The details toggle only reveals the reliability section.
+          const detail = section === "Reliability";
+          const body = (
+            <Box
+              key={section}
+              ref={detail ? details : undefined}
+              // Scrolled to, its top line stops clear of the run header's.
+              sx={detail ? { scrollMarginTop: "16px" } : undefined}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
                 sx={{
-                  fontSize: 13,
-                  fontWeight: 600,
                   mb: 1,
                   pt: 1,
                   borderTop: "1px solid",
                   borderColor: "divider",
                 }}
               >
-                {section}
-              </Typography>
+                <Typography
+                  component="h2"
+                  sx={{ typography: "m3", fontWeight: 500 }}
+                >
+                  {section}
+                </Typography>
+                {detail && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    className="analytics-no-print"
+                    onClick={() => setShowDetails(false)}
+                  >
+                    Hide
+                  </Button>
+                )}
+              </Stack>
               <Box
                 sx={{
                   display: "grid",
@@ -886,6 +963,18 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
               </Box>
             </Box>
           );
+          return detail ? (
+            <Collapse
+              key={section}
+              in={showDetails}
+              unmountOnExit
+              timeout={reduceMotion ? 0 : "auto"}
+            >
+              {body}
+            </Collapse>
+          ) : (
+            body
+          );
         })}
       </Stack>
     </>
@@ -905,10 +994,10 @@ function Reliability({ data, onOpenCalls }) {
       <Stack direction="row" gap={3} sx={{ px: 2, pb: 1.5 }} flexWrap="wrap">
         {tiles.map(([label, value, of]) => (
           <Box key={label}>
-            <Typography sx={{ fontSize: 10, color: "text.secondary" }}>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
               {label}
             </Typography>
-            <Typography sx={{ fontSize: 20, fontWeight: 600 }}>
+            <Typography sx={{ typography: "l3", fontWeight: 600 }}>
               {of ? `${value} / ${of}` : "-"}
             </Typography>
           </Box>
@@ -916,7 +1005,7 @@ function Reliability({ data, onOpenCalls }) {
       </Stack>
       {data.trials < 2 && (
         <Typography
-          sx={{ px: 2, pb: 1, fontSize: 11, color: "text.secondary" }}
+          sx={{ px: 2, pb: 1, typography: "s3", color: "text.secondary" }}
         >
           Run 2 or more trials to see which scenarios give different results on
           repeat.
@@ -947,11 +1036,11 @@ function Reliability({ data, onOpenCalls }) {
                 <TableCell>{row.scenario}</TableCell>
                 <TableCell
                   sx={{
-                    color:
+                    color: (t) =>
                       row.verdict === "flaky"
-                        ? COLORS[3]
+                        ? t.palette.status.warning.fg
                         : row.verdict === "failed"
-                          ? COLORS[2]
+                          ? t.palette.status.danger.fg
                           : undefined,
                   }}
                 >

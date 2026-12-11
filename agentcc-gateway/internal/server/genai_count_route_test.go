@@ -24,7 +24,7 @@ func TestProviderQualifiedNativeTokenCount(t *testing.T) {
 		_, _ = w.Write([]byte(`{"totalTokens":123}`))
 	}))
 	defer upstream.Close()
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["count_fixture"] = config.ProviderConfig{
 		BaseURL: upstream.URL, APIFormat: "gemini",
 		Models: []string{"vertex_ai/gemini-3.8-flash"},

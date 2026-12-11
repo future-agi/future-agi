@@ -52,10 +52,11 @@ func New(cfg config.OTelConfig) *Plugin {
 		exp = otelpkg.NewStdoutExporter(os.Stdout)
 	case "otlp":
 		otlp, err := otelpkg.NewOTLPExporter(otelpkg.OTLPOptions{
-			Endpoint:    cfg.Endpoint,
-			ServiceName: cfg.ServiceName,
-			Resource:    cfg.Attributes,
-			Headers:     cfg.Headers,
+			Endpoint:      cfg.Endpoint,
+			ServiceName:   cfg.ServiceName,
+			Resource:      cfg.Attributes,
+			Headers:       cfg.Headers,
+			FlushInterval: cfg.FlushInterval,
 		})
 		if err != nil {
 			// Config.Validate rejects a bad endpoint at startup, so reaching
@@ -283,7 +284,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	// Errors.
 	if len(rc.Errors) > 0 {
-		span.SetError(rc.Errors[0].Error())
+		span.SetError(spanError(rc))
 		p.metrics.ErrorCount.Add(1)
 	}
 
@@ -306,9 +307,17 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
+// spanError is the error text a span carries. A decision's is its code and
+// status, as in the request log: a vendor's error text can quote the
+// decision's content back.
+func spanError(rc *models.RequestContext) string {
+	return rc.LoggedError(rc.Errors[0])
+}
+
 // endpointKinds maps the gateway's endpoint types onto the platform's span
 // kinds. Anything unlisted is a model call, which is what the gateway mostly
-// proxies; only retrieval-shaped and embedding endpoints differ.
+// proxies; only retrieval-shaped, embedding and decision endpoints differ. A
+// decision model judges its input, so its span is an evaluator's.
 var endpointKinds = map[string]struct{ kind, operation string }{
 	"embedding":     {"embedding", "embeddings"},
 	"genai_embed":   {"embedding", "embeddings"},
@@ -316,6 +325,7 @@ var endpointKinds = map[string]struct{ kind, operation string }{
 	"search":        {"retriever", "search"},
 	"vector_stores": {"retriever", "search"},
 	"completion":    {"llm", "text_completion"},
+	"decision":      {"evaluator", "decision"},
 }
 
 // classifyEndpoint returns the span kind and operation name for an endpoint

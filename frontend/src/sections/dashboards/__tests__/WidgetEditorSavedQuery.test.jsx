@@ -1,12 +1,26 @@
+import { palette } from "src/theme/palette";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "src/utils/test-utils";
+import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
+import apiClient from "src/utils/axios";
+import * as skillTracesFlag from "src/sections/skills/runtime/skillTracesFlag";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import WidgetEditorView, * as editor from "../WidgetEditorView";
 
 const h = vi.hoisted(() => ({
   dashboard: null,
+  workspaceId: "workspace",
   query: { mutate: vi.fn(), reset: vi.fn() },
-  write: { mutate: vi.fn() },
+  write: { mutateAsync: vi.fn(), mutate: vi.fn() },
+  // Generic attribute value lookups; a skill filter must never use them.
+  resolveFilterOptions: vi.fn(() => ({ options: [] })),
   catalog: {
     metrics: [],
     isLoading: false,
@@ -34,7 +48,13 @@ vi.mock("react-router-dom", async (original) => ({
   useNavigate: () => vi.fn(),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace" }),
+  useWorkspace: () => ({ isReady: true, currentWorkspaceId: h.workspaceId }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ isReady: true, currentOrganizationId: "org" }),
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ authenticated: true, user: { id: "editor" } }),
 }));
 vi.mock("../hooks/useCanEditDashboard", () => ({
   default: () => ({ canDelete: true, isReadOnly: false }),
@@ -43,10 +63,22 @@ vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("react-apexcharts", () => ({ default: () => null }));
+vi.mock("react-apexcharts", () => ({
+  default: ({ options }) => (
+    <div
+      data-testid="preview-chart"
+      data-colors={JSON.stringify(options.colors)}
+    />
+  ),
+}));
+vi.mock("../ChartLegend", () => ({
+  default: ({ colors }) => (
+    <div data-testid="preview-legend" data-colors={JSON.stringify(colors)} />
+  ),
+}));
 vi.mock("src/components/filter-value-label", () => ({
   default: () => null,
-  useResolvedFilterOptions: () => ({ options: [] }),
+  useResolvedFilterOptions: (...args) => h.resolveFilterOptions(...args),
   shouldShowFilterValueContinuation: () => false,
 }));
 vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
@@ -177,21 +209,9 @@ const camelItem = (item) => {
   );
 };
 
-async function captureReopen(queryConfig) {
+async function captureReopen(queryConfig, chartType = "table") {
   const original = structuredClone(queryConfig);
-  h.dashboard = freeze({
-    id: "dashboard",
-    name: "Saved identities",
-    widgets: [
-      {
-        id: "saved-widget",
-        name: "Saved identity widget",
-        query_config: queryConfig,
-        chart_config: { chart_type: "table" },
-      },
-    ],
-  });
-  render(<WidgetEditorView />);
+  openSavedWidget(queryConfig, chartType);
   // Run the real initialization effect, debounce and buildQueryConfig. Only
   // the data hooks are mocked; no serializer or hydration implementation is.
   await waitFor(() => expect(h.query.mutate).toHaveBeenCalledOnce(), {
@@ -204,6 +224,32 @@ async function captureReopen(queryConfig) {
   expect(request.signal).toBeInstanceOf(AbortSignal);
   return request.queryConfig;
 }
+
+// Opens the editor on the saved widget of a dashboard in the current
+// workspace, without waiting for its first preview.
+function openSavedWidget(queryConfig, chartType = "table") {
+  h.dashboard = freeze({
+    id: "dashboard",
+    name: "Saved identities",
+    workspace: h.workspaceId,
+    widgets: [
+      {
+        id: "saved-widget",
+        name: "Saved identity widget",
+        query_config: queryConfig,
+        chart_config: { chart_type: chartType },
+      },
+    ],
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WidgetEditorView />
+    </QueryClientProvider>,
+  );
+}
+
+// Skill filters are offered only while skill traces are on.
+const enableSkillTraces = () => skillTracesFlag.setSkillTracesOverride(true);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -226,8 +272,654 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  skillTracesFlag.setSkillTracesOverride(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("saved WidgetEditor skill filters", () => {
+  const PROJECT = PROJECT_FILTER.filter_config.filter_value[0];
+  const RANGE_START = "2026-01-01T00:00:00.000Z";
+  const RANGE_END = "2026-01-02T00:00:00.000Z";
+  const DENIED = "You cannot view skill values for this project.";
+  const NEEDS_PROJECT =
+    "Select one observability project to see skill values.";
+  const DENIAL = { statusCode: 403, code: "permission_denied" };
+  // The custom range chip reads like "Jan 01 - Jan 02".
+  const DATE_CHIP = /^[A-Za-z]{3} \d{2} - [A-Za-z]{3} \d{2}$/;
+
+  // An answer of the skill filter-values read, as src/utils/axios gives it.
+  const lookupAnswer = (values) => ({ data: { result: { values } } });
+  const spyOnLookup = () => vi.spyOn(apiClient, "get");
+
+  const button = (name) => screen.getByRole("button", { name });
+  const press = (name) => fireEvent.click(button(name));
+  const pressWhenShown = async (name) =>
+    fireEvent.click(await screen.findByRole("button", { name }));
+  const tickWhenShown = async (name) =>
+    fireEvent.click(await screen.findByRole("checkbox", { name }));
+  const lastPreview = () => h.query.mutate.mock.lastCall[0].queryConfig;
+  const savedOnSave = () => {
+    press("Save");
+    return h.write.mutateAsync.mock.lastCall[0].data.query_config;
+  };
+
+  // The field picker that adds a global filter, or a filter on the first
+  // metric.
+  const openFieldPicker = (owner) => {
+    if (owner === "metric") {
+      const [first] = screen.getAllByRole("button", {
+        name: "Add filter to this metric",
+      });
+      fireEvent.click(first);
+    } else {
+      fireEvent.click(
+        screen.getByText("Filter", { selector: ".filter-section-title" }),
+      );
+    }
+  };
+
+  // A saved predicate in the query_config wire format. `colType: null`
+  // leaves col_type out, as a plain saved project filter does.
+  const savedPredicate = (
+    column,
+    filterOp,
+    filterValue,
+    { colType = "SKILL", filterType = "text", ...item } = {},
+  ) => ({
+    column_id: column,
+    ...item,
+    filter_config: {
+      ...(colType && { col_type: colType }),
+      filter_type: filterType,
+      filter_op: filterOp,
+      filter_value: filterValue,
+    },
+  });
+  const projectFilterFor = (projectId) => ({
+    ...PROJECT_FILTER,
+    filter_config: {
+      ...PROJECT_FILTER.filter_config,
+      filter_value: [projectId],
+    },
+  });
+
+  const SKILL_FIELDS = [
+    {
+      name: "Skill",
+      field: "skill.name",
+      column: "skill.id",
+      value: COLUMN,
+      label: "Refund",
+    },
+    {
+      name: "Skill version",
+      field: "skill.version_id",
+      column: "skill.version_id",
+      value: EVAL,
+      label: "Refund v3",
+    },
+    {
+      // An agent recorded without a name: the value is "", with no label.
+      name: "Skill agent",
+      field: "skill.agent",
+      column: "skill.agent",
+      value: "",
+      label: "Unnamed agent",
+    },
+  ];
+
+  it.each(
+    ["global", "metric"].flatMap((owner) =>
+      SKILL_FIELDS.map((entry) => ({ ...entry, owner })),
+    ),
+  )(
+    "picks a $owner $name value from the scoped lookup and saves it",
+    async ({ owner, name, field, column, value, label }) => {
+      enableSkillTraces();
+      const lookup = spyOnLookup().mockResolvedValue(
+        lookupAnswer([{ value, label: value === "" ? "" : label }]),
+      );
+      const perMetric = owner === "metric";
+      const savedQuery = queryWith(
+        perMetric ? { ...TRACES, filters: [PROJECT_FILTER] } : TRACES,
+      );
+      savedQuery.time_range = {
+        custom_start: RANGE_START,
+        custom_end: RANGE_END,
+      };
+      if (perMetric) {
+        // Two widget projects, narrowed to one by the first metric's own
+        // project filter. The second metric reads the other project.
+        savedQuery.project_ids = [PROJECT, EVAL];
+        savedQuery.metrics.push({
+          ...TRACES,
+          filters: [projectFilterFor(EVAL)],
+        });
+      } else {
+        savedQuery.project_ids = [PROJECT];
+      }
+
+      await captureReopen(savedQuery);
+      expect(lookup).not.toHaveBeenCalled();
+      openFieldPicker(owner);
+      await pressWhenShown(`${name} (Traces)`);
+      await tickWhenShown(label);
+      press("Add");
+
+      // The chip names the value with the label the lookup gave it.
+      expect(button(label)).toBeInTheDocument();
+      expect(lookup).toHaveBeenCalledOnce();
+      const [path, request] = lookup.mock.calls[0];
+      expect(path).toBe("/model-hub/skills/filter-values/");
+      expect(request.headers).toEqual({
+        "X-Organization-Id": "org",
+        "X-Workspace-Id": "workspace",
+      });
+      expect(request.params).toEqual({
+        field,
+        project_id: PROJECT,
+        from: RANGE_START,
+        to: RANGE_END,
+        limit: 10,
+      });
+      expect(h.resolveFilterOptions).not.toHaveBeenCalled();
+
+      const expected = structuredClone(savedQuery);
+      const ownFilters = perMetric
+        ? expected.metrics[0].filters
+        : expected.filters;
+      ownFilters.push(
+        savedPredicate(column, "in", [value], { source: "traces" }),
+      );
+      await waitFor(() => expect(lastPreview()).toEqual(expected), {
+        timeout: 2500,
+      });
+      expect(savedOnSave()).toEqual(expected);
+    },
+  );
+
+  const HIDDEN_AGENT = "hidden agent";
+  const LEGACY_ROW = {
+    metric_type: "system_metric",
+    operator: "equal_to",
+    source: "traces",
+  };
+  // How an agent filter may have been saved (`stored`), and the predicate
+  // the editor must reopen and save it as (`reopened`).
+  const SAVED_AGENT_SHAPES = [
+    {
+      shape: "nested legacy row",
+      scoped: true,
+      reopened: () =>
+        savedPredicate("skill.agent", "equals", HIDDEN_AGENT, {
+          source: "traces",
+          group: 4,
+        }),
+      // The nested predicate is the filter; the outer operand is never shown.
+      stored: (canonical) => ({
+        ...LEGACY_ROW,
+        metric_name: "skill.agent",
+        value: "hidden outer operand",
+        canonical_filter: canonical,
+      }),
+    },
+    {
+      shape: "canonical alias",
+      scoped: false,
+      reopened: () =>
+        savedPredicate("skill_agent", "equals", HIDDEN_AGENT, {
+          colType: "SYSTEM_METRIC",
+          source: "traces",
+        }),
+      stored: (canonical) => canonical,
+    },
+    {
+      shape: "flattened alias",
+      scoped: true,
+      reopened: () =>
+        savedPredicate("skill_agent", "equals", HIDDEN_AGENT, {
+          colType: "SYSTEM_METRIC",
+          source: "traces",
+        }),
+      stored: () => ({
+        ...LEGACY_ROW,
+        metric_name: "skill_agent",
+        value: HIDDEN_AGENT,
+      }),
+    },
+    {
+      shape: "native alias",
+      scoped: false,
+      reopened: () =>
+        savedPredicate("skill_agent", "equals", HIDDEN_AGENT, {
+          colType: "NORMAL",
+          source: "traces",
+        }),
+      stored: (canonical) => canonical,
+    },
+    {
+      // No source, on a simulation-workflow widget: still a trace alias.
+      shape: "implicit trace alias",
+      scoped: false,
+      simulationWorkflow: true,
+      reopened: () =>
+        savedPredicate("skill_agent", "equals", HIDDEN_AGENT, {
+          colType: "SYSTEM_METRIC",
+        }),
+      stored: (canonical) => canonical,
+    },
+  ];
+
+  it.each(
+    ["global", "metric"].flatMap((owner) =>
+      SAVED_AGENT_SHAPES.map((entry) => ({ ...entry, owner })),
+    ),
+  )(
+    "reopens a $owner agent filter saved as a $shape without showing its value",
+    async ({ owner, scoped, simulationWorkflow, reopened, stored }) => {
+      enableSkillTraces();
+      const lookup = spyOnLookup().mockRejectedValue(DENIAL);
+      const canonical = reopened();
+      const metric = simulationWorkflow
+        ? { ...TRACES, source: "both" }
+        : TRACES;
+      const withAgentFilter = (item) => ({
+        ...queryWith(
+          owner === "metric" ? { ...metric, filters: [item] } : metric,
+        ),
+        filters: owner === "global" ? [item] : [],
+        project_ids: scoped ? [PROJECT] : [],
+      });
+      const saved = withAgentFilter(stored(canonical));
+      if (simulationWorkflow) saved.workflow = "simulation";
+
+      expect(await captureReopen(saved)).toEqual(withAgentFilter(canonical));
+      press("1 selected");
+      await screen.findByText(scoped ? DENIED : NEEDS_PROJECT);
+      expect(lookup).toHaveBeenCalledTimes(scoped ? 1 : 0);
+      const secret = /hidden (agent|outer operand)/;
+      expect(screen.queryByText(secret)).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
+      expect(h.resolveFilterOptions).not.toHaveBeenCalled();
+      expect(savedOnSave()).toEqual(withAgentFilter(canonical));
+    },
+  );
+
+  const WORKFLOW_SOURCES = [
+    {
+      workflow: "simulation",
+      source: "simulation",
+      metric: "call_count",
+      column: "status",
+    },
+    {
+      workflow: "dataset",
+      source: "datasets",
+      metric: "row_count",
+      column: "cell_status",
+    },
+  ];
+  it.each(WORKFLOW_SOURCES)(
+    "gives source-less global and metric filters the $workflow workflow's source",
+    async ({ workflow, source, metric, column }) => {
+      const current = savedPredicate(column, "not_equals", "failed", {
+        colType: "SYSTEM_METRIC",
+      });
+      const legacyRow = {
+        metric_name: column,
+        metric_type: "system_metric",
+        operator: "contains",
+        value: ["completed"],
+      };
+      const savedFilters = [legacyRow, current];
+      const reopened = await captureReopen({
+        ...queryWith({
+          name: metric,
+          type: "system_metric",
+          aggregation: "count",
+          filters: savedFilters,
+        }),
+        workflow,
+        filters: savedFilters,
+      });
+      const sourced = [{ column_id: column, source }, { ...current, source }];
+      expect(reopened.filters).toMatchObject(sourced);
+      expect(reopened.metrics[0].filters).toMatchObject(sourced);
+      expect(savedOnSave()).toEqual(reopened);
+    },
+  );
+
+  it("keeps a span attribute named like the agent alias as a plain filter", async () => {
+    const saved = {
+      ...queryWith(TRACES),
+      filters: [
+        savedPredicate("skill_agent", "equals", "custom value", {
+          colType: "SPAN_ATTRIBUTE",
+          display_name: "Custom agent attribute",
+        }),
+      ],
+    };
+    const reopened = await captureReopen(saved);
+    expect(reopened).toEqual(saved);
+    expect(screen.queryByText("Custom agent attribute")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "1 selected" }),
+    ).not.toBeInTheDocument();
+  });
+
+  const NUMERIC_VERSION_ROWS = [
+    { operator: "greater_than", operand: 3 },
+    { operator: "between", operand: [1, 3] },
+  ];
+  it.each(NUMERIC_VERSION_ROWS)(
+    "reads an untyped historical skill_version $operator row as a number",
+    async ({ operator, operand }) => {
+      const legacyRow = {
+        metric_name: "skill_version",
+        metric_type: "system_metric",
+        operator,
+        value: operand,
+      };
+      const expected = {
+        ...queryWith(TRACES),
+        filters: [
+          savedPredicate("skill_version", operator, operand, {
+            colType: "SYSTEM_METRIC",
+            filterType: "number",
+          }),
+        ],
+      };
+      expect(
+        await captureReopen({ ...queryWith(TRACES), filters: [legacyRow] }),
+      ).toEqual(expected);
+      expect(savedOnSave()).toEqual(expected);
+    },
+  );
+
+  it.each(
+    ["global", "metric"].flatMap((owner) =>
+      ["no project", "denied", "dismissed"].map((outcome) => ({
+        owner,
+        outcome,
+      })),
+    ),
+  )(
+    "keeps the saved $owner skill predicate and preview when a new field is $outcome",
+    async ({ owner, outcome }) => {
+      enableSkillTraces();
+      const lookup = spyOnLookup();
+      if (outcome === "denied") {
+        lookup.mockRejectedValue(DENIAL);
+      } else {
+        lookup.mockResolvedValue(
+          lookupAnswer([{ value: EVAL, label: "Available skill" }]),
+        );
+      }
+      const item = savedPredicate("skill.id", "equals", COLUMN, {
+        source: "traces",
+        group: 2,
+      });
+      const metric =
+        owner === "metric" ? { ...TRACES, filters: [item] } : TRACES;
+      const savedQuery = {
+        ...queryWith(metric),
+        filters: owner === "global" ? [item] : [],
+        project_ids: outcome === "no project" ? [] : [PROJECT],
+      };
+
+      await renderBreakdownPreview("line", savedQuery);
+      fireEvent.click(screen.getByText("Skill"));
+      await pressWhenShown("Skill (Traces)");
+      const shown = {
+        "no project": NEEDS_PROJECT,
+        denied: DENIED,
+        dismissed: "Available skill",
+      }[outcome];
+      const content = await screen.findByText(shown);
+      // Ticking a value is not adding it.
+      if (outcome === "dismissed") fireEvent.click(content);
+      expect(lookup).toHaveBeenCalledTimes(outcome === "no project" ? 0 : 1);
+      expect(button("1 selected")).toBeInTheDocument();
+
+      // A click elsewhere drops the draft; the saved filter stays as it was.
+      const chart = screen.getByTestId("preview-chart");
+      fireEvent.click(chart);
+      await waitFor(() =>
+        expect(screen.queryByText(shown)).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByTestId("preview-chart")).toBeInTheDocument();
+      expect(h.query.mutate.mock.calls).toHaveLength(1);
+      expect(lastPreview()).toEqual(savedQuery);
+      expect(savedOnSave()).toEqual(savedQuery);
+    },
+  );
+
+  // A legacy skill_version alias is held as saved until scoped values
+  // replace it, whether it is reopened from its chip or its field.
+  const RESELECTION_CASES = [
+    { historical: "old label", opener: "chip" },
+    { historical: EVAL, opener: "chip" },
+    { historical: "old label", opener: "field" },
+  ];
+  it.each(RESELECTION_CASES)(
+    "replaces the held skill_version operand $historical, opened from the $opener, with a picked value",
+    async ({ historical, opener }) => {
+      enableSkillTraces();
+      spyOnLookup().mockResolvedValue(
+        lookupAnswer([{ value: EVAL, label: "Observed version" }]),
+      );
+      const heldQuery = {
+        ...queryWith(TRACES),
+        project_ids: [PROJECT],
+        filters: [
+          savedPredicate("skill_version", "equals", historical, {
+            colType: "SYSTEM_METRIC",
+            source: "traces",
+          }),
+        ],
+      };
+      await captureReopen(heldQuery);
+      if (opener === "chip") {
+        press("1 selected");
+      } else {
+        fireEvent.click(screen.getByText("Skill version"));
+        await pressWhenShown("Skill version (Traces)");
+      }
+      const observed = await screen.findByRole("checkbox", {
+        name: "Observed version",
+      });
+      // The saved operand is never offered, and nothing is chosen until a
+      // value from the lookup is ticked.
+      expect(screen.queryByText(historical)).not.toBeInTheDocument();
+      expect(button("Add")).toBeDisabled();
+      fireEvent.click(observed);
+      press("Add");
+
+      const replaced = [
+        savedPredicate("skill.version_id", "in", [EVAL], { source: "traces" }),
+      ];
+      await waitFor(() => expect(lastPreview().filters).toEqual(replaced));
+      expect(savedOnSave().filters).toEqual(replaced);
+    },
+  );
+
+  const EXACT_BOUNDS = [
+    { origin: "URL", from: RANGE_START, to: RANGE_END },
+    {
+      origin: "saved",
+      from: "2026-01-01T00:00:00.123450Z",
+      to: "2026-01-01T00:00:00.123451Z",
+    },
+    {
+      origin: "saved",
+      from: "2026-01-01T00:00:00.123456Z",
+      to: "2026-01-02T00:00:00.654321Z",
+    },
+  ];
+  it.each(EXACT_BOUNDS)(
+    "keeps $origin bounds $from to $to the same in preview, lookup and Save",
+    async ({ origin, from, to }) => {
+      enableSkillTraces();
+      const lookup = spyOnLookup().mockResolvedValue(
+        lookupAnswer([{ value: COLUMN, label: "Refund" }]),
+      );
+      const savedQuery = queryWith(TRACES);
+      savedQuery.filters = [
+        savedPredicate("project", "equals", PROJECT, {
+          colType: null,
+          source: "traces",
+        }),
+        savedPredicate("skill.id", "equals", COLUMN, { source: "traces" }),
+      ];
+      const timeRange = { custom_start: from, custom_end: to };
+      if (origin === "URL") {
+        const search = new URLSearchParams({
+          timePreset: "custom",
+          ...timeRange,
+        });
+        window.history.replaceState({}, "", `?${search}`);
+      } else {
+        savedQuery.time_range = timeRange;
+      }
+
+      await renderBreakdownPreview("line", savedQuery);
+      expect(lastPreview().time_range).toEqual(timeRange);
+      await screen.findByTestId("preview-chart");
+      // Confirming the unchanged range in the date picker changes nothing.
+      fireEvent.click(screen.getByText(DATE_CHIP));
+      const doneButton = await screen.findByRole("button", { name: "Done" });
+      expect(doneButton).toBeEnabled();
+      fireEvent.click(doneButton);
+      await pressWhenShown("1 selected");
+      await screen.findByRole("checkbox", { name: "Refund" });
+      expect(lookup.mock.lastCall[1].params).toMatchObject({
+        project_id: PROJECT,
+        from,
+        to,
+      });
+      press("Add");
+      expect(screen.queryByTestId("preview-chart")).toBeInTheDocument();
+      expect(savedOnSave()).toMatchObject({
+        time_range: timeRange,
+        filters: savedQuery.filters,
+      });
+      expect(h.query.mutate.mock.calls).toHaveLength(1);
+    },
+  );
+
+  it("neither saves nor refreshes with an incomplete custom range in the URL", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      `?timePreset=custom&custom_start=${RANGE_START}`,
+    );
+    openSavedWidget(queryWith(TRACES));
+    // The preview says what is missing rather than giving a generic prompt.
+    await screen.findByText("Select a valid custom date range.");
+    await pressWhenShown("Save");
+    expect(h.write.mutateAsync.mock.calls).toHaveLength(0);
+    press("Widget actions");
+    const refresh = await screen.findByRole("menuitem", {
+      name: "Refresh Data",
+    });
+    expect(refresh).toHaveAttribute("aria-disabled", "true");
+    expect(h.query.mutate.mock.calls).toHaveLength(0);
+  });
+
+  it("reads agent values under each group's effective load result", async () => {
+    enableSkillTraces();
+    const lookup = spyOnLookup().mockImplementation((_, config) => {
+      const failedOnly = config.params.load_result === "failed";
+      const label = failedOnly ? "Failed-only agent" : "Loaded agent";
+      return Promise.resolve(lookupAnswer([{ value: "agent", label }]));
+    });
+    const groupedQuery = queryWith({
+      ...TRACES,
+      filters: [
+        savedPredicate("skill.agent", "in", ["first", "second"], {
+          source: "traces",
+          group: 2,
+        }),
+      ],
+    });
+    groupedQuery.project_ids = [PROJECT];
+    groupedQuery.filters = [
+      savedPredicate("skill.load_result", "equals", "failed", {
+        source: "traces",
+      }),
+    ];
+    await captureReopen(groupedQuery);
+
+    // Globally, loads are pinned to failed ones, which resolve no version.
+    openFieldPicker("global");
+    const agentField = await screen.findByRole("button", {
+      name: "Skill agent (Traces)",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Skill version (Traces)" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(agentField);
+    await tickWhenShown("Failed-only agent");
+    press("Add");
+    // The metric's own group 2 pins no load result, so it reads loaded ones.
+    press("2 selected");
+    await screen.findByRole("checkbox", { name: "Loaded agent" });
+    const loadResults = lookup.mock.calls.map(
+      ([, config]) => config.params.load_result ?? "loaded",
+    );
+    expect(loadResults).toEqual(["failed", "loaded"]);
+  });
+
+  it("reopens a legacy project key, correlation group, scalar and blank agent unchanged", async () => {
+    const skillId = savedPredicate("skill.id", "equals", COLUMN, {
+      source: "traces",
+      group: 7,
+    });
+    const blankAgent = savedPredicate("skill.agent", "equals", "", {
+      source: "traces",
+      group: 7,
+    });
+    const { project_ids: _projectIds, ...widgetQuery } = queryWith({
+      ...TRACES,
+      filters: [blankAgent],
+    });
+    widgetQuery.filters = [skillId, PROJECT_FILTER];
+    // Older widgets saved the project bound as camelCase projectIds.
+    const saved = { ...widgetQuery, projectIds: [PROJECT] };
+    expect(await captureReopen(saved)).toEqual({
+      ...widgetQuery,
+      project_ids: [PROJECT],
+    });
+  });
+
+  it("reads no skill values and offers no skill field while skill traces are off", async () => {
+    skillTracesFlag.setSkillTracesOverride(false);
+    const lookup = spyOnLookup().mockResolvedValue(
+      lookupAnswer([{ value: COLUMN, label: "Refund" }]),
+    );
+    await captureReopen({
+      ...queryWith(TRACES),
+      project_ids: [PROJECT],
+      filters: [
+        savedPredicate("skill.id", "equals", COLUMN, { source: "traces" }),
+      ],
+    });
+
+    // The saved filter keeps its chip, but its values are not read.
+    press("1 selected");
+    await screen.findByText("Skill values are unavailable.");
+
+    openFieldPicker("global");
+    await screen.findByPlaceholderText("Search filter attributes...");
+    expect(
+      screen.queryByRole("button", { name: "Skill (Traces)" }),
+    ).not.toBeInTheDocument();
+    const valueReads = lookup.mock.calls.filter(
+      ([path]) => path === "/model-hub/skills/filter-values/",
+    );
+    expect(valueReads).toHaveLength(0);
+  });
 });
 
 describe("saved WidgetEditor actual reopen payload", () => {
@@ -244,7 +936,10 @@ describe("saved WidgetEditor actual reopen payload", () => {
         output_type: "text",
         aggregation,
       };
-      const saved = queryWith({ ...metric, allowedAggregations: ["count", "count_distinct"] });
+      const saved = queryWith({
+        ...metric,
+        allowedAggregations: ["count", "count_distinct"],
+      });
       expect(await captureReopen(saved)).toEqual(queryWith(metric));
     },
   );
@@ -503,7 +1198,12 @@ describe("saved WidgetEditor actual reopen payload", () => {
 
 describe("restoreWidgetQueryItem typed saved contract", () => {
   it("restores text capabilities without rewriting a legacy Average request", () => {
-    const item = freeze({ name: LABEL, type: "annotation_metric", output_type: "text", aggregation: "avg" });
+    const item = freeze({
+      name: LABEL,
+      type: "annotation_metric",
+      output_type: "text",
+      aggregation: "avg",
+    });
     expect(editor.restoreWidgetQueryItem(item)).toMatchObject({
       allowedAggregations: ["count", "count_distinct"],
       aggregation: "avg",
@@ -677,4 +1377,61 @@ describe("restoreWidgetQueryItem typed saved contract", () => {
       ).toMatchObject({ dataType: "string", outputType: undefined });
     },
   );
+});
+
+async function renderBreakdownPreview(chartType, queryConfig = SAVED_NUMERIC) {
+  await captureReopen(queryConfig, chartType);
+  const response = {
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-07-09T01:00:00Z",
+        metrics: queryConfig.metrics.map((metric, index) => ({
+          ...metric,
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          series: [
+            {
+              name: "A",
+              data: [{ timestamp: "2026-07-09T00:00:00Z", value: index + 1 }],
+            },
+          ],
+        })),
+      },
+    },
+  };
+  act(() => h.query.mutate.mock.calls[0][1].onSuccess(response));
+}
+
+it("uses the same breakdown hue for the editor plot and legend", async () => {
+  await renderBreakdownPreview("line");
+  const colors = JSON.parse(
+    (await screen.findByTestId("preview-chart")).dataset.colors,
+  );
+  expect(colors[0]).toBe(palette("light").data[1]);
+  expect(colors[1]).not.toBe(colors[0]);
+  expect(
+    JSON.parse(screen.getByTestId("preview-legend").dataset.colors),
+  ).toEqual(colors);
+});
+
+it("paints each horizontal preview bar with its legend dot color", async () => {
+  await renderBreakdownPreview("bar");
+  const fillColors = SAVED_NUMERIC.metrics.map((metric) => {
+    const name = `${metric.name} / A (${metric.aggregation})`;
+    const label = screen.getByTitle(name);
+    const fill = label.nextElementSibling.firstElementChild.firstElementChild;
+    const dot = screen
+      .getAllByText(name)
+      .find((node) =>
+        node.matches(".MuiTypography-caption"),
+      ).previousElementSibling;
+    const color = getComputedStyle(fill).backgroundColor;
+    expect(color).toBe(getComputedStyle(dot).backgroundColor);
+    return color;
+  });
+  expect(new Set(fillColors).size).toBe(2);
 });

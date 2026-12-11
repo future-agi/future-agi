@@ -1,4 +1,5 @@
 import { lazy } from "react";
+import * as Sentry from "@sentry/react";
 import {
   CHUNK_IMPORT_MAX_RETRIES,
   CHUNK_IMPORT_RETRY_BASE_DELAY_MS,
@@ -6,6 +7,30 @@ import {
 } from "src/config/runtime_limits";
 
 const RELOAD_KEY = "chunk_reload_attempted";
+
+// A chunk still pending after this long is reported as slow (once per import)
+// but left to finish. Chunk-load failures are filtered out of Sentry, so this
+// warning is the only signal the team gets that users wait on slow chunks.
+export const CHUNK_IMPORT_SLOW_REPORT_MS = 10_000;
+
+function reportSlowImport(elapsedMs, timedOut) {
+  try {
+    // Wording must not match SENTRY_IGNORE_ERRORS in main.jsx
+    // ("Failed to fetch", "Loading chunk", …) or Sentry drops it.
+    Sentry.captureMessage(
+      timedOut
+        ? `Lazy import gave up after ${elapsedMs}ms`
+        : `Lazy import still pending after ${elapsedMs}ms`,
+      {
+        level: "warning",
+        tags: { source: "lazyWithRetry" },
+        extra: { path: window.location?.pathname },
+      },
+    );
+  } catch {
+    // Reporting must never break page loading.
+  }
+}
 
 function getReloadScope() {
   try {
@@ -66,6 +91,9 @@ export function clearChunkReloadAttempt() {
 }
 
 export function requestChunkReload() {
+  // index.html's vite:preloadError handler already started a guarded reload
+  // of this document; its prevented import resolves without a module.
+  if (window.__RELOADING_FOR_VITE_PRELOAD_ERROR === true) return true;
   if (hasReloadAttempt() || !markReloadAttempt()) return false;
   window.location.reload();
   return true;
@@ -80,21 +108,37 @@ function persistentChunkError(message) {
 
 function importWithTimeout(importPromise) {
   return new Promise((resolve, reject) => {
+    // The browser keeps downloading the chunk after any timer fires; a dynamic
+    // import cannot be cancelled. So only give up when the chunk has been
+    // pending long enough to count as hung, and just report it when slow.
+    const slowReportMs = Math.min(
+      CHUNK_IMPORT_SLOW_REPORT_MS,
+      CHUNK_IMPORT_TIMEOUT_MS,
+    );
+    const slowTimer =
+      slowReportMs < CHUNK_IMPORT_TIMEOUT_MS
+        ? setTimeout(() => reportSlowImport(slowReportMs, false), slowReportMs)
+        : null;
     const timeout = setTimeout(() => {
+      reportSlowImport(CHUNK_IMPORT_TIMEOUT_MS, true);
       reject(
         persistentChunkError(
           `Failed to fetch dynamically imported module (timed out after ${CHUNK_IMPORT_TIMEOUT_MS}ms)`,
         ),
       );
     }, CHUNK_IMPORT_TIMEOUT_MS);
+    const clearTimers = () => {
+      clearTimeout(slowTimer);
+      clearTimeout(timeout);
+    };
 
     Promise.resolve(importPromise).then(
       (module) => {
-        clearTimeout(timeout);
+        clearTimers();
         resolve(module);
       },
       (error) => {
-        clearTimeout(timeout);
+        clearTimers();
         reject(error);
       },
     );
@@ -118,7 +162,23 @@ export default function lazyWithRetry(
   importFn,
   maxRetries = CHUNK_IMPORT_MAX_RETRIES,
 ) {
-  return lazy(() => retryImport(importFn, maxRetries));
+  const Component = lazy(() => retryImport(importFn, maxRetries));
+  // Warm the chunk ahead of render (link hover, see routes/preload.js). The
+  // browser caches the module, so the later lazy() import resolves at once;
+  // a failed preload is ignored and the real import retries as usual. The
+  // counter tells index.html's vite:preloadError handler not to reload the
+  // page for a hover (a network blip or a stale tab would lose form state).
+  Component.preload = () => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    window.__fagiHoverPreloads = (window.__fagiHoverPreloads || 0) + 1;
+    Promise.resolve()
+      .then(importFn)
+      .catch(() => {})
+      .finally(() => {
+        window.__fagiHoverPreloads -= 1;
+      });
+  };
+  return Component;
 }
 
 // Exported for unit testing the post-deploy recovery logic directly.

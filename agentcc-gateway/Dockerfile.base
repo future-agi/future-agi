@@ -2,7 +2,11 @@
 # Dockerfile's build stage only needs to COPY source and compile. Rebuild and
 # republish this (see .github/workflows/base-image-publish.yml) whenever
 # go.mod/go.sum change.
-FROM golang:1.26-alpine
+# The same Go image, tag and digest, as GO_IMAGE in Dockerfile (go.mod's `go`
+# line names its release); GOTOOLCHAIN=local keeps that toolchain.
+FROM golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba
+
+ENV GOTOOLCHAIN=local
 
 WORKDIR /build
 

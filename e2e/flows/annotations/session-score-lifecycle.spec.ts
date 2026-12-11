@@ -1,5 +1,5 @@
 import { test, expect } from '../../lib/scope-actors';
-import type { Request } from '@playwright/test';
+import type { BrowserContext, Page, Request, Response } from '@playwright/test';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
@@ -17,6 +17,39 @@ const LIST = '/tracer/trace-session/list_sessions/';
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000; // README Writing a flow: browser readiness, not CDC.
+// Same 180s CDC budget as POLL.CDC_VISIBLE, polled sooner: the mirror lands in ~7-12s here.
+const CDC = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+// Bound read-only API sweeps at 4 and write/DELETE mutations at 2 so concurrent
+// Playwright workers never saturate ClickHouse's 10-slot semaphore or Granian.
+const READ_CONCURRENCY = 4;
+const WRITE_CONCURRENCY = 2;
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const settled = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (!failed) {
+        const index = next++;
+        if (index >= items.length) return;
+        try {
+          out[index] = await fn(items[index], index);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    }),
+  );
+  const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (rejected) throw rejected.reason;
+  return out;
+}
 type Value = { value: number | string } | { rating: number } | { text: string } | { selected: string[] };
 type Label = { id: string; name: string; type: string; settings: Record<string, unknown>;
   old: Value; next: Value; filter: [string | number, string | number]; choices: string[] };
@@ -38,6 +71,36 @@ type ListPage = { result: { table: { session_id: string; project_id: string; tot
 type EmptyWorkspacePage = { result: { table: never[]; metadata: { total_rows: number } } };
 type MetricsPage = { result: { metrics: { property_id: string; output_type: string }[] } };
 type ValuePage = { result: { values: { value: string; label: string }[]; has_more: boolean; next_cursor: string | null } };
+type Params = Record<string, string | number | boolean>;
+
+// buildApiFilterFromPanelRow + metricToTraceFilterProperty: exact native wire.
+const expectedConfig = (label: Label, wanted: 0 | 1) => {
+  const filterType = ['numeric', 'star'].includes(label.type) ? 'number'
+    : label.type === 'thumbs_up_down' ? 'thumbs' : label.type;
+  return { col_type: 'ANNOTATION', filter_type: filterType, filter_op: label.type === 'text' ? 'in' : 'equals',
+    filter_value: label.type === 'text' ? [label.filter[wanted]] : label.filter[wanted] };
+};
+
+// Replaces the label's old filter value with its new one inside a captured
+// UI request, keeping each value's wire type. Fails unless exactly one value
+// was replaced, so a changed filter shape cannot turn the check into a no-op.
+function swapFilterValue(params: Params, label: Label) {
+  const [from, to] = label.filter;
+  let replaced = 0;
+  const swap = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(swap);
+    if ((typeof value === 'string' || typeof value === 'number') && String(value) === String(from)) {
+      replaced += 1;
+      return typeof value === 'number' ? Number(to) : String(to);
+    }
+    return value;
+  };
+  const filters = (JSON.parse(String(params.filters)) as Filter[]).map(f => f.column_id !== label.id ? f
+    : { ...f, filter_config: { ...f.filter_config, filter_value: swap(f.filter_config.filter_value) } });
+  if (replaced !== 1) throw new Error(`expected one filter value ${String(from)} to swap for ${label.name}, `
+    + `replaced ${replaced}: ${String(params.filters)}`);
+  return { ...params, filters: JSON.stringify(filters) };
+}
 
 test('ANNOT-E2E-004: corrected session annotations match only current authorized sessions', {
   tag: ['@flow'],
@@ -47,14 +110,14 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     steps: ['ingest two sessions and a same-named sibling-project session; configure six projectless labels on the default queue',
       'open Session History and submit all six native controls with Annotate and Save',
       'discover configured choices and select each annotation in the real session filter',
-      'use Edit and Save to correct the same scores and compare old/new exact matches',
+      'use Edit and Save to correct the same scores, replay each UI-built filter through the list API with the old and new value, and select the corrected multi-choice value in the real session filter',
       'verify sibling-project and explicit organization/workspace isolation',
       'soft-delete only the synthetic scores through the public endpoint and reload the retained session filter'],
     backendChecks: [
       'exact cohort grouping, scoped projectless labels/default queue and unchanged source telemetry',
       'six UI-created Scores have exact session, label, annotator, queue, tenant and typed values; trace/span references are null',
       'latest ClickHouse Scores equal exact Postgres identities and typed state',
-      'definition choices and actual UI/list results agree for every annotation type',
+      'definition choices and actual UI/list results agree for every annotation type; after the correction the list API matches only the new value for every type, and the UI-built multi-choice filter equals the replayed one',
       'correction preserves Score IDs and appends exactly the previous typed value/history timestamp',
       'public soft deletion excludes retained predicates without changing source spans',
       'sibling project, owner B organization and owner A explicit other workspace cannot read target Scores/catalog/results',
@@ -135,30 +198,36 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
         filter: [options[0], options[1]] as [string, string], choices: options };
     }),
   ];
-  const labels: Label[] = [];
-  for (const definition of definitions) {
+  const labels: Label[] = await mapLimit(definitions, WRITE_CONCURRENCY, async definition => {
     // Omit project (serializer does not accept null): forces score-backed fixed-project discovery.
     const created = await actor.api.post<{ result: { id: string } }>(LABELS, {
       name: definition.name, type: definition.type, settings: definition.settings, allow_notes: false });
-    labels.push({ ...definition, id: created.result.id });
-  }
+    return { ...definition, id: created.result.id };
+  });
   const queue = (await actor.api.post<{ result: { queue: { id: string; name: string; is_default: boolean } } }>(
     `${QUEUES}get-or-create-default/`, { project_id: projectId })).result.queue;
-  for (const label of labels) await actor.api.post(`${QUEUES}${queue.id}/add-label/`, { label_id: label.id });
+  await mapLimit(labels, WRITE_CONCURRENCY, async label => {
+    await actor.api.post(`${QUEUES}${queue.id}/add-label/`, { label_id: label.id });
+  });
   const labelIds = labels.map(l => l.id).sort();
   await testInfo.attach('annotation-identities', { body: JSON.stringify({ labels, queue, sessionId,
     projectId, siblingId, siblingSessionId, annotatorId: actor.userId,
     organizationId: actor.organizationId, workspaceId: actor.workspaceId }), contentType: 'application/json' });
   await test.step('check 1: exact projectless definitions and default queue', async () => {
-    expect(await probe.pg(`SELECT id, name, type, settings, project_id, organization_id, workspace_id
-      FROM model_hub_annotationslabels WHERE id = ANY($1) AND deleted = false ORDER BY id::text`, [labelIds]))
+    const [labelRows, queueRows, queueLabelRows] = await Promise.all([
+      probe.pg(`SELECT id, name, type, settings, project_id, organization_id, workspace_id
+        FROM model_hub_annotationslabels WHERE id = ANY($1) AND deleted = false ORDER BY id::text`, [labelIds]),
+      probe.pg(`SELECT id, project_id, organization_id, workspace_id, is_default
+        FROM model_hub_annotationqueue WHERE id = $1 AND deleted = false`, [queue.id]),
+      probe.pg('SELECT label_id FROM model_hub_annotationqueuelabel WHERE queue_id = $1 AND deleted = false ORDER BY label_id::text', [queue.id]),
+    ]);
+    expect(labelRows)
       .toEqual(labels.map(l => ({ id: l.id, name: l.name, type: l.type, settings: l.settings, project_id: null,
         organization_id: actor.organizationId, workspace_id: actor.workspaceId })).sort((a, b) => a.id.localeCompare(b.id)));
-    expect(await probe.pg(`SELECT id, project_id, organization_id, workspace_id, is_default
-      FROM model_hub_annotationqueue WHERE id = $1 AND deleted = false`, [queue.id]))
+    expect(queueRows)
       .toEqual([{ id: queue.id, project_id: projectId, organization_id: actor.organizationId,
         workspace_id: actor.workspaceId, is_default: true }]);
-    expect(await probe.pg('SELECT label_id FROM model_hub_annotationqueuelabel WHERE queue_id = $1 AND deleted = false ORDER BY label_id::text', [queue.id]))
+    expect(queueLabelRows)
       .toEqual(labelIds.map(label_id => ({ label_id })));
   });
   const fields = `id, label_id, source_type, trace_session_id, tracer_project_id,
@@ -179,35 +248,230 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   expect(await readPG()).toEqual([]);
   const context = await scopes.openContext(browser, actor);
   const page = await context.newPage();
-  page.setDefaultTimeout(UI_READY);
+  // Phase 0 filters the six labels through the real filter UI on two pages at
+  // once: this page plus one extra context. Staying at 2 pages keeps 2 CI
+  // workers within the 4-browser backend ceiling; separate contexts keep
+  // persisted observe filters (localStorage) isolated.
+  const laneContexts: BrowserContext[] = [];
+  const lanePage = async () => {
+    const lane = await scopes.openContext(browser, actor);
+    laneContexts.push(lane);
+    return lane.newPage();
+  };
   // PrimaryGraph's session transport can disable the shared Reload control.
   // Keep its actual request/response alongside list evidence if that gate fails.
+  // Synchronous metadata only: initial catalog failures survive navigation,
+  // without response-body callbacks outliving the browser context.
+  const catalogResponses: unknown[] = [];
   const graphResponses: unknown[] = [];
   const graphReads = new Set<Promise<void>>();
-  page.on('response', response => {
-    if (new URL(response.url()).pathname !== '/tracer/trace-session/get_session_graph_data/') return;
-    const read = (async () => {
-      try {
-        graphResponses.push({ status: response.status(), request: response.request().postDataJSON(),
-          body: await readJsonWithin(response) });
-      } catch (error) {
-        graphResponses.push({ status: response.status(), error: String(error) });
-      }
-    })();
-    graphReads.add(read);
-    void read.finally(() => graphReads.delete(read));
-  });
   // LLMTracingView Sessions navigation; TracesDrawer's existing semantic tablist.
   const url = `/dashboard/observe/${projectId}/sessions`;
-  const cells = page.locator('.ag-row [col-id="session_id"]:visible');
-  const rowsInGrid = () => cells.evaluateAll(nodes => nodes.map(n => n.closest('.ag-row')!.getAttribute('row-id')).sort());
   const drawer = page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByRole('tablist', { name: 'session drawer tabs' }) });
   // Local assertion composition only; actor/probe/seeding capabilities remain in existing lib/.
   const paramsOf = (req: Request): Record<string, string | number | boolean> => req.method() === 'POST'
     ? req.postDataJSON() : Object.fromEntries(new URL(req.url()).searchParams);
   const complete = (body: ListPage) => expect(body.result.metadata).toMatchObject({ has_more: false,
     next_cursor: null, query_complete: true, query_status: 'complete', query_error_code: null, total_rows_is_lower_bound: false });
-  const saved: { labelId: string; phase: number; params: Record<string, string | number | boolean> }[] = [];
+  // Same finite eight-page bound as OBS catalog-history-live-parity. Our cohort
+  // fits one visible page; transport chunks may stop at the acquisition wall.
+  const walkList = async (load: (cursor: string | undefined) => Promise<ListPage>) => {
+    const pages: ListPage[] = [], table: ListPage['result']['table'] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let hop = 0; hop < 8; hop++) {
+      const body = await load(cursor), metadata = body.result.metadata;
+      pages.push(body);
+      table.push(...body.result.table);
+      expect(new Set(table.map(row => row.session_id)).size).toBe(table.length);
+      expect(typeof metadata.has_more).toBe('boolean');
+      if (!metadata.has_more) {
+        complete(body);
+        return { pages, table };
+      }
+      expect(metadata.total_rows_is_lower_bound).toBe(true);
+      expect(typeof metadata.query_complete).toBe('boolean');
+      if (metadata.query_complete) {
+        expect([metadata.query_status, metadata.query_error_code]).toEqual(['complete', null]);
+      } else {
+        expect(metadata.query_complete).toBe(false);
+        expect(metadata.query_status).toBe('degraded');
+        expect(['deadline_exceeded', 'query_budget_exceeded']).toContain(metadata.query_error_code);
+      }
+      expect(typeof metadata.next_cursor).toBe('string');
+      expect(metadata.next_cursor!.length).toBeGreaterThan(0);
+      expect(cursors.has(metadata.next_cursor!)).toBe(false);
+      cursors.add(metadata.next_cursor!);
+      cursor = metadata.next_cursor!;
+    }
+    throw new Error('Session list did not complete within eight cursor pages');
+  };
+  // listCursorPagination.requestParams drops the numbered offset on cursor hops.
+  const cursorParams = (params: Record<string, string | number | boolean>, cursor: string | undefined) => {
+    if (cursor === undefined) return params;
+    const { page_number: _page, ...query } = params;
+    return { ...query, cursor };
+  };
+  const readAPIList = (api: typeof actor.api, params: Record<string, string | number | boolean>) => {
+    expect(params.cursor).toBeUndefined();
+    return walkList(cursor => api.post<ListPage>(LIST, cursorParams(params, cursor)));
+  };
+  // Everything that watches one browser page: its list reads, grid rows and the
+  // filter-through-the-UI pass. The main page and each lane page get their own.
+  const makeUi = (p: Page) => {
+    p.setDefaultTimeout(UI_READY);
+    p.on('response', response => {
+      if (new URL(response.url()).pathname !== METRICS || response.request().method() !== 'POST') return;
+      if (catalogResponses.length < 100) catalogResponses.push({ endpoint: METRICS,
+        method: 'POST', status: response.status() });
+    });
+    p.on('response', response => {
+      if (new URL(response.url()).pathname !== '/tracer/trace-session/get_session_graph_data/') return;
+      const read = (async () => {
+        try {
+          graphResponses.push({ status: response.status(), request: response.request().postDataJSON(),
+            body: await readJsonWithin(response) });
+        } catch (error) {
+          graphResponses.push({ status: response.status(), error: String(error) });
+        }
+      })();
+      graphReads.add(read);
+      void read.finally(() => graphReads.delete(read));
+    });
+    const cells = p.locator('.ag-row [col-id="session_id"]:visible');
+    const rowsInGrid = () => cells.evaluateAll(nodes => nodes.map(n => n.closest('.ag-row')!.getAttribute('row-id')).sort());
+    // Session-grid's loadExactListPage follows opaque cursors before publishing a
+    // visible page. Capture those actual browser reads; API replay is independent.
+    const listResponses: Response[] = [];
+    p.on('response', response => {
+      if (new URL(response.url()).pathname === LIST && ['GET', 'POST'].includes(response.request().method()))
+        listResponses.push(response);
+    });
+    const readUIList = async (first: Response) => {
+      const initialParams = paramsOf(first.request());
+      expect(initialParams.cursor).toBeUndefined();
+      const started = Date.now();
+      let position = listResponses.indexOf(first);
+      expect(position).toBeGreaterThanOrEqual(0);
+      return walkList(async cursor => {
+        let response = first;
+        if (cursor !== undefined) {
+          const remaining = UI_READY - (Date.now() - started);
+          expect(remaining).toBeGreaterThan(0);
+          await expect.poll(() => listResponses.slice(position + 1)
+            .find(candidate => paramsOf(candidate.request()).cursor === cursor), { timeout: remaining }).toBeDefined();
+          response = listResponses.slice(position + 1)
+            .find(candidate => paramsOf(candidate.request()).cursor === cursor)!;
+          position = listResponses.indexOf(response);
+        }
+        expect(response.status()).toBe(200);
+        expect(paramsOf(response.request())).toEqual(cursorParams(initialParams, cursor));
+        return readJsonWithin<ListPage>(response);
+      });
+    };
+    // Applies one annotation filter through the real filter UI on a loaded
+    // Sessions page, checks the browser's list reads, the grid and an API replay,
+    // and optionally clears the filter in-place so the next label reuses the SPA.
+    const filterThroughUi = async (
+      label: Label,
+      phase: 0 | 1,
+      wanted: 0 | 1,
+      { navigate, clearAfter }: { navigate: boolean; clearAfter: boolean },
+    ): Promise<Params> => {
+      if (navigate) await p.goto(url, { waitUntil: 'domcontentloaded' });
+      await p.getByRole('button', { name: 'Filter', exact: true }).click();
+      const pickerDeadline = Date.now() + UI_READY;
+      const pickerRemaining = () => {
+        const remaining = pickerDeadline - Date.now();
+        expect(remaining, 'catalog response/body/option share one UI_READY budget').toBeGreaterThan(0);
+        return remaining;
+      };
+      const property = p.getByRole('button', { name: 'Property', exact: true }).filter({ visible: true });
+      await expect(property).toHaveCount(1, { timeout: pickerRemaining() });
+      await property.click({ timeout: pickerRemaining() });
+      // TraceFilterPanel/useMetricsCatalog sends source/project_ids/search.
+      // Do NOT match on status: a cache 503 must fail here, not as a missing option.
+      const metricsReady = p.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== METRICS || response.request().method() !== 'POST') return false;
+        const params = response.request().postDataJSON();
+        return params.source === 'traces' && params.project_ids === projectId && params.search === label.name;
+      }, { timeout: pickerRemaining() });
+      const [catalogResponse] = await Promise.all([metricsReady,
+        p.getByPlaceholder('Search properties...').fill(label.name, { timeout: pickerRemaining() })]);
+      const receipt = { endpoint: METRICS, method: 'POST', status: catalogResponse.status(),
+        request: { source: 'traces', project_ids: projectId, search: label.name },
+        code: null as string | null, bodyRead: 'pending' };
+      try {
+        const body = await readJsonWithin<{ code?: unknown }>(catalogResponse, Math.min(10_000, pickerRemaining()));
+        // Never attach arbitrary response text, headers or bearer credentials.
+        receipt.code = body.code === 'service_unavailable' ? body.code : null;
+        receipt.bodyRead = 'complete';
+      } catch (error) {
+        receipt.bodyRead = 'failed';
+        throw error;
+      } finally {
+        await testInfo.attach(`browser-catalog-${label.id}-${phase}-${wanted}`,
+          { body: JSON.stringify(receipt), contentType: 'application/json' });
+      }
+      expect(catalogResponse.status(), `${METRICS} ${receipt.code ?? ''}`).toBe(200);
+      const option = p.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`);
+      await expect(option).toHaveCount(1, { timeout: pickerRemaining() });
+      await option.click({ timeout: pickerRemaining() });
+      const config = expectedConfig(label, wanted);
+      const ready = p.waitForResponse(r => {
+        if (new URL(r.url()).pathname !== LIST || !['GET', 'POST'].includes(r.request().method())) return false;
+        const params = paramsOf(r.request());
+        if (typeof params.filters !== 'string') return false;
+        const f = (JSON.parse(params.filters) as Filter[]).find(f => f.column_id === label.id);
+        return f !== undefined && JSON.stringify(f.filter_config.filter_value) === JSON.stringify(config.filter_value);
+      }, { timeout: UI_READY });
+      if (config.filter_type === 'number') await p.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
+      else if (label.type === 'text') await p.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
+      else {
+        await p.locator(`[data-filter-value-trigger="${label.id}"]`).click();
+        await expect.poll(() => p.locator('[data-filter-value-option][role="radio"]')
+          .evaluateAll(nodes => nodes.map(n => n.getAttribute('data-filter-value-option')).sort()), { timeout: UI_READY })
+          .toEqual([...label.choices].sort());
+        await p.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
+        await p.keyboard.press('Escape');
+      }
+      await p.keyboard.press('Escape');
+      await expect(p.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+      const response = await ready;
+      expect(response.status()).toBe(200);
+      const params = paramsOf(response.request());
+      expect(params.project_id).toBe(projectId);
+      const filter = (JSON.parse(String(params.filters)) as Filter[]).find(f => f.column_id === label.id)!;
+      expect(filter).toMatchObject({ property_id: `annotation:${label.id}`, filter_config: config });
+      const expected = phase === wanted ? [sessionId] : [];
+      const [body, replay] = await Promise.all([
+        readUIList(response),
+        readAPIList(actor.api, params),
+      ]);
+      expect(body.table.map(r => r.session_id)).toEqual(expected);
+      if (expected.length) expect(body.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
+      expect(replay.table.map(r => r.session_id)).toEqual(expected);
+      await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(expected);
+      await testInfo.attach(`filter-${label.id}-${phase}-${wanted}`, { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
+      if (clearAfter) {
+        await p.getByRole('button', { name: 'Filter', exact: true }).click();
+        await p.getByRole('button', { name: 'Clear all', exact: true }).click();
+        await expect(p.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+      }
+      return params;
+    };
+    return { page: p, rowsInGrid, readUIList, filterThroughUi };
+  };
+  const mainUi = makeUi(page);
+  // The list request each label's phase-0 UI pass built; replayed through the
+  // list API after the correction.
+  const uiFilters = new Map<string, Params>();
+  // One full UI pass after the correction, on the label whose drawer
+  // correction is the most involved. It is the last label, so its filter is
+  // the one still applied when check 6 reloads the page.
+  const uiAfterCorrection = labels.find(l => l.type === 'categorical' && l.settings.multi_choice)!;
+  expect(labels[labels.length - 1]).toBe(uiAfterCorrection);
+  const saved: { labelId: string; phase: number; params: Params }[] = [];
   const receipts: unknown[] = [];
   let initial: Score[] = [];
   let current: Score[] = [];
@@ -216,7 +480,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     for (const phase of [0, 1] as const) {
       await test.step(`check ${phase ? 5 : 2}: Session History ${phase ? 'Edit' : 'Annotate'} and Save all six values`, async () => {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
-        await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(initialGrid);
+        await expect.poll(mainUi.rowsInGrid, { timeout: UI_READY }).toEqual(initialGrid);
         await page.locator(`.ag-row[row-id="${sessionId}"] [col-id="session_id"]:visible`).click();
         await expect(drawer).toHaveCount(1, { timeout: UI_READY });
         await expect(drawer.getByRole('tab', { name: 'Session History', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
@@ -229,9 +493,9 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
           await heading.click();
           if (label.type === 'numeric') await control.getByRole('spinbutton').fill(String(label.filter[phase]));
           else if (label.type === 'star') {
-            // StarInput renders one clickable Box per rating in its inner Stack.
+            // StarInput renders one ButtonBase per rating in its inner Stack.
             // InlineAnnotator does not pass focused, so numeric hints are absent.
-            const stars = control.locator('.MuiStack-root > .MuiStack-root > .MuiBox-root');
+            const stars = control.locator('.MuiStack-root > .MuiStack-root > .MuiButtonBase-root');
             await expect(stars).toHaveCount(Number(label.settings.no_of_stars), { timeout: UI_READY });
             await stars.nth(Number(label.filter[phase]) - 1).click();
           }
@@ -300,112 +564,144 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
         }
       });
       await test.step(`check ${phase ? 5 : 3}: one exact latest-score CDC barrier`, async () => {
-        await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(current);
+        await expect.poll(readCH, CDC).toEqual(current);
         expect(await readSource()).toEqual(sourceBefore);
         await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: current, clickhouse: await readCH() }), contentType: 'application/json' });
       });
       await test.step(`check 4: ${phase ? 'old and corrected' : 'initial'} native catalog/UI/list facts`, async () => {
-        for (const label of labels) {
-          const metricsParams = { source: 'traces', category: 'annotation_metric', search: label.name,
-            project_ids: projectId, cursor_mode: true, page_size: 25 };
-          const metadata = await actor.api.post<MetricsPage>(METRICS, metricsParams);
-          expect(metadata.result.metrics.map(m => ({ property_id: m.property_id, output_type: m.output_type })))
-            .toEqual([{ property_id: `annotation:${label.id}`, output_type: label.type }]);
-          const valueParams = { source: 'sessions', property_id: `annotation:${label.id}`, project_ids: projectId, page_size: 25 };
-          const values = await actor.api.post<ValuePage>(VALUES, valueParams);
-          expect(values.result.values.map(v => v.value).sort()).toEqual([...label.choices].sort());
-          expect(values.result.has_more).toBe(false);
-          receipts.push({ metricsParams, metadata, valueParams, values });
-          for (const wanted of phase ? [0, 1] as const : [0] as const) {
-            await page.goto(url, { waitUntil: 'domcontentloaded' });
-            await page.getByRole('button', { name: 'Filter', exact: true }).click();
-            await page.getByRole('button', { name: 'Property', exact: true }).first().click();
-            await page.getByPlaceholder('Search properties...').fill(label.name);
-            await page.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`).click();
-            // buildApiFilterFromPanelRow + metricToTraceFilterProperty: exact native wire.
-            const filterType = ['numeric', 'star'].includes(label.type) ? 'number'
-              : label.type === 'thumbs_up_down' ? 'thumbs' : label.type;
-            const expectedConfig = { col_type: 'ANNOTATION', filter_type: filterType,
-              filter_op: label.type === 'text' ? 'in' : 'equals',
-              filter_value: label.type === 'text' ? [label.filter[wanted]] : label.filter[wanted] };
-            const ready = page.waitForResponse(r => {
-              if (new URL(r.url()).pathname !== LIST || !['GET', 'POST'].includes(r.request().method())) return false;
-              const params = paramsOf(r.request());
-              if (typeof params.filters !== 'string') return false;
-              const f = (JSON.parse(params.filters) as Filter[]).find(f => f.column_id === label.id);
-              return f !== undefined && JSON.stringify(f.filter_config.filter_value) === JSON.stringify(expectedConfig.filter_value);
-            }, { timeout: UI_READY });
-            if (filterType === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
-            else if (label.type === 'text') await page.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
-            else {
-              await page.locator(`[data-filter-value-trigger="${label.id}"]`).click();
-              await expect.poll(() => page.locator('[data-filter-value-option][role="radio"]')
-                .evaluateAll(nodes => nodes.map(n => n.getAttribute('data-filter-value-option')).sort()), { timeout: UI_READY })
-                .toEqual([...label.choices].sort());
-              await page.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
-              await page.keyboard.press('Escape');
+        // Flatten all 12 independent read-only catalog/value reads into a 4-slot pool.
+        const catalogTasks = labels.flatMap(label => [
+          async () => {
+            const metricsParams = { source: 'traces', category: 'annotation_metric', search: label.name,
+              project_ids: projectId, cursor_mode: true, page_size: 25 };
+            const metadata = await actor.api.post<MetricsPage>(METRICS, metricsParams);
+            expect(metadata.result.metrics.map(m => ({ property_id: m.property_id, output_type: m.output_type })))
+              .toEqual([{ property_id: `annotation:${label.id}`, output_type: label.type }]);
+            receipts.push({ metricsParams, metadata });
+          },
+          async () => {
+            const valueParams = { source: 'sessions', property_id: `annotation:${label.id}`, project_ids: projectId, page_size: 25 };
+            const values = await actor.api.post<ValuePage>(VALUES, valueParams);
+            expect(values.result.values.map(v => v.value).sort()).toEqual([...label.choices].sort());
+            expect(values.result.has_more).toBe(false);
+            receipts.push({ valueParams, values });
+          },
+        ]);
+        await mapLimit(catalogTasks, READ_CONCURRENCY, task => task());
+        if (!phase) {
+          // Every label type through the real filter UI once: this captures
+          // the exact list request the UI builds for that type. Two isolated
+          // browser contexts each load Sessions ONCE and clear filters in-place
+          // between labels, avoiding 4 redundant SPA reloads.
+          const lanes = [
+            { ui: makeUi(await lanePage()), labels: labels.slice(0, 3) },
+            { ui: mainUi, labels: labels.slice(3) },
+          ];
+          const settled = await Promise.allSettled(lanes.map(async lane => {
+            for (const [idx, label] of lane.labels.entries()) {
+              uiFilters.set(label.id, await lane.ui.filterThroughUi(label, 0, 0, { navigate: idx === 0, clearAfter: true }));
             }
-            await page.keyboard.press('Escape');
-            const response = await ready;
-            expect(response.status()).toBe(200);
-            const params = paramsOf(response.request());
-            expect(params.project_id).toBe(projectId);
-            const filter = (JSON.parse(String(params.filters)) as Filter[]).find(f => f.column_id === label.id)!;
-            expect(filter).toMatchObject({ property_id: `annotation:${label.id}`, filter_config: expectedConfig });
-            const body = await response.json() as ListPage;
-            const expected = phase === wanted ? [sessionId] : [];
-            complete(body);
-            expect(body.result.table.map(r => r.session_id)).toEqual(expected);
-            if (expected.length) expect(body.result.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
-            await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(expected);
-            const replay = await actor.api.post<ListPage>(LIST, params);
-            complete(replay);
-            expect(replay.result.table.map(r => r.session_id)).toEqual(expected);
-            if (phase) saved.push({ labelId: label.id, phase: wanted, params });
-            await testInfo.attach(`filter-${label.id}-${phase}-${wanted}`, { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
-          }
+          }));
+          const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+          if (rejected) throw rejected.reason;
+          return;
+        }
+        // After the correction: the UI-built request for the OLD value (which
+        // matched in phase 0) must match nothing, and the same request with
+        // only its value changed to the NEW one must match the session. Run the
+        // single post-correction UI pass concurrently with bounded API replays
+        // (at most 3 concurrent API replays + 1 UI page = 4 in flight).
+        const swappedByLabel = new Map<string, Params>();
+        const replayJobs: { label: Label; wanted: 0 | 1; params: Params }[] = [];
+        for (const label of labels) {
+          const captured = uiFilters.get(label.id)!;
+          const swapped = swapFilterValue(captured, label);
+          expect((JSON.parse(String(swapped.filters)) as Filter[]).find(f => f.column_id === label.id))
+            .toMatchObject({ property_id: `annotation:${label.id}`, filter_config: expectedConfig(label, 1) });
+          swappedByLabel.set(label.id, swapped);
+          replayJobs.push({ label, wanted: 0, params: captured }, { label, wanted: 1, params: swapped });
+        }
+        let builtAfterCorrection: Params | undefined;
+        const settled = await Promise.allSettled([
+          (async () => {
+            // The UI-built filter after the correction must equal the swapped
+            // one the other labels are checked with. Keep clearAfter=false so
+            // this filter stays retained when check 6 reloads the Sessions grid.
+            const built = await mainUi.filterThroughUi(uiAfterCorrection, 1, 1, { navigate: true, clearAfter: false });
+            const own = (q: Params) => (JSON.parse(String(q.filters)) as Filter[]).find(f => f.column_id === uiAfterCorrection.id);
+            expect(own(built)).toEqual(own(swappedByLabel.get(uiAfterCorrection.id)!));
+            builtAfterCorrection = built;
+          })(),
+          mapLimit(replayJobs, 3, async ({ label, wanted, params }) => {
+            const replay = await readAPIList(actor.api, params);
+            expect(replay.table.map(r => r.session_id)).toEqual(wanted ? [sessionId] : []);
+            if (wanted) expect(replay.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
+            await testInfo.attach(`filter-${label.id}-1-${wanted}-api`, { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
+          }),
+        ]);
+        const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+        if (rejected) throw rejected.reason;
+        // Label order, old then new: the last entry is the retained UI filter.
+        for (const label of labels) {
+          saved.push(
+            { labelId: label.id, phase: 0, params: uiFilters.get(label.id)! },
+            { labelId: label.id, phase: 1, params: label === uiAfterCorrection ? builtAfterCorrection! : swappedByLabel.get(label.id)! },
+          );
         }
       });
     }
     await test.step('check 7: exact sibling and explicitly scoped tenant negatives with live positive witness', async () => {
-      const ownScores = await actor.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`, { source_type: 'trace_session', source_id: sessionId });
+      const [ownScores, siblingScores] = await Promise.all([
+        actor.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`, { source_type: 'trace_session', source_id: sessionId }),
+        actor.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`, { source_type: 'trace_session', source_id: siblingSessionId }),
+      ]);
       expect(ownScores.result.map(s => s.id).sort()).toEqual(initial.map(s => s.id).sort());
-      expect((await actor.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`, { source_type: 'trace_session', source_id: siblingSessionId })).result).toEqual([]);
+      expect(siblingScores.result).toEqual([]);
       const scopesToCheck = [actor, scopes.ownerB, scopes.withWorkspace(actor, scopes.emptyWorkspace.id)];
-      for (const reader of scopesToCheck) {
+      const phase1Saved = saved.filter(s => s.phase === 1);
+      const negativeTasks = scopesToCheck.flatMap(reader => {
         const sibling = reader === actor;
-        const catalogParams = { source: 'traces', category: 'annotation_metric', search: prefix, cursor_mode: true, page_size: 25,
-          ...(sibling ? { project_ids: siblingId } : {}) };
-        const catalog = await reader.api.post<MetricsPage>(METRICS, catalogParams);
-        expect(catalog.result.metrics).toEqual([]);
-        if (!sibling) expect((await reader.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`,
-          { source_type: 'trace_session', source_id: sessionId })).result).toEqual([]);
-        for (const entry of saved.filter(s => s.phase === 1)) {
-          const { project_id: _project, ...unscopedParams } = entry.params;
-          const params = sibling ? { ...entry.params, project_id: siblingId } : unscopedParams;
-          const body = await reader.api.post<ListPage | EmptyWorkspacePage>(LIST, params);
-          if (sibling) complete(body as ListPage);
-          else expect(body.result.metadata).toEqual({ total_rows: 0 });
-          expect(body.result.table).toEqual([]);
-          receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, params, body });
-        }
-        receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, catalogParams, catalog });
-      }
+        return [
+          async () => {
+            const catalogParams = { source: 'traces', category: 'annotation_metric', search: prefix, cursor_mode: true, page_size: 25,
+              ...(sibling ? { project_ids: siblingId } : {}) };
+            const catalog = await reader.api.post<MetricsPage>(METRICS, catalogParams);
+            expect(catalog.result.metrics).toEqual([]);
+            receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, catalogParams, catalog });
+          },
+          ...(!sibling ? [async () => {
+            expect((await reader.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`,
+              { source_type: 'trace_session', source_id: sessionId })).result).toEqual([]);
+          }] : []),
+          ...phase1Saved.map(entry => async () => {
+            const { project_id: _project, ...unscopedParams } = entry.params;
+            const params = sibling ? { ...entry.params, project_id: siblingId } : unscopedParams;
+            const body = sibling ? await readAPIList(reader.api, params)
+              : await reader.api.post<EmptyWorkspacePage>(LIST, params);
+            if ('pages' in body) expect(body.table).toEqual([]);
+            else {
+              expect(body.result.metadata).toEqual({ total_rows: 0 });
+              expect(body.result.table).toEqual([]);
+            }
+            receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, params, body });
+          }),
+        ];
+      });
+      await mapLimit(negativeTasks, READ_CONCURRENCY, task => task());
       // Explicitly supported scopes only: this does not qualify auth-header fallback or ingestion-key rebinding.
       expect(await readPG()).toEqual(current);
     });
     await test.step('check 6: public soft deletion, old/new exact exclusion and retained UI reload', async () => {
       expect(saved).toHaveLength(12);
-      for (const score of initial) await actor.api.delete(`${SCORES}${score.id}/`);
+      await mapLimit(initial, WRITE_CONCURRENCY, score => actor.api.delete(`${SCORES}${score.id}/`));
       const deleted = await readPG();
       expect(deleted).toEqual(current.map(s => ({ ...s, deleted: 1, has_delete_timestamp: 1 })));
-      await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(deleted);
-      for (const entry of saved) {
-        const body = await actor.api.post<ListPage>(LIST, entry.params);
-        complete(body);
-        expect(body.result.table).toEqual([]);
+      await expect.poll(readCH, CDC).toEqual(deleted);
+      await mapLimit(saved, READ_CONCURRENCY, async entry => {
+        const body = await readAPIList(actor.api, entry.params);
+        expect(body.table).toEqual([]);
         receipts.push({ deletedFilter: entry, body });
-      }
+      });
       // ObserveHeader's Reload data refreshes Session-grid without discarding useState extraFilters.
       const retained = saved[saved.length - 1];
       const reload = page.getByRole('button', { name: 'Reload data', exact: true });
@@ -416,18 +712,19 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       await reload.click();
       const response = await refreshed;
       expect(response.status()).toBe(200);
-      const body = await response.json() as ListPage;
-      complete(body);
-      expect(body.result.table).toEqual([]);
-      await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual([]);
-      expect(await readSource()).toEqual(sourceBefore);
-      expect(await readSessions()).toEqual(sessions);
-      await testInfo.attach('deleted-score-state', { body: JSON.stringify({ postgres: deleted, clickhouse: await readCH(), refreshed: body }), contentType: 'application/json' });
+      const body = await mainUi.readUIList(response);
+      expect(body.table).toEqual([]);
+      await expect.poll(mainUi.rowsInGrid, { timeout: UI_READY }).toEqual([]);
+      const [sourceAfter, sessionsAfter, chAfter] = await Promise.all([readSource(), readSessions(), readCH()]);
+      expect(sourceAfter).toEqual(sourceBefore);
+      expect(sessionsAfter).toEqual(sessions);
+      await testInfo.attach('deleted-score-state', { body: JSON.stringify({ postgres: deleted, clickhouse: chAfter, refreshed: body }), contentType: 'application/json' });
     });
   } finally {
+    await testInfo.attach('browser-catalog-statuses', { body: JSON.stringify(catalogResponses), contentType: 'application/json' });
     await testInfo.attach('catalog-and-scope-receipts', { body: JSON.stringify(receipts), contentType: 'application/json' });
-    await context.close(); // scopeActors/scopeProbe fixtures dispose their own clients/probe.
-    await Promise.all(graphReads);
+    await Promise.allSettled([...laneContexts.map(lane => lane.close()), context.close()]);
+    await Promise.allSettled(graphReads);
     await testInfo.attach('session-graph-responses', { body: JSON.stringify(graphResponses), contentType: 'application/json' });
   }
 });

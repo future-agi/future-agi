@@ -48,6 +48,7 @@ from tracer.services.clickhouse.attribute_cursor_state import (
 )
 from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
+    ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
     AttributeReadMetadata,
     AttributeValueCursorPageRead,
     AttributeValueRead,
@@ -989,6 +990,394 @@ def test_dashboard_worker_accepts_legacy_null_project_in_default_workspace_scope
         str(legacy_project.id),
     }
     assert response.data["result"]["query_complete"] is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", ["traces", "simulation"])
+def test_trace_query_reads_labels_only_for_trace_annotation_filter(
+    workspace, observe_project, sample_query_config, source
+):
+    project_id = str(observe_project.id)
+    label_id = uuid.uuid4()
+    sample_query_config["project_ids"] = [project_id]
+    sample_query_config["time_range"] = {
+        "custom_start": "2025-01-01T00:00:00.123456Z",
+        "custom_end": "2025-01-02T00:00:00Z",
+    }
+    view = DashboardWidgetViewSet()
+    with (
+        patch("tracer.views.dashboard._run_filter_value_pg_read") as labels,
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            return_value=None,
+        ),
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows",
+            return_value=[],
+        ) as read,
+    ):
+        labels.side_effect = AssertionError("This query needs no annotation labels")
+        baseline = view._execute_ch_query_config(sample_query_config, workspace)
+        assert baseline.status_code == 200
+        assert baseline.data["result"]["query_complete"] is True
+        if source == "traces":
+            labels.side_effect = None
+            labels.return_value = {project_id: [SimpleNamespace(id=label_id)]}
+        sample_query_config["metrics"][0]["filters"] = [
+            {
+                "column_id": "has_annotation",
+                "source": source,
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "boolean",
+                    "filter_op": "equals",
+                    "filter_value": True,
+                },
+            }
+        ]
+        response = view._execute_ch_query_config(sample_query_config, workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["query_complete"] is True
+    unfiltered, filtered = read.call_args_list
+    assert unfiltered.kwargs["params"]["start_date"].microsecond == 123456
+    assert "annotation_presence" not in unfiltered.kwargs["sql"]
+    sql = filtered.kwargs["sql"]
+    params = filtered.kwargs["params"]
+    if source == "traces":
+        labels.assert_called_once()
+        assert "annotation_presence.label_id IN %(annotation_presence_labels_0)s" in sql
+        assert params["annotation_presence_labels_0"] == (str(label_id),)
+    else:
+        labels.assert_not_called()
+        assert sql == unfiltered.kwargs["sql"]
+        assert params == unfiltered.kwargs["params"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+def test_trace_refresh_freezes_labels_for_null_annotation_presence(
+    workspace, observe_project, sample_query_config, per_metric
+):
+    from tracer.services.exact_aggregation_cache import normalized_snapshot_identity
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    project_id = str(observe_project.id)
+    label_id = uuid.uuid4()
+    sample_query_config["project_ids"] = [project_id]
+    selection = sample_query_config["metrics"][0] if per_metric else sample_query_config
+    selection["filters"] = [
+        {
+            "column_id": "has_annotation",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "boolean",
+                "filter_op": "is_null",
+            },
+        }
+    ]
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, {"query_refreshing": True}],
+        ) as schedule,
+        patch(
+            "tracer.views.dashboard._run_filter_value_pg_read",
+            return_value={project_id: [SimpleNamespace(id=label_id)]},
+        ) as labels,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]
+        ) as read,
+    ):
+        refresh = DashboardWidgetViewSet()._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert refresh.status_code == 200
+        probe, dispatch = schedule.call_args_list
+        assert probe.args == dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        namespace, identity = dispatch.args
+        assert namespace == "dashboard-query"
+        identity = normalized_snapshot_identity(identity)
+        assert identity["query_config"]["annotation_label_ids_by_project"] == {
+            project_id: [str(label_id)]
+        }
+        assert _load_exact_payload(namespace, identity)["query_complete"] is True
+
+    labels.assert_called_once()
+    read.assert_called_once()
+    assert "0 = 1" in read.call_args.kwargs["sql"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+def test_trace_refresh_with_simulation_annotation_filter_waits_for_ready_workers(
+    workspace, observe_project, sample_query_config, settings, per_metric
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = False
+    sample_query_config["project_ids"] = [str(observe_project.id)]
+    sample_query_config["time_range"] = {
+        "custom_start": "2025-01-01T00:00:00Z",
+        "custom_end": "2025-01-02T00:00:00Z",
+    }
+    selection = sample_query_config["metrics"][0] if per_metric else sample_query_config
+    selection["filters"] = [
+        {
+            "column_id": "has_annotation",
+            "source": "simulation",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        }
+    ]
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ),
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        # No worker is dispatched while the versioned workers are not ready.
+        enqueue.assert_not_called()
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        refresh = view._execute_ch_query_config(
+            sample_query_config, workspace, refresh=True
+        )
+        assert refresh.status_code == 200
+        enqueue.assert_called_once()
+        job = enqueue.call_args.kwargs["kwargs"]
+        assert job["namespace"] == "dashboard-query-source-scoped-v1"
+
+
+@pytest.mark.django_db
+def test_dashboard_refresh_preserves_ordered_attribute_selections(
+    workspace, observe_project
+):
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    attribute = {
+        "name": "duration_ms",
+        "attribute_key": "duration_ms",
+        "type": "custom_attribute",
+        "aggregation": "avg",
+    }
+    simulation = {**attribute, "source": "simulation"}
+    traces = {**attribute, "source": "traces"}
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        },
+        "metrics": [simulation, {**traces, "aggregation": "max"}, traces, simulation],
+    }
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot", return_value=None
+        ) as probe,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = DashboardWidgetViewSet()._execute_ch_query_config(config, workspace)
+        assert inline.status_code == 200
+        namespace, identity = probe.call_args.args
+        selections = identity["query_config"]["metrics"]
+        assert [m["source"] for m in selections] == ["simulation", "traces", "traces"]
+        replay = _load_exact_payload(namespace, identity)
+
+    inline_metrics = inline.data["result"]["metrics"]
+    assert [m["aggregation"] for m in inline_metrics] == ["avg", "max", "avg"]
+    assert replay["metrics"] == inline_metrics
+
+
+@pytest.mark.django_db
+def test_dashboard_refresh_preserves_skill_filter_groups(
+    workspace, observe_project, sample_query_config, settings
+):
+    from tracer.services.exact_aggregation_cache import normalized_snapshot_identity
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+    from tracer.tests.test_skill_filters import SKILL, skill
+
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+    skill_id = skill("id", SKILL)
+    agent = skill("agent", "support")
+    metric = sample_query_config["metrics"][0]
+    together = {**metric, "filters": [skill_id, agent]}
+    separate = {**metric, "filters": [skill_id, {**agent, "group": 1}]}
+    config = {
+        **sample_query_config,
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        },
+        "metrics": [separate, together, separate],
+    }
+
+    def rows_for_groups(*, sql, params, **_kwargs):
+        assert SKILL in params.values() and "support" in params.values()
+        assert "skill_id = " in sql and "agent_name = " in sql
+        groups = sql.count("skill_load_keys AS (")
+        return [{"time_bucket": params["start_date"], "value": groups}]
+
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, None, {"query_refreshing": True}],
+        ) as schedule,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", rows_for_groups),
+    ):
+        inline = view._execute_ch_query_config(config, workspace)
+        refresh = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert inline.status_code == refresh.status_code == 200
+        inline_probe, refresh_probe, dispatch = schedule.call_args_list
+        assert inline_probe.args == refresh_probe.args == dispatch.args
+        namespace, identity = dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        assert namespace == "dashboard-query-filter-groups-v1"
+        replay = _load_exact_payload(namespace, normalized_snapshot_identity(identity))
+
+    for result in (inline.data["result"], replay):
+        assert [
+            item["series"][0]["data"][0]["value"] for item in result["metrics"]
+        ] == [2, 1]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_dataset", [True, False], ids=["populated", "empty"])
+def test_mixed_metric_refresh_preserves_first_selection_order(
+    workspace, user, observe_project, with_dataset, settings
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import (
+        _load_exact_payload,
+        refresh_exact_aggregation_snapshot,
+    )
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_V1_REFRESH_WORKERS_READY = False
+    row_count = {
+        "id": "row_count",
+        "name": "row_count",
+        "type": "system_metric",
+        "source": "datasets",
+        "aggregation": "count",
+    }
+    latency = {
+        "id": "latency",
+        "name": "latency",
+        "type": "system_metric",
+        "source": "traces",
+        "aggregation": "avg",
+    }
+    if with_dataset:
+        Dataset.no_workspace_objects.create(
+            name="Daily counts",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+        )
+        metrics = [row_count, latency, row_count]
+        expected_ids = ["row_count", "latency"]
+    else:
+        metrics = [latency, row_count, latency]
+        expected_ids = ["latency", "row_count"]
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {"preset": "7D"},
+        "metrics": metrics,
+    }
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ) as schedule,
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.AnalyticsQueryService"),
+        patch("tracer.views.dashboard.get_clickhouse_client"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch(
+            "tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]
+        ) as read,
+    ):
+        inline = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        enqueue.assert_not_called()
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        refresh = view._execute_ch_query_config(config, workspace, refresh=True)
+        assert refresh.status_code == 200
+        inline_probe, refresh_probe, dispatch = schedule.call_args_list
+        assert inline_probe.args == refresh_probe.args == dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        enqueue.assert_called_once()
+        assert enqueue.call_args.kwargs["queue"] == "exact_aggregation"
+        job = enqueue.call_args.kwargs["kwargs"]
+        namespace, identity = job["namespace"], job["identity"]
+        assert namespace == "dashboard-query-selection-order-v1"
+        assert snapshot_cache_key(namespace, identity) == snapshot_cache_key(
+            *dispatch.args
+        )
+        assert snapshot_cache_key(namespace, identity) not in {
+            snapshot_cache_key("dashboard-query", identity),
+            snapshot_cache_key("dashboard-query-source-scoped-v1", identity),
+        }
+        replay = _load_exact_payload(namespace, identity)
+
+    assert [m["id"] for m in inline.data["result"]["metrics"]] == expected_ids
+    assert [m["id"] for m in replay["metrics"]] == expected_ids
+    assert read.call_count == (4 if with_dataset else 2)
+
+
+@pytest.mark.django_db
+def test_dashboard_worker_requires_a_result_for_each_selection(
+    workspace, observe_project, sample_query_config
+):
+    sample_query_config["project_ids"] = [str(observe_project.id)]
+    metric = sample_query_config["metrics"][0]
+    sample_query_config["metrics"] = [metric, {**metric, "aggregation": "max"}]
+    with (
+        patch.object(
+            DashboardQueryBuilderV2,
+            "group_prepared_metric_queries",
+            return_value=[((0,), None)],
+        ),
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+        pytest.raises(DashboardExactReadError, match="missing selected metric result"),
+    ):
+        DashboardWidgetViewSet()._execute_ch_query_config(
+            sample_query_config, workspace, _exact_worker=True
+        )
 
 
 @pytest.mark.django_db
@@ -2815,6 +3204,121 @@ class TestMetricsEndpoint:
         project_filter.assert_not_called()
         mock_analytics_cls.return_value.get_span_attribute_keys_ch_for_projects.assert_not_called()
 
+    @staticmethod
+    def _fill_workspace_to_project_count(organization, workspace, total):
+        existing = Project.no_workspace_objects.filter(
+            workspace=workspace, organization_id=organization.id
+        ).count()
+        for index in range(total - existing):
+            Project.objects.create(
+                name=f"Attribute Cap Project {index}",
+                organization=organization,
+                workspace=workspace,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            )
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {},
+            {
+                "category": "custom_attribute",
+                "source": "traces",
+                "page": 1,
+                "page_size": 50,
+            },
+        ],
+    )
+    @patch("tracer.services.dashboard_metrics_catalog.V2AnalyticsQueryService")
+    def test_metrics_skips_custom_attributes_above_attribute_project_cap(
+        self,
+        mock_analytics_cls,
+        query,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+    ):
+        from tracer.services.clickhouse.attribute_reads import (
+            ATTRIBUTE_READ_MAX_PROJECTS,
+        )
+
+        self._fill_workspace_to_project_count(
+            organization, workspace, ATTRIBUTE_READ_MAX_PROJECTS + 1
+        )
+        with (
+            patch(
+                "tracer.services.dashboard_metrics_catalog.cache.get",
+                return_value=None,
+            ),
+            patch("tracer.services.dashboard_metrics_catalog.cache.set"),
+        ):
+            response = auth_client.get("/tracer/dashboard/metrics/", query)
+
+        assert response.status_code == 200
+        metrics = response.json()["result"]["metrics"]
+        if not query:
+            assert "latency" in {metric["name"] for metric in metrics}
+        assert all(metric["category"] != "custom_attribute" for metric in metrics)
+        analytics = mock_analytics_cls.return_value
+        analytics.get_span_attribute_keys_ch_for_projects.assert_not_called()
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {},
+            {
+                "category": "custom_attribute",
+                "source": "traces",
+                "page": 1,
+                "page_size": 50,
+            },
+        ],
+    )
+    @patch("tracer.services.dashboard_metrics_catalog.V2AnalyticsQueryService")
+    def test_metrics_reads_custom_attributes_at_attribute_project_cap(
+        self,
+        mock_analytics_cls,
+        query,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+    ):
+        from tracer.services.clickhouse.attribute_reads import (
+            ATTRIBUTE_READ_MAX_PROJECTS,
+        )
+
+        self._fill_workspace_to_project_count(
+            organization, workspace, ATTRIBUTE_READ_MAX_PROJECTS
+        )
+        analytics = mock_analytics_cls.return_value
+        analytics.get_span_attribute_keys_ch_for_projects.return_value = [
+            {"key": "freeform.attr", "type": "string"},
+        ]
+        with (
+            patch(
+                "tracer.services.dashboard_metrics_catalog.cache.get",
+                return_value=None,
+            ),
+            patch("tracer.services.dashboard_metrics_catalog.cache.set"),
+        ):
+            response = auth_client.get("/tracer/dashboard/metrics/", query)
+
+        assert response.status_code == 200
+        metric_names = {
+            metric["name"] for metric in response.json()["result"]["metrics"]
+        }
+        assert "freeform.attr" in metric_names
+        analytics.get_span_attribute_keys_ch_for_projects.assert_called_once()
+        scoped_projects = (
+            analytics.get_span_attribute_keys_ch_for_projects.call_args.args[0]
+        )
+        assert len(set(scoped_projects)) == ATTRIBUTE_READ_MAX_PROJECTS
+
     @pytest.mark.django_db
     def test_metrics_keeps_configured_evals_when_direct_usage_read_times_out(
         self,
@@ -3791,9 +4295,26 @@ class TestMetricsEndpoint:
         assert first_payload["query_complete"] is True
         assert first_payload["query_status"] == "complete"
         assert "query_error_code" not in first_payload
-        selector_init = mock_selector_cls.call_args_list[0].kwargs
+        # The optional retained-window lookup runs on its own bounded selector;
+        # the page selector is built afterwards from the remaining wall.
+        lookup_init, selector_init = (
+            call.kwargs for call in mock_selector_cls.call_args_list[:2]
+        )
+        assert set(lookup_init) == {
+            "typed_only",
+            "json_attribute_mode",
+            "wall_timeout_ms",
+            "retained_lookup_deadline",
+        }
+        assert (
+            lookup_init["retained_lookup_deadline"].total_ms
+            <= ATTRIBUTE_READ_METADATA_TIMEOUT_MS
+        )
+        # The page selector also takes the request's organization, which the
+        # recording gate of its URL values decides in.
         assert set(selector_init) == {
             "typed_only",
+            "organization",
             "json_attribute_mode",
             "wall_timeout_ms",
         }
@@ -5841,12 +6362,84 @@ class TestDashboardQueryBuilder:
         sql, params, _ = DashboardQueryBuilder(config).build_all_queries()[0]
 
         assert "if((e.eval_score >= 1.0" in sql
-        assert "if((ev_bd1.eval_score >= 1.0" in sql
-        assert "if((ev_f0.eval_score >= 1.0" in sql
+        assert sql.count("if((ev_bd1.eval_score >= 1.0") == 2
+        assert "ifNull(ev_bd1.eval_matched, 0) = 1" in sql
+        compact_sql = " ".join(sql.split())
+        latest = "usage_cross_ev_bd1_latest"
+        # Rank by visible owner and bucket, but publish only a recorded stamp.
+        assert (
+            f"ON {latest}_visible.recorded_project_id = {latest}.eval_project_id"
+            in compact_sql
+        )
+        assert f"{latest}_visible.owner_project_id AS owner_project" in sql
+        assert f"tuple({latest}.eval_project_id, {latest}.eval_score," in sql
+        assert sql.count("argMax(result, tuple(completed_at, attempt_id))") == 1
+        assert "GROUP BY owner_project, companion_trace, bucket" in sql
+        assert "selected_result.1 AS eval_project_id" in sql
+        assert (
+            "HAVING selected_result.1 != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in sql
+        )
+        assert (
+            "ON ev_bd1.eval_project_id = e.eval_project_id "
+            "AND ev_bd1.eval_trace_id = e.eval_trace_id" in compact_sql
+        )
         assert "'Passed', 'Failed'" in sql
         assert params["_evf_0_val"] == ["Passed"]
 
+    @pytest.mark.parametrize("output_type", ["PASS_FAIL", "SCORE", "CHOICE", "CHOICES"])
+    def test_cross_eval_breakdown_checks_matched_marker(self, output_type):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "output_type": "SCORE",
+            "aggregation": "count",
+        }
+        breakdown = {**metric, "name": str(uuid.uuid4()), "output_type": output_type}
+        config = _single_metric_config(metric, breakdowns=[breakdown])
+        for builder_cls in (DashboardQueryBuilder, DashboardQueryBuilderV2):
+            sql, _, _ = builder_cls(config).build_all_queries()[0]
+            condition = "ifNull(ev_bd0.eval_matched, 0) = 0"
+            if output_type in ("CHOICE", "CHOICES"):
+                condition += " OR ev_bd0.eval_output_str = ''"
+            assert f"if({condition}, '(not set)', " in sql
+            assert "toUInt8(1) AS eval_matched" in sql
+            assert "ev_bd0.id IS NULL" not in sql
+
+    @pytest.mark.parametrize(
+        "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    )
+    def test_eval_zero_latency_filter_requires_a_root_span(self, builder_cls):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "aggregation": "count",
+        }
+        config = _single_metric_config(
+            metric, breakdowns=[{"type": "system_metric", "name": "latency"}]
+        )
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        guard = "ifNull(s.span_matched, 0) = 1"
+        assert guard not in sql
+        assert "'(not set)', toString(s.latency_ms)" in sql
+
+        config["filters"] = [
+            {
+                "metric_type": "system_metric",
+                "metric_name": "latency",
+                "operator": "equal_to",
+                "value": 0,
+            }
+        ]
+        sql, params = builder_cls(config).build_metric_query(metric)
+        compact_sql = " ".join(sql.split())
+        assert "LEFT JOIN ( SELECT *, toUInt8(1) AS span_matched" in compact_sql
+        assert f"s.latency_ms = %(_evf_0_val)s AND {guard}" in sql
+        assert params["_evf_0_val"] == 0
+
     def test_eval_metric_compiles_typed_canonical_span_filters(self):
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
         canonical_filters = [
             {
                 "column_id": "is_final",
@@ -5891,16 +6484,35 @@ class TestDashboardQueryBuilder:
             latest_state=True,
         )
 
-        assert "dashboard_filter_candidate_identities AS" in sql
-        assert "FROM spans FINAL" not in sql
-        assert ") AS s" in sql
-        assert "HAVING max(dashboard_replay_source._version)" in sql
-        # The legacy usage scan keeps its own LIMIT 1 BY; the spans replay has
-        # none.
-        assert "ORDER BY dashboard_replay_source" not in sql
-        assert "usage_span_trace_candidates" in sql
+        estimate = DashboardQueryBuilderV2.candidate_estimate_statement(sql)
+        assert estimate is not None
+        assert "FROM spans AS s FINAL" in estimate
+        assert "ORDER BY s.start_time, s.id" in estimate
+        assert "LIMIT 1 BY s.project_id, s.trace_id" in estimate
+        assert "FROM usage_apicalllog AS usage_trace_candidate" in estimate
+        assert "dashboard_replay_source" not in sql
         assert "s.project_id IN %(project_ids)s" in sql
-        assert "s.trace_id IN (SELECT toString(trace_id) AS trace_id" in sql
+        compact_sql = " ".join(sql.split())
+        assert "s.start_time >=" not in compact_sql
+        assert "physical.start_time >=" not in compact_sql
+        assert (
+            "WITH eval_targets AS ( SELECT DISTINCT "
+            f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id, "
+            "usage_trace_candidate.eval_trace_id FROM usage_apicalllog "
+            "AS usage_trace_candidate" in compact_sql
+        )
+        assert (
+            "(physical.project_id, physical.trace_id) IN ( "
+            "SELECT eval_project_id, eval_trace_id FROM eval_targets"
+        ) in compact_sql
+        assert (
+            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
+            in sql
+        )
+        assert (
+            "ON s.project_id = e.eval_project_id AND s.trace_id = e.eval_trace_id"
+            in sql
+        )
         assert "mapContains(attrs_bool" in sql
         assert "JSONExtractRaw(attributes_extra" in sql
         assert "True" not in sql
@@ -6103,6 +6715,405 @@ class TestDashboardQueryBuilder:
             "('passed', 'pass', 'true', '1'))" in filter_clauses[0]
         ), "the PASS_FAIL eval filter must select what the widget labels Pass"
 
+    def test_eval_metric_breakdown_join_scopes_to_workspace_or_organization(self):
+        """The eval breakdown join is scoped like the other eval joins: by
+        workspace when one is set, otherwise by organization, and it skips
+        deleted rows.
+        """
+        eval_id = str(uuid.uuid4())
+        org_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        breakdown = {
+            "name": "score_eval",
+            "type": "eval_metric",
+            "config_id": eval_id,
+            "output_type": "SCORE",
+        }
+
+        def _breakdown_join(config_scope):
+            builder = DashboardQueryBuilder(
+                {
+                    "project_ids": ["proj1"],
+                    "granularity": "day",
+                    "time_range": {"preset": "7D"},
+                    "metrics": [],
+                    "breakdowns": [breakdown],
+                    **config_scope,
+                }
+            )
+            params = {}
+            infos = builder._resolve_all_breakdowns(params)
+            assert len(infos) == 1
+            assert infos[0]["type"] == "annotation"
+            return infos[0]["join"], params
+
+        project_and_trace = (
+            " AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        )
+
+        join, params = _breakdown_join(
+            {"organization_id": org_id, "workspace_id": workspace_id}
+        )
+        assert project_and_trace in join
+        assert "AND ev0.workspace_id = toUUID(%(workspace_id)s) " in join
+        assert "ev0.organization_id" not in join
+        assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
+        assert "usage_ev0_scan.organization_id =" not in join
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert join.endswith("AND ev0.deleted = 0")
+        assert params["workspace_id"] == workspace_id
+        assert params["organization_id"] == org_id
+
+        join, params = _breakdown_join({"organization_id": org_id})
+        assert project_and_trace in join
+        assert "AND ev0.organization_id = toUUID(%(organization_id)s) " in join
+        assert "ev0.workspace_id" not in join
+        assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
+        assert "usage_ev0_scan.workspace_id =" not in join
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert join.endswith("AND ev0.deleted = 0")
+        assert params["organization_id"] == org_id
+
+    def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
+        """SQL shape only: the eval side of the join names its project with the
+        eval usage project expression over its own config, and does not look
+        the trace up in the trace table. The real-ClickHouse test
+        ``test_eval_metric_breakdown_join_matches_spans_by_recorded_project``
+        runs this join over stored rows.
+        """
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
+        eval_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [dashboard_project],
+                "organization_id": str(uuid.uuid4()),
+                "workspace_id": str(uuid.uuid4()),
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "choice_eval",
+                        "type": "eval_metric",
+                        "config_id": eval_id,
+                        "output_type": "CHOICE",
+                    }
+                ],
+            }
+        )
+        params = {}
+        join = builder._resolve_all_breakdowns(params)[0]["join"]
+
+        # The eval row's project is the project_id recorded in its config, read
+        # with the eval usage expression (including its guard) and converted
+        # with toUUIDOrZero.
+        assert (
+            f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
+            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+        ) in join
+        assert (
+            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
+            in join
+        )
+        assert (
+            " AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        ) in join
+        # The trace table maps a trace id to a project within the requested
+        # projects, so it is not used to name the eval row's project.
+        assert "FROM traces" not in join
+        assert "trace_dict" not in join
+        assert "project_ids" not in join
+        assert dashboard_project not in params.values()
+        assert params["_ev_bd_cfg_0"] == eval_id
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_join_matches_spans_by_recorded_project(
+        self, isolated_eval_usage_analytics
+    ):
+        """Runs the builder's eval breakdown join on ClickHouse over stored
+        usage rows that share one trace id across two projects.
+
+        Each row joins to the span of the project its config recorded, in
+        either config encoding. A row whose config names no project, an empty
+        or malformed one, another trace, or no trace joins to no span.
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        other_project = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        other_trace_id = str(uuid.uuid4())
+
+        def object_config(**fields):
+            return json.dumps({"output": {"output": "Passed"}, **fields})
+
+        def double_encoded_config(**fields):
+            return json.dumps(object_config(**fields))
+
+        # A JSON object whose project key is written with a \u escape.
+        escaped_key_config = (
+            '{"output": {"output": "Passed"}, "trace_id": "'
+            + trace_id
+            + '", "\\u0070roject_id": "'
+            + dashboard_project
+            + '"}'
+        )
+        assert json.loads(escaped_key_config)["project_id"] == dashboard_project
+
+        rows = [
+            (
+                "object config, dashboard project",
+                object_config(trace_id=trace_id, project_id=dashboard_project),
+            ),
+            (
+                "double-encoded config, dashboard project",
+                double_encoded_config(trace_id=trace_id, project_id=dashboard_project),
+            ),
+            ("escaped project_id key, dashboard project", escaped_key_config),
+            (
+                "object config, other project",
+                object_config(trace_id=trace_id, project_id=other_project),
+            ),
+            (
+                "double-encoded config, other project",
+                double_encoded_config(trace_id=trace_id, project_id=other_project),
+            ),
+            ("no project_id key", object_config(trace_id=trace_id)),
+            ("empty project_id", object_config(trace_id=trace_id, project_id="")),
+            (
+                "malformed project_id",
+                object_config(trace_id=trace_id, project_id="not-a-uuid"),
+            ),
+            (
+                "other trace, dashboard project",
+                object_config(trace_id=other_trace_id, project_id=dashboard_project),
+            ),
+            (
+                "no trace_id, dashboard project",
+                object_config(project_id=dashboard_project),
+            ),
+        ]
+        case_by_row_id = {}
+        for row_id, (case, config) in enumerate(rows, start=1):
+            case_by_row_id[row_id] = case
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                "SELECT %(row_id)s, generateUUIDv4(), toUUID(%(organization_id)s), "
+                "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+                "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+                {
+                    "row_id": row_id,
+                    "organization_id": organization_id,
+                    "workspace_id": workspace_id,
+                    "config": config,
+                    "template_id": template_id,
+                },
+            )
+
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [dashboard_project, other_project],
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "choice_eval",
+                        "type": "eval_metric",
+                        "config_id": template_id,
+                        "output_type": "CHOICE",
+                    }
+                ],
+            }
+        )
+        params = {}
+        join = builder._resolve_all_breakdowns(params)[0]["join"]
+        params.update(
+            {
+                "span_project_dashboard": dashboard_project,
+                "span_project_other": other_project,
+                "span_trace_id": trace_id,
+            }
+        )
+        # One span per project, both on the shared trace id, typed like the
+        # spans table (project_id UUID, trace_id String).
+        sql = (
+            "SELECT toString(s.project_id) AS span_project_id, "
+            "ev0.id AS eval_row_id "
+            "FROM (SELECT toUUID(%(span_project_dashboard)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id "
+            "UNION ALL SELECT toUUID(%(span_project_other)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id) AS s "
+            f"{join} "
+            "WHERE ev0.id != 0"
+        )
+        result = ch.execute_ch_query(sql, params)
+
+        span_name = {dashboard_project: "dashboard", other_project: "other"}
+        matched = sorted(
+            (span_name[row["span_project_id"]], case_by_row_id[row["eval_row_id"]])
+            for row in result.data
+        )
+        assert matched == [
+            ("dashboard", "double-encoded config, dashboard project"),
+            ("dashboard", "escaped project_id key, dashboard project"),
+            ("dashboard", "object config, dashboard project"),
+            ("other", "double-encoded config, other project"),
+            ("other", "object config, other project"),
+        ]
+
+    @pytest.mark.parametrize("output_type", ["PASS_FAIL", "CHOICE", "SCORE"])
+    def test_eval_metric_breakdown_label_reads_not_set_without_a_matched_row_sql(
+        self, output_type
+    ):
+        """SQL shape only: the label reads "(not set)" when the span has no
+        matched eval row. ClickHouse fills an unmatched LEFT JOIN row with
+        column defaults (id 0), so the label checks the constant
+        ``eval_matched`` marker the eval rows carry, not ``id IS NULL``. The
+        real-ClickHouse test
+        ``test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans``
+        runs these labels over stored rows.
+        """
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [str(uuid.uuid4())],
+                "organization_id": str(uuid.uuid4()),
+                "workspace_id": str(uuid.uuid4()),
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "labelled_eval",
+                        "type": "eval_metric",
+                        "config_id": str(uuid.uuid4()),
+                        "output_type": output_type,
+                    }
+                ],
+            }
+        )
+        params = {}
+        [info] = builder._resolve_all_breakdowns(params)
+
+        assert info["expr"].startswith(
+            "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
+        )
+        assert "ev0.id IS NULL" not in info["expr"]
+        assert "toUInt8(1) AS eval_matched, " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
+        self, isolated_eval_usage_analytics
+    ):
+        """Runs the builder's eval breakdown label and join on ClickHouse.
+
+        One stored eval row ran on the dashboard project's trace. The span on
+        that trace reads the row's label; a span of another project on the same
+        trace id, and a span of the same project on another trace, read
+        "(not set)" for every output type, not the label of a default-filled
+        row ("Failed", "0" or "").
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        other_project = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        other_trace_id = str(uuid.uuid4())
+
+        ch.ch_client.execute(
+            f"INSERT INTO {ch.usage_table} "
+            "(id, log_id, organization_id, workspace_id, status, config, "
+            "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+            "_peerdb_is_deleted, _peerdb_version) "
+            "SELECT 1, generateUUIDv4(), toUUID(%(organization_id)s), "
+            "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+            "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+            {
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "config": json.dumps(
+                    {
+                        "output": {"output": "Passed"},
+                        "trace_id": trace_id,
+                        "project_id": dashboard_project,
+                    }
+                ),
+                "template_id": template_id,
+            },
+        )
+
+        labels_by_output_type = {}
+        for output_type in ("PASS_FAIL", "CHOICE", "SCORE"):
+            builder = DashboardQueryBuilder(
+                {
+                    "project_ids": [dashboard_project, other_project],
+                    "organization_id": organization_id,
+                    "workspace_id": workspace_id,
+                    "granularity": "day",
+                    "time_range": {"preset": "7D"},
+                    "metrics": [],
+                    "breakdowns": [
+                        {
+                            "name": "labelled_eval",
+                            "type": "eval_metric",
+                            "config_id": template_id,
+                            "output_type": output_type,
+                        }
+                    ],
+                }
+            )
+            params = {}
+            [info] = builder._resolve_all_breakdowns(params)
+            params.update(
+                {
+                    "span_project_dashboard": dashboard_project,
+                    "span_project_other": other_project,
+                    "span_trace_id": trace_id,
+                    "span_other_trace_id": other_trace_id,
+                }
+            )
+            # Three spans typed like the spans table (project_id UUID,
+            # trace_id String); only the first matches the stored eval row.
+            sql = (
+                "SELECT s.span_name AS span_name, "
+                f"{info['expr']} AS label "
+                "FROM (SELECT 'matched' AS span_name, "
+                "toUUID(%(span_project_dashboard)s) AS project_id, "
+                "toString(%(span_trace_id)s) AS trace_id "
+                "UNION ALL SELECT 'other project' AS span_name, "
+                "toUUID(%(span_project_other)s) AS project_id, "
+                "toString(%(span_trace_id)s) AS trace_id "
+                "UNION ALL SELECT 'other trace' AS span_name, "
+                "toUUID(%(span_project_dashboard)s) AS project_id, "
+                "toString(%(span_other_trace_id)s) AS trace_id) AS s "
+                f"{info['join']}"
+            )
+            result = ch.execute_ch_query(sql, params)
+            labels_by_output_type[output_type] = {
+                row["span_name"]: row["label"] for row in result.data
+            }
+
+        for output_type, labels in labels_by_output_type.items():
+            assert set(labels) == {"matched", "other project", "other trace"}
+            assert labels["other project"] == "(not set)", output_type
+            assert labels["other trace"] == "(not set)", output_type
+            assert labels["matched"] != "(not set)", output_type
+        assert labels_by_output_type["PASS_FAIL"]["matched"] in {"Passed", "Failed"}
+
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
             "project_ids": ["proj1"],
@@ -6135,9 +7146,7 @@ class TestDashboardQueryBuilder:
         assert "trace_dict" not in sql
         assert "e.eval_dataset_id" in sql
 
-    def test_eval_metric_dedups_physical_rows_and_reruns_in_one_bounded_scan(
-        self,
-    ):
+    def test_eval_metric_dedups_versions_and_reruns_in_the_requested_workspace(self):
         """Collapse physical versions, then the latest trace attempt."""
         config = {
             "project_ids": ["proj1"],
@@ -6162,21 +7171,34 @@ class TestDashboardQueryBuilder:
             assert "usage_main_scan.eval_score" in sql
             assert "usage_apicalllog AS e FINAL" not in sql
             assert "ORDER BY usage_main_scan._peerdb_version DESC" in sql
-            assert "LIMIT 1 BY usage_main_scan.id" in sql
+            assert "LIMIT 1 BY organization_id, source_id, created_at, id" in sql
             assert "usage_main_latest._peerdb_is_deleted = 0" in sql
             assert "usage_main_latest.deleted = 0" in sql
-            assert "LIMIT 1 BY if(" in sql
+            compact_sql = " ".join(sql.split())
+            assert (
+                "argMax(trace_project_scan.project_id, trace_project_scan._version) "
+                "AS owner_project_id" in sql
+            )
+            assert (
+                "ORDER BY usage_main_latest.created_at DESC, usage_main_latest.id DESC "
+                "LIMIT 1 BY toStartOfDay(usage_main_latest.created_at), "
+                "visible_trace.owner_project_id, if(" in compact_sql
+            )
+            assert "SELECT usage_main_latest.* FROM (" in compact_sql
             assert "concat('row:', toString(usage_main_latest.id))" in sql
             assert "concat('trace:', usage_main_latest.eval_trace_id)" in sql
-            assert "usage_main_scan.workspace_id = toUUID(%(workspace_id)s)" in sql
+            for alias in ("usage_main_witness", "usage_main_latest"):
+                assert f"{alias}.workspace_id = toUUID(%(workspace_id)s)" in sql
+            assert "usage_main_scan.workspace_id =" not in sql
 
     def test_eval_metric_scopes_trace_attached_rows_to_selected_projects(self):
         """Workspace scope alone must not mix sibling-project trace evals.
 
-        The simple metric must read the large usage slice exactly once. Trace
-        ownership comes from the narrow project-key relation rather than a
-        second pass over the same usage rows.
+        Visibility is checked without rereading the usage slice or assigning
+        a project to a row that recorded none.
         """
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
         project_id = str(uuid.uuid4())
         config = {
             "project_ids": [project_id],
@@ -6205,17 +7227,27 @@ class TestDashboardQueryBuilder:
             )
             assert "AS bounded_trace_candidates" not in compact_sql
             assert "usage_trace_candidate" not in compact_sql
-            assert compact_sql.count("FROM usage_apicalllog AS") == 1
-            assert "GROUP BY trace_project_scan.id" in compact_sql
+            # Workspace witnesses and their versions serve the primary election.
+            assert compact_sql.count("FROM usage_apicalllog AS") == 2
+            assert f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id" in sql
             assert (
-                "uniqExact(trace_project_scan.project_id) AS project_identity_count"
+                "ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id "
+                "AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)"
                 in compact_sql
             )
-            assert "WHERE project_identity_count = 1" in compact_sql
-            assert "toUUIDOrZero(usage_main_latest.eval_trace_id)" in compact_sql
+            assert "(trace_project_scan.project_id, trace_project_scan.id)" in sql
+            assert "uniqExact(trace_project_scan.project_id) = 1" in sql
+            assert (
+                "argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0"
+                in sql
+            )
             assert "IN %(project_ids)s" in compact_sql
             assert params["project_ids"] == [project_id]
-            assert "usage_main_latest.eval_trace_id = ''" in sql
+            assert (
+                "usage_main_latest.eval_trace_id = '' OR "
+                "ifNull(visible_trace.matched, 0) = 1" in compact_sql
+            )
+            assert compact_sql.count("FROM traces AS trace_project_scan") == 1
 
     def test_eval_metric_breakdown_buckets_all_eval_sources(self):
         config = {
@@ -8176,6 +9208,72 @@ class TestDashboardMetricSourceNormalization:
 
 class TestWidgetQueryExecution:
     @pytest.mark.django_db
+    def test_saved_dataset_filter_with_null_source_inherits_workflow(
+        self, auth_client, dashboard_widget, workspace, user
+    ):
+        Dataset.no_workspace_objects.create(
+            name="Daily counts",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+        )
+        widget = dashboard_widget
+        widget.query_config = {
+            "workflow": "dataset",
+            "time_range": {"preset": "7D"},
+            "metrics": [
+                {
+                    "name": "row_count",
+                    "type": "system_metric",
+                    "source": "datasets",
+                    "aggregation": "count",
+                    "filters": [
+                        {
+                            "metric_name": "cell_status",
+                            "metric_type": "system_metric",
+                            "operator": "contains",
+                            "value": ["error"],
+                            "source": None,
+                        }
+                    ],
+                }
+            ],
+        }
+        widget.save(update_fields=["query_config"])
+        with (
+            patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
+            patch("tracer.views.dashboard.get_clickhouse_client"),
+            patch("tracer.views.dashboard.AnalyticsQueryService"),
+            patch(
+                "tracer.views.dashboard._read_dashboard_rollup_fast_path",
+                return_value=None,
+            ),
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+            patch(
+                "tracer.views.dashboard._fetch_exact_dashboard_rows",
+                return_value=[],
+            ) as read,
+        ):
+            response = auth_client.post(
+                f"/tracer/dashboard/{widget.dashboard_id}/widgets/{widget.id}/query/",
+                {},
+                format="json",
+            )
+
+        assert response.status_code == 200
+        assert response.json()["result"]["query_complete"] is True
+        read.assert_called_once()
+        assert "c.status IN %(df_0_val)s" in read.call_args.kwargs["sql"]
+        assert read.call_args.kwargs["params"]["df_0_val"] == ["error"]
+        query = DashboardWidgetSerializer(widget).data["query_config"]
+        assert "source" not in query["metrics"][0]["filters"][0]
+        widget.refresh_from_db()
+        assert widget.query_config["metrics"][0]["filters"][0]["source"] is None
+
+    @pytest.mark.django_db
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=False)
     def test_execute_query_clickhouse_disabled(
         self, mock_enabled, auth_client, dashboard, dashboard_widget
@@ -8588,7 +9686,7 @@ class TestFrontendPayloadSimulation:
         compact_sql = " ".join(sql.split())
 
         assert "eval_score" in sql
-        assert "trace_id IN" in sql
+        assert "(project_id, trace_id) IN" in sql
         assert "usage_apicalllog FINAL" not in sql
         assert "FROM usage_apicalllog AS usage_s_eval_filter_scan_0" in compact_sql
         assert (
@@ -9076,6 +10174,111 @@ class TestDashboardQuerySerializer:
         opted_in = DashboardQuerySerializer(data={**data, "allow_sampled": True})
         assert opted_in.is_valid(), opted_in.errors
         assert opted_in.validated_data["allow_sampled"] is True
+
+    @pytest.mark.django_db
+    def test_reversed_custom_range_is_rejected(self, auth_client, sample_query_config):
+        sample_query_config["time_range"] = {
+            "custom_start": "2025-01-02T00:00:00Z",
+            "custom_end": "2025-01-01T00:00:00Z",
+        }
+        with patch.object(
+            DashboardWidgetViewSet, "_execute_ch_query_config"
+        ) as execute:
+            response = auth_client.post(
+                "/tracer/dashboard/query/", sample_query_config, format="json"
+            )
+        assert response.status_code == 400
+        assert "custom_start must not be after custom_end" in response.content.decode()
+        execute.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "aggregations, expected",
+        [(["avg", "avg"], ["avg"]), (["max", "avg", "max"], ["max", "avg"])],
+    )
+    def test_exact_duplicate_metric_runs_once(self, aggregations, expected):
+        metric = {
+            "id": "response_time",
+            "name": "response_time",
+            "type": "system_metric",
+            "source": "datasets",
+        }
+        serializer = DashboardReadQuerySerializer(
+            data={
+                "workflow": "dataset",
+                "time_range": {"preset": "7D"},
+                "metrics": [{**metric, "aggregation": agg} for agg in aggregations],
+            }
+        )
+        assert serializer.is_valid(), serializer.errors
+        builder = DatasetQueryBuilder(serializer.validated_data)
+        fetch = MagicMock(return_value=[])
+        rows = DashboardViewSet._run_metric_queries(builder, "datasets", fetch)
+        metrics = builder.format_results(rows)["metrics"]
+
+        assert fetch.call_count == len(expected)
+        assert [item["aggregation"] for item in metrics] == expected
+        assert all(len(item["series"]) == 1 for item in metrics)
+
+    @pytest.mark.parametrize("per_metric", [False, True], ids=["global", "metric"])
+    def test_trace_status_filter_respects_source(self, sample_query_config, per_metric):
+        sample_query_config["time_range"] = {
+            "custom_start": "2025-01-01T00:00:00Z",
+            "custom_end": "2025-01-02T00:00:00Z",
+        }
+        owner = sample_query_config["metrics"][0] if per_metric else sample_query_config
+
+        def query():
+            serializer = DashboardReadQuerySerializer(data=sample_query_config)
+            assert serializer.is_valid(), serializer.errors
+            config = _normalize_dashboard_query_filters(serializer.validated_data)
+            sql, params, _ = _build_v2_metric_for_snapshot_mode(
+                config, latest_state=True
+            )
+            return sql, params
+
+        baseline = query()
+        item = {
+            "column_id": "status",
+            "source": "prompts",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "ERROR",
+            },
+        }
+        owner["filters"] = [item]
+        assert query() == baseline
+        owner["filters"] = [{**item, "source": "traces"}]
+        sql, params = query()
+        assert "status = %(f_0_val)s" in sql
+        assert params["f_0_val"] == "ERROR"
+
+    def test_metric_identity_includes_filters(self, sample_query_config):
+        metric = sample_query_config["metrics"][0]
+        sample_query_config["metrics"] = [
+            {
+                **metric,
+                "filters": [
+                    {
+                        "column_id": "status",
+                        "filter_config": {
+                            "filter_type": "text",
+                            "filter_op": "equals",
+                            "filter_value": value,
+                            "col_type": "SYSTEM_METRIC",
+                        },
+                    }
+                ],
+            }
+            for value in ("OK", "ERROR", "OK")
+        ]
+        serializer = DashboardReadQuerySerializer(data=sample_query_config)
+        assert serializer.is_valid(), serializer.errors
+        assert [
+            item["filters"][0]["filter_config"]["filter_value"]
+            for item in serializer.validated_data["metrics"]
+        ] == ["OK", "ERROR"]
 
     def test_numeric_custom_metric_infers_number_when_frontend_omits_type(self):
         data = {
@@ -9986,6 +11189,40 @@ class TestDashboardV2RewriteRouting:
         assert "ann0_score.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
+    def test_eval_breakdown_join_keys_on_project_and_trace_in_every_builder(self, mode):
+        config = _single_metric_config(
+            {
+                "id": "trace_count",
+                "name": "trace_count",
+                "type": "system_metric",
+                "aggregation": "count_distinct",
+            },
+            breakdowns=[
+                {
+                    "name": "44444444-4444-4444-4444-444444444444",
+                    "type": "eval_metric",
+                    "output_type": "SCORE",
+                }
+            ],
+        )
+        if mode == "legacy":
+            sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+        else:
+            sql, _, _ = _build_v2_metric_for_snapshot_mode(
+                config, latest_state=mode == "v2-latest"
+            )
+
+        assert (
+            "AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        ) in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        # The usage table keeps its CDC column names under the v2 rewrite.
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "usage_ev0_scan.is_deleted" not in sql
+        assert "ev0.is_deleted" not in sql
+
+    @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
     @pytest.mark.parametrize("placement", ["global", "per-metric"])
     @pytest.mark.parametrize("filter_type", ["annotation_metric", "eval_metric"])
     @pytest.mark.parametrize("breakdown_type", ["annotation_metric", "eval_metric"])
@@ -10033,7 +11270,12 @@ class TestDashboardV2RewriteRouting:
 
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
-        assert "s.trace_id IN (" in sql
+        outer = (
+            "(s.project_id, s.trace_id)"
+            if filter_type == "eval_metric"
+            else "s.trace_id"
+        )
+        assert f"{outer} IN (" in sql
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -10067,7 +11309,8 @@ class TestDashboardV2RewriteRouting:
                     in compact_sql
                 )
         else:
-            assert "SELECT usage_s_eval_filter_latest_0.eval_trace_id" in sql
+            latest = "usage_s_eval_filter_latest_0"
+            assert f"SELECT {latest}.eval_project_id, {latest}.eval_trace_id" in sql
             assert "usage_s_eval_filter_scan_0._peerdb_version DESC" in sql
             assert "LIMIT 1 BY usage_s_eval_filter_scan_0.id" in sql
             assert "usage_s_eval_filter_latest_0._peerdb_is_deleted = 0" in sql
@@ -10120,7 +11363,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count("s.trace_id IN (") == 2
+        assert compact_sql.count("s.trace_id IN (") == 1
+        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 1
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -10222,7 +11466,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count(" AND trace_id IN (") == 2
+        assert compact_sql.count(" AND trace_id IN (") == 1
+        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 1
         assert "s.trace_id IN (" not in sql
         assert "LEFT JOIN model_hub_score AS ann0" not in sql
         assert "FROM model_hub_score AS ann0_score" not in sql
@@ -10285,7 +11530,7 @@ class TestDashboardV2RewriteRouting:
 
         assert "trace_dict" not in sql
         assert "FROM traces AS trace_project_scan" in compact_sql
-        assert "INNER JOIN ( SELECT DISTINCT" in compact_sql
+        assert "AND trace_project_scan.id IN ( SELECT DISTINCT" in compact_sql
         assert "FROM model_hub_score AS annotation_trace_candidate" in compact_sql
         assert (
             "annotation_trace_candidate.organization_id = "
@@ -10299,21 +11544,19 @@ class TestDashboardV2RewriteRouting:
         assert (
             "PREWHERE trace_project_scan.project_id IN %(project_ids)s" in compact_sql
         )
-        assert "argMax(" in compact_sql
-        assert "trace_project_scan.is_deleted" in compact_sql
-        assert "GROUP BY trace_project_scan.id" in compact_sql
         assert (
-            "uniqExact(trace_project_scan.project_id) AS project_identity_count"
+            "HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0"
             in compact_sql
         )
-        assert "WHERE project_identity_count = 1" in compact_sql
-        assert "AND tupleElement(latest_state, 2) = 0" in compact_sql
+        assert "GROUP BY GROUPING SETS" in compact_sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
         assert (
-            "LEFT JOIN ( SELECT trace_id, tupleElement(latest_state, 1) AS project_id"
+            "ON annotation_trace_project.trace_id = a.trace_id AND "
+            "annotation_trace_project.recorded_project_id = "
+            "ifNull(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000'))"
             in compact_sql
         )
-        assert "ON annotation_trace_project.trace_id = a.trace_id" in compact_sql
-        assert "annotation_trace_project.project_id IN %(project_ids)s" in compact_sql
+        assert "ifNull(annotation_trace_project.matched, 0) = 1" in compact_sql
         assert "FROM model_hub_score AS annotation_span_candidate" in compact_sql
         assert (
             "annotation_span_candidate.organization_id = "
@@ -10483,7 +11726,16 @@ class TestDashboardV2RewriteRouting:
         assert params["_ann_span_filter_0_value"] == "123"
         assert isinstance(params["_ann_span_filter_0_value"], str)
 
-    def test_annotation_metric_applies_bounded_eval_and_annotation_filters(self):
+    @pytest.mark.parametrize(
+        "builder_cls,trace_project",
+        [
+            (DashboardQueryBuilder, "dictGet('trace_dict', 'project_id', a.trace_id)"),
+            (DashboardQueryBuilderV2, "annotation_trace_project.owner_project_id"),
+        ],
+    )
+    def test_annotation_metric_applies_bounded_eval_and_annotation_filters(
+        self, builder_cls, trace_project
+    ):
         label_id = "44444444-4444-4444-4444-444444444444"
         eval_id = "55555555-5555-4555-8555-555555555555"
         other_label_id = "66666666-6666-4666-8666-666666666666"
@@ -10514,14 +11766,19 @@ class TestDashboardV2RewriteRouting:
             }
         ]
 
-        sql, params, _ = DashboardQueryBuilderV2(config).build_all_queries()[0]
+        sql, params, _ = builder_cls(config).build_all_queries()[0]
         compact_sql = " ".join(sql.split())
 
         subject_expr = (
             "if(a.trace_id IS NOT NULL, toString(a.trace_id), "
-            "annotation_subject_span.trace_id) IN ("
+            "annotation_subject_span.trace_id)"
         )
-        assert compact_sql.count(subject_expr) == 2
+        project_expr = (
+            "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
+            f"if(a.trace_id IS NOT NULL, {trace_project}, annotation_subject_span.project_id))"
+        )
+        assert f"({project_expr}, {subject_expr}) IN (" in compact_sql
+        assert f"{subject_expr} IN (" in compact_sql
         assert "FROM usage_apicalllog AS usage_ann_metric_eval_filter_scan_0" in sql
         assert "FROM model_hub_score AS annotation_ann_metric_filter_1 FINAL" in sql
         assert "created_at >= %(start_date)s" in sql
@@ -10912,7 +12169,10 @@ class TestDashboardV2RewriteRouting:
 
         sql, params, _ = DashboardQueryBuilder(config).build_all_queries()[0]
 
-        assert "dictGet('trace_dict', 'project_id', a.trace_id)" in sql
+        assert (
+            "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
+            "dictGet('trace_dict', 'project_id', a.trace_id)) IN %(project_ids)s" in sql
+        )
         assert "FROM traces AS trace_project_scan" not in sql
         assert params["annotation_organization_id"] == config["organization_id"]
 
@@ -11768,20 +13028,22 @@ class TestDashboardWorkspaceIsolation:
     ):
         other = self._other_ws_dashboard(organization, user)
         response = auth_client.get(f"/tracer/dashboard/{other.id}/")
-        assert response.status_code == 400
+        assert response.status_code == 404
         assert "Other WS Dashboard" not in response.content.decode()
 
     @pytest.mark.django_db
+    @pytest.mark.parametrize("method", ("put", "patch"))
     def test_update_other_workspace_dashboard_is_blocked(
-        self, auth_client, organization, user
+        self, auth_client, organization, user, method
     ):
         other = self._other_ws_dashboard(organization, user)
-        response = auth_client.put(
+        response = getattr(auth_client, method)(
             f"/tracer/dashboard/{other.id}/",
             {"name": "Hijacked"},
             format="json",
         )
-        assert response.status_code == 400
+        assert response.status_code == 404
+        assert other.name not in response.content.decode()
         other.refresh_from_db()
         assert other.name == "Other WS Dashboard"
 
@@ -11791,9 +13053,22 @@ class TestDashboardWorkspaceIsolation:
     ):
         other = self._other_ws_dashboard(organization, user)
         response = auth_client.delete(f"/tracer/dashboard/{other.id}/")
-        assert response.status_code == 400
+        assert response.status_code == 404
+        assert other.name not in response.content.decode()
         other.refresh_from_db()
         assert other.deleted is False
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("method", ("get", "put", "patch", "delete"))
+    def test_missing_dashboard_returns_not_found(self, auth_client, method):
+        url = f"/tracer/dashboard/{uuid.uuid4()}/"
+        request = getattr(auth_client, method)
+        if method in ("put", "patch"):
+            response = request(url, {"name": "Updated"}, format="json")
+        else:
+            response = request(url)
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
 
 
 class TestWidgetConfigPersistence:
@@ -13630,9 +14905,8 @@ class TestWidgetWriteIsolation:
         resp = auth_client.post(
             f"/tracer/dashboard/{dash.id}/widgets/{widget.id}/duplicate/"
         )
-        # 400 rather than 404: duplicate_widget catches the queryset's Http404
-        # and re-emits it as 400. Isolation still holds — no copy is created.
-        assert resp.status_code == 400
+        assert resp.status_code == 404
+        assert widget.name not in resp.content.decode()
         assert DashboardWidget.objects.filter(dashboard=dash).count() == before
 
 
@@ -13719,7 +14993,7 @@ class TestWidgetMutationErrorBranches:
         resp = auth_client.post(
             f"/tracer/dashboard/{dashboard.id}/widgets/{uuid.uuid4()}/duplicate/"
         )
-        assert resp.status_code == 400
+        assert resp.status_code == 404
         assert DashboardWidget.objects.filter(dashboard=dashboard).count() == before
 
 
@@ -13805,10 +15079,14 @@ class TestXSSPayloadNonExecutable:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("metric_type", ["system_metric", "eval_metric"])
 def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
     auth_client,
     observe_project,
+    metric_type,
 ):
+    name = "latency" if metric_type == "system_metric" else str(uuid.uuid4())
+
     def _snapshot(_kind, _identity, *, refresh, pending_payload, **_kwargs):
         return pending_payload if refresh else None
 
@@ -13834,9 +15112,9 @@ def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
                 "time_range": {"preset": "7D"},
                 "metrics": [
                     {
-                        "id": "latency",
-                        "name": "latency",
-                        "type": "system_metric",
+                        "id": name,
+                        "name": name,
+                        "type": metric_type,
                         "aggregation": "avg",
                     }
                 ],
@@ -13859,6 +15137,10 @@ def test_dashboard_refresh_schedules_exact_snapshot_without_inline_rollup(
     assert refresh.kwargs["refresh"] is True
     assert refresh.kwargs.get("schedule_on_miss", True) is True
     assert result == refresh.kwargs["pending_payload"]
+    if metric_type == "eval_metric":
+        assert refresh.args[1]["eval_snapshot_semantics"] == "latest-per-bucket-v2"
+    else:
+        assert "eval_snapshot_semantics" not in refresh.args[1]
 
 
 @pytest.mark.django_db

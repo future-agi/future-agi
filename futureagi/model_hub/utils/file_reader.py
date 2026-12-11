@@ -3,9 +3,16 @@ import json
 import os
 from io import StringIO
 from typing import Any
+from zipfile import is_zipfile
 
 import pandas as pd
 import structlog
+
+from model_hub.utils.spreadsheet_reader import (
+    SpreadsheetError,
+    bounded_rows,
+    open_upload_workbook,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -25,16 +32,27 @@ class FileProcessor:
         """
         Rename duplicate column names by appending _1, _2, etc.
         E.g., ["id", "name", "id"] -> ["id", "name", "id_1"]
+
+        Names are compared after stripping whitespace. A generated name
+        never equals a name used earlier in the list or any original header,
+        so ["a", "a", "a_1"] -> ["a", "a_2", "a_1"].
         """
-        seen: dict[str, int] = {}
-        result = []
+        reserved = {col.strip() for col in columns}
+        used: set[str] = set()
+        next_suffix: dict[str, int] = {}
+        result: list[str] = []
         for col in columns:
-            if col in seen:
-                seen[col] += 1
-                result.append(f"{col}_{seen[col]}")
-            else:
-                seen[col] = 0
-                result.append(col)
+            name = col
+            if name.strip() in used:
+                suffix = next_suffix.get(col.strip(), 0)
+                while True:
+                    suffix += 1
+                    name = f"{col}_{suffix}"
+                    if name.strip() not in used and name.strip() not in reserved:
+                        break
+                next_suffix[col.strip()] = suffix
+            used.add(name.strip())
+            result.append(name)
         return result
 
     @staticmethod
@@ -70,6 +88,8 @@ class FileProcessor:
 
             return data, None
 
+        except SpreadsheetError as exc:
+            return None, exc.public_message
         except FileProcessingError as e:
             logger.warning(f"File processing error: {str(e)}")
             return None, str(e)
@@ -85,7 +105,7 @@ class FileProcessor:
         if file_extension == ".csv":
             return FileProcessor._read_csv_file(file_obj)
         elif file_extension in (".xls", ".xlsx"):
-            return FileProcessor._read_excel_file(file_obj)
+            return FileProcessor._read_excel_file(file_obj, file_extension)
         elif file_extension == ".json":
             return FileProcessor._read_json_file(file_obj)
         elif file_extension == ".jsonl":
@@ -127,9 +147,11 @@ class FileProcessor:
             # Restrict Sniffer to real CSV delimiters; otherwise it will
             # happily pick a letter (e.g. 'n' from "first_name") whenever
             # that character happens to split rows into equal counts.
-            delimiter = csv.Sniffer().sniff(
-                sample, delimiters="".join(fallback_delimiters)
-            ).delimiter
+            delimiter = (
+                csv.Sniffer()
+                .sniff(sample, delimiters="".join(fallback_delimiters))
+                .delimiter
+            )
         except csv.Error:
             delimiter = None
 
@@ -158,9 +180,7 @@ class FileProcessor:
         saw_wider_inconsistent = False
         for delim in delimiters_to_try:
             try:
-                rows = list(
-                    csv.reader(StringIO(text), delimiter=delim, quotechar='"')
-                )
+                rows = list(csv.reader(StringIO(text), delimiter=delim, quotechar='"'))
             except (csv.Error, ValueError):
                 # ValueError: csv.reader rejects the delimiter char itself
                 # (e.g. a quote or newline) — skip it, never abort the whole
@@ -213,10 +233,8 @@ class FileProcessor:
                 max_row_count = 0
                 saw_wider_inconsistent = False
                 for candidate in candidates:
-                    df, cols, rows_seen, saw_wider = (
-                        FileProcessor._try_parse_csv_text(
-                            candidate, fallback_delimiters
-                        )
+                    df, cols, rows_seen, saw_wider = FileProcessor._try_parse_csv_text(
+                        candidate, fallback_delimiters
                     )
                     if df is not None and cols > best_cols:
                         best_df = df
@@ -255,15 +273,19 @@ class FileProcessor:
         )
 
     @staticmethod
-    def _read_excel_file(file_obj: Any) -> pd.DataFrame:
-        """Read Excel file"""
-        try:
-            return pd.read_excel(file_obj)
-        except Exception as e:
-            logger.exception(f"Error reading Excel file: {str(e)}")
-            if "Excel file format cannot be determined" in str(e):
-                raise FileProcessingError("Invalid Excel file format") from e
-            raise FileProcessingError(f"Error reading Excel file: {str(e)}") from e
+    def _read_excel_file(file_obj: Any, extension: str) -> pd.DataFrame:
+        if extension == ".xls" and not is_zipfile(file_obj):
+            try:
+                file_obj.seek(0)
+                return pd.read_excel(file_obj, engine="xlrd")
+            except Exception as exc:
+                raise SpreadsheetError("Invalid Excel file format") from exc
+
+        with open_upload_workbook(file_obj) as workbook:
+            # Validate the sheet before pandas pads rows and infers column types.
+            for _ in bounded_rows(workbook.worksheets[0]):
+                pass
+            return pd.read_excel(workbook, engine="openpyxl")
 
     @staticmethod
     def _read_json_file(file_obj: Any, lines: bool = False) -> pd.DataFrame:

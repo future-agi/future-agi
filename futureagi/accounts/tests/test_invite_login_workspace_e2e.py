@@ -487,18 +487,16 @@ class TestMultipleWorkspaceInvite:
 
 
 # ===========================================================================
-# C. No Explicit Workspace Invite (auto-assign default)
+# C. No Explicit Workspace Invite
 # ===========================================================================
 
 
 class TestNoWorkspaceInvite:
-    """Users invited without workspace_access get auto-assigned to default workspace
-    (for Member/Viewer) or see all workspaces (for Admin/Owner)."""
+    """Without seats, only org Admins and Owners have global workspace access."""
 
-    def test_member_no_ws_gets_default_only(
+    def test_member_with_no_seats_sees_no_workspaces(
         self, org, owner, ws_default, ws_second, ws_third
     ):
-        """9. Org Member + no workspace_access → auto-assigned to default ws only."""
         # Create user with org membership but no workspace membership
         clear_workspace_context()
         set_workspace_context(organization=org)
@@ -528,9 +526,6 @@ class TestNoWorkspaceInvite:
             == 0
         )
 
-        # The workspace list should return empty since no membership exists
-        # (In production, the auth middleware's _get_or_create_default_workspace
-        # would auto-assign on login, but we test the list endpoint directly)
         client = _make_client(user, ws_default)
         resp = client.get(WORKSPACE_LIST_URL)
         assert resp.status_code == status.HTTP_200_OK
@@ -595,9 +590,9 @@ class TestWorkspaceVisibilityRegression:
         resp = client.get(WORKSPACE_LIST_URL)
         assert resp.status_code == status.HTTP_200_OK
         names = _get_workspace_names(resp)
-        assert names == [
-            "Second WS"
-        ], f"Viewer should see only 'Second WS' but got: {names}"
+        assert names == ["Second WS"], (
+            f"Viewer should see only 'Second WS' but got: {names}"
+        )
         client.stop_workspace_injection()
 
     def test_org_member_invited_to_one_workspace_sees_only_that(
@@ -615,9 +610,9 @@ class TestWorkspaceVisibilityRegression:
         resp = client.get(WORKSPACE_LIST_URL)
         assert resp.status_code == status.HTTP_200_OK
         names = _get_workspace_names(resp)
-        assert names == [
-            "Second WS"
-        ], f"Member should see only 'Second WS' but got: {names}"
+        assert names == ["Second WS"], (
+            f"Member should see only 'Second WS' but got: {names}"
+        )
         client.stop_workspace_injection()
 
 

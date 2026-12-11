@@ -18,6 +18,7 @@ from tfc.utils.lazy_extras import av
 from tfc.utils.lazy_extras import soundfile as sf
 import structlog
 from PIL import Image
+from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 
 # from pydub import AudioSegment
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
@@ -39,6 +40,16 @@ MAX_VIDEO_FILE_SIZE = 200 * 1024 * 1024
 # pre-SSRF-refactor behavior without leaving payloads unbounded.
 MAX_IMAGE_FILE_SIZE = 50 * 1024 * 1024
 MAX_DOCUMENT_FILE_SIZE = 100 * 1024 * 1024
+
+# Generated keys of uploaded files: <prefix>/<uuid4>.<ext>.
+UPLOAD_KEY_PREFIX = "tempcust"
+
+
+def upload_key_prefix(org_id=None) -> str:
+    """The prefix for an upload's generated key: under the uploader's
+    organization when it is known (``tempcust/<org_id>``), so a reader can
+    tell which organization uploaded the object from its key alone."""
+    return f"{UPLOAD_KEY_PREFIX}/{org_id}" if org_id else UPLOAD_KEY_PREFIX
 
 
 def is_own_storage_url(value, bucket_name):
@@ -88,8 +99,10 @@ def is_own_storage_url(value, bucket_name):
             own_host = (urlparse(endpoint).hostname or "").lower()
         except Exception:
             own_host = ""
-        if own_host and host == own_host and (
-            path.startswith(bucket_path + "/") or path == bucket_path
+        if (
+            own_host
+            and host == own_host
+            and (path.startswith(bucket_path + "/") or path == bucket_path)
         ):
             return True
 
@@ -125,6 +138,7 @@ def get_compare_local_dir(compare_id):
 
 def get_compare_metadata_path(compare_id):
     return os.path.join(get_compare_local_dir(compare_id), "metadata.json")
+
 
 # Map raw format names from detect_audio_format() (ffmpeg) to proper MIME types.
 # Shared by upload_audio_to_s3() and upload_audio_to_s3_duration().
@@ -426,7 +440,11 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
 
 
 def upload_document_to_s3(
-    file_url, bucket_name=os.getenv("MINIO_BUCKET_NAME"), object_key=None, org_id=None
+    file_url,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    object_key=None,
+    org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     """
     Uploads a document to S3 bucket.
@@ -518,7 +536,7 @@ def upload_document_to_s3(
 
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or "bin"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -549,15 +567,19 @@ def upload_document_to_s3(
                 except ImportError:
                     emit = None
 
-                if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                if (
+                    emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
-                    UsageEvent(
-                        org_id=str(org_id),
-                        event_type=BillingEventType.OBSERVE_ADD,
-                        amount=len(doc_bytes),
-                        properties={"source": "dataset_document"},
+                        UsageEvent(
+                            org_id=str(org_id),
+                            event_type=BillingEventType.OBSERVE_ADD,
+                            amount=len(doc_bytes),
+                            properties={"source": "dataset_document"},
+                        )
                     )
-                )
             except ImportError:
                 pass
 
@@ -578,6 +600,7 @@ def upload_image_to_s3(
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     object_key=None,
     org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     try:
         # Supported image formats
@@ -635,7 +658,9 @@ def upload_image_to_s3(
         try:
             img = Image.open(BytesIO(img_bytes))
         except Image.UnidentifiedImageError as e:
-            logger.warning(f"Skipping image upload: payload is not a valid image file: {str(e)}")
+            logger.warning(
+                f"Skipping image upload: payload is not a valid image file: {str(e)}"
+            )
             raise ValueError(get_error_message("INVALID_IMAGE")) from e
         format_detected = img.format
         if format_detected:
@@ -649,7 +674,7 @@ def upload_image_to_s3(
             format_detected = "jpeg"
 
         if _generated_object_key:
-            object_key = f"tempcust/{uuid.uuid4()}.{format_detected}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{format_detected}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -676,15 +701,19 @@ def upload_image_to_s3(
             except ImportError:
                 emit = None
 
-            if emit is not None and UsageEvent is not None and BillingEventType is not None:
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
                 emit(
-                UsageEvent(
-                    org_id=str(org_id),
-                    event_type=BillingEventType.OBSERVE_ADD,
-                    amount=len(img_bytes),
-                    properties={"source": "trace_image"},
+                    UsageEvent(
+                        org_id=str(org_id),
+                        event_type=BillingEventType.OBSERVE_ADD,
+                        amount=len(img_bytes),
+                        properties={"source": "trace_image"},
+                    )
                 )
-            )
 
         # Generate and return the public URL of the uploaded image
         url = get_object_url(bucket_name, object_key)
@@ -699,6 +728,7 @@ def upload_image_to_s3(
 
 
 def detect_audio_format(audio_bytes):
+    require_ffmpeg("audio format detection")
     process = subprocess.Popen(
         ["ffmpeg", "-i", "-", "-f", "ffmetadata", "-"],
         stdin=subprocess.PIPE,
@@ -728,6 +758,7 @@ def detect_audio_format(audio_bytes):
 
 def convert_to_mp3(audio_bytes):
     try:
+        require_ffmpeg("audio conversion to MP3")
         process = subprocess.Popen(
             [
                 "ffmpeg",
@@ -759,7 +790,7 @@ def convert_to_mp3(audio_bytes):
             raise Exception(f"FFmpeg Conversion Error: {stderr.decode('utf-8')}")
 
         return stdout, "mp3"
-    except TimeoutError:
+    except (TimeoutError, MediaToolUnavailable):
         raise
     except Exception as e:
         traceback.print_exc()
@@ -772,6 +803,7 @@ def upload_audio_to_s3_duration(
     object_key=None,
     duration_seconds=None,
     org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     try:
         bucket_name = UPLOAD_BUCKET_NAME
@@ -783,15 +815,20 @@ def upload_audio_to_s3_duration(
         if isinstance(audio_base64_str, dict):
             audio_array = audio_base64_str["array"]
             sampling_rate = audio_base64_str["sampling_rate"]
-            with io.BytesIO() as buffer:
-                sf.write(
-                    buffer,
-                    audio_array,
-                    samplerate=sampling_rate,
-                    format="WAV",
-                    subtype="PCM_16",
-                )
-                audio_bytes = buffer.getvalue()
+            try:
+                with io.BytesIO() as buffer:
+                    sf.write(
+                        buffer,
+                        audio_array,
+                        samplerate=sampling_rate,
+                        format="WAV",
+                        subtype="PCM_16",
+                    )
+                    audio_bytes = buffer.getvalue()
+            except ImportError as e:
+                # soundfile is in the optional `audio` extra: name the extra
+                # instead of "Unable to Process Audio at this time".
+                raise ValueError(str(e)) from e
 
             if audio_base64_str["path"]:
                 audio_format = audio_base64_str["path"].split(".")[-1]
@@ -862,6 +899,10 @@ def upload_audio_to_s3_duration(
 
             container.close()
 
+        except ImportError as e:
+            # PyAV is in the optional `audio` extra, which the default image
+            # does not install: name the extra instead of blaming the file.
+            raise ValueError(str(e)) from e
         except Exception as e:
             logger.exception(f"Error decoding audio: {e}")
             raise ValueError(get_storage_error_message("CORRUPTED_AUDIO")) from e
@@ -882,7 +923,7 @@ def upload_audio_to_s3_duration(
 
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or audio_format or "mp3"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
 
         minio_client.put_object(
             bucket_name=bucket_name,
@@ -910,15 +951,19 @@ def upload_audio_to_s3_duration(
                 except ImportError:
                     emit = None
 
-                if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                if (
+                    emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
-                    UsageEvent(
-                        org_id=str(org_id),
-                        event_type=BillingEventType.OBSERVE_ADD,
-                        amount=len(audio_bytes),
-                        properties={"source": "dataset_audio"},
+                        UsageEvent(
+                            org_id=str(org_id),
+                            event_type=BillingEventType.OBSERVE_ADD,
+                            amount=len(audio_bytes),
+                            properties={"source": "dataset_audio"},
+                        )
                     )
-                )
             except ImportError:
                 pass
 
@@ -1287,18 +1332,22 @@ def upload_file_to_s3(
             except ImportError:
                 emit = None
 
-            if emit is not None and UsageEvent is not None and BillingEventType is not None:
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
                 emit(
-                UsageEvent(
-                    org_id=str(org_id),
-                    event_type=BillingEventType.KB_STORAGE,
-                    amount=len(file_bytes),
-                    properties={
-                        "source": "kb_upload",
-                        "kb_id": str(kb_id) if kb_id else None,
-                    },
+                    UsageEvent(
+                        org_id=str(org_id),
+                        event_type=BillingEventType.KB_STORAGE,
+                        amount=len(file_bytes),
+                        properties={
+                            "source": "kb_upload",
+                            "kb_id": str(kb_id) if kb_id else None,
+                        },
+                    )
                 )
-            )
 
         # Generate and return the public URL of the uploaded file
         url = get_object_url(bucket_name, object_key)
@@ -1804,6 +1853,8 @@ def upload_audio_to_s3(
                         return upload_audio_to_s3(
                             dict_data, bucket_name, object_key, org_id
                         )
+                except MediaToolUnavailable:
+                    raise
                 except (ValueError, SyntaxError):
                     pass
 
@@ -1915,7 +1966,12 @@ def upload_audio_to_s3(
         ensure_bucket(minio_client, bucket_name)
 
         # Upload the audio bytes to S3
-        logger.info("s3_upload_start", bucket=bucket_name, object_key=object_key, bytes=len(audio_bytes))
+        logger.info(
+            "s3_upload_start",
+            bucket=bucket_name,
+            object_key=object_key,
+            bytes=len(audio_bytes),
+        )
         with BytesIO(audio_bytes) as audio_buffer:
             minio_client.put_object(
                 bucket_name=bucket_name,
@@ -1944,24 +2000,36 @@ def upload_audio_to_s3(
             except ImportError:
                 emit = None
 
-            if emit is not None and UsageEvent is not None and BillingEventType is not None:
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
                 emit(
-                UsageEvent(
-                    org_id=str(org_id),
-                    event_type=BillingEventType.OBSERVE_ADD,
-                    amount=len(audio_bytes),
-                    properties={"source": "trace_audio"},
+                    UsageEvent(
+                        org_id=str(org_id),
+                        event_type=BillingEventType.OBSERVE_ADD,
+                        amount=len(audio_bytes),
+                        properties={"source": "trace_audio"},
+                    )
                 )
-            )
 
         # Generate and return the public URL of the uploaded audio
         url = get_object_url(bucket_name, object_key)
 
         return url
 
+    except MediaToolUnavailable:
+        raise
     except Exception as e:
         error_code = str(e.code) if hasattr(e, "code") else str(e)
-        logger.error("s3_upload_failed", bucket=bucket_name, object_key=object_key, error_code=error_code, exc_info=True)
+        logger.error(
+            "s3_upload_failed",
+            bucket=bucket_name,
+            object_key=object_key,
+            error_code=error_code,
+            exc_info=True,
+        )
         raise ValueError(get_error_message("ERROR_AUDIO_UPLOAD").format(str(e))) from e
 
 
@@ -2141,15 +2209,19 @@ def upload_video_to_s3(
                     except ImportError:
                         emit = None
 
-                    if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                    if (
+                        emit is not None
+                        and UsageEvent is not None
+                        and BillingEventType is not None
+                    ):
                         emit(
-                        UsageEvent(
-                            org_id=str(org_id),
-                            event_type=BillingEventType.OBSERVE_ADD,
-                            amount=len(video_bytes) + len(thumbnail_bytes),
-                            properties={"source": "trace_video"},
+                            UsageEvent(
+                                org_id=str(org_id),
+                                event_type=BillingEventType.OBSERVE_ADD,
+                                amount=len(video_bytes) + len(thumbnail_bytes),
+                                properties={"source": "trace_video"},
+                            )
                         )
-                    )
 
                 thumbnail_url = get_object_url(bucket_name, thumbnail_object_key)
                 return url, thumbnail_url
@@ -2169,15 +2241,19 @@ def upload_video_to_s3(
                     except ImportError:
                         emit = None
 
-                    if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                    if (
+                        emit is not None
+                        and UsageEvent is not None
+                        and BillingEventType is not None
+                    ):
                         emit(
-                        UsageEvent(
-                            org_id=str(org_id),
-                            event_type=BillingEventType.OBSERVE_ADD,
-                            amount=len(video_bytes),
-                            properties={"source": "trace_video"},
+                            UsageEvent(
+                                org_id=str(org_id),
+                                event_type=BillingEventType.OBSERVE_ADD,
+                                amount=len(video_bytes),
+                                properties={"source": "trace_video"},
+                            )
                         )
-                    )
                 return url, None
         else:
             if org_id:
@@ -2194,15 +2270,19 @@ def upload_video_to_s3(
                 except ImportError:
                     emit = None
 
-                if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                if (
+                    emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
-                    UsageEvent(
-                        org_id=str(org_id),
-                        event_type=BillingEventType.OBSERVE_ADD,
-                        amount=len(video_bytes),
-                        properties={"source": "trace_video"},
+                        UsageEvent(
+                            org_id=str(org_id),
+                            event_type=BillingEventType.OBSERVE_ADD,
+                            amount=len(video_bytes),
+                            properties={"source": "trace_video"},
+                        )
                     )
-                )
             return url
     except Exception as e:
         logger.exception(f"Error uploading video to S3: {str(e)}")
@@ -2214,6 +2294,7 @@ def extract_video_thumbnail(video_bytes):
     Extract a thumbnail from video bytes using ffmpeg.
     Returns the thumbnail as JPEG bytes.
     """
+    require_ffmpeg("video thumbnail extraction")
     try:
         # Create a temporary file for the video
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temp_video:

@@ -8,17 +8,27 @@ Covers TH-4335:
 """
 
 import builtins
+import gzip
+import inspect
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models import Organization, Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import AgentDefinition, CallLogEntry, Scenarios
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    AgentVersionSetup,
+    CallLogEntry,
+    ProviderCredentials,
+    Scenarios,
+)
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
@@ -281,6 +291,17 @@ class TestIngestCallLogsHelper:
         )
         assert ok is False
 
+    def test_helper_takes_no_payload_key(self, call_execution):
+        # The helper resolves the key itself; no caller can pass a bearer.
+        assert "api_key" not in inspect.signature(_ingest_call_logs).parameters
+        with pytest.raises(TypeError):
+            _ingest_call_logs(
+                str(call_execution.id),
+                "https://example.com/log",
+                call_id="c",
+                api_key="x",
+            )
+
 
 # ============================================================================
 # ingest_call_logs_task — legacy wrapper forwards to helper
@@ -307,6 +328,436 @@ def test_ingest_call_logs_task_delegates_to_helper(call_execution):
     call_kwargs = MockVSM.return_value.iter_call_logs.call_args.kwargs
     assert call_kwargs["url"] == "https://example.com/log"
     assert call_kwargs["verify_ssl"] is False
+
+
+def _log_version(agent, provider):
+    return AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=agent.organization,
+        workspace=agent.workspace,
+        configuration_snapshot={"provider": provider, "assistant_id": "log-assistant"},
+    )
+
+
+@pytest.fixture
+def log_version(call_execution, agent_definition):
+    version = _log_version(agent_definition, "vapi")
+    execution = call_execution.test_execution
+    execution.agent_version = version
+    execution.save(update_fields=["agent_version"])
+    return version
+
+
+def _assert_log_download(call_execution, expected_key, *, call_id="call-1", **kwargs):
+    url = "https://example.com/call.log.gz"
+    with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as manager:
+        download = manager.return_value.iter_call_logs
+        download.return_value = iter(())
+        assert ingest_call_logs_task(
+            str(call_execution.pk),
+            url,
+            verify_ssl=True,
+            source=CallLogEntry.LogSource.CUSTOMER,
+            call_id=call_id,
+            **kwargs,
+        )
+        download.assert_called_once_with(
+            url=url, verify_ssl=True, call_id=call_id, api_key=expected_key
+        )
+
+
+def _bind_log_key(version, key):
+    """Bind a key to the version. The marker embeds the row's revision and the
+    version's scope, so call this after the last change to either."""
+    from simulate.services.voice_binding import MARKER, marker
+
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="log-assistant",
+        api_key=key,
+    )
+    row.refresh_from_db()
+    version.refresh_from_db()
+    snapshot = {
+        **version.configuration_snapshot,
+        MARKER: marker(version, row, "vapi", "log-assistant", ""),
+    }
+    AgentVersion.objects.filter(pk=version.pk).update(configuration_snapshot=snapshot)
+    version.refresh_from_db()
+    return row
+
+
+@pytest.mark.django_db
+@requires_ee_voice
+class TestCallLogCredentials:
+    def test_default_task_verifies_authenticated_download(
+        self, call_execution, log_version, monkeypatch
+    ):
+        monkeypatch.setenv("VAPI_API_KEY", "service-key")
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        _bind_log_key(log_version, "bound-key")
+        legacy_url = "https://example.com/call.log.gz"
+        responses = [Mock(status_code=401), Mock(content=gzip.compress(b"{}\n"))]
+        with patch(
+            "tracer.utils.vapi_recording.requests.get", side_effect=responses
+        ) as get:
+            assert ingest_call_logs_task(
+                str(call_execution.pk), legacy_url, call_id="call-1"
+            )
+
+        authenticated, legacy = get.call_args_list
+        assert authenticated.args == ("https://api.vapi.ai/call/call-1/call-logs",)
+        assert authenticated.kwargs["headers"] == {"Authorization": "Bearer bound-key"}
+        assert authenticated.kwargs["verify"] is True
+        assert legacy.args == (legacy_url,)
+        assert "headers" not in legacy.kwargs
+        assert legacy.kwargs["verify"] is False
+
+    def test_keyless_task_reads_execution_pin(self, call_execution, log_version):
+        agent = log_version.agent_definition
+        agent.provider = "retell"
+        agent.save(update_fields=["provider"])
+        ProviderCredentials.objects.create(
+            agent_version=_log_version(agent, "retell"),
+            provider_type="retell",
+            api_key="newer",
+        )
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, "pinned")
+        _assert_log_download(call_execution, None, call_id=None)
+
+    @pytest.mark.parametrize(
+        "stored, enforced, expected",
+        [
+            ("bound", True, "rotated"),
+            ("bound", False, "rotated"),
+            ("unstamped", True, None),
+            (None, False, None),
+        ],
+    )
+    def test_queued_payload_key_is_ignored(
+        self, call_execution, log_version, settings, stored, enforced, expected
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        if stored == "bound":
+            _bind_log_key(log_version, "rotated")
+        elif stored == "unstamped":
+            ProviderCredentials.objects.create(
+                agent_version=log_version, provider_type="vapi", api_key="rotated"
+            )
+        _assert_log_download(call_execution, expected, api_key="queued")
+
+    @pytest.mark.parametrize("enforced", [False, True])
+    def test_definition_key_is_never_a_bearer(
+        self, call_execution, log_version, settings, monkeypatch, enforced
+    ):
+        monkeypatch.setenv("VAPI_API_KEY", "service-key")
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        legacy_url = "https://example.com/call.log.gz"
+        with patch(
+            "tracer.utils.vapi_recording.requests.get",
+            return_value=Mock(content=gzip.compress(b"{}\n")),
+        ) as get:
+            assert ingest_call_logs_task(
+                str(call_execution.pk), legacy_url, call_id="call-1"
+            )
+
+        (only,) = get.call_args_list
+        assert only.args == (legacy_url,)
+        assert "headers" not in only.kwargs
+
+    def test_bound_key_follows_the_exact_pin(
+        self, call_execution, log_version, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
+        _bind_log_key(log_version, "pinned")
+        newer = _log_version(log_version.agent_definition, "vapi")
+        _bind_log_key(newer, "newer")
+        _assert_log_download(call_execution, "pinned")
+
+    @pytest.mark.parametrize("enforced, expected", [(False, "pinned"), (True, None)])
+    def test_unstamped_key_is_refused_when_enforced(
+        self, call_execution, log_version, settings, enforced, expected
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, expected)
+
+    def test_owner_refusal_never_reads_the_legacy_key(
+        self, call_execution, log_version, workspace, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        _bind_log_key(log_version, "bound-key")
+        other = Workspace.objects.create(
+            name="Other workspace",
+            organization=workspace.organization,
+            created_by=workspace.created_by,
+        )
+        AgentVersion.objects.filter(pk=log_version.pk).update(workspace=other)
+        with patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy:
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    def test_keyless_version_has_no_bearer(self, call_execution, log_version, settings):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        AgentVersionSetup.objects.create(
+            agent_version=log_version, agent_kind="source", status="stored"
+        )
+        with patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy:
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "test_pin, call_pin, expected",
+        [(None, "v", "pinned"), ("v", "other", None)],
+    )
+    def test_call_pin_is_used_when_the_execution_has_none(
+        self, call_execution, log_version, test_pin, call_pin, expected
+    ):
+        execution = call_execution.test_execution
+        execution.agent_version = log_version if test_pin == "v" else None
+        execution.save(update_fields=["agent_version"])
+        call_execution.agent_version = (
+            log_version
+            if call_pin == "v"
+            else _log_version(log_version.agent_definition, "vapi")
+        )
+        call_execution.save(update_fields=["agent_version"])
+        _bind_log_key(log_version, "pinned")
+        _assert_log_download(call_execution, expected)
+
+    def test_no_execution_pin_uses_legacy_url(self, call_execution):
+        _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize("target", ["definition", "version"])
+    def test_other_organization_is_refused_before_decryption(
+        self, call_execution, log_version, target
+    ):
+        record = log_version if target == "version" else log_version.agent_definition
+        record.organization = Organization.objects.create(name="Other organization")
+        record.workspace = None
+        record.save(update_fields=["organization", "workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with patch.object(ProviderCredentials, "get_api_key") as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "run_ws, definition_ws, version_ws, expected",
+        [
+            ("default", None, "default", "pinned"),
+            (None, "default", None, "pinned"),
+            ("named", "named", "named", "pinned"),
+            ("default", "default", "named", None),
+            (None, "named", None, None),
+            ("named", None, "named", None),
+            ("named", "named", None, None),
+            ("named", "other", "named", None),
+        ],
+    )
+    def test_pin_workspace_scope(
+        self,
+        call_execution,
+        log_version,
+        workspace,
+        run_ws,
+        definition_ws,
+        version_ws,
+        expected,
+    ):
+        scopes = {None: None, "default": workspace}
+        for name in ("named", "other"):
+            scopes[name] = Workspace.objects.create(
+                name=name,
+                organization=workspace.organization,
+                created_by=workspace.created_by,
+            )
+        run = call_execution.test_execution.run_test
+        agent = log_version.agent_definition
+        for record, scope in (
+            (run, run_ws),
+            (agent, definition_ws),
+            (log_version, version_ws),
+        ):
+            record.workspace = scopes[scope]
+            record.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize(
+        "provider, stored_key, expected",
+        [
+            ("vapi", "", None),
+            ("vapi", "enc::not-ciphertext", None),
+            ("retell", "other-provider", None),
+        ],
+    )
+    def test_definition_key_is_never_read_for_vapi_row(
+        self, call_execution, log_version, provider, stored_key, expected
+    ):
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type=provider, api_key=stored_key
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize("snapshot_provider", ["bland", ""])
+    def test_storage_label_does_not_prove_provider(
+        self, call_execution, log_version, snapshot_provider
+    ):
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.save(update_fields=["provider"])
+        log_version.configuration_snapshot = {"provider": snapshot_provider}
+        log_version.save(update_fields=["configuration_snapshot"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="bland-key"
+        )
+        _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize(
+        "assistant, expected", [("log-assistant", "legacy"), ("other-assistant", None)]
+    )
+    def test_unversioned_row_must_match_pin(
+        self, call_execution, log_version, assistant, expected
+    ):
+        ProviderCredentials.objects.create(
+            agent_definition=log_version.agent_definition,
+            provider_type="vapi",
+            assistant_id=assistant,
+            api_key="legacy",
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize(
+        "provider, expected", [("vapi", "migrated"), ("bland", None)]
+    )
+    def test_migrated_row_checks_its_owning_version(
+        self, call_execution, log_version, provider, expected
+    ):
+        agent = log_version.agent_definition
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=_log_version(agent, provider),
+            provider_type="vapi",
+            api_key="migrated",
+        )
+        _assert_log_download(call_execution, expected)
+
+    def test_migrated_owner_in_other_workspace_is_not_decrypted(
+        self, call_execution, log_version, workspace
+    ):
+        agent = log_version.agent_definition
+        owner = _log_version(agent, "vapi")
+        owner.workspace = Workspace.objects.create(
+            name="Other workspace",
+            organization=workspace.organization,
+            created_by=workspace.created_by,
+        )
+        owner.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=owner,
+            provider_type="vapi",
+            api_key="migrated",
+        )
+        with patch.object(
+            ProviderCredentials, "get_api_key", return_value=""
+        ) as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
+
+    def test_row_bound_to_a_sibling_version_is_never_read(
+        self, call_execution, log_version, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = log_version.agent_definition
+        row = _bind_log_key(_log_version(agent, "vapi"), "sibling-key")
+        # The sibling's row keeps the definition link 0076 left on it.
+        ProviderCredentials.objects.filter(pk=row.pk).update(agent_definition=agent)
+        _assert_log_download(call_execution, None)
+
+    def test_stamped_pin_with_a_drifted_binding_has_no_bearer(
+        self, call_execution, log_version, settings
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        _bind_log_key(log_version, "pinned")
+        with patch(
+            "simulate.services.voice_binding.resolve_voice_binding",
+            return_value=Refused(Reason.AMBIGUOUS),
+        ):
+            _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize(
+        "reason",
+        ["SOURCE", "OWNER", "UNREADABLE", "MOVED", "TARGET", "MASK"],
+    )
+    def test_other_refusals_never_reach_the_legacy_reader(
+        self, call_execution, log_version, settings, reason
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with (
+            patch(
+                "simulate.services.voice_binding.resolve_voice_binding",
+                return_value=Refused(Reason[reason]),
+            ),
+            patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy,
+        ):
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    def test_definition_must_come_from_the_execution_or_its_run(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        RunTest.objects.filter(pk=execution.run_test_id).update(agent_definition=None)
+        with patch("simulate.services.voice_binding.resolve_voice_binding") as resolve:
+            _assert_log_download(call_execution, None)
+            resolve.assert_not_called()
+
+    def test_run_definition_is_used_when_the_execution_has_none(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        _assert_log_download(call_execution, "pinned")
+
+    def test_ignored_payload_key_is_logged_without_its_value(
+        self, call_execution, log_version
+    ):
+        with patch("ee.voice.tasks.call_log_tasks.logger") as log:
+            _assert_log_download(call_execution, None, api_key="queued-secret")
+        log.warning.assert_any_call("call_log_payload_key_ignored")
+        assert "queued-secret" not in repr(log.mock_calls)
 
 
 @requires_ee_voice
@@ -433,7 +884,6 @@ class TestCallExecutionLogsViewEmpty:
                 "verify_ssl": False,
                 "source": CallLogEntry.LogSource.CUSTOMER,
                 "call_id": None,
-                "api_key": None,
             },
         )
         call_execution.refresh_from_db()
@@ -526,9 +976,12 @@ class TestCallExecutionLogsViewEmpty:
 class TestCallExecutionDetailView:
     URL_TEMPLATE = "/simulate/call-executions/{}/"
 
-    def test_returns_actual_provider_from_stored_provider_payload(
-        self, auth_client, call_execution
+    @pytest.mark.parametrize("provider", ["vapi", "livekit", None])
+    def test_returns_target_provider_without_relabeling_transport_artifacts(
+        self, auth_client, call_execution, agent_definition, provider
     ):
+        agent_definition.provider = provider
+        agent_definition.save(update_fields=["provider"])
         call_execution.provider_call_data = {
             "livekit": {
                 "room_sid": "RM_test",
@@ -541,7 +994,7 @@ class TestCallExecutionDetailView:
 
         assert response.status_code == status.HTTP_200_OK
         payload = response.json()
-        assert payload["provider"] == "livekit"
+        assert payload["provider"] == (provider or "livekit")
         assert payload["attributes"]["raw_log"]["room_sid"] == "RM_test"
 
     def test_reads_livekit_call_without_recording_or_vapi_key(
@@ -554,7 +1007,6 @@ class TestCallExecutionDetailView:
         response = auth_client.get(self.URL_TEMPLATE.format(call_execution.id))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["provider"] == "livekit"
         assert response.json()["recordings"] == {}
 
     def test_reads_stored_vapi_recordings_without_vapi_key(

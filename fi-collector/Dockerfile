@@ -1,16 +1,20 @@
 # Multi-stage build: distroless runtime with no shell or package manager.
-# The build stage starts from fi-collector-base (golang + `go mod download`
-# already baked in, see Dockerfile.base) so source edits never re-download
-# modules; republish it (base-image-publish.yml) when go.mod/go.sum change,
-# then bump the tag and digest together. The runtime stage strips everything except the static commands and
-# collector config.
+# The runtime stage keeps only the static commands, the collector config and
+# the CA bundle of GO_IMAGE.
 # Conventions shared by every futureagi/* image: TESTING.md › Image conventions.
 
-# The healthcheck probe keeps the plain toolchain, whose tag floats on the
-# 1.24 minor on purpose: Go patch releases carry standard-library security
-# fixes that are compiled into the binaries. Build stages only, never shipped.
-ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.0.0@sha256:063fecad580320789034d10a1359fcac356c7dc9df553a7bc5a0dd7be3bee74c
-ARG GO_IMAGE=golang:1.24-alpine
+# Every Go stage compiles with one toolchain: GO_IMAGE, pinned by tag and
+# digest. Dockerfile.base and agentcc-gateway's two Dockerfiles use the same
+# pin, go.mod's `go` line names the same release, and GOTOOLCHAIN=local keeps
+# it, so a build never switches to another Go release. To move to a new Go
+# patch release, change all of them in one pull request
+# (deploy/tests/test_image_standards.py checks that they agree).
+# BUILD_IMAGE may instead name a published fi-collector-base (modules already
+# downloaded, see Dockerfile.base) built from this pin; a base with an older
+# Go stops at go.mod's `go` line. The toolchain is never shipped; the runtime
+# takes only GO_IMAGE's CA bundle.
+ARG GO_IMAGE=golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba
+ARG BUILD_IMAGE=${GO_IMAGE}
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
@@ -21,7 +25,13 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c8918
 FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS build
 ARG TARGETOS
 ARG TARGETARCH
+ENV GOTOOLCHAIN=local
 WORKDIR /src
+
+# Modules in their own layer, so a source edit reuses it (a no-op on a base
+# that has them already).
+COPY go.mod go.sum ./
+RUN go mod download
 
 COPY . .
 
@@ -46,7 +56,7 @@ ARG TARGETARCH
 WORKDIR /src/healthcheck
 RUN printf '%s\n' \
         '// healthcheck: HEALTHCHECK probe for images with no shell (docs.futureagi.com/docs/self-hosting/images#health-checks).' \
-        '// usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH' \
+        '// usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH' \
         '// Exits 0 when the URL answers HTTP 2xx, else 1. HEALTHCHECK_URL replaces' \
         '// the URL. -pid1 NAME: exit 0 without probing unless PID 1 runs NAME, so a' \
         '// container started with another command of the image is not unhealthy.' \
@@ -54,6 +64,7 @@ RUN printf '%s\n' \
         '' \
         'import (' \
         '    "bufio"' \
+        '    "crypto/tls"' \
         '    "net"' \
         '    "os"' \
         '    "strings"' \
@@ -73,13 +84,17 @@ RUN printf '%s\n' \
         '    if target == "" && len(args) == 1 {' \
         '        target = args[0]' \
         '    }' \
-        '    rest, ok := strings.CutPrefix(target, "http://")' \
-        '    if !ok || rest == "" {' \
-        '        fail("usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH")' \
+        '    scheme, rest, ok := strings.Cut(target, "://")' \
+        '    if !ok || rest == "" || (scheme != "http" && scheme != "https") {' \
+        '        fail("usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH")' \
         '    }' \
         '    host, path, _ := strings.Cut(rest, "/")' \
         '    if _, _, err := net.SplitHostPort(host); err != nil {' \
-        '        host = net.JoinHostPort(host, "80")' \
+        '        port := "80"' \
+        '        if scheme == "https" {' \
+        '            port = "443"' \
+        '        }' \
+        '        host = net.JoinHostPort(host, port)' \
         '    }' \
         '    conn, err := net.DialTimeout("tcp", host, 3*time.Second)' \
         '    if err != nil {' \
@@ -87,6 +102,15 @@ RUN printf '%s\n' \
         '    }' \
         '    defer conn.Close()' \
         '    _ = conn.SetDeadline(time.Now().Add(5 * time.Second))' \
+        '    if scheme == "https" {' \
+        '        // A loopback liveness probe of this container, not an identity check:' \
+        '        // the certificate names the service, not 127.0.0.1.' \
+        '        secure := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})' \
+        '        if err := secure.Handshake(); err != nil {' \
+        '            fail(err.Error())' \
+        '        }' \
+        '        conn = secure' \
+        '    }' \
         '    request := "GET /" + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: healthcheck\r\n\r\n"' \
         '    if _, err := conn.Write([]byte(request)); err != nil {' \
         '        fail(err.Error())' \
@@ -126,6 +150,8 @@ COPY --from=build /out/fi-observed-catalog-backfill /usr/local/bin/fi-observed-c
 COPY config/collector.yaml /etc/fi-collector/config.yaml
 COPY --from=build --chown=65532:65532 /out/data /var/lib/fi-collector
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck
+# The same CA bundle as agentcc-gateway, from GO_IMAGE.
+COPY --from=healthcheck /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 # OTLP/gRPC + OTLP/HTTP
 EXPOSE 4317 4318

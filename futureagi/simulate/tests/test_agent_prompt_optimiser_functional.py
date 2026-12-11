@@ -3,8 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -193,6 +196,18 @@ def hidden_fixture(organization, workspace, user):
 
 
 @pytest.fixture
+def other_org_fixture(user):
+    organization = Organization.objects.create(name="Other Organization")
+    workspace = Workspace.objects.create(
+        name="Other Organization Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    return _create_agent_prompt_optimiser_fixture(organization, workspace, "other-org")
+
+
+@pytest.fixture
 def mock_provider_logo(monkeypatch):
     monkeypatch.setattr(
         "simulate.views.agent_prompt_optimiser.get_provider_logo_url",
@@ -257,7 +272,9 @@ class TestAgentPromptOptimiserCRUD:
         listed_ids = {row["id"] for row in table}
         assert str(active_fixture.run.id) in listed_ids
         assert str(hidden_fixture.run.id) not in listed_ids
-        active_row = next(row for row in table if row["id"] == str(active_fixture.run.id))
+        active_row = next(
+            row for row in table if row["id"] == str(active_fixture.run.id)
+        )
         assert active_row["optimisation_name"] == active_fixture.run.name
         assert active_row["model"] == "gpt-4o-mini"
 
@@ -271,6 +288,50 @@ class TestAgentPromptOptimiserCRUD:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["metadata"]["total_rows"] == 0
         assert response.data["result"]["table"] == []
+
+    def test_list_counts_live_trials_without_a_query_per_row(
+        self, auth_client, active_fixture
+    ):
+        base = active_fixture.run
+
+        def list_trial_counts():
+            with CaptureQueriesContext(connection) as captured:
+                response = auth_client.get("/simulate/api/agent-prompt-optimiser/")
+            assert response.status_code == status.HTTP_200_OK
+            rows = {
+                row["id"]: row["no_of_trials"]
+                for row in response.data["result"]["table"]
+            }
+            trial_queries = sum(
+                "prompt_trial" in query["sql"] for query in captured.captured_queries
+            )
+            return rows, trial_queries
+
+        _, one_run_trial_queries = list_trial_counts()
+
+        expected = {str(base.id): 2}
+        for index, (live, deleted) in enumerate([(0, 0), (1, 1), (3, 0)]):
+            run = AgentPromptOptimiserRun.no_workspace_objects.create(
+                name=f"extra prompt optimiser {index}",
+                agent_optimiser=base.agent_optimiser,
+                agent_optimiser_run=base.agent_optimiser_run,
+                test_execution=base.test_execution,
+                optimiser_type=base.optimiser_type,
+                model=base.model,
+            )
+            for trial_number in range(live + deleted):
+                PromptTrial.no_workspace_objects.create(
+                    agent_prompt_optimiser_run=run,
+                    trial_number=trial_number,
+                    average_score=0.5,
+                    deleted=trial_number >= live,
+                )
+            expected[str(run.id)] = live
+
+        rows, many_run_trial_queries = list_trial_counts()
+
+        assert rows == expected
+        assert many_run_trial_queries == one_run_trial_queries
 
     def test_create_persists_run_scoped_to_workspace(
         self,
@@ -290,9 +351,7 @@ class TestAgentPromptOptimiserCRUD:
             id=response.data["id"]
         )
         assert created_run.test_execution_id == active_fixture.test_execution.id
-        assert (
-            created_run.test_execution.run_test.workspace_id == workspace.id
-        )
+        assert created_run.test_execution.run_test.workspace_id == workspace.id
         assert created_run.model == "gpt-4o-mini"
         assert mock_optimiser_side_effects["steps"] == [str(created_run.id)]
         assert mock_optimiser_side_effects["workflow"] == [str(created_run.id)]
@@ -324,17 +383,28 @@ class TestAgentPromptOptimiserCRUD:
         assert mock_optimiser_side_effects["steps"] == []
         assert mock_optimiser_side_effects["workflow"] == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="AgentPromptOptimiserRunCreateSerializer silently drops unknown fields; XPASSes when reject_unknown_fields is added.",
+    @pytest.mark.parametrize(
+        ("extra", "named"),
+        [
+            ({"legacy_extra": "ignore me"}, "legacy_extra"),
+            # A typo of a real field: without the check, the run would start
+            # with the default name instead of the one the caller sent.
+            ({"nmae": "Typo"}, "nmae"),
+            ({"zeta": 1, "alpha": 2}, "alpha"),
+        ],
     )
-    def test_create_ignores_unknown_body_field(
+    def test_create_rejects_unknown_body_field_before_work(
         self,
         auth_client,
         active_fixture,
         mock_optimiser_side_effects,
+        extra,
+        named,
     ):
-        payload = {**_create_payload(active_fixture.test_execution.id), "legacy_extra": "ignore me"}
+        payload = {**_create_payload(active_fixture.test_execution.id), **extra}
+        baseline_count = AgentPromptOptimiserRun.no_workspace_objects.filter(
+            test_execution=active_fixture.test_execution
+        ).count()
 
         response = auth_client.post(
             "/simulate/api/agent-prompt-optimiser/",
@@ -343,6 +413,37 @@ class TestAgentPromptOptimiserCRUD:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["result"] == f"{named}: Unknown field."
+        assert (
+            AgentPromptOptimiserRun.no_workspace_objects.filter(
+                test_execution=active_fixture.test_execution
+            ).count()
+            == baseline_count
+        )
+        assert mock_optimiser_side_effects["steps"] == []
+        assert mock_optimiser_side_effects["workflow"] == []
+
+    def test_create_names_the_invalid_configuration_key(
+        self,
+        auth_client,
+        active_fixture,
+        mock_optimiser_side_effects,
+    ):
+        payload = _create_payload(active_fixture.test_execution.id)
+        payload["configuration"] = {**payload["configuration"], "beam_sizee": 3}
+
+        response = auth_client.post(
+            "/simulate/api/agent-prompt-optimiser/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["result"] == (
+            "configuration: Unexpected keys provided for optimizer 'protegi': "
+            "beam_sizee"
+        )
+        assert mock_optimiser_side_effects["workflow"] == []
 
     def test_retrieve_returns_full_detail_body(
         self, auth_client, active_fixture, mock_provider_logo
@@ -375,16 +476,84 @@ class TestAgentPromptOptimiserCRUD:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_partial_update_persists_status_change(self, auth_client, active_fixture):
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    @pytest.mark.parametrize("source", ["hidden_fixture", "other_org_fixture"])
+    @pytest.mark.parametrize(
+        "field", ["test_execution", "agent_optimiser_run", "agent_optimiser"]
+    )
+    def test_update_preserves_run_links(
+        self, auth_client, active_fixture, request, method, source, field
+    ):
+        run = active_fixture.run
+        other_run = request.getfixturevalue(source).run
+        original_links = (
+            run.test_execution_id,
+            run.agent_optimiser_run_id,
+            run.agent_optimiser_id,
+        )
+        other_id = getattr(other_run, f"{field}_id")
+        assert other_id != getattr(run, f"{field}_id")
+        body = {field: str(other_id)}
+        if method == "put":
+            body.update(
+                optimiser_type=run.optimiser_type,
+                model=run.model,
+                configuration=run.configuration,
+            )
+
+        response = getattr(auth_client, method)(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/", body, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert (
+            run.test_execution_id,
+            run.agent_optimiser_run_id,
+            run.agent_optimiser_id,
+        ) == original_links
+
+    def test_patch_preserves_status_and_result(self, auth_client, active_fixture):
+        run = active_fixture.run
+        original_status = run.status
+        original_result = run.result
+
         response = auth_client.patch(
-            f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.FAILED},
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "result": {"history": []},
+            },
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
-        active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.FAILED
+        run.refresh_from_db()
+        assert run.status == original_status
+        assert run.result == original_result
+
+    def test_patch_saves_model_but_keeps_status_and_execution(
+        self, auth_client, active_fixture, hidden_fixture
+    ):
+        run = active_fixture.run
+        original_status = run.status
+        original_execution_id = run.test_execution_id
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "model": "sample-model",
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "test_execution": str(hidden_fixture.test_execution.id),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert run.model == "sample-model"
+        assert run.status == original_status
+        assert run.test_execution_id == original_execution_id
 
     def test_update_missing_run_returns_404(self, auth_client):
         response = auth_client.patch(
@@ -416,29 +585,29 @@ class TestAgentPromptOptimiserCRUD:
         hidden_fixture.run.refresh_from_db()
         assert hidden_fixture.run.status == original_status
 
-    def test_patch_partial_update_changes_only_specified_field(
-        self, auth_client, active_fixture
-    ):
-        original_name = active_fixture.run.name
-        original_model = active_fixture.run.model
-        original_optimiser_type = active_fixture.run.optimiser_type
-        original_configuration = active_fixture.run.configuration
-        original_result = active_fixture.run.result
+    def test_patch_changes_only_the_model(self, auth_client, active_fixture):
+        run = active_fixture.run
+        original_name = run.name
+        original_status = run.status
+        original_optimiser_type = run.optimiser_type
+        original_configuration = run.configuration
+        original_result = run.result
+        assert run.model != "sample-model"
 
         response = auth_client.patch(
-            f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.COMPLETED},
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {"model": "sample-model"},
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
-        active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.COMPLETED
-        assert active_fixture.run.name == original_name
-        assert active_fixture.run.model == original_model
-        assert active_fixture.run.optimiser_type == original_optimiser_type
-        assert active_fixture.run.configuration == original_configuration
-        assert active_fixture.run.result == original_result
+        run.refresh_from_db()
+        assert run.model == "sample-model"
+        assert run.name == original_name
+        assert run.status == original_status
+        assert run.optimiser_type == original_optimiser_type
+        assert run.configuration == original_configuration
+        assert run.result == original_result
 
     def test_patch_partial_update_other_workspace_returns_404(
         self, auth_client, hidden_fixture
@@ -515,9 +684,7 @@ class TestAgentPromptOptimiserSubResources:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_graph_groups_evaluations_by_eval_config(
-        self, auth_client, active_fixture
-    ):
+    def test_graph_groups_evaluations_by_eval_config(self, auth_client, active_fixture):
         response = auth_client.get(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/graph/"
         )
@@ -562,9 +729,7 @@ class TestAgentPromptOptimiserTrialRoutes:
         assert result["trial_name"] == "Trial 1"
         assert result["optimisation_name"] == active_fixture.run.name
 
-    def test_trial_prompt_unknown_trial_returns_400(
-        self, auth_client, active_fixture
-    ):
+    def test_trial_prompt_unknown_trial_returns_400(self, auth_client, active_fixture):
         # Product returns 400 (PROMPT_TRIAL_NOT_FOUND) rather than 404 for unknown trials.
         response = auth_client.get(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/"
@@ -573,9 +738,7 @@ class TestAgentPromptOptimiserTrialRoutes:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_trial_prompt_cross_tenant_returns_404(
-        self, auth_client, hidden_fixture
-    ):
+    def test_trial_prompt_cross_tenant_returns_404(self, auth_client, hidden_fixture):
         response = auth_client.get(
             f"/simulate/api/agent-prompt-optimiser/{hidden_fixture.run.id}/"
             f"trial/{hidden_fixture.trial.id}/prompt/"
@@ -583,9 +746,7 @@ class TestAgentPromptOptimiserTrialRoutes:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_trial_evaluations_returns_scored_rows(
-        self, auth_client, active_fixture
-    ):
+    def test_trial_evaluations_returns_scored_rows(self, auth_client, active_fixture):
         response = auth_client.get(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/"
             f"trial/{active_fixture.trial.id}/evaluations/"
@@ -619,9 +780,7 @@ class TestAgentPromptOptimiserTrialRoutes:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_trial_scenarios_returns_trial_item_rows(
-        self, auth_client, active_fixture
-    ):
+    def test_trial_scenarios_returns_trial_item_rows(self, auth_client, active_fixture):
         response = auth_client.get(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/"
             f"trial/{active_fixture.trial.id}/scenarios/"

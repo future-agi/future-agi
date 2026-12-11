@@ -1,6 +1,16 @@
 import { useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  simulateV3CallExecutionWorkers,
+  simulateV3TestExecutionTrialRoutes,
+} from "src/generated/api-contracts/api";
+import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import useKpis from "src/hooks/useKpis";
 import { extractKpis } from "src/sections/test-detail/common";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
@@ -10,7 +20,9 @@ import {
   runColor,
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import { scenarioCountsOf } from "./runs";
 
 /**
  * The run/execution DETAIL data source.
@@ -24,7 +36,7 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @typedef {Object} RunIdentity
  * @property {string} id            The execution id.
  * @property {string} executionId   Same as `id` (routing convenience).
- * @property {number} ordinal       "Run N" — stamped from newest-first order.
+ * @property {?number} ordinal      "Run N" — stamped from newest-first order; null on check runs.
  * @property {string} letter        `String(ordinal)`; the identity-chip glyph.
  * @property {string} color         Ordinal-keyed identity colour (hex).
  * @property {?string} name         The environment name (from `envName` opt).
@@ -36,6 +48,8 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @property {?string} executionStatus  The execution's own status
  *                                   (`completed`, `evaluating`, …).
  * @property {string} runState      Execution lifecycle shared with the runs list.
+ * @property {?{id: string, label: string, source_execution_id?: ?string}} fixRun  The fix that started this
+ *                                   check run; null on the user's own runs.
  */
 
 /**
@@ -46,14 +60,15 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @property {?number} completed    `kpis.completed_calls`, both modalities;
  *                                  null while the KPIs haven't loaded or the
  *                                  field is absent — never 0, never `total`.
- * @property {number} passRate      0–100; `performance-summary.pass_rate` when
- *                                  present, else derived `passed/total`.
+ * @property {?number} passRate     0–100 from the run's row; null when unscored.
  * @property {?number} durationS    Total wall-clock seconds (`total_duration`).
  * @property {?number} avgDurationMs Mean per-call duration in ms (derived).
  * @property {?number} avgScore     `kpis.avg_score` (0–100), null if absent.
  * @property {?number} csat         `kpis.avg_csat_score`, null if absent.
  * @property {?number} avgTurnCount `kpis.avg_turn_count`, null if absent.
  * @property {?number} connectedPct `kpis.calls_connected_percentage`.
+ * @property {?number} connected    Calls that connected (`execution.connected_calls`),
+ *                                  the count Debug failures needs; null if absent.
  * @property {?string} agentType    `kpis.agent_type` ("voice"|"text") — the
  *                                  run-level voice-vs-chat signal the call drawer
  *                                  falls back to when a row omits its own type.
@@ -76,12 +91,14 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  */
 export function buildRunIdentity(row, envName = null) {
   if (!row) return null;
+  const ordinal = row.ordinal ?? null;
   return {
     id: row.id,
     executionId: row.executionId,
-    ordinal: row.ordinal,
-    letter: String(row.ordinal),
-    color: runColor(row.ordinal),
+    ordinal,
+    runNumber: row.runNumber ?? row.run_number ?? ordinal,
+    letter: ordinal != null ? String(ordinal) : "R",
+    color: runColor(ordinal ?? 1),
     name: envName,
     agentVersion: row.agentVersion ?? null,
     startedAt: row.startedAt ?? null,
@@ -98,11 +115,10 @@ export function buildRunIdentity(row, envName = null) {
  * summary payloads, falling back to the executions row for the call counts.
  * Pure.
  * @param {?Object} kpis The `test-executions/{id}/kpis/` payload.
- * @param {?Object} perf The `…/performance-summary/` payload.
  * @param {?Object} row  The mapped executions row (count fallback).
  * @returns {RunStats}
  */
-export function buildRunStats(kpis, perf, row) {
+export function buildRunStats(kpis, row) {
   const total = row?.hasOutcomes
     ? row.total
     : kpis?.total_calls ?? row?.total ?? 0;
@@ -110,14 +126,9 @@ export function buildRunStats(kpis, perf, row) {
     ? row.failed
     : kpis?.failed_calls ?? row?.failed ?? 0;
   const passed = row?.hasOutcomes ? row.passed : Math.max(total - failed, 0);
+  const measured = row?.hasOutcomes ? row.scored : total;
 
-  const perfRate = perf?.test_run_performance_metrics?.pass_rate;
-  const passRate =
-    row?.hasOutcomes || typeof perfRate !== "number"
-      ? total
-        ? Math.round((passed / total) * 100)
-        : 0
-      : Math.round(perfRate);
+  const passRate = row ? row.passRate : null;
 
   // `completed_calls` is its own KPI field for both modalities — not the chat
   // branch's `connected_calls` (voice's `connected_voice_calls` uses a
@@ -154,7 +165,7 @@ export function buildRunStats(kpis, perf, row) {
     tokens: null,
     cost: null,
     scores: { ...evalMetrics },
-    measured: row?.hasOutcomes ? passed + failed : total,
+    measured,
     unmeasured: row?.hasOutcomes ? Math.max(total - passed - failed, 0) : 0,
     flaky: 0,
     dropped: 0,
@@ -167,7 +178,8 @@ export function buildRunStats(kpis, perf, row) {
  * @param {string} runTestId   The run-test id (owns the executions list).
  * @param {string} executionId The execution row to detail.
  * @param {{ envName?: string, callsShown?: boolean }} [opts]  `callsShown`:
- *   the calls table is (or is about to be) mounted and feeds this read.
+ *   the calls table is (or is about to be) mounted, counts the whole run and
+ *   feeds this read.
  * @returns {{ identity: ?RunIdentity, stats: RunStats, isLoading: boolean }}
  */
 export function useRunDetail(
@@ -184,56 +196,154 @@ export function useRunDetail(
       const current = queryClient.getQueryData(runSummaryKey(executionId));
       return current?.requestedAt > data.requestedAt ? current : data;
     },
-    // The calls table's own polls keep this fresh while it's shown.
+    // The calls table's own polls keep this fresh while it feeds it.
     enabled: !!executionId && !callsShown,
+    // Like the calls table, a finished run is read again while calls are scoring.
     refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status)
+      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
+      query.state.data?.summary?.scoring?.pending > 0
         ? 3000
         : false,
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const { data: kpis } = useKpis(executionId, {
+    enabled:
+      !!execution &&
+      !ACTIVE_EXECUTION_STATUSES.has(execution.status) &&
+      execution.connected_calls >= MIN_CONNECTED_CALLS,
+  });
+  const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
+    const ordinal = execution.ordinal ?? null;
+    const totalCalls = summary?.total ?? 0;
+    const outcomes = summary?.outcomes || {};
+    const liveCalls = (outcomes.queued ?? 0) + (outcomes.in_progress ?? 0);
+    const terminalCalls =
+      (outcomes.passed ?? 0) +
+      (outcomes.failed ?? 0) +
+      (outcomes.inconclusive ?? 0) +
+      (outcomes.no_score ?? 0) +
+      (outcomes.error ?? 0) +
+      (outcomes.cancelled ?? 0);
+    // Safety net: if every counted call has ended and none are live/in-flight,
+    // never show a stale "Queued" status or an active Stop button.
+    const allCallsEnded =
+      totalCalls > 0 && liveCalls === 0 && terminalCalls >= totalCalls;
+    const staleQueued =
+      allCallsEnded &&
+      (execution.status === "pending" || execution.status === "queued");
+    const runStateStatus = staleQueued
+      ? scoringPending
+        ? "evaluating"
+        : "completed"
+      : execution.status;
     return {
       id: execution.id,
       executionId: execution.id,
-      ordinal: execution.ordinal,
-      letter: String(execution.ordinal),
-      color: runColor(execution.ordinal),
+      ordinal,
+      runNumber: execution.run_number ?? ordinal,
+      letter: ordinal != null ? String(ordinal) : "R",
+      color: runColor(ordinal ?? 1),
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
       status:
         execution.status === "cancelling"
           ? "cancelling"
-          : ACTIVE_EXECUTION_STATUSES.has(execution.status)
-            ? "running"
-            : execution.status === "failed"
-              ? "failed"
-              : execution.status === "cancelled"
-                ? "cancelled"
-                : summary?.outcomes?.passed > 0
-                  ? "passed"
-                  : "failed",
-      runState: runStateFor(execution.status),
-      stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
+          : staleQueued
+            ? summary?.outcomes?.passed > 0
+              ? "passed"
+              : "failed"
+            : ACTIVE_EXECUTION_STATUSES.has(execution.status)
+              ? "running"
+              : execution.status === "failed"
+                ? "failed"
+                : execution.status === "cancelled"
+                  ? "cancelled"
+                  : summary?.outcomes?.passed > 0
+                    ? "passed"
+                    : "failed",
+      runState: runStateFor(
+        runStateStatus,
+        execution.stop,
+        {
+          errored: summary?.outcomes?.error ?? 0,
+          passed: summary?.outcomes?.passed ?? 0,
+          failed: summary?.outcomes?.failed ?? 0,
+          connectedCalls: execution?.connected_calls ?? 0,
+        },
+        execution.status_reason,
+      ),
+      statusReason: execution.status_reason ?? null,
+      stop: execution.stop ?? null,
+      voice: execution.agent_type === "voice",
+      stoppable:
+        !allCallsEnded && STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
+      scoringPending,
       scenarioIds: execution.selected_scenario_keys?.length
         ? execution.selected_scenario_keys
         : undefined,
       trials: execution.trials ?? 1,
+      seed: execution.seed ?? null,
       pinnedAgentVersion: execution.pinned_agent_version ?? null,
       environmentVersion: execution.environment_version ?? null,
       suiteVersion: execution.suite_version ?? null,
+      split: execution.split ?? null,
+      lockedVersion: execution.locked_version ?? null,
       agentDiffers: Boolean(execution.agent_differs),
+      // The run readiness the run started under, and the cases it held back.
+      capabilitySnapshot: execution.capability_snapshot ?? null,
+      readinessSelection: execution.readiness_selection ?? null,
+      // Said by the server when the run replayed a build without its environment's actors.
+      buildNotice: execution.build_notice ?? null,
+      // A fix's check run: `{ id, label, source_execution_id }` of the fix that started it, else null.
+      fixRun: execution.fix_run ?? null,
+      // Must-pass cases this run failed, by name.
+      mustPassFailed: Array.isArray(execution.must_pass_failed)
+        ? execution.must_pass_failed
+        : [],
+      // How far an interrupted run got and whether it can resume; null when the
+      // backend does not say.
+      resume: execution.resume
+        ? {
+            resumable: Boolean(execution.resume.resumable),
+            finished: execution.resume.finished ?? null,
+            unfinished: execution.resume.unfinished ?? null,
+            history: execution.resume.history ?? [],
+          }
+        : null,
+      // List-rate run cost summary (running, provisional or final), limit state,
+      // and late-usage adjustment; null when not applicable.
+      cost: execution.cost ?? null,
+      // Re-gradable eval changes or tool-call evaluation turned on since this
+      // run was graded; null when nothing changed or the run can't be re-graded.
+      regradeAvailable: execution.regrade_available
+        ? {
+            changedEvals: execution.regrade_available.changed_evals ?? [],
+            toolEvaluationAdded: Boolean(
+              execution.regrade_available.tool_evaluation_added,
+            ),
+            regradeCallCount:
+              execution.regrade_available.regrade_call_count ?? 0,
+            scenarioCount: execution.regrade_available.scenario_count ?? 0,
+            estimatedCredits:
+              execution.regrade_available.estimated_credits ?? null,
+          }
+        : null,
     };
-  }, [execution, envName, summary]);
+  }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
-      total: summary?.total ?? 0,
+      // The run's scenarios, as its Test runs table and chips count them; its
+      // calls from a server that only counts calls.
+      total: execution?.scenarios_total ?? summary?.total ?? 0,
+      calls: summary?.total ?? 0,
+      scenarioCounts: scenarioCountsOf(execution),
       passed: summary?.outcomes?.passed ?? 0,
       failed:
         (summary?.outcomes?.failed ?? 0) + (summary?.outcomes?.error ?? 0),
@@ -247,6 +357,8 @@ export function useRunDetail(
       csat: null,
       avgTurnCount: null,
       connectedPct: null,
+      connected: execution?.connected_calls ?? null,
+      failingCalls: kpis?.failing_calls ?? null,
       agentType: execution?.agent_type ?? null,
       tokens: summary?.tokens?.total_value ?? null,
       cost:
@@ -260,7 +372,7 @@ export function useRunDetail(
       dropped: 0,
       failedCritical: 0,
     }),
-    [execution, summary],
+    [execution, summary, kpis],
   );
 
   const isLoading = !!executionId && query.isPending;
@@ -276,7 +388,7 @@ export function useRunDetail(
  * @property {string} scenario     Scenario / task name.
  * @property {Array<{ name: string, passed: ?boolean }>} subGoalResults
  * @property {?string} persona     Simulated-user persona label.
- * @property {"queued"|"in_progress"|"passed"|"failed"|"error"|"inconclusive"} status
+ * @property {"queued"|"in_progress"|"passed"|"failed"|"error"|"cancelled"|"inconclusive"|"no_score"} status
  * @property {?string} harnessOutcomeStatus Authoritative sealed trial verdict.
  * @property {?string} executionStatus Transport lifecycle status; kept separate.
  * @property {boolean} critical    Whether the scenario is a release blocker.
@@ -389,25 +501,51 @@ function relativeTime(row, end = false) {
   return milliseconds == null ? null : milliseconds / 1000;
 }
 
+const ACTOR_OUTCOMES = {
+  committed: "Committed",
+  refused: "Refused",
+  faulted: "Failed",
+  duplicate: "Duplicate",
+  not_recorded: "Outcome not recorded",
+};
+// Null for the agent's own call.
+const worldAction = (call) =>
+  call.kind === "world_actor_action"
+    ? {
+        name: call.actor_name,
+        role: call.actor_role,
+        outcome: ACTOR_OUTCOMES[call.outcome] ?? ACTOR_OUTCOMES.not_recorded,
+      }
+    : null;
+
+/** @param {import("src/generated/api-contracts/api.schemas").SimulateRunV3FunctionCallApi[]} calls */
 export function functionCallTranscriptRows(calls = []) {
   return (Array.isArray(calls) ? calls : []).map((call, index) => {
     const duration = call.duration_ms ?? call.durationMs;
-    const heading = `Function call · ${call.name || call.function?.name || "tool"}${duration != null ? ` · ${duration}ms` : ""}`;
+    const name = call.name || call.function?.name || "tool";
+    const actor = worldAction(call);
+    const heading = actor
+      ? [actor.outcome, name].filter(Boolean).join(" · ")
+      : `Function call · ${name}${duration != null ? ` · ${duration}ms` : ""}`;
     const args = call.arguments ?? call.function?.arguments;
     const result = call.result ?? call.output;
     return {
       id: call.id || `function-call-${index}`,
-      speaker_role: "tool",
+      speaker_role: actor ? "world_actor" : "tool",
+      speaker_name: actor?.name,
+      actor_role: actor?.role,
       content: [
         heading,
         args != null ? `→ args: ${displayJson(args)}` : null,
         result != null ? `← result: ${displayJson(result)}` : null,
+        actor && call.error ? `× error: ${call.error}` : null,
       ]
         .filter(Boolean)
         .join("\n"),
       start_time_seconds: relativeTime(call),
       end_time_seconds: relativeTime(call, true),
-      tool_calls: [call],
+      tool_calls: actor ? null : [call],
+      tool_label: actor ? null : call.tool_label,
     };
   });
 }
@@ -427,7 +565,12 @@ export function callTranscript(raw) {
     const startB = b.start_time_seconds;
     if (startA == null) return startB == null ? 0 : 1;
     if (startB == null) return -1;
-    return startA - startB;
+    // The agent's tool call carries the start of the turn whose reply reports
+    // its result, so on a tie it goes first.
+    return (
+      startA - startB ||
+      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
+    );
   });
 }
 
@@ -475,12 +618,16 @@ export function withScoringStatus(evalMetrics, evaluations) {
   return merged;
 }
 
-function callEvalResult(evalId, data) {
+function callEvalResult(evalId, data, canonical) {
   if (!data || typeof data !== "object") return null;
   const norm = normalizeEvalResult(data.value, data.type);
   // An empty row is shown only when it carries a scoring status that explains
   // it; a bare `{}` (or an errored row with no value) has no cell to show.
-  if (norm.kind === "empty" && !UNSCORED_EVAL_STATUSES.has(data.status))
+  if (
+    !canonical &&
+    norm.kind === "empty" &&
+    !UNSCORED_EVAL_STATUSES.has(data.status)
+  )
     return null;
   const inertStatus =
     data.status === "pending" ||
@@ -505,11 +652,13 @@ function callEvalResult(evalId, data) {
     id: evalId,
     eval_config_id: data.id || evalId,
     name: data.name || evalId,
-    score,
-    passed,
-    reason: data.reason || "",
+    // Only infer a legacy verdict when the server omitted the field. A null
+    // score or verdict is a result in its own right, not a fallback signal.
+    score: canonical && "score" in canonical ? canonical.score : score,
+    passed: canonical && "passed" in canonical ? canonical.passed : passed,
+    reason: canonical?.reason ?? data.reason ?? "",
     output_type: data.type,
-    status: data.status,
+    status: canonical && "status" in canonical ? canonical.status : data.status,
     error: data.error === true,
     skipped: data.skipped === true || data.status === "skipped",
     template_type: data.template_type,
@@ -558,20 +707,20 @@ export function mapCallDetail(raw) {
 
   const isChat = raw.simulation_call_type === "text";
   const turns = callTranscript(raw).map((t) => ({
-    role: normalizeRole(t.speaker_role ?? t.role),
+    role: normalizeRole(t.speaker_role),
+    speakerName: t.speaker_name || "",
+    actorId: t.actor_id || "",
+    actorRole: t.actor_role || "",
+    channel: t.channel || "",
     text: messageText(t.content),
     at: t.start_time_seconds ?? null,
     toolCalls: t.tool_calls ?? null,
+    toolLabel: t.tool_label ?? null,
   }));
 
   const words = turns.reduce(
     (a, s) =>
       a + (s.text ? s.text.trim().split(/\s+/).filter(Boolean).length : 0),
-    0,
-  );
-  const toolCalls = turns.reduce(
-    (count, turn) =>
-      count + (Array.isArray(turn.toolCalls) ? turn.toolCalls.length : 0),
     0,
   );
 
@@ -583,9 +732,24 @@ export function mapCallDetail(raw) {
     raw.evaluations,
   );
   // A sub-goal check is the scenario's, not an eval: the evals tab skips it.
-  const evalResults = Object.entries(evalMetrics)
-    .filter(([, data]) => data?.kind !== "sub_goal")
-    .map(([id, data]) => callEvalResult(id, data))
+  const canonical = new Map(
+    (Array.isArray(raw.evaluations) ? raw.evaluations : [])
+      .filter((entry) => entry?.id)
+      .map((entry) => [entry.id, entry]),
+  );
+  const evalResults = [
+    ...new Set([...Object.keys(evalMetrics), ...canonical.keys()]),
+  ]
+    .filter(
+      (id) => (evalMetrics[id]?.kind ?? canonical.get(id)?.kind) !== "sub_goal",
+    )
+    .map((id) =>
+      callEvalResult(
+        id,
+        evalMetrics[id] ?? canonical.get(id),
+        canonical.get(id),
+      ),
+    )
     .filter(Boolean);
 
   return {
@@ -594,7 +758,23 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
+    persona: raw.persona ?? null,
+    // Absent without actors or faults.
+    trial_state: raw.trial_state ?? null,
+    // The attempts a rerun kept, latest first, and which attempt this call is: both counted by the server.
+    earlierAttempts: raw.earlier_attempts,
+    attemptNumber: raw.attempt_number,
+    // The World state view shows only when the call detail says actors are on.
+    actorsEnabled: raw.actors_enabled,
+    // Why the platform kept no transcript and ran none of its own evals or CSAT, in the server's words.
+    processingSkipReason: raw.processing_skipped
+      ? raw.processing_skip_reason || null
+      : null,
+    // Who took part in the call, as the server says, and whether a customer did.
+    participants: raw.participants,
+    hasCustomer: raw.has_customer,
     turns,
     stats: {
       turnCount: raw.turn_count ?? null,
@@ -605,7 +785,8 @@ export function mapCallDetail(raw) {
       // No backend field for either — GAP, MockBadged in the drawer.
       silenceS: null,
       ttfwMs: null,
-      toolCalls,
+      // Counted by the API, which leaves out hand-offs to other agents.
+      toolCalls: raw.tool_call_count,
     },
     tokens: raw.total_tokens ?? null,
     cost: raw.cost_cents != null ? raw.cost_cents / 100 : null,
@@ -614,6 +795,7 @@ export function mapCallDetail(raw) {
       raw.recordings && typeof raw.recordings === "object"
         ? raw.recordings
         : {},
+    visualEvidence: raw.visual_evidence ?? null,
     evalResults,
   };
 }
@@ -647,7 +829,16 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
         Object.values(evalMetrics).some((metric) =>
           ["pending", "running"].includes(metric?.error_localizer_status),
         );
-      return isScoring || isLocalizing ? 3000 : false;
+      const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
+        data?.status?.toLowerCase(),
+      );
+      return liveCall ||
+        isScoring ||
+        isLocalizing ||
+        data?.csat_status === "pending" ||
+        data?.scoring_status === "pending"
+        ? 3000
+        : false;
     },
   });
 }
@@ -660,6 +851,131 @@ const traceRow = (raw) => ({
   latencyMs: raw.latency_ms ?? null,
 });
 
+/**
+ * A scenario's trials in one run, lined up step by step by who asked whom (or who called which tool).
+ * @param {string} testExecutionId The run.
+ * @param {string} scenarioKey The scenario whose trials to line up.
+ * @param {boolean} [toolCalls] Also a column for each tool called.
+ * @param {?number[]} [compare] Two trial numbers to put side by side; the response's `comparison` says, row by row,
+ *   whether they went the same way.
+ */
+export function useTrialRoutes(
+  testExecutionId,
+  scenarioKey,
+  toolCalls = false,
+  compare = null,
+) {
+  return useQuery({
+    queryKey: [
+      "simulation-trial-routes-v3",
+      testExecutionId,
+      scenarioKey,
+      toolCalls,
+      compare,
+    ],
+    queryFn: async () => {
+      const response = await simulateV3TestExecutionTrialRoutes(
+        testExecutionId,
+        {
+          scenario_key: scenarioKey,
+          tool_calls: toolCalls,
+          ...(compare ? { compare: compare.join(",") } : {}),
+        },
+      );
+      return response.data;
+    },
+    enabled: !!testExecutionId && !!scenarioKey,
+    // Switching tool-call columns keeps the table on screen until the new one arrives.
+    placeholderData: keepPreviousData,
+    // The strip says nothing when it can't read them; a call drawer must not toast about it.
+    meta: { errorHandled: true },
+  });
+}
+
+// The shortest wait before reading a pending worker record again.
+export const READ_AGAIN_MIN_MS = 1000;
+
+/**
+ * How long until a pending worker record is read again; false when none is due. Never 0, which turns polling off:
+ * a `next_read_at` already past (a late answer, a clock ahead of the server's) or unreadable still reads again.
+ */
+export const readAgainDelay = (at, now = Date.now()) => {
+  if (!at) return false;
+  const wait = Date.parse(at) - now;
+  return Number.isFinite(wait)
+    ? Math.max(wait, READ_AGAIN_MIN_MS)
+    : READ_AGAIN_MIN_MS;
+};
+
+// A multi-agent call whose record is still being collected (202): the tab stays and says so until it lands.
+export const COLLECTING_WORKERS = Object.freeze({ state: "collecting" });
+
+/**
+ * Which of a multi-agent app's workers did what in one call: COLLECTING_WORKERS while its record is still being
+ * collected (202) for a version that declares participants, null when it has none (204) or is single-agent.
+ */
+export function useCallWorkers(
+  callExecutionId,
+  callStatus = null,
+  attempt = null,
+) {
+  return useQuery({
+    queryKey: [
+      "simulation-call-workers-v3",
+      callExecutionId,
+      callStatus,
+      attempt,
+    ],
+    queryFn: async () => {
+      // An earlier attempt's record, as the rerun kept it, when one is picked.
+      const response = await simulateV3CallExecutionWorkers(
+        callExecutionId,
+        attempt ? { attempt } : undefined,
+      );
+      const record = response.status === 200 ? response.data : null;
+      return {
+        record,
+        // The API says when a read still due may change this answer; the tab reads again once, then.
+        readAgainAt: response.data?.pending ? response.data.next_read_at : null,
+        // A single-agent app's call is read too: only a declared participant makes the wait worth showing.
+        participantsDeclared: response.data?.participants_declared === true,
+      };
+    },
+    select: (read) =>
+      read.record ??
+      (read.readAgainAt && read.participantsDeclared
+        ? COLLECTING_WORKERS
+        : null),
+    // A status change re-reads the same call: its record stays shown meanwhile, never another call's or attempt's.
+    // A call that is under way again after it ended was rerun in place (same id, no attempt id): a new attempt.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === callExecutionId &&
+      previousQuery?.queryKey[3] === attempt &&
+      !(
+        TRIAL_UNDER_WAY.has(callStatus) &&
+        !TRIAL_UNDER_WAY.has(previousQuery?.queryKey[2])
+      )
+        ? previous
+        : undefined,
+    enabled: !!callExecutionId,
+    retry: false,
+    // The panel says so inline; this tab must not toast about a call the user isn't looking at.
+    meta: { errorHandled: true },
+    refetchInterval: (query) =>
+      query.state.error ? false : readAgainDelay(query.state.data?.readAgainAt),
+  });
+}
+
+/**
+ * Whether a call has workers to show: false when it has no record (no Participants tab), undefined while unread.
+ * A record still being collected and a failed read both show the tab, so the panel can say which.
+ */
+export function useHasWorkers(callExecutionId, callStatus = null) {
+  const { data, isError } = useCallWorkers(callExecutionId, callStatus);
+  if (isError) return true;
+  return data === undefined ? undefined : data !== null;
+}
+
 export function useCallTraces(executionId, callExecutionId) {
   const query = useQuery({
     queryKey: ["simulation-call-traces-v3", executionId, callExecutionId],
@@ -671,6 +987,9 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
+    // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
+    // one tab only.
   });
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
@@ -680,6 +999,11 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
+    // A read in flight while this call has no successful result yet; a read after one keeps it and only fetches.
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    // Reads this call's traces again, under the same key.
+    refetch: query.refetch,
   };
 }
 

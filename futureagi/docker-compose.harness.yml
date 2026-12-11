@@ -37,12 +37,17 @@ services:
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=simulation_runner
+      # The dev LiveKit target greets on dispatch; let it speak first.
+      - SIMULATOR_CONVERSATION_DIRECTION=${SIMULATOR_CONVERSATION_DIRECTION:-agent_first}
       - TEMPORAL_ALL_QUEUES=false
       - FAST_STARTUP=${FAST_STARTUP:-true}
       # The gateway clones customer repos and drives Daytona; keep concurrency
       # modest so a single dev host is not overwhelmed by parallel sandboxes.
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_RUNNER_MAX_ACTIVITIES:-8}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_RUNNER_MAX_WORKFLOWS:-20}
+    # A Temporal worker: it can call code-executor, which is on the executor
+    # network only (see docker-compose.yml).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy

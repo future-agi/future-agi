@@ -10,6 +10,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { ShowComponent } from "src/components/show";
@@ -17,6 +18,7 @@ import { commonBorder } from "src/sections/experiment-detail/ExperimentData/Comm
 import { useAuthContext } from "src/auth/hooks";
 import { useParams } from "react-router";
 
+import { getAnnotationSaveFailure } from "../annotationSaveResult";
 import AnnotateRunDrawer from "./AnnotateRunDrawer";
 import { useAnnotationsColumnDefs } from "./CompareHelper";
 
@@ -125,9 +127,17 @@ const RunAnnotations = ({ traceData }) => {
   };
 
   const { mutate: addAnnotationValues } = useMutation({
+    // onError reports the failure; skip the app-level MutationCache toast.
+    meta: { errorHandled: true },
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValues(), data),
-    onSuccess: () => {
+    onSuccess: (response) => {
+      const failure = getAnnotationSaveFailure(response, labelsData);
+      if (failure) {
+        enqueueSnackbar(failure.message, { variant: failure.variant });
+        refetchAnnotationValues();
+        return;
+      }
       enqueueSnackbar(
         `Annotations has been added for ${traceData?.projectVersionName}`,
         {
@@ -136,6 +146,9 @@ const RunAnnotations = ({ traceData }) => {
       );
       setOpen(false);
       refetchAnnotationValues();
+    },
+    onError: () => {
+      enqueueSnackbar("Failed to save annotation", { variant: "error" });
     },
   });
 
@@ -168,7 +181,7 @@ const RunAnnotations = ({ traceData }) => {
           borderColor: commonBorder.borderColor,
         }}
       >
-        <Typography fontWeight={700}>
+        <Typography fontWeight={600}>
           {traceData?.projectVersionName}
         </Typography>
       </Section>
@@ -196,8 +209,8 @@ const RunAnnotations = ({ traceData }) => {
                   height: "3px",
                 },
                 "&::-webkit-scrollbar-thumb": {
-                  backgroundColor: "rgba(0, 0, 0, 0.3)",
-                  borderRadius: "3px",
+                  backgroundColor: "border.strong",
+                  borderRadius: "4px",
                 },
               }}
             >
@@ -206,16 +219,13 @@ const RunAnnotations = ({ traceData }) => {
                 variant="outlined"
                 size="small"
                 color="primary"
-                startIcon={
-                  <Iconify icon="material-symbols:new-label-outline-rounded" />
-                }
+                startIcon={<Iconify icon="solar:tag-horizontal-linear" />}
                 onClick={() => {
                   setIsAddAnnotationOpen(true);
                   trackEvent(Events.modifyAnnotationsClicked);
                 }}
                 sx={{
                   border: commonBorder.border,
-                  borderRadius: commonBorder.borderRadius,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
                 }}
@@ -228,11 +238,10 @@ const RunAnnotations = ({ traceData }) => {
                 variant="outlined"
                 size="small"
                 color="primary"
-                startIcon={<Iconify icon="ri:edit-line" />}
+                startIcon={<Iconify icon="solar:pen-linear" />}
                 onClick={() => setOpen(true)}
                 sx={{
                   border: commonBorder.border,
-                  borderRadius: commonBorder.borderRadius,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
                 }}
@@ -255,8 +264,8 @@ const RunAnnotations = ({ traceData }) => {
                   height: "6px",
                 },
                 "& ::-webkit-scrollbar-thumb": {
-                  backgroundColor: "rgba(0, 0, 0, 0.3)",
-                  borderRadius: "3px",
+                  backgroundColor: "border.strong",
+                  borderRadius: "4px",
                 },
                 "& ::-webkit-scrollbar-track": {
                   background: "transparent",
@@ -290,7 +299,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 14, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
               Labels have been created but no values added yet. Configure
               annotations or add values.
             </Typography>
@@ -311,16 +320,13 @@ const RunAnnotations = ({ traceData }) => {
                 variant="outlined"
                 size="small"
                 color="primary"
-                startIcon={
-                  <Iconify icon="material-symbols:new-label-outline-rounded" />
-                }
+                startIcon={<Iconify icon="solar:tag-horizontal-linear" />}
                 onClick={() => {
                   setIsAddAnnotationOpen(true);
                   trackEvent(Events.modifyAnnotationsClicked);
                 }}
                 sx={{
                   border: commonBorder.border,
-                  borderRadius: commonBorder.borderRadius,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
                 }}
@@ -332,11 +338,10 @@ const RunAnnotations = ({ traceData }) => {
                 variant="outlined"
                 size="small"
                 color="primary"
-                startIcon={<Iconify icon="ri:edit-line" />}
+                startIcon={<Iconify icon="solar:pen-linear" />}
                 onClick={() => setOpen(true)}
                 sx={{
                   border: commonBorder.border,
-                  borderRadius: commonBorder.borderRadius,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
                 }}
@@ -361,7 +366,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 14, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
               No Annotations have been added
             </Typography>
 
@@ -381,16 +386,13 @@ const RunAnnotations = ({ traceData }) => {
                 variant="outlined"
                 size="small"
                 color="primary"
-                startIcon={
-                  <Iconify icon="material-symbols:new-label-outline-rounded" />
-                }
+                startIcon={<Iconify icon="solar:tag-horizontal-linear" />}
                 onClick={() => {
                   setIsAddAnnotationOpen(true);
                   trackEvent(Events.modifyAnnotationsClicked);
                 }}
                 sx={{
                   border: commonBorder.border,
-                  borderRadius: commonBorder.borderRadius,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
                 }}

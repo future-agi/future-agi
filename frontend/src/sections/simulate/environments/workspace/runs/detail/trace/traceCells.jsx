@@ -7,7 +7,6 @@ import CustomTooltip from "src/components/tooltip";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
 import { TestRunExecutionStatus } from "src/sections/test-detail/common";
 
-import { BUILD_TONES } from "../../../../buildEnvironment/buildTones";
 import { SCORING_STATUS } from "../../runs.constants";
 import { isBad } from "./traceTable.constants";
 
@@ -51,13 +50,13 @@ export function MetricValue({ metric, value, suffix = "", loading = false }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.625}>
       {bad && (
-        <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: BUILD_TONES.red, flexShrink: 0 }} />
+        <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
       )}
       <Typography
         component="span"
         sx={{
           typography: "s2", fontVariantNumeric: "tabular-nums",
-          color: bad ? BUILD_TONES.red : "text.secondary",
+          color: bad ? "status.danger.fg" : "text.secondary",
           fontWeight: bad ? 600 : 400,
         }}
       >
@@ -75,7 +74,8 @@ MetricValue.propTypes = {
 
 // A single eval cell — a score heat-tint with the reason on hover. Choice evals
 // carry no numeric score, so they render their label plainly instead.
-export function Score({ result }) {
+// `adornment` (the compare table's change arrow) sits after the score.
+export function Score({ result, adornment = null }) {
   if (result?.score == null) {
     return (
       <Box sx={{ p: 2, typography: "s2", color: "text.secondary" }}>
@@ -96,17 +96,21 @@ export function Score({ result }) {
         <Typography sx={{ typography: "s2", fontWeight: "fontWeightSemiBold", fontVariantNumeric: "tabular-nums" }}>
           {Math.round(result.score * 100)}%
         </Typography>
+        {adornment && <Box sx={{ ml: 0.75, display: "flex" }}>{adornment}</Box>}
       </Box>
     </CustomTooltip>
   );
 }
-Score.propTypes = { result: PropTypes.object };
+Score.propTypes = { result: PropTypes.object, adornment: PropTypes.node };
 
 // How a scoring state that ended without a value reads in a cell, and the tip
 // to fall back on when the server sent no reason.
 const ENDED_UNSCORED = {
-  [SCORING_STATUS.FAILED]: { text: "Failed", color: BUILD_TONES.red },
-  [SCORING_STATUS.TIMED_OUT]: { text: "Timed out", color: BUILD_TONES.amber },
+  [SCORING_STATUS.FAILED]: {
+    text: "Couldn't score",
+    color: "status.warning.fg",
+  },
+  [SCORING_STATUS.TIMED_OUT]: { text: "Timed out", color: "status.warning.fg" },
   [SCORING_STATUS.SKIPPED]: { text: "Not scored", color: "text.disabled" },
 };
 
@@ -165,7 +169,11 @@ export function UnscoredEval({ result, callLive, callStatus }) {
   const status = result?.status;
   const reason = result?.reason;
   if (status === SCORING_STATUS.FAILED || status === SCORING_STATUS.ERROR) {
-    const tip = reason ? `Evaluation failed: ${reason}` : "Evaluation failed";
+    const tip = reason
+      ? /^evaluation failed\b/i.test(reason)
+        ? reason
+        : `Evaluation failed: ${reason}`
+      : "Evaluation failed";
     return (
       <EndedUnscored
         state={SCORING_STATUS.FAILED}
@@ -207,7 +215,7 @@ export function Field({ icon, label, value }) {
     // in full; the icon and label stay pinned to its first line.
     <Stack
       direction="row" alignItems="flex-start" spacing={0.75}
-      sx={{ px: 1, py: 0.5, borderRadius: 0.75, bgcolor: "background.neutral" }}
+      sx={{ px: 1, py: 0.5, borderRadius: "4px", bgcolor: "background.neutral" }}
     >
       <Iconify icon={icon} width={13} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
       <Typography noWrap sx={{ typography: "s3", color: "text.subtitle", flexShrink: 0 }}>{label}:</Typography>

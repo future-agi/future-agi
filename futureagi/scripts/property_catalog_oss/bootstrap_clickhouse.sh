@@ -40,13 +40,56 @@ fi
 [ -f "$SCHEMA_FILE" ] || { echo >&2 "missing observed catalog schema"; exit 66; }
 [ -f "$VALIDATION_FILE" ] || { echo >&2 "missing observed catalog validation"; exit 66; }
 
-clickhouse() {
-  clickhouse-client \
-    --host "${CLICKHOUSE_HOST:-clickhouse}" \
-    --port "${CLICKHOUSE_PORT:-9000}" \
-    --user "${CLICKHOUSE_USER:-default}" \
-    --password "${CLICKHOUSE_PASSWORD:-}" "$@"
+# The optional command prefix bounds the entire probe, including DNS and native
+# protocol negotiation (a socket connect timeout alone doesn't cover those).
+client() {
+  prefix=$1; shift
+  if [ "$prefix" = probe ]; then
+    set -- timeout -s KILL 4 clickhouse-client "$@"
+  else
+    set -- clickhouse-client "$@"
+  fi
+  "$@" --host "${CLICKHOUSE_HOST:-clickhouse}" --port "${CLICKHOUSE_PORT:-9000}" \
+    --user "${CLICKHOUSE_USER:-default}" --password "${CLICKHOUSE_PASSWORD:-}"
 }
+
+# The Compose health check probes HTTP on loopback, not native TCP from this
+# container. Eight probes of at most 4s plus 27s of backoff: at most 59s.
+wait_for_clickhouse() {
+  delay=1; attempt=1
+  while :; do
+    if error=$(client probe --query "SELECT 1" 2>&1); then return 0; else rc=$?; fi
+    if [ "$attempt" -eq 8 ]; then
+      printf >&2 'ClickHouse readiness failed (59s budget): SELECT 1 (exit %s)\n%s\n' "$rc" "$error"
+      return "$rc"
+    fi
+    sleep "$delay"
+    delay=$((delay * 2)); [ "$delay" -le 5 ] || delay=5
+    attempt=$((attempt + 1))
+  done
+}
+
+# Never dump argv: it carries both login and bound user passwords. For user
+# management even the server's free-text exception can contain a bound value;
+# report only its numeric error code and the unexpanded query template.
+clickhouse() {
+  case "$1" in
+    --param_password)
+      if error=$(client run "$@" 2>&1); then return 0; else rc=$?; fi
+      code=$(printf '%s\n' "$error" | sed -n 's/^Code: \([0-9][0-9]*\)\..*/\1/p')
+      printf >&2 'ClickHouse error %s (exit %s): %s\n' "${code:-unknown}" "$rc" "$4"
+      return "$rc" ;;
+  esac
+  if client run "$@"; then return 0; else rc=$?; fi
+  case "$1" in
+    --query) printf >&2 'Failed statement: %s\n' "$2" ;;
+    --param_database) cat >&2 "$VALIDATION_FILE" ;;
+    # --echo already identified the failing statement in the multiquery file.
+  esac
+  return "$rc"
+}
+
+wait_for_clickhouse
 
 # --param_* uses ClickHouse's Escaped text format, not raw bytes. Hex escapes
 # preserve quotes, backslashes, Unicode and whitespace without SQL interpolation.
@@ -58,7 +101,7 @@ if [ "$CHECK_ONLY" = false ]; then
   WRITER_PARAMETER=$(password_parameter "$WRITER_PASSWORD")
   READER_PARAMETER=$(password_parameter "$READER_PASSWORD")
   clickhouse --query "CREATE DATABASE IF NOT EXISTS \`$TARGET_DATABASE\`"
-  clickhouse --database "$TARGET_DATABASE" --multiquery < "$SCHEMA_FILE"
+  clickhouse --database "$TARGET_DATABASE" --echo --multiquery < "$SCHEMA_FILE"
 fi
 
 # Check only our new tables: historical tables and their rows remain untouched.

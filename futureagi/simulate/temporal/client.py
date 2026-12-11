@@ -5,6 +5,7 @@ Provides async-to-sync wrappers for starting test execution workflows.
 """
 
 import asyncio
+from datetime import timedelta
 
 import structlog
 from asgiref.sync import async_to_sync
@@ -291,26 +292,30 @@ async def _cancel_workflow_async(
 async def _cancel_with_retries(client, workflow_id: str, max_retries: int = 3) -> bool:
     """Cancel a workflow with retries on transient errors.
 
-    Transient errors (h2 protocol, timeout, connection reset) should be retried
-    because failing to cancel means workflows keep running and overwrite the
-    CANCELLED status in DB.
+    Transient RPC failures (UNAVAILABLE, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED,
+    ABORTED) are retried, because failing to cancel means workflows keep
+    running and overwrite the CANCELLED status in DB. Retry decisions use the
+    Temporal RPC status, never the exception message; any other error returns
+    False at once.
     """
-    last_error = None
+    from temporalio.service import RPCError, RPCStatusCode
+
+    retryable_statuses = {
+        RPCStatusCode.UNAVAILABLE,
+        RPCStatusCode.DEADLINE_EXCEEDED,
+        RPCStatusCode.RESOURCE_EXHAUSTED,
+        RPCStatusCode.ABORTED,
+    }
+    last_error: Exception | None = None
     for attempt in range(max_retries):
         try:
             handle = client.get_workflow_handle(workflow_id)
             await handle.cancel()
             logger.info(f"Cancelled workflow: {workflow_id}")
             return True
-        except Exception as e:
+        except RPCError as e:
             last_error = e
-            error_msg = str(e).lower()
-            # Transient errors worth retrying
-            # TODO: Adding raw strings for now. Need to find better and reliable mechanisms
-            is_transient = any(
-                s in error_msg
-                for s in ["timeout", "h2 protocol", "connection reset", "unavailable"]
-            )
+            is_transient = e.status in retryable_statuses
             if is_transient and attempt < max_retries - 1:
                 wait = (attempt + 1) * 2  # 2s, 4s
                 logger.warning(
@@ -321,6 +326,12 @@ async def _cancel_with_retries(client, workflow_id: str, max_retries: int = 3) -
                 continue
             # Non-transient or final attempt
             logger.warning(f"Could not cancel workflow {workflow_id}: {e}")
+            return False
+        except Exception as e:
+            last_error = e
+            logger.warning(
+                "workflow_cancel_failed", workflow_id=workflow_id, error=str(e)
+            )
             return False
 
     logger.warning(
@@ -598,6 +609,7 @@ def start_hosted_harness_gateway_workflow(
     max_infrastructure_attempts: int,
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
+    allow_completed_replay: bool = True,
 ) -> str:
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
@@ -605,6 +617,7 @@ def start_hosted_harness_gateway_workflow(
         max_infrastructure_attempts,
         initial_backoff_seconds,
         max_backoff_seconds,
+        allow_completed_replay,
     )
 
 
@@ -614,6 +627,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     max_infrastructure_attempts: int,
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
+    allow_completed_replay: bool = True,
 ) -> str:
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
@@ -638,7 +652,9 @@ async def _start_hosted_harness_gateway_workflow_async(
         ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
-        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE
+        if allow_completed_replay
+        else WorkflowIDReusePolicy.REJECT_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
     return workflow_id
@@ -654,6 +670,260 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     client = await get_client()
     handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
     await handle.signal("cancel")
+
+
+def start_evidence_reproduce_workflow(evidence_import_id: str) -> str:
+    return async_to_sync(_start_evidence_reproduce_workflow_async)(evidence_import_id)
+
+
+async def _start_evidence_reproduce_workflow_async(evidence_import_id: str) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.evidence_reproduce import EvidenceReproduceInput
+    from simulate.temporal.workflows.evidence_reproduce_workflow import (
+        EvidenceReproduceWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"evidence-reproduce-{evidence_import_id}"
+    await client.start_workflow(
+        EvidenceReproduceWorkflow.run,
+        EvidenceReproduceInput(evidence_import_id=str(evidence_import_id)),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        execution_timeout=timedelta(minutes=120),
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def start_agent_fix_issue_workflow(job_id: str) -> str:
+    return async_to_sync(_start_agent_fix_issue_workflow_async)(job_id)
+
+
+async def _start_agent_fix_issue_workflow_async(job_id: str) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.agent_fix import AgentFixIssueInput
+    from simulate.temporal.workflows.agent_fix_issue_workflow import (
+        AgentFixIssueWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"agent-fix-issue-{job_id}"
+    await client.start_workflow(
+        AgentFixIssueWorkflow.run,
+        AgentFixIssueInput(job_id=job_id),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def agent_fix_workflow_id(fix_run_id: str, segment: int = 0) -> str:
+    return (
+        f"agent-fix-{fix_run_id}-s{segment}"
+        if segment > 0
+        else f"agent-fix-{fix_run_id}"
+    )
+
+
+def start_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> str:
+    return async_to_sync(_start_agent_fix_workflow_async)(fix_run_id, segment=segment)
+
+
+async def _start_agent_fix_workflow_async(fix_run_id: str, *, segment: int = 0) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.agent_fix import AgentFixInput
+    from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = agent_fix_workflow_id(fix_run_id, segment)
+    await client.start_workflow(
+        AgentFixWorkflow.run,
+        AgentFixInput(fix_run_id=fix_run_id, segment=segment),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def start_agent_fix_verify_workflow(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
+    return async_to_sync(_start_agent_fix_verify_workflow_async)(
+        fix_run_id, needs_recheck_prepare=needs_recheck_prepare
+    )
+
+
+async def _start_agent_fix_verify_workflow_async(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
+    from datetime import timedelta
+
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.agent_fix import AgentFixVerifyInput
+    from simulate.temporal.workflows.agent_fix_verify_workflow import (
+        AgentFixVerifyWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    # Shares the agent-fix-<id> prefix so cancel_agent_fix_workflow signals it automatically.
+    workflow_id = f"agent-fix-{fix_run_id}"
+    await client.start_workflow(
+        AgentFixVerifyWorkflow.run,
+        AgentFixVerifyInput(
+            fix_run_id=fix_run_id,
+            needs_recheck_prepare=needs_recheck_prepare,
+        ),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        execution_timeout=timedelta(hours=12),
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def start_agent_version_workflow(version_id: str) -> str:
+    return async_to_sync(_start_agent_version_workflow_async)(version_id)
+
+
+async def _start_agent_version_workflow_async(version_id: str) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.agent_version import AgentVersionInput
+    from simulate.temporal.workflows.agent_version_workflow import (
+        AgentVersionWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"agent-version-{version_id}"
+    # A run already going is joined (a second Sync coalesces); a finished one is
+    # started again (a retry).
+    await client.start_workflow(
+        AgentVersionWorkflow.run,
+        AgentVersionInput(version_id=str(version_id)),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def cancel_agent_version_workflow(version_id: str) -> None:
+    """Ask a version's workflow to stop between steps; nothing when it has none."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    try:
+        async_to_sync(_cancel_agent_version_workflow_async)(version_id)
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            logger.info(
+                "agent_version_workflow_not_running", version_id=str(version_id)
+            )
+            return
+        logger.warning(
+            "agent_version_workflow_cancel_failed",
+            version_id=str(version_id),
+            exc_info=True,
+        )
+    except Exception:  # noqa: BLE001 - the discard is committed; never undo it here
+        logger.warning(
+            "agent_version_workflow_cancel_failed",
+            version_id=str(version_id),
+            exc_info=True,
+        )
+
+
+async def _cancel_agent_version_workflow_async(version_id: str) -> None:
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(f"agent-version-{version_id}")
+    await handle.signal("cancel")
+
+
+def cancel_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> None:
+    async_to_sync(_cancel_agent_fix_workflow_async)(fix_run_id, segment=segment)
+
+
+async def _cancel_agent_fix_workflow_async(
+    fix_run_id: str, *, segment: int = 0
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        await handle.signal("cancel")
+    except RPCError as exc:
+        if segment > 0 and exc.status == RPCStatusCode.NOT_FOUND:
+            fallback = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, 0))
+            await fallback.signal("cancel")
+            return
+        raise
+
+
+def signal_agent_fix_admitted(fix_run_id: str, *, segment: int = 0) -> None:
+    """Wake a queued AgentFixWorkflow immediately after slot admission."""
+    async_to_sync(_signal_agent_fix_admitted_async)(fix_run_id, segment=segment)
+
+
+async def _signal_agent_fix_admitted_async(
+    fix_run_id: str, *, segment: int = 0
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        await handle.signal("admit")
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            # Workflow has not started yet or already exited; its activity checks DB state.
+            return
+        raise
+
+
+def agent_fix_workflow_running(fix_run_id: str, *, segment: int = 0) -> bool:
+    return async_to_sync(_agent_fix_workflow_running_async)(fix_run_id, segment=segment)
+
+
+async def _agent_fix_workflow_running_async(
+    fix_run_id: str, *, segment: int = 0
+) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        description = await handle.describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return description.status == WorkflowExecutionStatus.RUNNING
 
 
 def hosted_harness_gateway_workflow_running(job_id: str) -> bool:

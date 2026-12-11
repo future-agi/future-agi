@@ -8,7 +8,6 @@ import {
   Switch,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { useSetObservability } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -20,10 +19,10 @@ import { LineSkeleton } from "./bits";
  * Observability on/off for the agent, from its observability_enabled. A
  * refused change snaps back and says why.
  */
-export default function ObservabilityToggle({ agent }) {
+export default function ObservabilityToggle({ agent, isCode = false }) {
   const [override, setOverride] = useState(null);
   const [error, setError] = useState(null);
-  const mutation = useSetObservability(agent.id);
+  const mutation = useSetObservability(agent.id, { errorHandled: true });
   // Same gate as the old agent pages: viewers can't edit a simulation agent.
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -46,16 +45,20 @@ export default function ObservabilityToggle({ agent }) {
     );
   };
 
-  const caption = checked
-    ? "Tracking this agent's calls and logs in Observe."
-    : "Turn on to track calls, monitor logs and debug this agent.";
+  const caption = isCode
+    ? checked
+      ? "Sending this agent's traces from simulation runs to Observe, prompts and replies included."
+      : "Turn on to send this agent's traces from simulation runs to Observe, prompts and replies included."
+    : checked
+      ? "Tracking this agent's calls and logs in Observe."
+      : "Turn on to track calls, monitor logs and debug this agent.";
 
   return (
     <Box
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 1.5,
+        borderRadius: "8px",
         bgcolor: "background.paper",
         overflow: "hidden",
       }}
@@ -65,7 +68,7 @@ export default function ObservabilityToggle({ agent }) {
         direction="row"
         alignItems="center"
         spacing={1}
-        sx={{ pl: 1, pr: 2, minHeight: 44 }}
+        sx={{ pl: 1, pr: 1.5, minHeight: 44 }}
       >
         <Stack
           component="label"
@@ -94,7 +97,7 @@ export default function ObservabilityToggle({ agent }) {
               />
             </span>
           </CustomTooltip>
-          <Typography sx={{ typography: "s2", fontWeight: 600, ml: 0.5 }}>
+          <Typography sx={{ typography: "s1", fontWeight: 500, ml: 0.5 }}>
             Observability
           </Typography>
         </Stack>
@@ -116,21 +119,19 @@ export default function ObservabilityToggle({ agent }) {
           alignItems="flex-start"
           spacing={1}
           sx={{
-            px: 2,
+            px: 1.5,
             py: 1,
             borderTop: "1px solid",
-            borderColor: (t) =>
-              alpha("#DC2626", t.palette.mode === "dark" ? 0.35 : 0.25),
-            bgcolor: (t) =>
-              alpha("#DC2626", t.palette.mode === "dark" ? 0.1 : 0.05),
+            borderColor: "divider",
+            bgcolor: "status.danger.bg",
           }}
         >
           <Iconify
             icon="solar:danger-circle-linear"
             width={16}
-            sx={{ color: "#DC2626", mt: 0.125, flexShrink: 0 }}
+            sx={{ color: "status.danger.fg", mt: 0.125, flexShrink: 0 }}
           />
-          <Typography sx={{ typography: "s3", color: "text.primary" }}>
+          <Typography sx={{ typography: "s2", color: "text.primary" }}>
             {error}
           </Typography>
         </Stack>
@@ -139,7 +140,10 @@ export default function ObservabilityToggle({ agent }) {
   );
 }
 
-ObservabilityToggle.propTypes = { agent: PropTypes.object.isRequired };
+ObservabilityToggle.propTypes = {
+  agent: PropTypes.object.isRequired,
+  isCode: PropTypes.bool,
+};
 
 /** The toggle's row while the agent loads: same box, label and height. */
 export function ObservabilityToggleSkeleton() {
@@ -148,7 +152,7 @@ export function ObservabilityToggleSkeleton() {
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 1.5,
+        borderRadius: "8px",
         bgcolor: "background.paper",
       }}
     >
@@ -156,7 +160,7 @@ export function ObservabilityToggleSkeleton() {
         direction="row"
         alignItems="center"
         spacing={1}
-        sx={{ pl: 1, pr: 2, minHeight: 44 }}
+        sx={{ pl: 1, pr: 1.5, minHeight: 44 }}
       >
         <Stack direction="row" alignItems="center" sx={{ flexShrink: 0 }}>
           <Skeleton
@@ -165,7 +169,7 @@ export function ObservabilityToggleSkeleton() {
             height={20}
             sx={{ mx: 0.75, borderRadius: 10 }}
           />
-          <Typography sx={{ typography: "s2", fontWeight: 600, ml: 0.5 }}>
+          <Typography sx={{ typography: "s1", fontWeight: 500, ml: 0.5 }}>
             Observability
           </Typography>
         </Stack>

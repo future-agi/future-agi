@@ -14,6 +14,7 @@ import pytest
 from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -212,9 +213,66 @@ def call_execution_te2(db, test_execution_2, scenario):
     )
 
 
+def customer_cost_breakdown(scale=1):
+    return {
+        "stt": {"duration": 60 * scale, "cost": 0.01 * scale},
+        "llm": {
+            "prompt_tokens": 100 * scale,
+            "completion_tokens": 50 * scale,
+            "cost": 0.03 * scale,
+        },
+        "tts": {"characters": 200 * scale, "cost": 0.05 * scale},
+    }
+
+
+def _actor_turn(call_execution):
+    """One actor turn on the call: who spoke it is kept beside the transcript row."""
+    from simulate.models import CallTranscriptActor
+    from simulate.models.test_execution import CallTranscript
+
+    row = CallTranscript.objects.create(
+        call_execution=call_execution,
+        speaker_role=CallTranscript.SpeakerRole.ACTOR,
+        content="Add a stop.",
+    )
+    CallTranscriptActor.objects.create(
+        transcript=row, speaker_name="Rowan", actor_id="friend"
+    )
+
+
+def _snapshot_actor_turns(call_execution):
+    from simulate.models import CallTranscriptActor
+
+    snapshot = CallExecutionSnapshot.objects.get(call_execution=call_execution)
+    return [
+        (one["speaker_role"], one.get("speaker_name"), one.get("actor_id"))
+        for one in snapshot.transcripts
+        if one["speaker_role"] == "actor"
+    ], CallTranscriptActor.objects.filter(
+        transcript__call_execution=call_execution
+    ).exists()
+
+
 # ============================================================================
 # CallExecutionRerunView Tests (existing endpoint)
 # ============================================================================
+
+
+def _attempt_keys():
+    from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+    from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
+
+    return {
+        TRIAL_STATE_KEY: {"state_changes": [{"who": "agent", "committed": 1}]},
+        WORLD_ACTIONS_KEY: [{"actor_id": "a1", "action": "approve"}],
+        "hosted_harness_receipt": {"sub_goals": [{"name": "s", "passed": True}]},
+    }
+
+
+def _with_attempt_keys(call):
+    CallExecution.objects.filter(id=call.id).update(
+        call_metadata={**(call.call_metadata or {}), **_attempt_keys()}
+    )
 
 
 @pytest.mark.integration
@@ -285,6 +343,60 @@ class TestCallExecutionRerunView:
         assert data["success_count"] == 1
         assert str(call_execution.id) in data["successful_reruns"]
 
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_keeps_the_attempt_s_trial_and_receipt(
+        self, mock_rerun, auth_client, test_execution, call_execution
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        _with_attempt_keys(call_execution)
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "eval_only", "call_execution_ids": [str(call_execution.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        # Re-scoring the same attempt: its trial, world actions and receipt stay on the call.
+        for key, value in _attempt_keys().items():
+            assert call_execution.call_metadata[key] == value
+
+    @pytest.mark.parametrize("chosen", ["select_all", "one_row"])
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_keeps_the_harness_sub_goal_results(
+        self, mock_rerun, chosen, auth_client, test_execution, call_execution
+    ):
+        # The harness's own sub-goal verdicts share `eval_outputs` with the platform evals; only the
+        # platform evals are re-run, so only theirs may be cleared.
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "refund_outcome_communicated",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
+
+        # The whole run, or one row picked in the chats table: the same view, the same rule.
+        picked = (
+            {"select_all": True}
+            if chosen == "select_all"
+            else {"call_execution_ids": [str(call_execution.id)]}
+        )
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "eval_only", **picked},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs["h1"] == harness
+        assert "p1" not in call_execution.eval_outputs
+
     @patch(
         "simulate.temporal.client.rerun_call_executions",
         side_effect=TimeoutError("temporal dispatch timed out"),
@@ -351,6 +463,23 @@ class TestCallExecutionRerunView:
         assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
 
     @pytest.mark.requires_ee
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_rerun_call_and_eval_keeps_who_spoke_each_actor_turn(
+        self, mock_rerun, auth_client, test_execution, call_execution
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        _actor_turn(call_execution)
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        turns, left_behind = _snapshot_actor_turns(call_execution)
+        assert turns == [("actor", "Rowan", "friend")]
+        assert not left_behind
+
+    @pytest.mark.requires_ee
     @override_settings(HARNESS_PROVIDER="sandbox")
     @patch(
         "simulate.services.harness_credentials.credentials_for_rerun",
@@ -410,9 +539,7 @@ class TestCallExecutionRerunView:
         rerun_saved_job.assert_called_once_with(
             str(job_id),
             {
-                "environment_values": {
-                    "LIVEKIT_URL": "wss://example.invalid"
-                },
+                "environment_values": {"LIVEKIT_URL": "wss://example.invalid"},
                 "secret_refs": {},
                 "only": [],
             },
@@ -466,9 +593,7 @@ class TestRerunParallelismAdmission:
         HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
         ALK_DAYTONA_DOCKERFILE="",
     )
-    def test_saved_w4_job_reruns_at_w1_when_flag_off(
-        self, db, organization, workspace
-    ):
+    def test_saved_w4_job_reruns_at_w1_when_flag_off(self, db, organization, workspace):
         from simulate.services.hosted_harness import register_attempt
 
         job = self._saved_w4_job(organization, workspace)
@@ -750,6 +875,17 @@ class TestTestExecutionRerunView:
     ):
         """Test eval_only rerun with select_all=True across multiple test executions."""
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "order_inspected",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
         url = self.URL_TEMPLATE.format(run_test.id)
         response = auth_client.post(
             url,
@@ -764,6 +900,9 @@ class TestTestExecutionRerunView:
         assert data["overall_success_count"] == 3  # 2 from te1 + 1 from te2
         assert data["overall_failure_count"] == 0
         assert len(data["results"]) == 2
+        # Only the platform evals are re-run: the harness's own sub-goal result stays.
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {"h1": harness}
 
         # Verify rerun_call_executions was called for each test execution
         assert mock_rerun.call_count == 2
@@ -922,6 +1061,176 @@ class TestTestExecutionRerunView:
         test_execution_2.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
         assert test_execution_2.status == TestExecution.ExecutionStatus.RUNNING
+
+    @pytest.mark.requires_ee
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_bulk_rerun_call_and_eval_snapshots_each_calls_customer_costs(
+        self,
+        mock_rerun,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        test_execution_2,
+        call_execution_te2,
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        calls = (call_execution, call_execution_te2)
+        for index, call in enumerate(calls, start=1):
+            call.customer_cost_cents = 9 * index
+            call.customer_cost_breakdown = customer_cost_breakdown(index)
+            call.save(update_fields=["customer_cost_cents", "customer_cost_breakdown"])
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(run_test.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["overall_success_count"] == len(calls)
+        for index, call in enumerate(calls, start=1):
+            call.refresh_from_db()
+            assert call.customer_cost_cents is None
+            assert call.customer_cost_breakdown is None
+            snapshot = CallExecutionSnapshot.objects.get(call_execution=call)
+            assert snapshot.customer_cost_cents == 9 * index
+            assert snapshot.customer_cost_breakdown == customer_cost_breakdown(index)
+
+    @pytest.mark.requires_ee
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_bulk_rerun_call_and_eval_keeps_who_spoke_each_actor_turn(
+        self, mock_rerun, auth_client, run_test, test_execution, call_execution
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        _actor_turn(call_execution)
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.post(
+                self.URL_TEMPLATE.format(run_test.id),
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        # The calls are written back under a row lock, so a concurrent metadata write is not lost.
+        assert any(
+            "FOR UPDATE" in one["sql"] and '"simulate_call_execution"' in one["sql"]
+            for one in queries.captured_queries
+        )
+        turns, left_behind = _snapshot_actor_turns(call_execution)
+        assert turns == [("actor", "Rowan", "friend")]
+        assert not left_behind
+        # The bulk path keeps the closed attempt's record on the call too, by its snapshot's id.
+        from simulate.services.harness_worker_states import ATTEMPTS_KEY
+
+        call_execution.refresh_from_db()
+        snapshot = CallExecutionSnapshot.objects.get(call_execution=call_execution)
+        assert list(call_execution.call_metadata[ATTEMPTS_KEY]) == [str(snapshot.id)]
+
+    @pytest.mark.requires_ee
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_a_bulk_rerun_starts_each_new_attempt_without_the_earlier_worker_record(
+        self,
+        mock_rerun,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        test_execution_2,
+        call_execution_te2,
+    ):
+        from simulate.services.harness_worker_states import ATTEMPTS_KEY
+        from simulate.services.harness_worker_timeline import worker_timeline
+        from simulate.services.harness_workers import READ_KEY, WORKERS_KEY
+        from simulate.tests.test_harness_workers import DECLARED, RUN, SPANS
+
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        calls = (call_execution, call_execution_te2)
+        timeline = worker_timeline(SPANS, DECLARED, run_key=RUN)
+        for index, call in enumerate(calls):
+            # Each call's own record: its workers carry the call's index in their names.
+            record = {
+                **timeline,
+                "workers": [
+                    {**one, "name": f"{one['name']}-{index}"}
+                    for one in timeline["workers"]
+                ],
+                "collected_at": "2026-11-17T09:00:00+00:00",
+            }
+            CallExecution.objects.filter(id=call.id).update(
+                call_metadata={
+                    **(call.call_metadata or {}),
+                    **_attempt_keys(),
+                    WORKERS_KEY: record,
+                    READ_KEY: {"at": "2026-11-17T09:00:00+00:00", "failed": False},
+                }
+            )
+
+        from simulate.views import run_test as run_test_view
+
+        snapshot_of = run_test_view.call_snapshot
+
+        def snapshot_then_written(call):
+            # A worker read lands on the row after the rerun loaded it.
+            CallExecution.objects.filter(id=call.id).update(
+                call_metadata={**(call.call_metadata or {}), "written_meanwhile": True}
+            )
+            return snapshot_of(call)
+
+        with patch.object(run_test_view, "call_snapshot", snapshot_then_written):
+            response = auth_client.post(
+                self.URL_TEMPLATE.format(run_test.id),
+                {"rerun_type": "call_and_eval", "select_all": True},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+
+        for index, call in enumerate(calls):
+            call.refresh_from_db()
+            assert call.call_metadata["written_meanwhile"] is True
+            # The new attempt starts with none of the earlier attempt's own keys.
+            assert not {WORKERS_KEY, READ_KEY, *_attempt_keys()} & set(
+                call.call_metadata
+            )
+            url = f"/simulate/v3/call-executions/{call.id}/workers/"
+            # The new attempt has not ended: no record yet, never the earlier attempt's.
+            assert auth_client.get(url).status_code == status.HTTP_204_NO_CONTENT
+            snapshot = CallExecutionSnapshot.objects.get(call_execution=call)
+            earlier = auth_client.get(url, {"attempt": str(snapshot.id)})
+            assert earlier.status_code == status.HTTP_200_OK, earlier.content
+            assert {one["name"] for one in earlier.json()["workers"]} == {
+                f"{one['name']}-{index}" for one in timeline["workers"]
+            }
+            # The earlier attempt keeps its trial for its own World view, and its receipt's sub-goals.
+            detail = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+            [attempt] = detail.get("result", detail)["earlier_attempts"]
+            assert attempt["trial_state"]["state_changes"][0]["who"] == "agent"
+            kept = call.call_metadata[ATTEMPTS_KEY][str(snapshot.id)]
+            assert (
+                kept["hosted_harness_receipt"]
+                == _attempt_keys()["hosted_harness_receipt"]
+            )
+
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_a_bulk_evals_only_rerun_keeps_the_attempt_s_trial_and_receipt(
+        self, mock_rerun, auth_client, run_test, test_execution, call_execution
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        _with_attempt_keys(call_execution)
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(run_test.id),
+            {"rerun_type": "eval_only", "test_execution_ids": [str(test_execution.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        for key, value in _attempt_keys().items():
+            assert call_execution.call_metadata[key] == value
 
     def test_rerun_missing_params(self, auth_client, run_test):
         """Test rerun with neither select_all nor test_execution_ids."""
@@ -1218,6 +1527,8 @@ class TestTestExecutionRuntimeContracts:
             "message": "Cancellation initiated",
             "test_execution_id": str(test_execution.id),
         }
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.save(update_fields=["status"])
         url = f"/simulate/test-executions/{test_execution.id}/cancel/"
 
         response = auth_client.post(url, {}, format="json")
@@ -1401,6 +1712,77 @@ class TestTestExecutionRuntimeContracts:
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.CANCELLING
 
+    @pytest.mark.parametrize(
+        "finished",
+        [
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.FAILED,
+            TestExecution.ExecutionStatus.CANCELLED,
+        ],
+    )
+    @patch("simulate.views.run_test.TestExecutor")
+    def test_stopping_a_finished_run_keeps_its_outcome(
+        self, mock_test_executor, finished, auth_client, test_execution
+    ):
+        completed_at = timezone.now() - timedelta(hours=1)
+        test_execution.status = finished
+        test_execution.completed_at = completed_at
+        test_execution.save(update_fields=["status", "completed_at"])
+
+        response = auth_client.post(
+            f"/simulate/test-executions/{test_execution.id}/cancel/",
+            {},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.data["message"] == "This run has already finished."
+        mock_test_executor.assert_not_called()
+        test_execution.refresh_from_db()
+        assert test_execution.status == finished
+        assert test_execution.completed_at == completed_at
+
+    def test_a_run_that_finishes_while_it_is_stopped_keeps_its_outcome(
+        self, test_execution
+    ):
+        """The stop was accepted, then the run completed before the stop's
+        final write: the completed outcome and its time stay."""
+        from simulate.services.test_executor import TestExecutor
+
+        completed_at = timezone.now() - timedelta(minutes=1)
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.completed_at = completed_at
+        test_execution.save(update_fields=["status", "completed_at"])
+
+        result = TestExecutor(initialize_voice_service=False).cancel_test(
+            test_execution_id=str(test_execution.id)
+        )
+
+        assert result["success"] is True
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        assert test_execution.completed_at == completed_at
+
+    def test_stopping_a_running_run_ends_it_cancelled(self, test_execution):
+        from simulate.services.test_executor import TestExecutor
+
+        test_execution.status = TestExecution.ExecutionStatus.CANCELLING
+        test_execution.completed_at = None
+        test_execution.picked_up_by_executor = True
+        test_execution.save(
+            update_fields=["status", "completed_at", "picked_up_by_executor"]
+        )
+
+        result = TestExecutor(initialize_voice_service=False).cancel_test(
+            test_execution_id=str(test_execution.id)
+        )
+
+        assert result["success"] is True
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+        assert test_execution.completed_at is not None
+        assert test_execution.picked_up_by_executor is False
+
     def test_eval_summary_refresh_rejects_unknown_fields(
         self, auth_client, test_execution
     ):
@@ -1422,7 +1804,7 @@ class TestTestExecutionRuntimeContracts:
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_summary_refresh_tolerates_dispatch_failure(
+    def test_eval_summary_refresh_that_cannot_queue_says_so(
         self, mock_apply_async, auth_client, test_execution
     ):
         url = (
@@ -1432,10 +1814,12 @@ class TestTestExecutionRuntimeContracts:
 
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
         test_execution.refresh_from_db()
         assert (
             test_execution.eval_explanation_summary_status
@@ -1586,7 +1970,9 @@ class TestTestExecutionRuntimeContracts:
             config={},
             mapping={"output": "transcript"},
         )
-        counts = queue_eval_for_finished_calls(test_execution, added)
+        counts = queue_eval_for_finished_calls(
+            test_execution, added, keep_replaced=True
+        )
         assert counts["queued"] == (1 if eval_completed_before else 0)
         assert counts["skipped_pending"] == (0 if eval_completed_before else 1)
 
@@ -2349,7 +2735,6 @@ class TestTestExecutionRuntimeContracts:
             execution.refresh_from_db()
             assert execution.status == TestExecution.ExecutionStatus.COMPLETED
 
-
     def _suite_eval_on_a_finished_harness_run(self, run_test, test_execution):
         self._hosted_job_for(test_execution, HostedHarnessJob.State.COMPLETED)
         template = EvalTemplate.objects.create(
@@ -2733,19 +3118,17 @@ class TestTestExecutionDeleteView:
 class TestEvalExplanationSummaryRefreshView:
     """Tests for POST /simulate/test-executions/<uuid>/eval-explanation-summary/refresh/"""
 
-    URL_TEMPLATE = (
-        "/simulate/test-executions/{}/eval-explanation-summary/refresh/"
-    )
+    URL_TEMPLATE = "/simulate/test-executions/{}/eval-explanation-summary/refresh/"
 
     @patch(
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_explanation_refresh_marks_failed_when_dispatch_fails(
+    def test_eval_explanation_refresh_that_cannot_queue_keeps_the_summary_it_had(
         self, mock_apply_async, auth_client, test_execution
     ):
-        # Seed a terminal state so we can prove the view moved it off COMPLETED
-        # and did not leave it stuck mid-refresh when dispatch blew up.
+        # A current summary stays current when the refresh could not be
+        # queued; it is never left running with no job behind it.
         test_execution.eval_explanation_summary_status = (
             EvalExplanationSummaryStatus.COMPLETED
         )
@@ -2754,22 +3137,18 @@ class TestEvalExplanationSummaryRefreshView:
         url = self.URL_TEMPLATE.format(test_execution.id)
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
 
         test_execution.refresh_from_db()
-        # Should be PENDING or FAILED; must not be stuck in a live state like
-        # RUNNING or lie about COMPLETED.
-        assert test_execution.eval_explanation_summary_status in {
-            EvalExplanationSummaryStatus.PENDING,
-            EvalExplanationSummaryStatus.FAILED,
-        }
-        assert test_execution.eval_explanation_summary_status not in {
-            EvalExplanationSummaryStatus.RUNNING,
-            EvalExplanationSummaryStatus.COMPLETED,
-        }
+        assert (
+            test_execution.eval_explanation_summary_status
+            == EvalExplanationSummaryStatus.COMPLETED
+        )
 
 
 @pytest.mark.integration
@@ -2777,12 +3156,19 @@ class TestEvalExplanationSummaryRefreshView:
 class TestOptimiserAnalysisRefreshView:
     URL_TEMPLATE = "/simulate/test-executions/{}/optimiser-analysis/refresh/"
 
+    # A one-call run: let it past Debug failures' rule, which
+    # test_optimiser_analysis_refusals.py covers.
+    @patch(
+        "tracer.services.simulation_investigation.debug_failures_refusal",
+        return_value=None,
+    )
     @patch("simulate.utils.agent_optimiser.prepare_simulation_analysis_input")
     @patch("simulate.tasks.agent_optimiser_tasks.execute_optimiser_run")
     def test_optimiser_analysis_refresh_marks_failed_when_dispatch_fails(
         self,
         mock_task,
         mock_prepare,
+        _mock_rule,
         auth_client,
         test_execution,
         call_execution,
@@ -2798,7 +3184,10 @@ class TestOptimiserAnalysisRefreshView:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["status"] is True
-        assert response.data["result"]["status"] == AgentOptimiserRun.OptimiserStatus.FAILED
+        assert (
+            response.data["result"]["status"]
+            == AgentOptimiserRun.OptimiserStatus.FAILED
+        )
         mock_task.delay.assert_called_once()
 
         run = AgentOptimiserRun.objects.order_by("-created_at").first()
@@ -2810,3 +3199,229 @@ class TestOptimiserAnalysisRefreshView:
 
 
 # ============================================================================
+
+
+# ============================================================================
+# An eval-only rerun whose dispatch fails puts back only what nothing replaced
+# ============================================================================
+
+# A verdict the rerun's own job stored for the call: the dispatch can fail after the job runner already took the job
+# (a timeout on the reply), and the job then grades the call before, or while, the request puts the old slots back.
+LANDED = {"score": 0.4, "output": "graded by the job the failed dispatch started"}
+
+
+def _eval_only_rerun_of(route, run_test, test_execution, call_execution):
+    """The URL and body of an eval-only rerun of one call, by the chosen-calls or the whole-runs route."""
+    if route == "chosen-calls":
+        return (
+            f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+            {"rerun_type": "eval_only", "call_execution_ids": [str(call_execution.id)]},
+        )
+    return (
+        f"/simulate/run-tests/{run_test.id}/rerun-test-executions/",
+        {"rerun_type": "eval_only", "test_execution_ids": [str(test_execution.id)]},
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_a_verdict_the_job_stored_before_the_dispatch_failed_is_not_put_back_over(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    def job_lands_then_reply_times_out(**_kwargs):
+        CallExecution.objects.filter(id=call_execution.id).update(
+            eval_outputs={"eval1": LANDED}
+        )
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=job_lands_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": LANDED}
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_the_put_back_reads_the_calls_verdicts_under_their_lock(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as queries:
+        dispatched_at = []
+
+        def reply_times_out(**_kwargs):
+            dispatched_at.append(len(queries.captured_queries))
+            raise TimeoutError("temporal dispatch timed out")
+
+        url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=reply_times_out,
+        ):
+            response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    [start] = dispatched_at
+    locked_after_the_dispatch = [
+        query["sql"]
+        for query in queries.captured_queries[start:]
+        if 'FROM "simulate_call_execution"' in query["sql"]
+        and '"simulate_call_execution"."eval_outputs"' in query["sql"]
+        and "FOR UPDATE" in query["sql"]
+    ]
+    assert locked_after_the_dispatch
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_a_placeholder_another_request_put_in_an_emptied_slot_stays_with_its_flags(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    def another_request_queues_then_reply_times_out(**_kwargs):
+        call = CallExecution.objects.get(id=call_execution.id)
+        # What every placeholder writer writes in one go: the slot pending, the call started and not complete.
+        call.eval_outputs = {"eval1": {"status": "pending"}}
+        call.call_metadata = {
+            **call.call_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+        }
+        call.save(update_fields=["eval_outputs", "call_metadata"])
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=another_request_queues_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"status": "pending"}}
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is False
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_tool_outputs_written_after_the_rerun_began_are_not_written_back(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    call_execution.tool_outputs = {"lookup": {"score": 0.2}}
+    call_execution.save(update_fields=["tool_outputs"])
+    fresh = {"lookup": {"score": 1.0, "output": "the tool evaluation's own"}}
+
+    def tool_evaluation_writes_then_reply_times_out(**_kwargs):
+        CallExecution.objects.filter(id=call_execution.id).update(tool_outputs=fresh)
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=tool_evaluation_writes_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == fresh
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_when_nothing_touched_the_call_every_emptied_slot_gets_its_row_back(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    harness = {"source": "harness", "score": 1.0, "output": "sub-goal met"}
+    before = {"eval1": {"score": 0.9}, "eval2": {"score": 0.1}, "h1": harness}
+    call_execution.eval_outputs = before
+    call_execution.save(update_fields=["eval_outputs"])
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=TimeoutError("temporal dispatch timed out"),
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == before
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_put_back_waits_for_a_writer_holding_the_call_and_keeps_its_verdict(
+    call_execution,
+):
+    import threading
+
+    from django.db import connection, transaction
+
+    from simulate.services.call_rerun import restore_eval_only_rerun_state
+
+    # The call as an eval-only rerun leaves it: its platform slot emptied, the old row in the snapshot.
+    CallExecutionSnapshot.objects.create(
+        call_execution=call_execution,
+        rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+        eval_outputs={"eval1": {"score": 0.9}},
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(eval_outputs={})
+    holding, release, put_back_done = (threading.Event() for _ in range(3))
+
+    def writer():
+        # A grading that holds the call's row while it stores its verdict, on its own connection.
+        try:
+            with transaction.atomic():
+                call = CallExecution.objects.select_for_update().get(
+                    id=call_execution.id
+                )
+                holding.set()
+                release.wait(timeout=30)
+                call.eval_outputs = {"eval1": LANDED}
+                call.save(update_fields=["eval_outputs"])
+        finally:
+            connection.close()
+
+    def put_back():
+        try:
+            restore_eval_only_rerun_state(
+                [str(call_execution.id)], "temporal dispatch timed out"
+            )
+        finally:
+            put_back_done.set()
+            connection.close()
+
+    holder = threading.Thread(target=writer)
+    holder.start()
+    assert holding.wait(timeout=30)
+    restorer = threading.Thread(target=put_back)
+    restorer.start()
+    # While the writer holds the call, the put-back cannot finish.
+    assert not put_back_done.wait(timeout=2)
+    release.set()
+    holder.join(timeout=30)
+    restorer.join(timeout=30)
+
+    assert put_back_done.is_set()
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": LANDED}
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )

@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,7 +12,10 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
+	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -81,38 +85,30 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 		return p, nil
 	}
 
-	baseCfg, ok := c.baseCfgs[providerID]
-	// An org that names its own upstream must get exactly that upstream.
-	// Layering it onto a config.yaml entry that shares the provider ID would
-	// send the org's key to the operator's base_url instead.
-	if tenantCfg != nil && (!ok || tenantCfg.BaseURL != "" || tenantCfg.ServiceAccountJSON != "") {
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		return nil, fmt.Errorf("no base config for provider %q", providerID)
+	}
+	if tenantCfg != nil {
 		// Validate base URL to prevent SSRF via tenant-supplied config.
 		if err := validateBaseURL(tenantCfg.BaseURL, c.allowPrivateBaseURLs); err != nil {
 			return nil, fmt.Errorf("org %s provider %s: %w", orgID, providerID, err)
 		}
-
-		// Managed mode: the org's upstream, with defaults for what it leaves
-		// unset. resolveOrgConfig applies the rest of the org's config.
-		apiFormat := tenantCfg.APIFormat
-		if apiFormat == "" {
-			apiFormat = inferAPIFormat(providerID)
-		}
-		baseCfg = config.ProviderConfig{
-			BaseURL:        tenantCfg.BaseURL,
-			APIFormat:      apiFormat,
-			DefaultTimeout: 60 * time.Second,
-			MaxConcurrent:  100,
-			ConnPoolSize:   100,
-		}
-		ok = true
-	}
-	if !ok {
-		return nil, fmt.Errorf("no base config for provider %q", providerID)
 	}
 
 	orgCfg := resolveOrgConfig(baseCfg, apiKey, tenantCfg)
 	if tenantCfg != nil && tenantCfg.BaseURL != "" {
-		orgCfg.DialContext = orgDialContext(c.allowPrivateBaseURLs)
+		if IsSystemOneFormat(orgCfg.APIFormat) {
+			// Decision calls go through the operator's proxy, whose dial sees
+			// only the proxy's address, so the org's host is checked when the
+			// transport picks the proxy (see netguard.Proxied).
+			orgCfg.DialContext, orgCfg.Proxy = netguard.Proxied(net.Dialer{}, c.allowPrivateBaseURLs, decisionProxy)
+		} else {
+			orgCfg.DialContext = orgDialContext(c.allowPrivateBaseURLs)
+			if orgCfg.APIFormat == "openai" {
+				orgCfg.DecisionDialContext, orgCfg.DecisionProxy = netguard.Proxied(net.Dialer{}, c.allowPrivateBaseURLs, decisionProxy)
+			}
+		}
 	}
 
 	p, err := createProvider(providerID+"_org_"+orgID, orgCfg)
@@ -124,11 +120,89 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 	slog.Info("created per-org provider",
 		"org_id", orgID,
 		"provider", providerID,
-		"base_url", orgCfg.BaseURL,
+		"base_url", models.RedactCredentials(orgCfg.BaseURL),
 		"api_format", orgCfg.APIFormat,
 	)
 
 	return p, nil
+}
+
+// baseConfig returns the config an org provider is layered onto: the org's own
+// upstream when it names one (or a service account), or when config.yaml has
+// no entry for providerID; otherwise that entry. An org that names its own
+// upstream must get exactly that upstream. Layering it onto a config.yaml
+// entry that shares the provider ID would send the org's key to the
+// operator's base_url instead.
+func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.ProviderConfig) (config.ProviderConfig, bool) {
+	baseCfg, ok := c.baseCfgs[providerID]
+	if tenantCfg == nil || (ok && tenantCfg.BaseURL == "" && tenantCfg.ServiceAccountJSON == "") {
+		return baseCfg, ok
+	}
+	// Managed mode: the org's upstream, with defaults for what it leaves
+	// unset. resolveOrgConfig applies the rest of the org's config.
+	apiFormat := tenantCfg.APIFormat
+	if apiFormat == "" {
+		apiFormat = inferAPIFormat(providerID)
+	}
+	return config.ProviderConfig{
+		BaseURL:        tenantCfg.BaseURL,
+		APIFormat:      apiFormat,
+		DefaultTimeout: 60 * time.Second,
+		MaxConcurrent:  100,
+		ConnPoolSize:   100,
+		// The operator's switch for this provider ID holds for every org's
+		// instance of it. It only ever makes the gateway trust less.
+		IgnoreProviderCost: ok && baseCfg.IgnoreProviderCost,
+	}, true
+}
+
+// ConfiguredAPIFormat returns the api_format GetOrCreateWithTenantConfig would
+// use for providerID and tenantCfg, without validating base_url or running DNS.
+// Empty when there is no base config to build from.
+func (c *OrgProviderCache) ConfiguredAPIFormat(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	return baseCfg.APIFormat
+}
+
+// APIFormat returns the api_format GetOrCreateWithTenantConfig would build the
+// org's provider with, without building it: no DNS lookup, no transport.
+// False when there is nothing to build it from, or when the build is refused
+// for what the config alone shows: a base_url refused without resolving its
+// host, or a System One provider with no endpoint. A host that resolves only
+// to refused addresses is refused when the provider is built.
+func (c *OrgProviderCache) APIFormat(providerID string, tenantCfg *tenant.ProviderConfig) (string, bool) {
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		return "", false
+	}
+	if tenantCfg != nil && checkBaseURL(tenantCfg.BaseURL, c.allowPrivateBaseURLs, false) != nil {
+		return "", false
+	}
+	if IsSystemOneFormat(baseCfg.APIFormat) && systemone.Check(providerID, resolveOrgConfig(baseCfg, "", tenantCfg)) != nil {
+		return "", false
+	}
+	return baseCfg.APIFormat, true
+}
+
+// PriceTableName returns the PriceTableName of the provider
+// GetOrCreateWithTenantConfig would build for the org, without building it,
+// so the answer is the same before and after the org's first request. Only
+// Gemini states a name; "" for every other format, and when nothing would be
+// built.
+func (c *OrgProviderCache) PriceTableName(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	format, ok := c.APIFormat(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	switch format {
+	case "gemini", "google":
+		base, _ := c.baseConfig(providerID, tenantCfg)
+		return gemini.PriceTableNameFor(base.BaseURL)
+	}
+	return ""
 }
 
 // resolveOrgConfig clones a base provider config for one org. The upstream it
@@ -142,6 +216,7 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSAccessKeyID = ""
 	orgCfg.AWSSecretAccessKey = ""
 	orgCfg.AWSSessionToken = ""
+	orgCfg.AllowAmbientGoogleAuth = false
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
 	if tenantCfg == nil {
@@ -199,7 +274,31 @@ type BaseURLError struct {
 	Err     error // the parse or lookup failure, if any
 }
 
+// Error explains the refusal for the operator's logs. A base_url can carry a
+// password or a key in its query, so credentials are removed from the whole
+// message. A value that does not parse is left out, and so is the parse
+// error, which quotes the value and can quote a piece of it on its own, such
+// as what follows a ':' taken for a port. A value with no "://" has nothing
+// that marks where a credential would sit; one that could hold userinfo or a
+// query is left out too.
 func (e *BaseURLError) Error() string {
+	if e.Reason == BaseURLInvalid {
+		var parseErr *url.Error
+		if errors.As(e.Err, &parseErr) {
+			var escapeErr url.EscapeError
+			if errors.As(parseErr.Err, &escapeErr) {
+				return "invalid base_url (value not shown): invalid URL escape"
+			}
+			return "invalid base_url (value not shown): it does not parse as a URL"
+		}
+		if !strings.Contains(e.BaseURL, "://") && strings.ContainsAny(e.BaseURL, "@?") {
+			return fmt.Sprintf("invalid base_url (value not shown): %v", e.Err)
+		}
+	}
+	return models.RedactCredentials(e.message())
+}
+
+func (e *BaseURLError) message() string {
 	switch e.Reason {
 	case BaseURLUnresolvable:
 		return fmt.Sprintf("cannot resolve base_url host %q: %v", e.Host, e.Err)
@@ -242,20 +341,12 @@ func (e *BaseURLError) PublicMessage() string {
 }
 
 var (
-	// Metadata endpoints by name, refused before any lookup.
-	metadataHosts = map[string]bool{
-		"metadata":                   true,
-		"metadata.google.internal":   true,
-		"metadata.goog":              true,
-		"instance-data":              true,
-		"instance-data.ec2.internal": true,
-	}
-
 	// lookupIP resolves a base_url host; a variable so tests can stub DNS.
 	lookupIP = net.LookupIP
 
 	// orgDialContext opens the connections of an org provider that names its
-	// own base_url; a variable so tests can reach a test server on loopback.
+	// own base_url, other than a decision provider; a variable so tests can
+	// reach a test server on loopback.
 	orgDialContext = func(allowPrivate bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return netguard.DialContext(net.Dialer{}, allowPrivate)
 	}
@@ -274,6 +365,13 @@ var (
 // unspecified addresses never. The provider's dialer checks again on every
 // connection. Returns a *BaseURLError.
 func validateBaseURL(baseURL string, allowPrivate bool) error {
+	return checkBaseURL(baseURL, allowPrivate, true)
+}
+
+// checkBaseURL is validateBaseURL. With resolve false a host name that names
+// no cloud metadata service passes unresolved, so only what the URL itself
+// shows is refused.
+func checkBaseURL(baseURL string, allowPrivate, resolve bool) error {
 	if baseURL == "" {
 		return nil
 	}
@@ -288,12 +386,19 @@ func validateBaseURL(baseURL string, allowPrivate bool) error {
 	if host == "" {
 		return &BaseURLError{BaseURL: baseURL, Reason: BaseURLInvalid, Err: fmt.Errorf("no hostname")}
 	}
-	if metadataHosts[host] {
+	if netguard.IsMetadataHost(host) {
 		return &BaseURLError{BaseURL: baseURL, Host: host, Reason: BaseURLForbidden}
 	}
 
-	ips := []net.IP{net.ParseIP(host)}
+	literal := host
+	if i := strings.IndexByte(literal, '%'); i >= 0 {
+		literal = literal[:i] // IPv6 zone, as netguard strips it
+	}
+	ips := []net.IP{net.ParseIP(literal)}
 	if ips[0] == nil {
+		if !resolve {
+			return nil
+		}
 		ips, err = lookupIP(host)
 		if err == nil && len(ips) == 0 {
 			err = fmt.Errorf("no addresses")
@@ -319,6 +424,12 @@ func inferAPIFormat(providerID string) string {
 		return "gemini"
 	case "cohere":
 		return "cohere"
+	case "deepgram":
+		return "deepgram"
+	case "cartesia":
+		return "cartesia"
+	case apiFormatTypeSafe:
+		return APIFormatSystemOne
 	default:
 		return "openai"
 	}

@@ -1602,7 +1602,7 @@ def test_queue_eval_for_finished_calls_refuses_a_cancelled_run(environment):
     eval_config = add_selected_eval(run_test, "no_misselling", "voice")
 
     with pytest.raises(ValueError, match="does not grade a cancelled run"):
-        queue_eval_for_finished_calls(execution, eval_config)
+        queue_eval_for_finished_calls(execution, eval_config, keep_replaced=True)
 
     call.refresh_from_db()
     assert "eval_queued" not in call.call_metadata
@@ -1864,6 +1864,8 @@ def test_tool_call_switch_toggles(env_client, user, workspace):
         "scenarios",
         "evaluations",
         "settings",
+        "actors_tab",
+        "composition",
     }
     environment.run_test.refresh_from_db()
     assert environment.run_test.enable_tool_evaluation is True

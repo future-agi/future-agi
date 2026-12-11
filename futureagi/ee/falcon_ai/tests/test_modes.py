@@ -83,7 +83,7 @@ def test_imagine_mode_is_where_render_widget_is_offered():
 def test_tracing_mode_includes_error_feed_and_dashboards():
     names = _names(load_tools_for_mode("tracing"))
     assert {"get_trace", "list_error_clusters", "query_dashboard_metrics"} <= names
-    assert "create_scenario" not in names
+    assert "create_environment_build" not in names
 
 
 def test_gateway_pages_route_to_gateway_mode():
@@ -108,19 +108,28 @@ def test_skill_tool_names_are_loaded():
 
 
 def test_simulation_can_actually_be_executed():
-    """`run_simulation` lives in the `agents` catalog group, not `simulation`.
+    """The environment flow is reachable end to end in the modes that serve it.
 
-    While `agents` was missing from both ALL_CATEGORIES and the agents mode's own
-    category list, Falcon could create an agent, version it, write scenarios and
-    save a test — and then had no tool to run any of it, in any mode.
+    `agents` holds list_agents and list_test_executions; `simulation` holds the
+    version, environment and run tools. With either group missing, Falcon could
+    build an environment and then have no tool to run it or read the run back.
     """
     for mode in ("general", "agents"):
         names = _names(load_tools_for_mode(mode))
-        assert "run_simulation" in names, mode
+        assert {
+            "change_agent_version",
+            "get_build_preflight",
+            "preflight_environment_build",
+            "create_environment_build",
+            "list_harness_scenarios",
+            "get_environment_run_plan",
+            "run_environment",
+        } <= names, mode
         # reading a run back matters as much as starting one
-        assert {"get_test_execution", "list_test_executions"} <= names, mode
-        # and scenarios must be discoverable to pick one for a test
-        assert "list_scenarios" in names, mode
+        assert {"list_run_calls", "get_run_analytics", "list_test_executions"} <= (
+            names
+        ), mode
+        assert not {"run_simulation", "create_scenario"} & names, mode
 
 
 def test_added_catalog_tools_are_reachable_in_general_mode():

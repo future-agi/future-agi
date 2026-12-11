@@ -8,7 +8,7 @@ We keep these tests lightweight by mocking DB-heavy helpers, and focus on:
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 import pytest
 
@@ -19,9 +19,13 @@ from simulate.utils import session_comparison
 class TestFetchComparisonMetrics:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(None, "session")
+            session_comparison.fetch_comparison_metrics(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(object(), "")
+            session_comparison.fetch_comparison_metrics(
+                object(), "", project_id=sentinel.project_id
+            )
 
     def test_calculates_percentage_change_when_base_non_zero(self):
         fake_call_exec = SimpleNamespace(id="call-exec-1")
@@ -46,7 +50,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         # duration: (5-10)/10*100 = -50%
@@ -82,7 +86,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         assert all(item["percentage_change"] is None for item in result)
@@ -95,9 +99,13 @@ class TestFetchComparisonMetrics:
 class TestFetchComparisonTranscripts:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(None, "session")
+            session_comparison.fetch_comparison_transcripts(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(object(), None)
+            session_comparison.fetch_comparison_transcripts(
+                object(), None, project_id=sentinel.project_id
+            )
 
     def test_returns_expected_shape(self):
         fake_call_exec = SimpleNamespace(id="call-exec-3")
@@ -114,7 +122,7 @@ class TestFetchComparisonTranscripts:
             mock_call.return_value = [{"role": "assistant", "messages": ["hello"]}]
 
             result = session_comparison.fetch_comparison_transcripts(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         assert result == {
@@ -135,9 +143,7 @@ class TestNonVapiProviderComparison:
     @staticmethod
     def _patch_call_transcript(rows):
         # rows: list of (speaker_role, content)
-        transcript_rows = [
-            SimpleNamespace(speaker_role=r, content=c) for r, c in rows
-        ]
+        transcript_rows = [SimpleNamespace(speaker_role=r, content=c) for r, c in rows]
 
         class _SpeakerRole:
             ASSISTANT = "assistant"
@@ -167,9 +173,7 @@ class TestNonVapiProviderComparison:
         with self._patch_call_transcript(
             [("assistant", "Hello"), ("user", "Hi there")]
         ):
-            out = session_comparison._extract_transcripts_from_provider_call_data(
-                call
-            )
+            out = session_comparison._extract_transcripts_from_provider_call_data(call)
         assert out == [
             {"role": "assistant", "messages": ["Hello"]},
             {"role": "user", "messages": ["Hi there"]},
@@ -187,9 +191,7 @@ class TestNonVapiProviderComparison:
         with self._patch_call_transcript(
             [("assistant", "a"), ("user", "b"), ("assistant", "c")]
         ):
-            metrics = session_comparison._extract_metrics_from_provider_call_data(
-                call
-            )
+            metrics = session_comparison._extract_metrics_from_provider_call_data(call)
         assert metrics["duration"] == 66
         assert metrics["total_turns"] == 3
         # None per-turn metrics degrade to 0 for a provider with no timing.
@@ -294,8 +296,14 @@ class TestFetchSimulatedCallRecordings:
             stereo_recording_url="https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-stereo.mp3",
         )
         result = session_comparison.fetch_simulated_call_recordings(call_exec)
-        assert result["mono_combined"] == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-mono.mp3"
-        assert result["stereo"] == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-stereo.mp3"
+        assert (
+            result["mono_combined"]
+            == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-mono.mp3"
+        )
+        assert (
+            result["stereo"]
+            == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-stereo.mp3"
+        )
 
 
 @pytest.mark.unit

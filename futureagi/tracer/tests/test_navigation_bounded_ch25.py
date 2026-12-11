@@ -361,7 +361,12 @@ def test_observation_span_export_uses_bounded_list_page():
 
     assert response.status_code == 200
     assert response["Content-Type"].startswith("text/csv")
-    list_spans.assert_called_once_with(request, bounded_export=True)
+    list_spans.assert_called_once_with(
+        request,
+        bounded_export=True,
+        read_deadline=ANY,
+        export_cursor=None,
+    )
 
 
 @pytest.mark.unit

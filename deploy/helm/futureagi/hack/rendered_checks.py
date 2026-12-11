@@ -316,6 +316,53 @@ def prestop_seconds(container: dict) -> int:
     return int(command[1]) if command[:1] == ["sleep"] else 0
 
 
+def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """A collector whose data volume is a claim writes one directory per pod,
+    never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it), and the chart's claim survives helm uninstall."""
+    spec = pod_spec(doc)
+    data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
+    claim = data.get("persistentVolumeClaim", {}).get("claimName")
+    if not claim:
+        return []
+    failed = []
+    container = spec["containers"][0]
+    env = container.get("env", [])
+    names = [e["name"] for e in env]
+    values = env_values(container)
+    # The collector creates its own directory (as its user, under fsGroup);
+    # POD_NAME must come first for $(POD_NAME) to expand.
+    per_pod = "/var/lib/fi-collector/$(POD_NAME)/"
+    if (
+        not names
+        or names[0] != "POD_NAME"
+        or env[0].get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        != "metadata.name"
+        or not (values.get("FI_DEAD_LETTER_FILE") or "").startswith(per_pod)
+        or not (values.get("FI_OBSERVED_CATALOG_SPOOL_DIR") or "").startswith(per_pod)
+    ):
+        failed.append(f"{where}: the data claim is not split into per-pod directories")
+    pvc = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
+        ),
+        None,
+    )
+    if pvc is None:
+        return failed  # existingClaim: not ours to check
+    rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
+    if "ReadWriteMany" not in pvc["spec"].get("accessModes", []) and rolling.get(
+        "maxSurge"
+    ) != 0:
+        failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    annotations = pvc["metadata"].get("annotations") or {}
+    if annotations.get("helm.sh/resource-policy") != "keep":
+        failed.append(f"{where}: helm uninstall would delete the dead-letter claim")
+    return failed
+
+
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
     """Spread constraints select their own component; worker grace periods
     cover the preStop sleep and the graceful shutdown; the exact-aggregation
@@ -340,6 +387,21 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
         grace = spec.get("terminationGracePeriodSeconds", 30)
         if prestop_seconds(container) >= grace:
             failed.append(f"{where}: the preStop sleep uses up the grace period")
+        if own == "fi-collector":
+            # After the drain deadline the collector still writes dead letters
+            # and stops the Error Feed (up to 10 s): the kubelet must not kill
+            # it first.
+            drain = re.fullmatch(
+                r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
+            )
+            if not drain:
+                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+            elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
+                failed.append(
+                    f"{where}: grace {grace} leaves under 10s after the preStop "
+                    "sleep and the shutdown drain deadline"
+                )
+            failed.extend(collector_volume_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -661,6 +723,14 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                         failed.append(
                             f"{where}: {entry['name']} references $({ref}) before it is defined"
                         )
+            api_deployment = doc["kind"] == "Deployment" and component(doc) == "backend"
+            guard = values.get("STARTUP_SCHEMA_GUARD_ENABLED")
+            if (api_deployment and guard != "true") or (
+                not api_deployment and guard is not None
+            ):
+                failed.append(
+                    f"{where}/{container['name']}: STARTUP_SCHEMA_GUARD_ENABLED must be true on the API Deployment only"
+                )
             if "NO_STARTUP_DB_MUTATIONS" not in values:
                 continue
             # Only the bootstrap job may change the databases.
@@ -735,13 +805,15 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         if component(doc) != "agentcc-gateway":
             continue
         container = pod_spec(doc)["containers"][0]
-        port = next(
+        http_ports = [
             p["containerPort"] for p in container["ports"] if p["name"] == "http"
-        )
-        if env_values(container).get("AGENTCC_PORT") != str(port):
+        ]
+        env_port = env_values(container).get("AGENTCC_PORT")
+        if http_ports and env_port != str(http_ports[0]):
             failed.append(
-                f"{name}: gateway containerPort {port} differs from AGENTCC_PORT"
+                f"{name}: gateway containerPort {http_ports[0]} differs from AGENTCC_PORT"
             )
+        port = int(env_port or 0)
         for config_map in (d for d in docs if d["kind"] == "ConfigMap"):
             if component(config_map) == "agentcc-gateway":
                 config = yaml.safe_load(config_map["data"]["config.yaml"])
@@ -1323,6 +1395,52 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
     }:
         failed.append("overrides: the MinIO Service does not publish downloadPort 9100")
 
+    # fiCollector.persistence: overrides turns it on, so the collector's data
+    # volume is the chart's own claim and that claim renders; the bundled
+    # render keeps it off, so the data volume is an emptyDir with a surge
+    # rollout. collector_volume_failures checks a claim only when one renders,
+    # so these pin that each render is the shape it should be.
+    for render, docs, persistent in (
+        ("bundled", bundled, False),
+        ("overrides", overrides, True),
+    ):
+        collector = next(
+            (
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and component(d) == "fi-collector"
+            ),
+            None,
+        )
+        if collector is None:
+            failed.append(f"{render}: no fi-collector Deployment rendered")
+            continue
+        data = next(
+            (v for v in pod_spec(collector).get("volumes", []) if v["name"] == "data"),
+            {},
+        )
+        rolling = collector["spec"].get("strategy", {}).get("rollingUpdate", {})
+        claim = f"{collector['metadata']['name']}-data"
+        pvcs = {
+            d["metadata"]["name"] for d in docs if d["kind"] == "PersistentVolumeClaim"
+        }
+        if persistent:
+            if data.get("persistentVolumeClaim", {}).get("claimName") != claim:
+                failed.append(
+                    f"{render}: the collector's data volume is not the claim {claim}"
+                )
+            if claim not in pvcs:
+                failed.append(f"{render}: the collector claim {claim} does not render")
+        else:
+            if "emptyDir" not in data:
+                failed.append(f"{render}: the collector's data volume is not an emptyDir")
+            if claim in pvcs:
+                failed.append(f"{render}: a collector claim renders with persistence off")
+            if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
+                failed.append(
+                    f"{render}: the collector without a volume does not roll out with surge 1/0"
+                )
+
     mounts = {
         component(d): {
             m["mountPath"] for m in pod_spec(d)["containers"][0].get("volumeMounts", [])
@@ -1496,6 +1614,20 @@ def check_all_components(docs: list[dict]) -> list[str]:
     return failed
 
 
+def check_storage_bundled(name: str, docs: list[dict], bundled: bool) -> list[str]:
+    """STORAGE_BUNDLED follows objectStorage.mode, never the backend: the app
+    owns the bucket policy of the bundled MinIO only, not of an external one."""
+    expected = "true" if bundled else "false"
+    return [
+        f"{name}: {doc['metadata']['name']}/{container['name']} sets STORAGE_BUNDLED="
+        f"{env_values(container).get('STORAGE_BUNDLED')!r}, expected {expected!r}"
+        for doc in app_workloads(docs)
+        for container in containers(doc)
+        if "DJANGO_SETTINGS_MODULE" in env_values(container)
+        and env_values(container).get("STORAGE_BUNDLED") != expected
+    ]
+
+
 def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
     """ci/dockerhub-mirror.yaml: a Docker Hub pull-through cache named per
     image; the bundled MinIO stays on ghcr.io; the digest pins stay."""
@@ -1519,6 +1651,171 @@ def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
     return failed
 
 
+def check_tls_key_mode(name: str, docs: list[dict]) -> list[str]:
+    """The gateway's and frontend's TLS private key Secret item: mode 0440
+    (root-owned, read through the pod's fsGroup) exactly when the rendered pod
+    has an fsGroup; otherwise no mode, so the Secret default 0644 keeps it
+    readable and the image warns about the mode."""
+    failed = []
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) not in (
+            "agentcc-gateway",
+            "frontend",
+        ):
+            continue
+        pod = pod_spec(doc)
+        tls = next((v for v in pod.get("volumes", []) if v["name"] == "tls"), None)
+        if tls is None:
+            continue
+        modes = {
+            item["path"]: item.get("mode")
+            for item in tls.get("secret", {}).get("items", [])
+        }
+        fs_group = (pod.get("securityContext") or {}).get("fsGroup")
+        expected = 0o440 if fs_group else None
+        if modes.get("tls.key") != expected:
+            want = f"0440 (fsGroup {fs_group})" if fs_group else "unset (no fsGroup)"
+            failed.append(
+                f"{name}: {component(doc)} private key mode must be {want},"
+                f" not {modes.get('tls.key')!r}"
+            )
+        if modes.get("tls.crt") is not None:
+            failed.append(
+                f"{name}: {component(doc)} certificate keeps the Secret default mode"
+            )
+    return failed
+
+
+def check_native_tls(name: str, docs: list[dict]) -> list[str]:
+    """Check both migration stages without reading any certificate material."""
+    if name not in ("tls", "tls-https-only"):
+        return []
+    failed = []
+    https_only = name == "tls-https-only"
+    services = {component(d): d for d in docs if d["kind"] == "Service"}
+    deployments = {component(d): d for d in docs if d["kind"] == "Deployment"}
+    configs = {component(d): d for d in docs if d["kind"] == "ConfigMap"}
+    for comp, secret, container_port, service_port, prefix in (
+        ("agentcc-gateway", "gateway-tls", 8443, 8443, "AGENTCC"),
+        ("frontend", "frontend-tls", 8443, 443, "FRONTEND"),
+    ):
+        service = services[comp]
+        deployment = deployments[comp]
+        pod = pod_spec(deployment)
+        container = pod["containers"][0]
+        env = env_values(container)
+        actual_ports = {p["name"]: p["containerPort"] for p in container["ports"]}
+        service_ports = {
+            p["name"]: (p["port"], p["targetPort"]) for p in service["spec"]["ports"]
+        }
+        if actual_ports.get("https") != container_port or service_ports.get(
+            "https"
+        ) != (service_port, "https"):
+            failed.append(f"{name}: {comp} HTTPS container and Service ports")
+        if ("http" in actual_ports) == https_only or (
+            "http" in service_ports
+        ) == https_only:
+            failed.append(
+                f"{name}: {comp} HTTP listener must {'not ' if https_only else ''}exist"
+            )
+        if (
+            env.get(f"{prefix}_HTTP_ENABLED") != str(not https_only).lower()
+            or env.get(f"{prefix}_TLS_ENABLED") != "true"
+        ):
+            failed.append(f"{name}: {comp} listener env must be pinned")
+        for key, value in (
+            (f"{prefix}_TLS_PORT", str(container_port)),
+            (f"{prefix}_TLS_CERT_FILE", "/var/run/secrets/futureagi/tls/tls.crt"),
+            (f"{prefix}_TLS_KEY_FILE", "/var/run/secrets/futureagi/tls/tls.key"),
+            (f"{prefix}_TLS_RELOAD_INTERVAL", "30s" if prefix == "AGENTCC" else "30"),
+        ):
+            if env.get(key) != value:
+                failed.append(f"{name}: {comp} {key} must be {value}")
+        if prefix == "AGENTCC" and env.get("AGENTCC_TLS_MIN_VERSION") != "1.2":
+            failed.append(f"{name}: gateway minimum TLS version")
+        mounts = {m["name"]: m for m in container["volumeMounts"]}
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        if mounts.get("tls", {}).get(
+            "mountPath"
+        ) != "/var/run/secrets/futureagi/tls" or not mounts.get("tls", {}).get(
+            "readOnly"
+        ):
+            failed.append(
+                f"{name}: {comp} TLS mount must be read-only outside ConfigMap"
+            )
+        if volumes.get("tls", {}).get("secret", {}).get("secretName") != secret:
+            failed.append(f"{name}: {comp} TLS Secret name")
+        if {
+            item["path"]
+            for item in volumes.get("tls", {}).get("secret", {}).get("items", [])
+        } != {"tls.crt", "tls.key"}:
+            failed.append(f"{name}: {comp} Secret must mount both files")
+        # The chart's default pod security context has an fsGroup, so the key
+        # mounts 0440 (check_tls_key_mode has the rule for every render).
+        if not (pod.get("securityContext") or {}).get("fsGroup"):
+            failed.append(f"{name}: {comp} pod must have an fsGroup by default")
+        annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
+        if any(
+            "tls" in key.lower() and "checksum" in key.lower() for key in annotations
+        ):
+            failed.append(
+                f"{name}: {comp} TLS Secret must not cause a checksum rollout"
+            )
+        for probe in ("readinessProbe", "livenessProbe"):
+            http_get = container[probe]["httpGet"]
+            if http_get["port"] != ("https" if https_only else "http") or http_get.get(
+                "scheme", "HTTP"
+            ) != ("HTTPS" if https_only else "HTTP"):
+                failed.append(f"{name}: {comp} {probe} must follow active listener")
+        if prefix == "FRONTEND":
+            nginx = configs["frontend"]["data"]["nginx.conf"]
+            if (
+                f"listen {container_port} ssl;" not in nginx
+                or ("listen 8080;" in nginx) == https_only
+                or nginx.count("server {") != 1
+            ):
+                failed.append(
+                    f"{name}: nginx must listen on enabled ports in one server block"
+                )
+            if (
+                "ssl_certificate /var/run/secrets/futureagi/tls/tls.crt;" not in nginx
+                or "ssl_protocols TLSv1.2 TLSv1.3;" not in nginx
+            ):
+                failed.append(f"{name}: nginx TLS directives")
+    expected_internal = (
+        "https://futureagi-agentcc-gateway:8443"
+        if https_only
+        else "http://futureagi-agentcc-gateway:8080"
+    )
+    for doc in app_workloads(docs):
+        if not is_python(doc):
+            continue
+        for container in containers(doc):
+            env = env_values(container)
+            for key in ("AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_INTERNAL_URL"):
+                if env.get(key) != expected_internal:
+                    failed.append(
+                        f"{name}: {component(doc)} {key} must follow active listener"
+                    )
+            if env.get("AGENTCC_GATEWAY_PUBLIC_URL") != "https://gateway.example.com":
+                failed.append(f"{name}: {component(doc)} needs the public gateway URL")
+            if https_only and env.get("SSL_CERT_FILE") != CA_PATH:
+                failed.append(f"{name}: {component(doc)} must trust gateway CA")
+            # The HTTPS dashboard's origin, plus the HTTP one only while that
+            # listener is on (config.extraCsrfOrigins in ci/tls.yaml).
+            origins = ["https://app.example.com"] + (
+                [] if https_only else ["http://app.example.com"]
+            )
+            if component(doc) == "backend" and (
+                env.get("CORS_ALLOWED_ORIGINS", "").split(",") != origins
+                or set(origins) - set(env.get("EXTRA_CSRF_ORIGINS", "").split(","))
+            ):
+                failed.append(
+                    f"{name}: backend CORS and CSRF origins must be {origins}"
+                )
+    return failed
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -1529,6 +1826,8 @@ def main() -> int:
     failed = []
     for name, docs in renders.items():
         failed += check_render(name, docs) + check_health_check_policies(name, docs)
+        failed += check_native_tls(name, docs)
+        failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
@@ -1568,6 +1867,10 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    # ci/all-components.yaml is an external MinIO (backend minio, mode external).
+    for render, bundled in (("bundled", True), ("all-components", False)):
+        if render in renders:
+            failed += check_storage_bundled(render, renders[render], bundled)
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
@@ -1580,7 +1883,23 @@ def main() -> int:
     ):
         if render in renders:
             failed += check(renders[render])
-    for render in ("openshift", "openshift-auto"):
+    if "tls-openshift" in renders:
+        # check_tls_key_mode's no-fsGroup branch: both TLS pods, no fsGroup.
+        tls_pods = [
+            pod_spec(d)
+            for d in renders["tls-openshift"]
+            if d["kind"] == "Deployment"
+            and component(d) in ("agentcc-gateway", "frontend")
+            and any(v["name"] == "tls" for v in pod_spec(d).get("volumes", []))
+        ]
+        if len(tls_pods) != 2 or any(
+            (pod.get("securityContext") or {}).get("fsGroup") for pod in tls_pods
+        ):
+            failed.append(
+                "tls-openshift: the gateway and frontend TLS pods must render"
+                " without an fsGroup"
+            )
+    for render in ("openshift", "openshift-auto", "tls-openshift"):
         if render in renders:
             failed += check_openshift(render, renders[render])
     if "bundled" in renders and "overrides" in renders:

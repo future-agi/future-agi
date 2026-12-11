@@ -31,6 +31,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
+from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -39,6 +40,17 @@ from tfc.middleware.workspace_context import (
 
 # Base URL prefix for model_hub endpoints
 BASE_URL = "/model-hub"
+# A synthetic Vertex AI service account key; the private key is a plain
+# placeholder string.
+VERTEX_SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "my-gcp-project",
+    "private_key_id": "synthetic-private-key-id",
+    "private_key": "synthetic-private-key",
+    "client_email": "synthetic@my-gcp-project.iam.gserviceaccount.com",
+    "client_id": "000000000000000000000",
+    "token_uri": "https://oauth2.googleapis.com/token",
+}
 
 
 @pytest.mark.django_db
@@ -616,11 +628,9 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "model_name": "gemini-pro",
             "input_token_cost": 0.00025,
             "output_token_cost": 0.0005,
-            "config_json": {
-                "project_id": "my-gcp-project",
-                "location": "us-central1",
-                "credentials": {"type": "service_account"},
-            },
+            # A flat service account key; a nested "credentials" object is
+            # not a service account key and is refused.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-central1"},
         }
 
         response = self.client.post(
@@ -646,11 +656,8 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "model_name": "claude-3-5-sonnet-v2@20241022",
             "input_token_cost": 0.003,
             "output_token_cost": 0.015,
-            "config_json": {
-                "project_id": "my-gcp-project",
-                "location": "us-east5",
-                "credentials": {"type": "service_account"},
-            },
+            # Valid credentials, so the refusal can only come from the SDK check.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-east5"},
         }
 
         response = self.client.post(
@@ -705,7 +712,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    @patch("model_hub.utils.utils.requests.post")
+    @patch("model_hub.utils.utils.post_custom_endpoint")
     def test_create_custom_provider_base_url_404_asks_for_full_endpoint(
         self, mock_post
     ):
@@ -739,16 +746,17 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(mock_post.call_args.args[0], api_base)
+        self.assertEqual(mock_post.call_args.kwargs["url"], api_base)
         message = response.data["message"]
-        self.assertIn(api_base, message)
+        self.assertNotIn(api_base, message)
+        self.assertIn("Custom model endpoint answered 404 Not Found.", message)
         self.assertIn("full chat-completions URL", message)
         self.assertIn("/v1/chat/completions", message)
         self.assertFalse(
             CustomAIModel.objects.filter(user_model_id="my-custom-model").exists()
         )
 
-    @patch("model_hub.utils.utils.requests.post")
+    @patch("model_hub.utils.utils.post_custom_endpoint")
     def test_create_custom_provider_full_url_404_names_the_model(self, mock_post):
         """A 404 from the full URL also points at the model name.
 
@@ -1041,13 +1049,29 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
 
         response = self.client.post(
             f"{BASE_URL}/custom-models/{model.id}/",
-            {"model_name": "null-key-config-model-updated"},
+            {"input_token_cost": 0.05},
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         model.refresh_from_db()
-        self.assertEqual(model.user_model_id, "null-key-config-model-updated")
+        self.assertEqual(model.input_token_cost, 0.05)
+        self.assertEqual(model.user_model_id, "null-key-config-model")
+        self.assertIsNone(model.key_config)
+
+        # A rename keeps the saved credentials, which are checked again; with
+        # none saved the model could only run on the environment's
+        # credentials, so the rename is refused and nothing changes.
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "null-key-config-model-updated"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(API_KEY_REQUIRED, str(response.data))
+        model.refresh_from_db()
+        self.assertEqual(model.user_model_id, "null-key-config-model")
         self.assertIsNone(model.key_config)
 
     def test_update_model_details_duplicate_name(self):
@@ -1452,7 +1476,7 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
             {
                 "id": str(model.id),
                 "input_token_cost": 0.05,
-                "config_json": {"project_id": "my-gcp-project"},
+                "config_json": dict(VERTEX_SERVICE_ACCOUNT),
             },
             format="json",
         )

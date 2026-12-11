@@ -1,8 +1,13 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
-import Stack from "@mui/material/Stack";
+import {
+  Events,
+  getPageViewEvent,
+  pageViewPath,
+  trackEvent,
+} from "src/utils/Mixpanel";
 import { useLocation } from "react-router-dom";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 // ----------------------------------------------------------------------
 
@@ -14,23 +19,16 @@ export default function AuthClassicLayout({ children }) {
       eventName: Events.pageView,
       extras: {},
     };
-    trackEvent(eventName, { path: location.pathname, ...extras });
+    trackEvent(eventName, { path: pageViewPath(location.pathname), ...extras });
   }, [location]);
 
+  // The Signal screens draw their own full-screen layout; this wrapper keeps
+  // the page-view tracking and puts every auth page under the session-replay
+  // text mask. `display: contents` leaves the layout untouched.
   return (
-    <Stack
-      component="main"
-      direction="row"
-      sx={{
-        minHeight: "100vh",
-        minWidth: 1200,
-        background: "url('/assets/illustrations/auth-background.png')",
-        backgroundRepeat: "no-repeat",
-        backgroundSize: "100% 100%",
-      }}
-    >
+    <div className={AUTH_REPLAY_MASK_CLASS} style={{ display: "contents" }}>
       {children}
-    </Stack>
+    </div>
   );
 }
 

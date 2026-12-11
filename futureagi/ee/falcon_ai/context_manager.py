@@ -15,6 +15,8 @@ Flow:
 import structlog
 from channels.db import database_sync_to_async
 
+from ee.falcon_ai.saved_key_masking import mask_history
+
 logger = structlog.get_logger(__name__)
 
 
@@ -35,6 +37,7 @@ class ContextManager:
     MAX_RESULT_CHARS = 6000  # Max chars for a tool result in history
     MAX_MESSAGE_CHARS = 4000  # Max chars for any single message in history
     KEEP_RECENT_MESSAGES = 8  # Always keep last N messages uncompacted
+    MAX_TOOL_SUMMARY_CHARS = 200  # Max chars of a saved tool call summary
 
     # Prompt for the summarization LLM call
     COMPACTION_PROMPT = (
@@ -65,6 +68,19 @@ class ContextManager:
         return sum(self._estimate_tokens(m.get("content", "")) for m in messages)
 
     # ── Truncation helpers ──
+
+    @classmethod
+    def format_tool_summary(cls, tool_call):
+        """Bounded one-line display summary of a saved tool call.
+
+        Reads the saved ``result_summary`` and never the full result. Rows
+        saved before summaries existed fall back to their ``result`` text.
+        """
+        raw = tool_call.get("result_summary") or tool_call.get("result") or ""
+        text = " ".join(str(raw).split())
+        if len(text) > cls.MAX_TOOL_SUMMARY_CHARS:
+            text = text[: cls.MAX_TOOL_SUMMARY_CHARS].rstrip() + "..."
+        return text
 
     def truncate_result(self, result_text):
         """Truncate large tool results while keeping head + tail."""
@@ -107,6 +123,7 @@ class ContextManager:
         if len(history_messages) <= self.KEEP_RECENT_MESSAGES:
             return history_messages
 
+        history_messages = mask_history(history_messages)
         old = history_messages[: -self.KEEP_RECENT_MESSAGES]
         recent = history_messages[-self.KEEP_RECENT_MESSAGES :]
 
@@ -117,16 +134,17 @@ class ContextManager:
             tool_calls = msg.get("tool_calls") or []
 
             if role == "assistant" and tool_calls:
-                # Keep only tool names, drop full results
-                tool_names = [
-                    tc.get("tool_name", "")
-                    for tc in tool_calls[:5]
-                    if isinstance(tc, dict)
-                ]
+                # Keep tool names with their bounded summaries, drop full results
+                tool_names = []
+                for tc in tool_calls[:5]:
+                    if isinstance(tc, dict):
+                        name = tc.get("tool_name", "")
+                        result = self.format_tool_summary(tc)
+                        tool_names.append(f"{name} → {result}" if result else name)
                 summary = (
-                    f"[Used: {', '.join(tool_names)}] {content[:500]}"
+                    f"[Used: {'; '.join(tool_names)}] {content[:500]}"
                     if content
-                    else f"[Used: {', '.join(tool_names)}]"
+                    else f"[Used: {'; '.join(tool_names)}]"
                 )
                 compacted_old.append({"role": role, "content": summary})
             elif content:
@@ -135,7 +153,9 @@ class ContextManager:
 
         return compacted_old + recent
 
-    async def compact_if_needed(self, conversation, history_messages, llm_client):
+    async def compact_if_needed(
+        self, conversation, history_messages, llm_client, *, pending_updates=None
+    ):
         """Run compaction if the conversation is too long.
 
         Returns a tuple of (conversation, compacted_history_messages).
@@ -190,10 +210,13 @@ class ContextManager:
             new_total = recent_tokens + summary_tokens
             conversation.total_tokens = new_total
 
-            # Persist to DB
-            await database_sync_to_async(self._save_compaction, thread_sensitive=True)(
-                conversation.id, summary, new_total
-            )
+            if pending_updates is None:
+                await database_sync_to_async(self._save_compaction)(
+                    conversation.id, summary, new_total
+                )
+            else:
+                # The socket commits these together with the checked answer.
+                pending_updates.update(context_summary=summary, total_tokens=new_total)
 
             logger.info(
                 "context_compaction_complete",
@@ -231,7 +254,7 @@ class ContextManager:
         if conversation.context_summary:
             parts.append(f"Previous summary:\n{conversation.context_summary}")
 
-        for msg in old_messages:
+        for msg in mask_history(old_messages):
             role = msg.get("role", "unknown")
             content = msg.get("content", "")
             tool_calls = msg.get("tool_calls") or []
@@ -245,7 +268,7 @@ class ContextManager:
                 for tc in tool_calls[:5]:
                     if isinstance(tc, dict):
                         name = tc.get("tool_name", "unknown")
-                        result = str(tc.get("result", ""))[:300]
+                        result = self.format_tool_summary(tc)
                         tool_info.append(f"  - {name}: {result}")
                 if tool_info:
                     content = (
@@ -319,7 +342,7 @@ class ContextManager:
     def _enrich_history(self, history):
         """Embed tool call summaries into assistant messages for context."""
         enriched = []
-        for msg in history:
+        for msg in mask_history(history):
             role = msg.get("role", "")
             content = msg.get("content", "")
             tool_calls = msg.get("tool_calls") or []
@@ -329,7 +352,7 @@ class ContextManager:
                 for tc in tool_calls[:5]:
                     if isinstance(tc, dict):
                         name = tc.get("tool_name", "")
-                        result = str(tc.get("result", ""))[:200]
+                        result = self.format_tool_summary(tc)
                         if name:
                             tool_parts.append(
                                 f"{name}" + (f" → {result}" if result else "")

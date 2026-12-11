@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -33,19 +34,50 @@ type MirrorRule struct {
 // ProductionInfo carries production-side data needed to build a ShadowResult.
 // Passed to ExecuteAsync so the goroutine can build the complete comparison.
 type ProductionInfo struct {
-	RequestID    string
-	Model        string
-	Response     string // first 2000 chars of response text
-	LatencyMs    int64
-	Tokens       int // total tokens
-	StatusCode   int
+	RequestID  string
+	Model      string
+	Response   string // first 2000 chars of response text
+	LatencyMs  int64
+	Tokens     int // total tokens
+	StatusCode int
 }
+
+// defaultMirrorConcurrency bounds in-flight mirror goroutines when the config
+// leaves MaxConcurrent unset.
+const defaultMirrorConcurrency = 64
+
+// MirrorSlots counts in-flight mirror requests. A config reload builds a new
+// Mirror while the old one's requests are still running, so the gateway shares
+// one MirrorSlots across every Mirror it builds; each Mirror admits a request
+// only while the shared count is below its own limit.
+type MirrorSlots struct {
+	inFlight atomic.Int64
+}
+
+func (s *MirrorSlots) tryAcquire(limit int64) bool {
+	for {
+		n := s.inFlight.Load()
+		if n >= limit {
+			return false
+		}
+		if s.inFlight.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
+}
+
+func (s *MirrorSlots) release() { s.inFlight.Add(-1) }
 
 // Mirror manages traffic mirroring for shadow testing.
 type Mirror struct {
 	rules  []MirrorRule
 	lookup MirrorProviderLookup
 	Store  *ShadowStore // nil when capture is disabled
+	// slots and limit bound concurrent in-flight mirror goroutines. Shadow
+	// traffic is best-effort, so at the limit a mirror is dropped rather than
+	// queued, preventing unbounded goroutine/connection growth under load.
+	slots *MirrorSlots
+	limit int64
 }
 
 // NewMirror creates a mirror from config rules.
@@ -72,9 +104,24 @@ func NewMirror(cfg config.MirrorConfig, lookup MirrorProviderLookup) *Mirror {
 		}
 	}
 
+	maxConcurrent := cfg.MaxConcurrent
+	if maxConcurrent <= 0 {
+		maxConcurrent = defaultMirrorConcurrency
+	}
+
 	return &Mirror{
 		rules:  rules,
 		lookup: lookup,
+		slots:  &MirrorSlots{},
+		limit:  int64(maxConcurrent),
+	}
+}
+
+// ShareSlots makes m count its in-flight requests in s, together with every
+// other Mirror sharing s. Call it before m handles any request.
+func (m *Mirror) ShareSlots(s *MirrorSlots) {
+	if m != nil && s != nil {
+		m.slots = s
 	}
 }
 
@@ -103,17 +150,55 @@ func (m *Mirror) ShouldMirror(model string) (*MirrorRule, bool) {
 	return nil, false
 }
 
+// MirrorTargetCheck reports whether a mirrored request may go to provider and
+// model. It is called before the target provider is looked up.
+type MirrorTargetCheck func(provider, model string) bool
+
+// mirrorSkipTargetNotAllowed is the reason logged when a MirrorTargetCheck
+// refuses the matching rule's target.
+const mirrorSkipTargetNotAllowed = "target_not_allowed_for_key"
+
 // ExecuteAsync sends a mirrored request to the target provider asynchronously.
 // This is fire-and-forget — errors are logged but never returned.
 // When Store is non-nil, the shadow response is captured and stored along with
 // the production info for later comparison.
 func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo) {
+	m.ExecuteAsyncChecked(req, sourceProvider, sourceModel, prod, nil)
+}
+
+// ExecuteAsyncChecked is ExecuteAsync with a check on the matching rule's
+// target: when allow is non-nil and refuses the target provider and model,
+// the request is not mirrored. sourceModel should be the model the calling
+// key was checked for; it is the model checked when the rule names no target
+// model.
+func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck) {
 	if m == nil || req == nil {
 		return
 	}
 
 	rule, ok := m.ShouldMirror(req.Model)
 	if !ok {
+		return
+	}
+
+	// The model the check is asked about: the rule's target model or, when the
+	// rule sets none, the source model, which is the model the key was checked
+	// for. Routing may have renamed req.Model since then; the request's own
+	// model is used only when no source model is given.
+	targetModel := sourceModel
+	if targetModel == "" {
+		targetModel = req.Model
+	}
+	if rule.TargetModel != "" {
+		targetModel = rule.TargetModel
+	}
+	if allow != nil && !allow(rule.TargetProvider, targetModel) {
+		slog.Info("mirror skipped",
+			"reason", mirrorSkipTargetNotAllowed,
+			"target_provider", rule.TargetProvider,
+			"target_model", targetModel,
+			"source_model", sourceModel,
+		)
 		return
 	}
 
@@ -130,6 +215,10 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 	// Copy the request to avoid mutation.
 	mirrorReq := *req
 	if rule.TargetModel != "" {
+		if mirrorReq.CallerModel == "" {
+			// The model this rule mirrors was the caller's; the target is ours.
+			mirrorReq.CallerModel = req.Model
+		}
 		mirrorReq.Model = rule.TargetModel
 	}
 	mirrorReq.Stream = false // Never stream mirrors.
@@ -139,7 +228,24 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 	experimentID := rule.ExperimentID
 	promptHash := hashPrompt(req)
 
+	// Bound concurrent mirror goroutines. At the in-flight budget, drop this
+	// shadow request rather than spawning an unbounded number of goroutines
+	// (and upstream connections) under load.
+	slots := m.slots
+	if slots != nil {
+		if !slots.tryAcquire(m.limit) {
+			slog.Debug("mirror dropped: concurrency limit reached",
+				"target_provider", rule.TargetProvider,
+				"source_model", sourceModel,
+			)
+			return
+		}
+	}
+
 	go func() {
+		if slots != nil {
+			defer slots.release()
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("mirror goroutine panicked",
@@ -158,12 +264,15 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 		elapsed := time.Since(start)
 
 		if err != nil {
+			// The error is logged and posted with the shadow results, so it
+			// carries no credential the upstream quoted back.
+			errText := models.RedactSecrets(err.Error())
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,
 				"source_provider", sourceProvider,
 				"source_model", sourceModel,
-				"error", err,
+				"error", errText,
 				"elapsed_ms", elapsed.Milliseconds(),
 			)
 
@@ -182,7 +291,7 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 					ShadowTokens:    0,
 					SourceStatus:    prod.StatusCode,
 					ShadowStatus:    0,
-					ShadowError:     err.Error(),
+					ShadowError:     errText,
 					PromptHash:      promptHash,
 					CreatedAt:       time.Now(),
 				})

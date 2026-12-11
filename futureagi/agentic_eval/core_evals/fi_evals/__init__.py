@@ -51,6 +51,7 @@ from ...core_evals.fi_evals.function.wrapper import (
     NdcgAtK,
     NoInvalidLinks,
     NumericSimilarity,
+    SymbolicMath,
     OneLine,
     PrecisionAtK,
     PrecisionScore,
@@ -60,6 +61,8 @@ from ...core_evals.fi_evals.function.wrapper import (
     RecallScore,
     Regex,
     RegexPiiDetection,
+    SecretKeyDetection,
+    PromptInjectionDetection,
     RougeScore,
     SemanticListContains,
     SentenceCount,
@@ -108,7 +111,9 @@ try:
 except ImportError:
     RankingEvaluator = _ee_stub("RankingEvaluator")
 
-from ...core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import CustomPromptEvaluator
+from ...core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
+    CustomPromptEvaluator,
+)
 
 try:
     from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
@@ -167,6 +172,7 @@ __all__ = [
     "HitRate",
     "LevenshteinSimilarity",
     "NumericSimilarity",
+    "SymbolicMath",
     "EmbeddingSimilarity",
     "SemanticListContains",
     "MeteorScore",
@@ -202,6 +208,8 @@ __all__ = [
     "TrajectoryMatch",
     "StepCount",
     "RegexPiiDetection",
+    "SecretKeyDetection",
+    "PromptInjectionDetection",
     "PearsonCorrelation",
     "SpearmanCorrelation",
     "R2Score",

@@ -20,7 +20,9 @@ accumulate and hit PgBouncer's pool limit (~20 by default).
 """
 
 import asyncio
+import json
 import traceback
+from functools import partial
 from itertools import chain
 from uuid import uuid4
 
@@ -31,8 +33,11 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
-from simulate.models.test_execution import CallExecution
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from simulate.models.test_execution import CallExecution, CallTranscript
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.harness_evals import effective_simulation_mapping
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -42,8 +47,17 @@ from simulate.temporal.types.activities import (
 )
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
+from simulate.utils.stored_transcript_roles import call_actor_label
+from simulate.utils.test_execution_utils import (
+    accrue_run_eval_cost,
+    eval_source,
+)
+from simulate.utils.verdicts import has_stored_verdict, store_eval_row
+from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.utils.case import to_camel_case, to_snake_case
+from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
 logger = structlog.get_logger(__name__)
@@ -207,6 +221,39 @@ def hosted_assistant_recording(call_execution):
     return server_reachable_url(recording.get("url") or "")
 
 
+_EVAL_TOOL_CALL_LIMIT = 50
+_EVAL_TOOL_TEXT_LIMIT = 200
+
+
+def sealed_tool_call_lines(provider_call_data) -> list[str]:
+    livekit = (
+        provider_call_data.get("livekit")
+        if isinstance(provider_call_data, dict)
+        else None
+    )
+    calls = livekit.get("tool_calls") if isinstance(livekit, dict) else None
+    if not isinstance(calls, list):
+        return []
+    lines = []
+    for call in calls[:_EVAL_TOOL_CALL_LIMIT]:
+        if not isinstance(call, dict):
+            continue
+        arguments = json.dumps(call.get("arguments") or {}, default=str, sort_keys=True)
+        arguments = arguments[:_EVAL_TOOL_TEXT_LIMIT]
+        if call.get("refused"):
+            outcome = "refused"
+        elif call.get("ok") is False:
+            outcome = "failed"
+        else:
+            outcome = "ok"
+        error = " ".join(str(call.get("error") or "").split())
+        line = f"{call.get('name') or 'unknown_tool'}({arguments}) -> {outcome}"
+        if outcome != "ok":
+            line += f": {error[:_EVAL_TOOL_TEXT_LIMIT] or 'no error given'}"
+        lines.append(line)
+    return lines
+
+
 def _build_transcript_data(call_execution):
     """
     Build transcript data dict from DB records.
@@ -234,7 +281,9 @@ def _build_transcript_data(call_execution):
         if is_text:
             transcripts = call_execution.chat_messages.all().order_by("created_at")
         else:
-            transcripts = call_execution.transcripts.all().order_by("start_time_ms")
+            transcripts = with_speakers(call_execution.transcripts.all()).order_by(
+                "start_time_ms"
+            )
 
         if transcripts.exists():
             transcript_text = []
@@ -299,6 +348,10 @@ def _build_transcript_data(call_execution):
                 for transcript in transcripts:
                     if not transcript.content.strip():
                         continue
+                    if transcript.speaker_role == CallTranscript.SpeakerRole.ACTOR:
+                        speaker = call_actor_label(transcript.speaker_name)
+                        transcript_text.append(f"{speaker}: {transcript.content}")
+                        continue
                     if transcript.speaker_role not in conversational_roles:
                         continue
                     eval_role = SpeakerRoleResolver.get_eval_role_label(
@@ -307,6 +360,11 @@ def _build_transcript_data(call_execution):
                         is_outbound=is_outbound,
                     )
                     transcript_text.append(f"{eval_role}: {transcript.content}")
+
+            tool_lines = sealed_tool_call_lines(call_execution.provider_call_data)
+            if tool_lines:
+                transcript_text.append("=== TOOL CALLS ===")
+                transcript_text.extend(tool_lines)
 
             transcript_data["transcript"] = "\n".join(transcript_text)
             transcript_data["user_chat_transcript"] = "\n".join(
@@ -539,9 +597,7 @@ TRANSCRIPT_DOT_ALIASES = {
 # Recording variable sources (bare transcript_data keys + their dot-form
 # aliases). An eval variable bound to one of these that resolves empty gets an
 # actionable error instead of the eval engine's opaque "No input received".
-_RECORDING_KEYS = frozenset(
-    {"voice_recording", "stereo_recording", "assistant_recording", "customer_recording"}
-)
+_RECORDING_KEYS = RECORDING_KEYS
 _RECORDING_SOURCES = _RECORDING_KEYS | frozenset(
     dot for dot, legacy in TRANSCRIPT_DOT_ALIASES.items() if legacy in _RECORDING_KEYS
 )
@@ -565,7 +621,7 @@ def assert_recording_slot_available(
         if available
         else "This call has no recordings."
     )
-    raise ValueError(
+    raise EvalConfigError(
         f"'{mapping_key}' is mapped to '{source_value}', but this call has no such "
         f"recording — combined-only providers produce no stereo or per-channel "
         f"audio. {hint} Choose a recording that meets this eval's input requirements."
@@ -641,15 +697,14 @@ def build_simulation_context_map(call_execution, agent_version):
         "duration": _s(_detail_serializer.get_duration(call_execution)),
         "call_type": _s(_detail_serializer.get_call_type(call_execution)),
         # Addressed for a server-side fetch; an unreachable URL is sniffed as text.
-        "audio_url": _s(server_reachable_url(call_execution.recording_url or "")),
+        **{
+            key: _s(server_reachable_url(getattr(call_execution, field) or ""))
+            for key, field in RECORDING_URL_FIELDS.items()
+        },
         "status": _s(call_execution.status),
         "simulation_call_type": _s(call_execution.simulation_call_type),
         "phone_number": _s(call_execution.phone_number),
         "overall_score": _s(call_execution.overall_score),
-        "recording_url": _s(server_reachable_url(call_execution.recording_url or "")),
-        "stereo_recording_url": _s(
-            server_reachable_url(call_execution.stereo_recording_url or "")
-        ),
         "response_time": _s(response_time_seconds),
         "response_time_ms": _s(rtm),
         "avg_agent_latency": _s(agent_latency_ms),
@@ -778,9 +833,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Cell, Column
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
-    from model_hub.views.utils.evals import run_eval_func
+    from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
     from simulate.models import Scenarios
-    from tfc.utils.error_codes import get_specific_error_message
 
     try:
         close_old_connections()
@@ -812,14 +866,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         # Pre-fetch data to avoid N+1 queries inside the loop
         known_keys = {
             "transcript",
-            "voice_recording",
-            "assistant_recording",
-            "customer_recording",
-            "stereo_recording",
             "user_chat_transcript",
             "assistant_chat_transcript",
             "agent_prompt",
-        }
+        } | RECORDING_KEYS
         scenario_column_order_set = set(scenario_column_order_list)
 
         # Build the simulation-context map. These keys are exposed to the
@@ -894,14 +944,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
             if value == "transcript":
                 updated_mapping[key] = transcript_data["transcript"]
-            elif value == "voice_recording":
-                updated_mapping[key] = transcript_data["voice_recording"]
-            elif value == "assistant_recording":
-                updated_mapping[key] = transcript_data["assistant_recording"]
-            elif value == "customer_recording":
-                updated_mapping[key] = transcript_data["customer_recording"]
-            elif value == "stereo_recording":
-                updated_mapping[key] = transcript_data["stereo_recording"]
+            elif value in RECORDING_KEYS:
+                updated_mapping[key] = transcript_data[value]
             elif value == "user_chat_transcript":
                 updated_mapping[key] = transcript_data["user_chat_transcript"]
             elif value == "assistant_chat_transcript":
@@ -972,12 +1016,14 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                     "output_type": derive_kpi_output_type(eval_template),
                     "status": StatusType.FAILED.value,
                 }
-                call_execution.eval_outputs[str(eval_config.id)] = error_result
-                call_execution.save(update_fields=["eval_outputs"])
+                if store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), error_result
+                ):
+                    call_execution.save(update_fields=["eval_outputs"])
 
                 eval_config.status = StatusType.FAILED.value
-                eval_config.save()
-                raise ValueError(error_message)
+                eval_config.save(update_fields=["status", "updated_at"])
+                raise EvalConfigError(error_message)
 
         # A recording variable that resolved empty (e.g. stereo on a
         # combined-only provider) fails here with an actionable message instead
@@ -1027,7 +1073,23 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                 if call_execution.overall_score is not None
                 else None,
             }
+        # A hosted call adds its scenario for an eval that reads it; any other eval keeps the block above.
+        from simulate.services.harness_call_context import (
+            call_context_for,
+            is_harness_call,
+        )
 
+        if is_harness_call(call_execution):
+            _call_context = (
+                call_context_for(
+                    call_execution, config, eval_template, eval_config.model
+                )
+                or _call_context
+            )
+
+        source = eval_source(call_execution.test_execution_id)
+        # A fix's check run counts what its evals bill, and nobody reads its localizer.
+        check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
         eval_result = run_eval_func(
             config=config,
             mappings=updated_mapping,
@@ -1035,19 +1097,25 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             org=organization,
             model=eval_config.model,
             kb_id=eval_config.kb_id,
-            error_localizer=eval_config.error_localizer,
+            error_localizer=eval_config.error_localizer and not check_run,
             workspace=call_execution.test_execution.run_test.workspace,
-            source="simulate",
+            source=source,
             call_context=_call_context,
+            on_billed=partial(accrue_run_eval_cost, call_execution.test_execution_id),
         )
 
         if isinstance(eval_result, str):
-            if (
-                "insufficient_credits" in eval_result.lower()
-                or "limit reached" in eval_result.lower()
-            ):
-                raise ValueError(eval_result)
-            raise ValueError("Evaluation failed. Please contact Future AGI support.")
+            # The string is not recorded: each failure gets the backend's own
+            # fixed text, which the shared reason keeps.
+            from tfc.utils.error_codes import get_error_message
+
+            if "insufficient_credits" in eval_result.lower():
+                raise EvalConfigError(get_error_message("INSUFFICIENT_CREDITS"))
+            if "limit reached" in eval_result.lower():
+                raise EvalConfigError(get_error_message("RATE_LIMIT_REACHED"))
+            raise EvalConfigError(
+                "Evaluation failed. Please contact Future AGI support."
+            )
 
         # Store evaluation result
         if eval_result:
@@ -1057,12 +1125,16 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             eval_output = eval_result.get("output")
             eval_reason = eval_result.get("reason", "")
 
-            call_execution.eval_outputs[str(eval_config.id)] = {
-                "output": eval_output,
-                "reason": eval_reason,
-                "output_type": eval_result.get("output_type"),
-                "name": eval_config.name,
-            }
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
+                {
+                    "output": eval_output,
+                    "reason": eval_reason,
+                    "output_type": eval_result.get("output_type"),
+                    "name": eval_config.name,
+                },
+            )
             call_execution.save(update_fields=["eval_outputs"])
 
             from model_hub.services.error_localizer_service import (
@@ -1070,7 +1142,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             )
 
             el_enabled = error_localizer_enabled(eval_config)
-            if el_enabled and eval_output is not None:
+            if el_enabled and not check_run and eval_output is not None:
                 try:
                     trigger_error_localization_for_simulate(
                         eval_template=eval_template,
@@ -1087,16 +1159,25 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                     )
 
             eval_config.status = StatusType.COMPLETED.value
-            eval_config.save()
+            eval_config.save(update_fields=["status", "updated_at"])
 
+    except EvaluationDenied as denial:
+        record_evaluation_denial(call_execution, eval_config, denial)
+        raise
     except Exception as e:
-        logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
+        # The judge's text can quote a provider's reply: log the class only.
+        logger.error(
+            "simulate_evaluation_failed",
+            eval_config_id=str(eval_config.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
         if not call_execution.eval_outputs:
             call_execution.eval_outputs = {}
 
         error_result = {
-            "reason": get_specific_error_message(e),
+            "reason": failed_evaluation_reason(e),
             "error": "error",
             "name": eval_config.name,
             "timestamp": timezone.now().isoformat(),
@@ -1104,11 +1185,13 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             "output_type": derive_kpi_output_type(eval_config.eval_template),
             "status": StatusType.FAILED.value,
         }
-        call_execution.eval_outputs[str(eval_config.id)] = error_result
-        call_execution.save(update_fields=["eval_outputs"])
+        if store_eval_row(
+            call_execution.eval_outputs, str(eval_config.id), error_result
+        ):
+            call_execution.save(update_fields=["eval_outputs"])
 
         eval_config.status = StatusType.FAILED.value
-        eval_config.save()
+        eval_config.save(update_fields=["status", "updated_at"])
         raise
 
 
@@ -1280,9 +1363,9 @@ def _run_evaluations_standalone(
                         f"{call_execution.id} - no-transcript payload not written"
                     )
                     continue
-                # The skipped payload's output_type is None; restore the
-                # derived KPI output_type so get_kpi_eval_metrics_query's
-                # `output_type IN (...)` filter still sees this row.
+                # The skipped payload's output_type is None; restore it to
+                # the template's derived type (derive_kpi_output_type), as
+                # the other eval writers stamp their rows.
                 skipped_payload = build_skipped_eval_output_payload(
                     eval_name=eval_config.name,
                     reason="No transcript data available",
@@ -1290,7 +1373,9 @@ def _run_evaluations_standalone(
                 skipped_payload["output_type"] = derive_kpi_output_type(
                     eval_config.eval_template
                 )
-                call_execution.eval_outputs[str(eval_config.id)] = skipped_payload
+                store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), skipped_payload
+                )
             if not call_execution.call_metadata:
                 call_execution.call_metadata = {}
             call_execution.call_metadata["eval_completed"] = True
@@ -1330,9 +1415,16 @@ def _run_evaluations_standalone(
                         f"Successfully ran evaluation {eval_config.name} ({eval_config.id}) "
                         f"on call execution {call_execution.id}"
                     )
+            except EvaluationDenied as denial:
+                logger.warning("simulation_evaluation_denied", code=denial.code)
             except Exception as e:
-                logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
-                traceback.print_exc()
+                # The judge's text can quote a provider's reply: log the class only.
+                logger.error(
+                    "simulate_evaluation_loop_failed",
+                    eval_config_id=str(eval_config.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
         # Check completion — sets call_metadata.eval_completed = True
         _check_eval_completion(
@@ -1543,10 +1635,10 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
             )
         return
     from model_hub.models.choices import EvalOutputType
+    from model_hub.views.utils.evals import failed_evaluation_reason
     from sdk.utils.helpers import _get_api_call_type
     from simulate.models import AgentDefinition
     from tfc.constants.api_calls import APICallStatusChoices
-    from tfc.utils.error_codes import get_specific_error_message
     from tracer.models.observability_provider import ProviderChoices
 
     try:
@@ -1808,7 +1900,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                     organization=organization,
                     api_call_type=api_call_type,
                     config=source_config,
-                    source="simulate_tool_evaluation",
+                    source=eval_source(test_execution.id, "simulate_tool_evaluation"),
                     source_id=str(test_execution.id),
                     workspace=workspace,
                 )
@@ -1841,6 +1933,14 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                     }
                     continue
 
+                cost_before = (
+                    float(
+                        (getattr(agent.llm, "cost", None) or {}).get("total_cost", 0)
+                        or 0
+                    )
+                    if hasattr(agent, "llm") and agent.llm
+                    else 0.0
+                )
                 evaluation = agent._evaluate_single_tool_call(
                     tool_call=tool_call,
                     conversation_context=conversation_context,
@@ -1882,11 +1982,17 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                         def llm_usage_properties(obj):
                             return {}
 
-                    actual_cost = 0
-                    if hasattr(agent, "llm") and agent.llm:
-                        actual_cost = getattr(agent.llm, "cost", {}).get(
-                            "total_cost", 0
+                    cost_after = (
+                        float(
+                            (getattr(agent.llm, "cost", None) or {}).get(
+                                "total_cost", 0
+                            )
+                            or 0
                         )
+                        if hasattr(agent, "llm") and agent.llm
+                        else 0.0
+                    )
+                    actual_cost = max(0.0, cost_after - cost_before)
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
                     emit(
@@ -1902,21 +2008,25 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                             },
                         )
                     )
+                    accrue_run_eval_cost(test_execution.id, credits)
                 except Exception:
                     pass  # Metering failure must not break the action
 
             except Exception as e:
                 logger.error(
-                    f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_evaluation_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
                 if idx in tool_eval_ids_map:
                     tool_eval_id = tool_eval_ids_map[idx]["tool_eval_id"]
                     tool_name = tool_eval_ids_map[idx]["tool_name"]
                     call_execution.tool_outputs[tool_eval_id] = {
                         "value": "",
-                        "reason": get_specific_error_message(str(e)),
+                        "reason": failed_evaluation_reason(e),
                         "type": EvalOutputType.PASS_FAIL.value,
                         "name": f"{tool_name} #{idx + 1}",
                         "error": True,
@@ -1931,7 +2041,11 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
         )
 
     except Exception as e:
+        # The evaluation body can raise with a judge's text in the message, so
+        # only the class and frame locations are logged.
         logger.error(
-            f"Error in _run_tool_evaluation_standalone for call {call_execution.id}: {str(e)}"
+            "simulate_tool_evaluation_run_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
-        traceback.print_exc()

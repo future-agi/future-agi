@@ -11,7 +11,10 @@ from unittest import mock
 import pytest
 
 from conftest import _ch_test_native_client
-from tracer.selectors.trace_filter_reads import read_bounded_filter_page
+from tracer.selectors.trace_filter_reads import (
+    BoundedFilterPage,
+    read_bounded_filter_page,
+)
 from tracer.services.clickhouse.attribute_reads import (
     _STRATIFIED_CANDIDATE_SQL,
     ATTRIBUTE_READ_CANDIDATE_LIMIT,
@@ -40,6 +43,7 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.tests._users_live_ch import LiveExecutor
 
 pytestmark = pytest.mark.integration
 
@@ -109,7 +113,8 @@ def bounded_span_table(ch_client):
             attrs_string Map(String, String),
             attrs_number Map(String, Float64),
             attrs_bool Map(String, UInt8),
-            attributes_extra String
+            attributes_extra String,
+            resource_attrs JSON(max_dynamic_paths=512)
         )
         ENGINE = ReplacingMergeTree(_version, is_deleted)
         ORDER BY (
@@ -1639,6 +1644,8 @@ def test_eval_identity_only_span_and_trace_classifiers_execute_on_ch25(
     assert trace_rows[0][0] == "trace-eval"
 
 
+# Its 10 s deadline ran out under four pytest-xdist workers.
+@pytest.mark.exclusive
 @pytest.mark.parametrize("row_type", ["spans", "traces"])
 @pytest.mark.parametrize("limit", [5_100, 10_000])
 def test_eval_candidate_reader_proves_large_prefix_on_ch25(
@@ -2403,6 +2410,85 @@ def test_trace_classifier_keeps_reused_span_ids_isolated_by_trace_identity(
     assert {row[1] for row in result} == {"trace-a", "trace-b"}
 
 
+def test_trace_name_filter_matches_displayed_root_name(
+    ch_client, bounded_span_table
+) -> None:
+    project_id = "00000000-0000-4000-8000-000000000008"
+    started = datetime(2025, 1, 1, 10, 0)
+    spans = [
+        ("root-a", "trace-a", None, "Checkout", "", 1),
+        ("child-a", "trace-a", "root-a", "Authorize", "", 1),
+        ("root-b", "trace-b", None, "Dispatch", "", 1),
+        ("root-b", "trace-b", None, "Dispatch", "Orders", 2),
+    ]
+    ch_client.execute(
+        f"""
+        INSERT INTO {bounded_span_table}
+            (id, trace_id, parent_span_id, name, trace_name, _version,
+             project_id, start_time, created_at)
+        VALUES
+        """,
+        [(*span, project_id, started, started) for span in spans],
+    )
+
+    class LocalTraceBuilder(TraceListQueryBuilderV2):
+        TABLE = bounded_span_table
+
+    def read_page(name: str | None = None) -> BoundedFilterPage:
+        filters = [
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        started.isoformat(),
+                        (started + timedelta(minutes=1)).isoformat(),
+                    ],
+                },
+            }
+        ]
+        if name is not None:
+            filters.append(
+                {
+                    "column_id": "trace_name",
+                    "filter_config": {
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": name,
+                    },
+                },
+            )
+        return read_bounded_filter_page(
+            builder=LocalTraceBuilder(project_id=project_id, filters=filters),
+            analytics=LiveExecutor(ch_client),
+            filters=filters,
+            key_field="trace_id",
+            page_number=0,
+            page_size=10,
+            deadline_ms=10_000,
+        )
+
+    listed = read_page()
+    assert listed.complete and not listed.has_more
+    displayed = {
+        row["trace_id"]: row["trace_name"] or row["span_name"] for row in listed.rows
+    }
+    assert displayed == {"trace-a": "Checkout", "trace-b": "Orders"}
+    for name, expected_ids in (
+        (displayed["trace-a"], ["trace-a"]),
+        (displayed["trace-b"], ["trace-b"]),
+        ("Dispatch", []),
+        ("Authorize", []),
+        ("Unrelated", []),
+    ):
+        page = read_page(name)
+        assert page.complete and not page.has_more
+        assert [row["trace_id"] for row in page.rows] == expected_ids
+        assert page.total_rows_lower_bound == len(expected_ids)
+
+
 def test_trace_pages_keep_older_live_root_when_newer_raw_root_is_tombstoned(
     ch_client, bounded_span_table
 ) -> None:
@@ -2525,7 +2611,10 @@ def test_trace_pages_keep_older_live_root_when_newer_raw_root_is_tombstoned(
     seed_names = [name for name, _type in seed_schema]
     seed_rows = [dict(zip(seed_names, row, strict=True)) for row in seed_data]
     multi_seed = next(row for row in seed_rows if row["trace_id"] == "trace-multi")
-    assert multi_seed["root_span_id"] == "root-a-tombstoned"
+    assert seed_names == ["trace_id", "start_time"]
+    assert _unix_microseconds(multi_seed["start_time"]) == _unix_microseconds(
+        window_end - timedelta(minutes=1)
+    )
 
     first = read_bounded_filter_page(
         builder=builder,

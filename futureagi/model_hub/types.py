@@ -57,6 +57,9 @@ class ThirtyDayDataPoint(BaseModel):
 class EvalListItem(BaseModel):
     """Single item in the eval template list response."""
 
+    jev_mapping: dict | None = None
+    model: str | None = None
+
     id: str
     name: str
     template_type: Literal["single", "composite"]
@@ -105,6 +108,10 @@ class EvalCreateRequest(BaseModel):
     class Config:
         extra = "forbid"
 
+    jev_mapping: dict | None = None
+    multi_choice: bool = False
+    input_data_types: dict | None = None
+
     name: str = Field(min_length=0, max_length=255, default="")
     is_draft: bool = False
     eval_type: Literal["llm", "code", "agent"] = "llm"
@@ -133,9 +140,7 @@ class EvalCreateRequest(BaseModel):
     data_injection: dict | None = (
         None  # {variables_only, dataset_row, trace_context, ...}
     )
-    summary: dict | None = (
-        None  # {type: short|long|concise|custom, custom: str}
-    )
+    summary: dict | None = None  # {type: short|long|concise|custom, custom: str}
     # Error Localization — mirrors EvalUpdateRequest. Without this here the
     # FE's create payload (which always includes the toggle value) is
     # rejected by `extra="forbid"`.
@@ -160,6 +165,8 @@ class EvalCreateResponse(BaseModel):
 class EvalDetailResponse(BaseModel):
     """Response schema for GET /model-hub/eval-templates/{id}/detail/"""
 
+    jev_mapping: dict | None = None
+
     id: str
     name: str
     description: str | None = None
@@ -180,6 +187,7 @@ class EvalDetailResponse(BaseModel):
     created_by_name: str = ""
     version_count: int = 1
     current_version: str = "V1"
+    has_unsaved_changes: bool = False
     tags: list[str] = Field(default_factory=list)
     check_internet: bool = False
     error_localizer_enabled: bool = False
@@ -198,6 +206,9 @@ class EvalUpdateRequest(BaseModel):
 
     class Config:
         extra = "forbid"
+
+    jev_mapping: dict | None = None
+    input_data_types: dict | None = None
 
     name: str | None = None
     eval_type: Literal["llm", "code", "agent"] | None = None
@@ -226,6 +237,7 @@ class EvalUpdateRequest(BaseModel):
     error_localizer_enabled: bool | None = None
     # Draft → publish
     publish: bool | None = None
+    is_draft: bool = False
     # Template format
     template_format: Literal["mustache", "jinja"] | None = None
 
@@ -262,6 +274,7 @@ class PlaygroundEvalResponse(BaseModel):
     log_id: Optional[str] = None
     ground_truth_examples: Optional[list] = None
     warnings: Optional[list] = None
+    ran_working_copy: bool = False
 
 
 # =============================================================================
@@ -272,6 +285,8 @@ class PlaygroundEvalResponse(BaseModel):
 class EvalVersionItem(BaseModel):
     """Single version in the version list."""
 
+    jev_mapping: dict | None = None
+
     id: str
     version_number: int
     is_default: bool
@@ -281,7 +296,7 @@ class EvalVersionItem(BaseModel):
     created_by_name: str = ""
     created_by_email: str = ""
     created_at: str = ""
-    # Column-level snapshot fields (mirror _VERSION_SNAPSHOT_FIELDS).
+    # Column-level snapshot fields (mirror VERSION_SNAPSHOT_FIELDS in model_hub/services/eval_template_as_of.py).
     prompt_messages: list = Field(default_factory=list)
     output_type_normalized: str | None = None
     pass_threshold: float | None = None
@@ -304,6 +319,8 @@ class EvalVersionListResponse(BaseModel):
 
 class CreateVersionRequest(BaseModel):
     """Request for POST /model-hub/eval-templates/{id}/versions/create/"""
+
+    jev_mapping: dict | None = None
 
     criteria: str | None = None
     model: str | None = None

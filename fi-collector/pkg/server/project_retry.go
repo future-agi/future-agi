@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
 )
@@ -20,8 +22,13 @@ type preparedExport struct {
 	req                     ptraceotlp.ExportRequest
 	routed                  auth.RouteOutcome
 	rejectedSpans           int64
+	originalSpans           int64
+	ingestionHold           string
 	organization, workspace string
 	projects, hidden        map[string]struct{}
+	// Only this attempt's counts are published on acceptance. Partial success
+	// reports both rejected spans and warnings for accepted, work-limited values.
+	pii piiOutcome
 }
 
 type exportDecoder func() (ptraceotlp.ExportRequest, error)
@@ -36,6 +43,9 @@ type exportDecoder func() (ptraceotlp.ExportRequest, error)
 // budget. Recheck the fresh tenant's
 // quota before restarting; conversion, enqueue and billing happen only once.
 func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, headers auth.ProjectNameValues, held *exportWork) (preparedExport, *rejection) {
+	// Each attempt gets a fresh scrub budget and discards its project caches.
+	// With one permitted restart, at most 2 * MaxRequestFindings candidates
+	// can be admitted, even if both generations require a full scan.
 	for attempt := 0; ; attempt++ {
 		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held)
 		if err == nil {
@@ -54,7 +64,7 @@ func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, header
 			return preparedExport{}, rejectProjectUnavailable
 		}
 		if check, ok := s.checkUsage(ctx); !ok {
-			return preparedExport{}, quotaRejection(check.Reason)
+			return preparedExport{}, usageRejection(check)
 		}
 	}
 }
@@ -67,12 +77,14 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 	}
 	req, err := decode()
 	if err != nil {
-		return preparedExport{}, &rejection{reason: "malformed", msg: err.Error()}
+		// The transport may have a more specific class and position; never
+		// forward a decoder error (its text can contain request bytes).
+		return preparedExport{}, &rejection{reason: "malformed", decodeClass: "decode", byteOffset: -1}
 	}
 	if _, err := auth.ApplyProjectNameHeader(req.Traces(), headers); err != nil {
 		return preparedExport{}, &rejection{reason: "project", msg: err.Error()}
 	}
-	out := preparedExport{ctx: ctx, req: req}
+	out := preparedExport{ctx: ctx, req: req, originalSpans: int64(req.Traces().SpanCount()), ingestionHold: normalization.IngestionHold(req.Traces())}
 	if result := auth.FromContext(ctx); result != nil {
 		out.organization, out.workspace = result.OrgID, result.WorkspaceID
 		ck := auth.CacheKeyFromContext(ctx)
@@ -109,6 +121,14 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		if !scoped {
 			return preparedExport{}, &rejection{reason: "project", msg: "auth project/workspace scope mismatch"}
 		}
+		// Every resource now carries its final project: scrub per project
+		// before the final shape is priced and anything is converted.
+		if out.ingestionHold == "" {
+			out.pii, err = s.scrubPII(ctx, ck, result, req.Traces())
+			if err != nil {
+				return preparedExport{}, err
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return preparedExport{}, err
@@ -123,6 +143,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 			return preparedExport{}, err
 		}
 	}
+	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
 	return out, nil
 }
 
@@ -135,6 +156,8 @@ func projectPreparationRejection(err error) *rejection {
 		return rejectProjectUnavailable
 	case errors.Is(err, auth.ErrTooManyNewProjects):
 		return rejectNewProjects
+	case errors.Is(err, auth.ErrTooManyNewProjectVersions):
+		return rejectNewProjectVersions
 	default:
 		return &rejection{reason: "project", msg: "auth stamp: " + err.Error()}
 	}

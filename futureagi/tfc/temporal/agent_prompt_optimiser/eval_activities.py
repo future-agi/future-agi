@@ -13,8 +13,13 @@ import structlog
 from django.conf import settings
 from django.db import close_old_connections
 
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
 
 logger = structlog.get_logger(__name__)
 
@@ -148,7 +153,10 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         from ee.agenthub.fix_your_agent.fix_your_agent import SimulationEvaluator
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.fix_your_agent.fix_your_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.fix_your_agent.fix_your_agent",
+                exc_info=True,
+            )
         return None
 
     # Convert serialized eval configs to proxy objects
@@ -239,7 +247,23 @@ def evaluate_scenario_task(
             }
 
         result = results[0]
-        return {
+        if not result.measured:
+            # Every eval of the scenario was refused before anything was sent:
+            # sent back as refused, so the parent keeps it unmeasured rather
+            # than reading its placeholder score.
+            not_measured = result.metadata.get("not_measured") or []
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": agent_prompt,
+                "transcript": result.metadata.get("output", ""),
+                "not_measured": not_measured,
+                "refused": {
+                    "code": INPUT_TOO_LARGE_NOT_SENT,
+                    "message": (not_measured[0].get("reason") if not_measured else None)
+                    or result.reason,
+                },
+            }
+        scored = {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": agent_prompt,
             "score": result.score,
@@ -247,8 +271,29 @@ def evaluate_scenario_task(
             "transcript": result.metadata.get("output", ""),
             "component_evals": result.metadata.get("component_evals", {}),
         }
+        if result.metadata.get("not_measured"):
+            scored["not_measured"] = result.metadata["not_measured"]
+        return scored
 
+    except EvaluationDenied as denial:
+        # Return a serializable refusal, never a numeric failed grading. The
+        # parent terminates optimization before aggregating/persisting trials.
+        return {
+            "call_execution_id": scenario.get("call_execution_id", ""),
+            "agent_prompt": scenario.get("agent_prompt", ""),
+            "denial": denial.as_dict(),
+        }
     except Exception as e:
+        refusal = input_too_large_refusal(e)
+        if refusal is not None:
+            # Every eval of the scenario was refused before anything was sent:
+            # not measured, never a zero. The parent raises it, as the local
+            # route does.
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": scenario.get("agent_prompt", ""),
+                "refused": {"code": INPUT_TOO_LARGE_NOT_SENT, "message": str(refusal)},
+            }
         logger.exception(f"[EVAL_TASK] Scenario evaluation failed: {e}")
         return {
             "call_execution_id": scenario.get("call_execution_id", ""),
@@ -374,6 +419,11 @@ def evaluate_scenarios_parallel(
                     f"[EVAL_PARALLEL] Scenario {i} score: {actual_result.get('score', 'N/A')}"
                 )
                 results.append(actual_result)
+                raise_if_evaluation_denied(actual_result)
+            except EvaluationDenied:
+                # Keep the denial out of the generic zero-score fallback. The
+                # finally block cancels any uncollected scenario workflows.
+                raise
             except Exception as e:
                 logger.error(
                     f"[EVAL_PARALLEL] Failed to get result for scenario {i}: {e}"

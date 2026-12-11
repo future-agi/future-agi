@@ -27,6 +27,19 @@ PROJECT, OTHER, USER = (str(UUID(int=i)) for i in (1, 2, 3))
 START = datetime(2026, 8, 1, 12, 30, 0, 123456, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The session list asks whether the request's organization has a
+    simulation call, which decides whether a page's traces are read for the
+    recording gate. The organization here has no database behind it, so the
+    lookup answers as for one with no call (and, as the lookup does, for an
+    unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def leaf(key="key", value=1, kind="number", op="equals", source="SPAN_ATTRIBUTE"):
     return {
         "column_id": key,
@@ -290,6 +303,16 @@ def engine(tmp_path, record_property):
     local.oracle = independent.reference.reference_session_pages
     local.execute(
         "ALTER TABLE spans ADD COLUMN end_user_id Nullable(UUID), ADD COLUMN input String DEFAULT '',"
+        # The reduced RMT also needs the native member-accounting columns.
+        # Empty names and zero token components leave the seeded cost/token
+        # oracles unchanged; no row becomes a repeated source summary.
+        " ADD COLUMN name String DEFAULT '',"
+        " ADD COLUMN prompt_tokens Int32 DEFAULT 0,"
+        " ADD COLUMN completion_tokens Int32 DEFAULT 0,"
+        " ADD COLUMN attributes_extra String DEFAULT '{}',"
+        # The page hydration tests the resource paths for its mark flag, as in
+        # schema/002_spans_v2.sql.
+        " ADD COLUMN resource_attrs JSON(max_dynamic_paths=512),"
         # Materialized as in schema/002_spans_v2.sql; the session page's member
         # pass reads it instead of the content.
         " ADD COLUMN input_length UInt32 MATERIALIZED lengthUTF8(input)"
@@ -433,7 +456,10 @@ def test_native_independent_leaves_all_aliases_and_root_metrics(engine, width):
     assert pages == [[str(UUID(int=100))], []]
     sql, params = builder(*filters).build_page_hydration_query([str(UUID(int=100))])
     metrics = engine.execute(sql, params)[0]
-    assert metrics["total_tokens"] == reference["metrics"][0]["total_tokens"] == 24
+    # The independent page oracle accounts for roots; hydration accounts for
+    # all members. Each independent child contributes exactly once across aliases.
+    assert reference["metrics"][0]["total_tokens"] == 24
+    assert metrics["total_tokens"] == 24 + width * 999
     assert datetime.fromisoformat(metrics["session_start"]).replace(
         tzinfo=UTC
     ) == START + timedelta(minutes=1)
@@ -531,7 +557,7 @@ def test_real_list_entrypoint_walks_typed_leaves_without_the_primary_witness(
 
     def execute(sql, params, **kwargs):
         calls.append((sql, params))
-        if "sum(cost) AS root_total_cost" in sql:
+        if "AS root_total_cost" in sql:
             return SimpleNamespace(
                 data=[
                     {

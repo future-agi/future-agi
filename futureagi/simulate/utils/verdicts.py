@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 # The status strings a row can carry that mean "not a real verdict yet (or
 # not one any more)". Compared exactly as written -- case is not normalized.
 #
@@ -38,9 +40,68 @@ def has_stored_verdict(call_execution, eval_config_id) -> bool:
     exact ``"Completed"`` match would treat a real verdict as unsealed and
     let ``skip_existing=True`` silently overwrite it.
     """
-    row = (call_execution.eval_outputs or {}).get(str(eval_config_id))
+    return is_sealed_verdict(
+        (call_execution.eval_outputs or {}).get(str(eval_config_id))
+    )
+
+
+def is_sealed_verdict(row) -> bool:
+    """``has_stored_verdict`` for one stored row, when the call itself is not at hand."""
     if not row:
         return False
     if isinstance(row, dict) and row.get("status") in _NON_SEALING_STATUSES:
         return False
+    return True
+
+
+def is_pending_placeholder(row) -> bool:
+    """A row a grading job holds open until its verdict lands."""
+    return isinstance(row, dict) and row.get("status") == _PENDING_STATUS
+
+
+# What the hosted harness itself filed for a call (its sub-goal verdicts, and results it graded under a result
+# column), ingested from the run's receipt. The platform's evals never write this marker.
+_HARNESS_SOURCE = "harness"
+
+
+def is_harness_result(row: Any) -> bool:
+    """A row the hosted harness filed, not one the platform graded."""
+    return isinstance(row, dict) and row.get("source") == _HARNESS_SOURCE
+
+
+def pending_placeholder(replaced: Any) -> dict[str, Any]:
+    """The ``pending`` row a regrade writes over ``replaced`` while it grades. A harness result is held inside it,
+    so a regrade that ends without a sealed verdict of its own puts the harness result back (``store_eval_row``).
+    A placeholder written over another placeholder keeps the harness result that one holds."""
+    held = replaced if is_harness_result(replaced) else held_harness_result(replaced)
+    if held is not None:
+        return {"status": _PENDING_STATUS, "held": held}
+    return {"status": _PENDING_STATUS}
+
+
+def held_harness_result(row: Any) -> dict[str, Any] | None:
+    """The harness result a pending placeholder holds, or None."""
+    held = row.get("held") if is_pending_placeholder(row) else None
+    return held if is_harness_result(held) else None
+
+
+def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bool:
+    """Write ``row`` into a call's ``eval_outputs`` under ``key``, unless that would put a skipped, not-run,
+    failed or pending row over the harness's own result: a harness result is replaced only by a sealed platform
+    verdict. A harness result a regrade's placeholder holds is put back instead. Returns whether anything was
+    written.
+
+    Every platform writer of a per-config row goes through this, and every writer of a pending row uses
+    ``pending_placeholder``, so an evaluations-only rerun, an edit-and-rerun or a regrade that re-grades a harness
+    result column keeps the harness verdict when it does not produce one of its own. The only direct writes left
+    are rollbacks that put back exactly the row a failed dispatch replaced."""
+    current = outputs.get(key)
+    if not is_sealed_verdict(row):
+        if is_harness_result(current):
+            return False
+        held = held_harness_result(current)
+        if held is not None:
+            outputs[key] = held
+            return True
+    outputs[key] = row
     return True

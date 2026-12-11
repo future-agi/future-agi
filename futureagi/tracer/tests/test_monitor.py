@@ -9,10 +9,12 @@ import uuid
 import pytest
 from rest_framework import status
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.constants.levels import Level
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
 from tracer.models.project import Project
@@ -148,6 +150,60 @@ class TestUserAlertMonitorCreateAPI:
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.last_checked_at is None
         assert user_alert_monitor.deleted is False
+
+    def test_edit_without_recipients_keeps_an_unsubscribed_address_out(
+        self, auth_client, user_alert_monitor
+    ):
+        """TH-9836: the alert form leaves out recipients it didn't change, so
+        an edit after someone unsubscribed doesn't add them back."""
+        from tfc.utils import email_unsubscribe as eu
+
+        user_alert_monitor.notification_emails = ["a@example.com", "b@example.com"]
+        user_alert_monitor.save(update_fields=["notification_emails"])
+        eu.set_subscribed(
+            eu.Link("b@example.com", eu.MONITOR_ALERTS, str(user_alert_monitor.id)),
+            False,
+        )
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {"name": "Renamed alert"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.name == "Renamed alert"
+        assert user_alert_monitor.notification_emails == ["a@example.com"]
+
+    def test_edit_reads_a_removal_made_after_the_monitor_was_loaded(
+        self, auth_client, user_alert_monitor
+    ):
+        """The update saves every column, so it must work from the locked,
+        current row, not the copy loaded at the start of the request."""
+        from unittest import mock
+
+        from tfc.utils import email_unsubscribe as eu
+        from tracer.views.monitor import UserAlertMonitorView
+
+        user_alert_monitor.notification_emails = ["a@example.com", "b@example.com"]
+        user_alert_monitor.save(update_fields=["notification_emails"])
+        stale = UserAlertMonitor.objects.get(pk=user_alert_monitor.pk)
+        eu.set_subscribed(
+            eu.Link("b@example.com", eu.MONITOR_ALERTS, str(user_alert_monitor.id)),
+            False,
+        )
+
+        with mock.patch.object(UserAlertMonitorView, "get_object", return_value=stale):
+            response = auth_client.patch(
+                f"/tracer/user-alerts/{user_alert_monitor.id}/",
+                {"name": "Renamed again"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.notification_emails == ["a@example.com"]
 
     @pytest.mark.requires_ee
     def test_create_monitor_rejects_other_workspace_project(
@@ -631,6 +687,158 @@ class TestUserAlertMonitorListAPI:
         rendered = rows[0]["metric_type"]
         assert rendered == f"{eval_config.name} (Incomplete)"
 
+    @pytest.mark.parametrize("config_name", [None, "Named Eval Config"])
+    def test_choice_monitor_metric_name_uses_display_name(
+        self, auth_client, organization, workspace, observe_project, config_name
+    ):
+        template = EvalTemplate.objects.create(
+            name=f"Choices Eval {uuid.uuid4().hex[:8]}",
+            description="A test evaluation template",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "choices"},
+            choices=["Complete", "Incomplete"],
+        )
+        eval_config = CustomEvalConfig.objects.create(
+            name=config_name,
+            project=observe_project,
+            eval_template=template,
+            config={},
+            mapping={},
+            filters={},
+        )
+        monitor = UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            name="Choice Alert",
+            metric_type="evaluation_metrics",
+            metric=str(eval_config.id),
+            threshold_metric_value="Incomplete",
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=0.15,
+            alert_frequency=60,
+        )
+        expected = f"{config_name or template.name} (Incomplete)"
+
+        response = auth_client.get(
+            "/tracer/user-alerts/", {"project_id": str(observe_project.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result_rows(response)[0]["metric_name"] == expected
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"project_id": str(observe_project.id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["table"][0]["metric_type"] == expected
+
+        response = auth_client.get(f"/tracer/user-alerts/{monitor.id}/details/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["metric_name"] == expected
+
+
+def _list_monitor_rows(client, **params):
+    response = client.get("/tracer/user-alerts/list_monitors/", params)
+    assert response.status_code == status.HTTP_200_OK
+    data = get_result(response)
+    rows = {row["name"]: row["status"] for row in data["table"]}
+    return rows, data["metadata"]["total_rows"]
+
+
+@pytest.fixture
+def monitors_with_and_without_project(organization, workspace, observe_project):
+    """Two linked monitors (healthy, triggered) and two without a project,
+    one of which still has an unresolved log from before."""
+
+    def make(name, project, unresolved):
+        monitor = UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            name=name,
+            metric_type="count_of_errors",
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=0.1,
+            alert_frequency=60,
+        )
+        if unresolved:
+            UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                type="critical",
+                message="Error rate exceeded threshold",
+                resolved=False,
+            )
+        return monitor
+
+    return {
+        "linked healthy": make("linked healthy", observe_project, False),
+        "linked triggered": make("linked triggered", observe_project, True),
+        "unlinked quiet": make("unlinked quiet", None, False),
+        "unlinked with log": make("unlinked with log", None, True),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUserAlertMonitorListWithoutProject:
+    """A monitor without a project cannot run, so the alerts list must not
+    report it as healthy or triggered."""
+
+    def test_unfiltered_list_labels_monitor_without_project(
+        self, auth_client, monitors_with_and_without_project
+    ):
+        rows, total = _list_monitor_rows(auth_client)
+
+        assert total == 4
+        assert rows == {
+            "linked healthy": "healthy",
+            "linked triggered": "triggered",
+            "unlinked quiet": "needs_project",
+            "unlinked with log": "needs_project",
+        }
+
+    @pytest.mark.parametrize(
+        ("status_filter", "expected"),
+        [
+            ("healthy", {"linked healthy": "healthy"}),
+            ("triggered", {"linked triggered": "triggered"}),
+            (
+                ["healthy", "triggered"],
+                {"linked healthy": "healthy", "linked triggered": "triggered"},
+            ),
+        ],
+    )
+    def test_status_filters_exclude_monitor_without_project(
+        self, auth_client, monitors_with_and_without_project, status_filter, expected
+    ):
+        rows, total = _list_monitor_rows(auth_client, status=status_filter)
+
+        assert rows == expected
+        assert total == len(expected)
+
+    def test_linking_a_project_restores_normal_status(
+        self, auth_client, observe_project, monitors_with_and_without_project
+    ):
+        UserAlertMonitor.objects.filter(
+            id__in=[
+                monitors_with_and_without_project["unlinked quiet"].id,
+                monitors_with_and_without_project["unlinked with log"].id,
+            ]
+        ).update(project=observe_project)
+
+        rows, _ = _list_monitor_rows(auth_client)
+        assert rows["unlinked quiet"] == "healthy"
+        assert rows["unlinked with log"] == "triggered"
+
+        healthy, _ = _list_monitor_rows(auth_client, status="healthy")
+        assert set(healthy) == {"linked healthy", "unlinked quiet"}
+        triggered, _ = _list_monitor_rows(auth_client, status="triggered")
+        assert set(triggered) == {"linked triggered", "unlinked with log"}
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1107,6 +1315,167 @@ class TestUserAlertMonitorDeleteAPI:
         assert other_monitor.deleted is False
 
 
+@pytest.fixture
+def monitor_signed_in_client(user, workspace):
+    """Exercise the actual token and workspace-header path as a member, not Owner."""
+    from rest_framework.test import APIClient
+
+    OrganizationMembership.no_workspace_objects.filter(user=user).update(
+        level=Level.MEMBER
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=user, workspace=workspace
+    ).update(level=Level.WORKSPACE_MEMBER)
+    client = APIClient()
+    response = client.post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123"},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {response.data['access']}",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    return client
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMonitorAuthenticatedWorkspaceBoundary:
+    """Legacy collection DELETE and ordinary actions share the member boundary."""
+
+    @pytest.mark.parametrize("detail", [False, True])
+    def test_member_delete_monitor(
+        self, monitor_signed_in_client, user_alert_monitor, detail
+    ):
+        path = "/tracer/user-alerts/"
+        if detail:
+            path += f"{user_alert_monitor.id}/"
+        response = monitor_signed_in_client.delete(
+            path, {"ids": [str(user_alert_monitor.id)]}, format="json"
+        )
+        expected = status.HTTP_204_NO_CONTENT if detail else status.HTTP_200_OK
+        assert response.status_code == expected
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.deleted is True
+
+    def test_collection_delete_preserves_foreign_workspace(
+        self, monitor_signed_in_client, user_alert_monitor, organization, user
+    ):
+        _, _, foreign = create_other_workspace_project_and_monitor(organization, user)
+        response = monitor_signed_in_client.delete(
+            "/tracer/user-alerts/",
+            {"ids": [str(user_alert_monitor.id), str(foreign.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        foreign.refresh_from_db()
+        assert user_alert_monitor.deleted is True
+        assert foreign.deleted is False
+
+    def test_member_cannot_select_unassigned_workspace(
+        self, monitor_signed_in_client, organization, user
+    ):
+        foreign_workspace, _, foreign = create_other_workspace_project_and_monitor(
+            organization, user
+        )
+        monitor_signed_in_client.credentials(
+            HTTP_AUTHORIZATION=monitor_signed_in_client._credentials[
+                "HTTP_AUTHORIZATION"
+            ],
+            HTTP_X_WORKSPACE_ID=str(foreign_workspace.id),
+        )
+        response = monitor_signed_in_client.delete(
+            "/tracer/user-alerts/",
+            {"ids": [str(foreign.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        foreign.refresh_from_db()
+        assert foreign.deleted is False
+
+    def test_inactive_org_membership_denies_collection_delete(
+        self, monitor_signed_in_client, user_alert_monitor, user
+    ):
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
+        response = monitor_signed_in_client.delete(
+            "/tracer/user-alerts/",
+            {"ids": [str(user_alert_monitor.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.deleted is False
+
+    @pytest.mark.parametrize(
+        "client_fixture", ["auth_client", "monitor_signed_in_client"]
+    )
+    @pytest.mark.parametrize(
+        "operation", ["collection-delete", "detail-delete", "bulk-mute"]
+    )
+    def test_viewer_cannot_mutate_monitor(
+        self, request, user, workspace, user_alert_monitor, client_fixture, operation
+    ):
+        # force_authenticate isolates the view permission; real sign-in also
+        # proves the authentication layer continues to deny Viewer writes.
+        client = request.getfixturevalue(client_fixture)
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            level=Level.VIEWER
+        )
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=user, workspace=workspace
+        ).update(level=Level.WORKSPACE_VIEWER)
+        path = "/tracer/user-alerts/"
+        body = {"ids": [str(user_alert_monitor.id)]}
+        if operation == "bulk-mute":
+            response = client.post(
+                path + "bulk-mute/", {**body, "is_mute": True}, format="json"
+            )
+        else:
+            if operation == "detail-delete":
+                path += f"{user_alert_monitor.id}/"
+            response = client.delete(path, body, format="json")
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.deleted is False
+        assert user_alert_monitor.is_mute is False
+
+    def test_unauthenticated_detail_delete_does_not_change_monitor(
+        self, api_client, user_alert_monitor
+    ):
+        response = api_client.delete(f"/tracer/user-alerts/{user_alert_monitor.id}/")
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.deleted is False
+
+    @pytest.mark.parametrize("action", [None, 7])
+    @pytest.mark.parametrize("level", [Level.WORKSPACE_VIEWER, Level.WORKSPACE_MEMBER])
+    def test_invalid_post_action_keeps_member_requirement(
+        self, user, workspace, organization, action, level
+    ):
+        from types import SimpleNamespace
+
+        from tracer.permissions.metrics import MetricWorkspacePermission
+
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            level=level
+        )
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=user, workspace=workspace
+        ).update(level=level)
+        request = SimpleNamespace(
+            user=user, workspace=workspace, organization=organization, method="POST"
+        )
+        allowed = MetricWorkspacePermission().has_permission(
+            request, SimpleNamespace(action=action)
+        )
+        assert allowed is (level == Level.WORKSPACE_MEMBER)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestUserAlertMonitorBulkMuteAPI:
@@ -1157,6 +1526,138 @@ class TestUserAlertMonitorBulkMuteAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         other_monitor.refresh_from_db()
         assert other_monitor.is_mute is False
+
+
+def _names_with_flag(monitors, field):
+    for monitor in monitors.values():
+        monitor.refresh_from_db()
+    return {name for name, monitor in monitors.items() if getattr(monitor, field)}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUserAlertMonitorSelectAllFilters:
+    """``select_all`` bulk actions act on the filtered list, not every alert."""
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_muted"),
+        [
+            ({"search_text": "triggered"}, {"linked triggered"}),
+            ({"status": ["healthy"]}, {"linked healthy"}),
+        ],
+    )
+    def test_bulk_mute_select_all_applies_list_filters(
+        self, auth_client, monitors_with_and_without_project, filters, expected_muted
+    ):
+        listed, _ = _list_monitor_rows(auth_client, **filters)
+        assert set(listed) == expected_muted
+
+        response = auth_client.post(
+            "/tracer/user-alerts/bulk-mute/",
+            {"select_all": True, "is_mute": True, **filters},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        muted = _names_with_flag(monitors_with_and_without_project, "is_mute")
+        assert muted == expected_muted
+
+    def test_bulk_mute_select_all_applies_project_filter(
+        self, auth_client, observe_project, monitors_with_and_without_project
+    ):
+        response = auth_client.post(
+            "/tracer/user-alerts/bulk-mute/",
+            {
+                "select_all": True,
+                "is_mute": True,
+                "project_id": [str(observe_project.id)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        muted = _names_with_flag(monitors_with_and_without_project, "is_mute")
+        assert muted == {"linked healthy", "linked triggered"}
+
+    def test_delete_select_all_applies_status_filter(
+        self, auth_client, monitors_with_and_without_project
+    ):
+        response = auth_client.delete(
+            "/tracer/user-alerts/",
+            {"select_all": True, "status": ["triggered"]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        deleted = _names_with_flag(monitors_with_and_without_project, "deleted")
+        assert deleted == {"linked triggered"}
+
+    def test_delete_select_all_applies_search_and_exclusions(
+        self, auth_client, monitors_with_and_without_project
+    ):
+        response = auth_client.delete(
+            "/tracer/user-alerts/",
+            {
+                "select_all": True,
+                "search_text": "unlinked",
+                "exclude_ids": [
+                    str(monitors_with_and_without_project["unlinked quiet"].id)
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        deleted = _names_with_flag(monitors_with_and_without_project, "deleted")
+        assert deleted == {"unlinked with log"}
+
+    @pytest.mark.parametrize(
+        "filters",
+        [{"metric_type": ["no_such_metric"]}, {"project_id": ["not-a-uuid"]}],
+    )
+    def test_delete_select_all_with_no_match_changes_nothing(
+        self, auth_client, monitors_with_and_without_project, filters
+    ):
+        response = auth_client.delete(
+            "/tracer/user-alerts/",
+            {"select_all": True, **filters},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _names_with_flag(monitors_with_and_without_project, "deleted") == set()
+
+    @pytest.mark.parametrize("search_text", ["linked triggered ", "   "])
+    def test_select_all_search_matches_the_list_with_spaces(
+        self, auth_client, monitors_with_and_without_project, search_text
+    ):
+        listed, _ = _list_monitor_rows(auth_client, search_text=search_text)
+
+        response = auth_client.post(
+            "/tracer/user-alerts/bulk-mute/",
+            {"select_all": True, "is_mute": True, "search_text": search_text},
+            format="json",
+        )
+
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        muted = _names_with_flag(monitors_with_and_without_project, "is_mute")
+        assert muted == set(listed)
+
+    def test_delete_select_all_string_false_selects_nothing(
+        self, auth_client, monitors_with_and_without_project
+    ):
+        response = auth_client.delete(
+            "/tracer/user-alerts/",
+            {"select_all": "false"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        deleted = _names_with_flag(monitors_with_and_without_project, "deleted")
+        assert deleted == set()
 
 
 @pytest.mark.integration

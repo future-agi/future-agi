@@ -18,25 +18,41 @@ class RemoveUserInput(PydanticBaseModel):
 class RemoveUserTool(BaseTool):
     name = "remove_user"
     description = (
-        "Removes a user from the organization entirely. This deactivates the user "
-        "and removes all their workspace memberships. Requires Owner or Admin permissions."
+        "Removes a user from the organization: their organization and workspace "
+        "memberships here go inactive. The account itself is deactivated only "
+        "when the user has no other active organization. Requires Owner or "
+        "Admin permissions."
     )
     category = "users"
     input_model = RemoveUserInput
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
+        from django.db import transaction
 
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
-        from accounts.models.workspace import OrganizationRoles, WorkspaceMembership
+        from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
+        from accounts.views.workspace_management import clear_user_redis_cache
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
+        from sockets.membership import close_sockets_for_membership
+        from tfc.constants.levels import Level
+        from tfc.utils.audit import log_audit
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
 
-        # Permission check
-        if actor.organization_role not in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]:
+        if not is_organization_admin(actor, org):
             return ToolResult.error(
                 "You do not have permission to remove users. "
                 "Only Owner or Admin roles can remove users.",
@@ -44,7 +60,9 @@ class RemoveUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(
+                id=params.user_id, id__in=org_member_user_ids(org)
+            )
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
@@ -55,39 +73,71 @@ class RemoveUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        # Prevent removing owners unless you're an owner
         if (
-            target_user.organization_role == OrganizationRoles.OWNER
-            and actor.organization_role != OrganizationRoles.OWNER
+            membership_level(target_user, org) >= Level.OWNER
+            and membership_level(actor, org) < Level.OWNER
         ):
             return ToolResult.error(
                 "Only Owners can remove another Owner.",
                 error_code="PERMISSION_DENIED",
             )
 
-        # Remove all workspace memberships in this org
-        ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
-            user=target_user,
-            workspace__organization=org,
-            is_active=True,
+        # As DeactivateUserAPIView does: the memberships in this organization
+        # go inactive (kept, so Reactivate can restore them), and the account
+        # goes off only when no other organization membership is active. Lock
+        # order: the account row, then its membership rows.
+        clear_user_redis_cache(target_user.id)
+        with transaction.atomic():
+            target_user.lock_row()
+            removed_membership = OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=org
+            ).first()
+            OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=org
+            ).update(is_active=False)
+            ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                user=target_user,
+                workspace__organization=org,
+                is_active=True,
+            ).update(is_active=False)
+            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, is_active=True
+            ).exists()
+            if not has_other_orgs:
+                # Recorded as this organization's, so only it can turn the
+                # account back on. One that is already off keeps its source.
+                target_user.deactivate_account(org.id)
+
+        # The membership bulk updates above send no model signal.
+        close_sockets_for_membership(target_user.id, org.id)
+
+        # As the Members page records the same removal.
+        log_audit(
+            organization=org,
+            action="member.removed",
+            scope="organization",
+            target_id=target_user.id,
+            changes={
+                "role": removed_membership.role if removed_membership else None,
+                "level": removed_membership.level if removed_membership else None,
+            },
+            actor=actor,
         )
-        ws_count = ws_memberships.count()
-        ws_memberships.update(is_active=False, deleted=True)
 
-        # Deactivate the user
-        target_user.is_active = False
-        target_user.save()
-
+        if target_user.is_active:
+            action = (
+                "User has been removed from all workspaces in this organization. "
+                "Their account stays active for their other organizations."
+            )
+        else:
+            action = "User has been deactivated and removed from all workspaces."
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("User ID", f"`{target_user.id}`"),
                 ("Status", "Removed"),
                 ("Workspace Memberships Removed", str(ws_count)),
-                (
-                    "Action",
-                    "User has been deactivated and removed from all workspaces.",
-                ),
+                ("Action", action),
             ]
         )
         content = section("User Removed", info)

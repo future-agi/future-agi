@@ -65,6 +65,13 @@ type toolCallStartDelta struct {
 	} `json:"message"`
 }
 
+// messageEndDelta is the delta payload of a v2 message-end event, which
+// carries the finish reason and usage there rather than at the top level.
+type messageEndDelta struct {
+	FinishReason string       `json:"finish_reason"`
+	Usage        *cohereUsage `json:"usage"`
+}
+
 // toolCallDeltaPayload is the delta payload for tool-call-delta events.
 type toolCallDeltaPayload struct {
 	Message struct {
@@ -155,6 +162,19 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 		return nil, false, nil
 
 	case "message-end":
+		// v2 sends delta.finish_reason and delta.usage. Top-level fields, as
+		// earlier payloads carried them, are still read and win when present.
+		if event.Delta != nil {
+			var end messageEndDelta
+			if json.Unmarshal(event.Delta, &end) == nil {
+				if event.FinishReason == "" {
+					event.FinishReason = end.FinishReason
+				}
+				if event.Usage == nil {
+					event.Usage = end.Usage
+				}
+			}
+		}
 		finishReason := mapCohereFinishReason(event.FinishReason)
 		chunk := &models.StreamChunk{
 			ID:      s.chunkID,
@@ -208,7 +228,7 @@ func (s *streamState) handleToolCallStart(event streamEvent) (*models.StreamChun
 							Index: idx,
 							ID:    tcs.Message.ToolCalls.ID,
 							Type:  "function",
-							Function: &models.FunctionCall{
+							Function: &models.FunctionCallDelta{
 								Name:      tcs.Message.ToolCalls.Function.Name,
 								Arguments: tcs.Message.ToolCalls.Function.Arguments,
 							},
@@ -251,7 +271,7 @@ func (s *streamState) handleToolCallDelta(event streamEvent) (*models.StreamChun
 					ToolCalls: []models.ToolCallDelta{
 						{
 							Index: tcIdx,
-							Function: &models.FunctionCall{
+							Function: &models.FunctionCallDelta{
 								Arguments: tcd.Message.ToolCalls.Function.Arguments,
 							},
 						},

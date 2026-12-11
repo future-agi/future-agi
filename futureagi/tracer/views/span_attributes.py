@@ -59,6 +59,7 @@ from tracer.services.clickhouse.v2.property_catalog.cursor import (
 )
 from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import request_organization
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -545,8 +546,9 @@ class SpanAttributeKeysView(APIView):
                     "continuation" if advance_project_batch else page_read.browse_status
                 )
                 if published_has_more:
-                    appended_digests = page_read.appended_key_digests or (
-                        page_read.seen_key_digests[len(seen_state.digests) :]
+                    appended_digests = (
+                        page_read.appended_key_digests
+                        or (page_read.seen_key_digests[len(seen_state.digests) :])
                     )
                     seen_reference = persist_attribute_cursor_seen_state(
                         seen_state,
@@ -720,8 +722,11 @@ class SpanAttributeValuesView(APIView):
             key = query_params["key"]
             q = query_params.get("q")
             limit = query_params.get("limit", 50)
+            # Values are read in the request's organization: one that holds a
+            # URL is served only where its trace's recording verdict keeps it.
             selector = AttributeReadSelector(
                 typed_only=True,
+                organization=request_organization(request),
                 json_attribute_mode="arrays",
             )
             if not _project_is_in_request_scope(request, project_id):

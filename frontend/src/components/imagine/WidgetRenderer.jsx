@@ -1,36 +1,22 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import EmptyState from "src/components/empty-state";
 import WIDGET_REGISTRY from "./widgets";
 
 /**
  * Renders a single widget from its config.
- * For dynamicAnalysis widgets:
- *   - Auto-runs analysis on mount when _needsAnalysis is true
+ * For dynamicAnalysis widgets (the canvas starts the analysis itself):
  *   - Shows skeleton loader while waiting
+ *   - Asks to save the view when it is not saved and has no summary
  *   - Shows "Rerun" button in title bar when content is available
  */
 export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
   const needsAnalysis = widget._needsAnalysis;
+  const needsSave = widget._needsSave;
   const hasDynamicAnalysis = !!widget.dynamicAnalysis;
   const Component = WIDGET_REGISTRY[widget.type];
-  const autoRunRef = useRef(false);
-
-  // Auto-run analysis once when widget needs it
-  useEffect(() => {
-    if (needsAnalysis && !autoRunRef.current) {
-      autoRunRef.current = true;
-      onRunAnalysis?.(widget);
-    }
-  }, [needsAnalysis]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Reset auto-run flag when widget no longer needs analysis (for next trace switch)
-  useEffect(() => {
-    if (!needsAnalysis) {
-      autoRunRef.current = false;
-    }
-  }, [needsAnalysis]);
 
   if (!Component) {
     return (
@@ -45,7 +31,7 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
           gap: 1,
         }}
       >
-        <Iconify icon="mdi:alert-circle-outline" width={24} />
+        <Iconify icon="solar:danger-circle-linear" width={24} />
         <Typography fontSize={12}>
           Unknown widget type: {widget.type}
         </Typography>
@@ -114,14 +100,15 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
                   }}
                 />
                 <Typography
-                  sx={{ fontSize: 11, color: "primary.main", fontWeight: 500 }}
+                  sx={{ fontSize: 12, color: "primary.main", fontWeight: 500 }}
                 >
                   Running...
                 </Typography>
               </Box>
-            ) : (
+            ) : onRunAnalysis ? (
+              // Rerun only on a saved view: analysis needs one
               <ButtonBase
-                onClick={() => onRunAnalysis?.(widget)}
+                onClick={() => onRunAnalysis(widget)}
                 sx={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -129,17 +116,17 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
                   px: 0.75,
                   py: 0.25,
                   borderRadius: "4px",
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: 500,
                   color: "text.secondary",
                   flexShrink: 0,
                   "&:hover": { bgcolor: "action.hover", color: "primary.main" },
                 }}
               >
-                <Iconify icon="mdi:refresh" width={13} />
+                <Iconify icon="solar:refresh-linear" width={14} />
                 Rerun
               </ButtonBase>
-            ))}
+            ) : null)}
         </Box>
       )}
 
@@ -156,7 +143,7 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
                 sx={{
                   height: i === 0 ? 14 : 10,
                   width: `${w * 100}%`,
-                  borderRadius: "3px",
+                  borderRadius: "4px",
                   bgcolor: "action.hover",
                   animation: "pulse 1.5s ease-in-out infinite",
                   animationDelay: `${i * 0.1}s`,
@@ -169,15 +156,23 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
             ))}
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 12,
                 color: "text.disabled",
                 mt: 0.5,
                 fontStyle: "italic",
               }}
             >
-              Falcon is analyzing this trace...
+              Analyzing this trace...
             </Typography>
           </Box>
+        ) : needsSave ? (
+          <EmptyState
+            variant="no-results"
+            icon="solar:diskette-linear"
+            title="Save this view to run this analysis"
+            description="Fresh analysis needs a saved view."
+            sx={{ pt: 3, pb: 3 }}
+          />
         ) : (
           <Component config={widget.config || {}} traceData={traceData} />
         )}
@@ -193,6 +188,7 @@ WidgetRenderer.propTypes = {
     title: PropTypes.string,
     config: PropTypes.object,
     _needsAnalysis: PropTypes.bool,
+    _needsSave: PropTypes.bool,
     dynamicAnalysis: PropTypes.object,
   }).isRequired,
   traceData: PropTypes.object,

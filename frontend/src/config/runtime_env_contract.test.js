@@ -29,6 +29,27 @@ describe("frontend runtime environment contract", () => {
     },
   );
 
+  // Read by src/sections/skills/utils/origin.js for the skill and context install commands.
+  it("exposes VITE_PUBLIC_API_ORIGIN through the container entrypoint", () => {
+    expect(containerEntrypointSource).toMatch(/^VITE_PUBLIC_API_ORIGIN$/m);
+  });
+
+  // Read by src/config-global.js (runtime first, then the build), so an image
+  // built without the reCAPTCHA site key can still be given one.
+  it("exposes and documents VITE_GOOGLE_SITE_KEY", () => {
+    expect(containerEntrypointSource).toMatch(/^VITE_GOOGLE_SITE_KEY$/m);
+    expect(exampleEnvironmentSource).toMatch(/^VITE_GOOGLE_SITE_KEY=/m);
+  });
+
+  // Read by insightsHubFlag.js and skillTracesFlag.js (runtime first, then
+  // build), so one shared frontend image serves all E2E and self-hosted setups.
+  it.each(["VITE_INSIGHTS_HUB", "VITE_SKILL_TRACES"])(
+    "exposes %s through the container entrypoint",
+    (name) => {
+      expect(containerEntrypointSource).toMatch(new RegExp(`^${name}$`, "m"));
+    },
+  );
+
   it.each(runtimeNames)("documents %s in the example environment", (name) => {
     expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
   });

@@ -32,23 +32,28 @@ import django
 django.setup()
 
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
+from django.conf import settings  # noqa: E402
 
 # Import necessary modules AFTER setting up Django
 from django.core.asgi import get_asgi_application  # noqa: E402
 
+from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
+from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
 from sockets.routing import websocket_urlpatterns  # noqa: E402
-from tfc.asgi_startup import warm_http_urlconf  # noqa: E402
+from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402
 from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
 from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
 
 # Django ASGI app for standard HTTP requests
-_django_app = get_asgi_application()
+_django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
 # Granian constructs the middleware stack while importing this module, but
 # Django leaves ROOT_URLCONF lazy until the first HTTP request. Materialize the
 # complete route graph now so a newly spawned worker cannot charge broad view
 # imports to its first customer request.
 warm_http_urlconf()
+if settings.STARTUP_SCHEMA_GUARD_ENABLED:
+    warm_migration_modules()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None
@@ -192,6 +197,12 @@ async def http_router(scope, receive, send):
         await _django_app(scope, receive, send)
 
 
+async def _shutdown_async_clients() -> None:
+    from simulate.services.agent_fix_models import close_async_clients
+
+    await close_async_clients()
+
+
 async def lifespan_handler(scope, receive, send):
     """Handle ASGI lifespan events.
 
@@ -203,11 +214,17 @@ async def lifespan_handler(scope, receive, send):
     worker is started on its own thread/loop at startup and drained at
     shutdown; see tfc/temporal/embedded.py.
     """
+
+    async def _closing_send(message):
+        if message["type"] == "lifespan.shutdown.complete":
+            await _shutdown_async_clients()
+        await send(message)
+
     embedded_worker = get_embedded_worker()
     if embedded_worker is not None:
         inner_receive = receive
 
-        async def receive():
+        async def _worker_receive():
             message = await inner_receive()
             if message["type"] == "lifespan.startup":
                 embedded_worker.start()
@@ -217,19 +234,26 @@ async def lifespan_handler(scope, receive, send):
                 await asyncio.to_thread(embedded_worker.stop)
             return message
 
-    mcp_app = _get_mcp_starlette_app()
-    if mcp_app is not None:
-        # Forward lifespan to MCP Starlette app
-        await mcp_app(scope, receive, send)
+        lifespan_receive = _worker_receive
     else:
-        # No MCP app, just acknowledge lifespan
-        while True:
-            message = await receive()
-            if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
-            elif message["type"] == "lifespan.shutdown":
-                await send({"type": "lifespan.shutdown.complete"})
-                return
+        lifespan_receive = receive
+
+    mcp_app = _get_mcp_starlette_app()
+    try:
+        if mcp_app is not None:
+            # Forward lifespan to MCP Starlette app
+            await mcp_app(scope, lifespan_receive, _closing_send)
+        else:
+            # No MCP app, just acknowledge lifespan
+            while True:
+                message = await lifespan_receive()
+                if message["type"] == "lifespan.startup":
+                    await _closing_send({"type": "lifespan.startup.complete"})
+                elif message["type"] == "lifespan.shutdown":
+                    await _closing_send({"type": "lifespan.shutdown.complete"})
+                    return
+    finally:
+        await _shutdown_async_clients()
 
 
 # Channels ProtocolTypeRouter for http + websocket

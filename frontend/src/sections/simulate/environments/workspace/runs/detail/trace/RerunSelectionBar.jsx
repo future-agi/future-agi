@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -11,18 +11,12 @@ import {
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { MAX_CALLS_PER_RUN } from "src/api/simulate-environments/rerunScenarios";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 import TrialsPicker from "../../../scenarios/TrialsPicker";
 
-// The toolbar's height, without its outlined-button colours: a contained
-// button keeps its own text colour.
+// Size and type come from the button's size prop and the theme.
 const rerunButtonSx = {
-  typography: "s2",
-  fontWeight: "fontWeightBold",
-  textTransform: "none",
-  height: 28,
-  px: 1.25,
   minWidth: 0,
   flexShrink: 0,
   whiteSpace: "nowrap",
@@ -61,7 +55,7 @@ function RerunOption({ icon, title, description, blocked, onSelect }) {
     >
       <Iconify icon={icon} width={16} sx={{ mt: "2px", flexShrink: 0 }} />
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ typography: "s2", fontWeight: 700 }}>
+        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
           {title}
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
@@ -82,7 +76,8 @@ RerunOption.propTypes = {
 /**
  * What the run table shows once calls are ticked: how many, Clear, and the
  * Re-run menu. The calls can be made again inside this run, or their
- * scenarios run as a new simulation, each repeated `trials` times.
+ * scenarios run as a new simulation, each repeated `trials` times. Given
+ * `onAsk`, it can also ask a question about the ticked calls.
  *
  * `resolveSelection` returns `{ keys, callIds }`: the scenarios and calls
  * behind the selection. It is read when the menu opens: for "all matching
@@ -94,10 +89,14 @@ export default function RerunSelectionBar({
   scenarioCount = null,
   allMatching = false,
   runTrials = 1,
+  trialsInPlan = false,
   disabledReason = null,
   resolveSelection,
   onRerun,
   onRerunInRun = null,
+  onAsk = null,
+  askDisabledReason = null,
+  selectionKey = null,
   onClear,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -107,6 +106,23 @@ export default function RerunSelectionBar({
   // Each open reads the selection afresh; only the latest read may land, so a
   // slow earlier one can't replace a newer count.
   const readRef = useRef(0);
+  // Asking reads the selection first; a failed read, or a selection whose
+  // calls pass the ask's limit once read, is said here.
+  const [asking, setAsking] = useState(false);
+  const [askFailed, setAskFailed] = useState(null);
+  // A new selection is a new question: the last one's message no longer holds.
+  useEffect(() => setAskFailed(null), [selectionKey]);
+  const ask = async () => {
+    setAsking(true);
+    setAskFailed(null);
+    try {
+      await onAsk();
+    } catch (error) {
+      setAskFailed(error?.askReason ?? "Couldn't read the selected calls");
+    } finally {
+      setAsking(false);
+    }
+  };
 
   const countLabel =
     allMatching || scenarioCount == null
@@ -138,14 +154,20 @@ export default function RerunSelectionBar({
   const callIds = resolved?.callIds ?? [];
   const scenarios = keys?.length ?? 0;
   const calls = scenarios * trials;
-  const overLimit = calls > MAX_CALLS_PER_RUN;
+  const { data: capabilities } = useCapabilities();
+  const maxCalls = capabilities?.run_limits?.max_executions_per_run;
+  // Older servers don't advertise the ceiling; admission still enforces it.
+  // Where the run plan opens, it sets trials and checks the call limit itself.
+  const overLimit =
+    !trialsInPlan && Number.isInteger(maxCalls) && calls > maxCalls;
   const ready = keys != null && scenarios > 0;
+  const noScenario = keys != null && scenarios === 0;
   const blocked = !ready || overLimit;
 
   const start = () => {
     if (blocked) return;
     closeMenu();
-    onRerun(keys, trials);
+    onRerun(keys, trialsInPlan ? runTrials : trials);
   };
   const startInRun = () => {
     if (!ready) return;
@@ -160,7 +182,7 @@ export default function RerunSelectionBar({
       <Typography
         sx={{
           typography: "s2",
-          fontWeight: "fontWeightSemiBold",
+          fontWeight: 500,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
         }}
@@ -170,10 +192,41 @@ export default function RerunSelectionBar({
       <Button
         size="small"
         onClick={onClear}
-        sx={{ color: "text.subtitle", fontWeight: 600, minWidth: 0 }}
+        sx={{ color: "text.subtitle", minWidth: 0 }}
       >
         Clear
       </Button>
+      {onAsk && (
+        <CustomTooltip
+          show={!!askDisabledReason}
+          size="small"
+          arrow
+          title={askDisabledReason}
+        >
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!!askDisabledReason || asking}
+              onClick={ask}
+              startIcon={
+                <Iconify icon="solar:question-circle-linear" width={15} />
+              }
+              sx={rerunButtonSx}
+            >
+              Ask a question
+            </Button>
+          </span>
+        </CustomTooltip>
+      )}
+      {askFailed && (
+        <Typography
+          role="alert"
+          sx={{ typography: "s3", color: "error.main", whiteSpace: "nowrap" }}
+        >
+          {askFailed}
+        </Typography>
+      )}
       <CustomTooltip
         show={!!disabledReason}
         size="small"
@@ -222,10 +275,8 @@ export default function RerunSelectionBar({
             <Typography
               sx={{
                 typography: "s3",
-                fontWeight: 700,
+                fontWeight: 500,
                 color: "text.subtitle",
-                textTransform: "uppercase",
-                letterSpacing: 0.4,
               }}
             >
               {failed
@@ -235,17 +286,7 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {failed && (
-              <Button
-                size="small"
-                onClick={readSelection}
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  minWidth: 0,
-                  px: 1,
-                  py: 0.25,
-                }}
-              >
+              <Button size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}
@@ -266,45 +307,59 @@ export default function RerunSelectionBar({
 
           {/* Set first, then act: Repeats sits above the new-simulation
               option, outside it, so changing it never starts the run. */}
-          <Stack spacing={0.5} sx={{ px: 1.5, pt: 0.5, pb: 1 }}>
-            <Stack direction="row" alignItems="center" spacing={1} useFlexGap>
-              {/* The same Repeats picker as the environment header. */}
-              <TrialsPicker
-                trials={trials}
-                onChange={setTrials}
-                scenarioCount={scenarios}
-                size="xs"
-              />
-              {ready && (
-                <Typography
-                  component="output"
-                  sx={{
-                    typography: "s3",
-                    fontWeight: 600,
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {`${plural(scenarios, "scenario")} × ${plural(trials, "repeat")} = ${plural(calls, "call")}`}
-                </Typography>
-              )}
-            </Stack>
-            {ready && overLimit && (
-              <Typography sx={{ typography: "s3", color: "warning.main" }}>
-                {`That is ${calls.toLocaleString()} calls; a run allows up to ${MAX_CALLS_PER_RUN}. Lower Repeats or select fewer scenarios.`}
-              </Typography>
-            )}
-            {keys != null && scenarios === 0 && (
-              <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                None of the selected calls has a scenario to re-run.
-              </Typography>
-            )}
-          </Stack>
-          <Divider />
+          {(!trialsInPlan || noScenario) && (
+            <>
+              <Stack spacing={0.5} sx={{ px: 1.5, pt: 0.5, pb: 1 }}>
+                {!trialsInPlan && (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    useFlexGap
+                  >
+                    {/* The same Repeats picker as the environment header. */}
+                    <TrialsPicker
+                      trials={trials}
+                      onChange={setTrials}
+                      scenarioCount={scenarios}
+                    />
+                    {ready && (
+                      <Typography
+                        component="output"
+                        sx={{
+                          typography: "s3",
+                          fontWeight: 500,
+                          fontVariantNumeric: "tabular-nums",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {`${plural(scenarios, "scenario")} × ${plural(trials, "repeat")} = ${plural(calls, "call")}`}
+                      </Typography>
+                    )}
+                  </Stack>
+                )}
+                {ready && overLimit && (
+                  <Typography sx={{ typography: "s3", color: "warning.main" }}>
+                    {`That is ${calls.toLocaleString()} calls; a run allows up to ${maxCalls.toLocaleString()}. Lower Repeats or select fewer scenarios.`}
+                  </Typography>
+                )}
+                {noScenario && (
+                  <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                    None of the selected calls has a scenario to re-run.
+                  </Typography>
+                )}
+              </Stack>
+              <Divider />
+            </>
+          )}
           <RerunOption
             icon="solar:refresh-bold"
             title="Run as a new simulation"
-            description="Makes the calls again with the current agent and env, and records a new run."
+            description={
+              trialsInPlan
+                ? "Opens the run plan with this run's versions and seed, and records a new run."
+                : "Makes the calls again with the current agent and env, and records a new run."
+            }
             blocked={blocked}
             onSelect={start}
           />
@@ -318,9 +373,16 @@ RerunSelectionBar.propTypes = {
   scenarioCount: PropTypes.number,
   allMatching: PropTypes.bool,
   runTrials: PropTypes.number,
+  // A new simulation opens the run plan, which sets trials: no Repeats here, and the run's own trials go along.
+  trialsInPlan: PropTypes.bool,
   disabledReason: PropTypes.string,
   resolveSelection: PropTypes.func.isRequired,
   onRerun: PropTypes.func.isRequired,
   onRerunInRun: PropTypes.func,
+  // Given, the bar offers "Ask a question" about the ticked calls.
+  onAsk: PropTypes.func,
+  askDisabledReason: PropTypes.string,
+  // Changes whenever the ticked calls do.
+  selectionKey: PropTypes.string,
   onClear: PropTypes.func.isRequired,
 };

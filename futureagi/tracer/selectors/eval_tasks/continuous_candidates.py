@@ -42,10 +42,16 @@ _SAMPLE_CHUNK = 1_000
 _SPAN_IDENTITY_BATCH_SIZE = 1_000
 _CANDIDATE_ID_BATCH_SIZE = 1_000
 _RELATION_PAGE_SIZE = 200
+# A CDC landing time before 2000-01-01 UTC (epoch microseconds) was never
+# filled in: the row carries the 1970 column zero instead of when it landed.
+_CDC_UNSET_SYNCED_AT_BEFORE_US = 946_684_800_000_000
 _MAX_STATEMENT_TIMEOUT_MS = 30_000
 _READ_SETTINGS = {
     "max_execution_time": 30,
     "max_threads": 2,
+    # Parallel primary-key analysis over many parts with large IN sets holds
+    # untracked per-thread memory; one index-analysis thread bounds it.
+    "max_threads_for_indexes": 1,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
     "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
     "read_overflow_mode": "throw",
@@ -714,6 +720,8 @@ def _read_changed_eval_refs(
     ceiling: datetime,
     budget: _ReadBudget,
 ) -> list[tuple[str, str, str]]:
+    from tracer.selectors.eval_tasks.row_resolver import project_eval_config_ids
+
     # Eval results are co-located with CH25 spans, but production may retain
     # the legacy physical table name while writing there directly. Follow the
     # authoritative storage selector rather than assuming the empty v2 table.
@@ -729,19 +737,23 @@ def _read_changed_eval_refs(
         }
     else:
         arrival_column = "_peerdb_synced_at"
-        arrival_predicate = (
-            "_peerdb_synced_at >= %(arrival_floor)s "
-            "AND _peerdb_synced_at < %(arrival_ceiling)s"
-        )
-        bounds = {"arrival_floor": floor, "arrival_ceiling": ceiling}
-    return _read_relation_refs_paged(
-        analytics,
-        project_id=project_id,
-        table=table,
-        arrival_column=arrival_column,
-        arrival_predicate=arrival_predicate,
-        bounds=bounds,
-        project_predicate="",
+        # A row without a landing time is windowed on its own change time.
+        arrival_predicate = _cdc_arrival_window_sql(arrival_column, "updated_at")
+        bounds = _arrival_window_bounds(floor, ceiling)
+
+    return _read_candidate_batches(
+        project_eval_config_ids(project_id, include_retired=True),
+        lambda configs: _read_relation_refs_paged(
+            analytics,
+            project_id=project_id,
+            table=table,
+            arrival_column=arrival_column,
+            arrival_predicate=arrival_predicate,
+            bounds={**bounds, "relation_config_ids": configs},
+            project_predicate="AND custom_eval_config_id IN %(relation_config_ids)s",
+            budget=budget,
+        ),
+        batch_size=_CANDIDATE_ID_BATCH_SIZE,
         budget=budget,
     )
 
@@ -757,16 +769,14 @@ def _read_changed_annotation_refs(
     # Production score rows carry the denormalized tracer project UUID. Scope
     # before LIMIT so unrelated tenants cannot crowd out this task, then map
     # the bounded refs through spans to preserve exact trace/span/session shape.
+    # A row without a landing time is windowed on its own change time.
     return _read_relation_refs_paged(
         analytics,
         project_id=project_id,
         table="model_hub_score",
         arrival_column="_peerdb_synced_at",
-        arrival_predicate=(
-            "_peerdb_synced_at >= %(arrival_floor)s "
-            "AND _peerdb_synced_at < %(arrival_ceiling)s"
-        ),
-        bounds={"arrival_floor": floor, "arrival_ceiling": ceiling},
+        arrival_predicate=_cdc_arrival_window_sql("_peerdb_synced_at", "updated_at"),
+        bounds=_arrival_window_bounds(floor, ceiling),
         project_predicate="AND tracer_project_id = toUUID(%(project_id)s)",
         budget=budget,
     )
@@ -785,17 +795,18 @@ def _read_relation_refs_paged(
 ) -> list[tuple[str, str, str]]:
     """Page changed refs, mapping every small page through project spans.
 
-    Eval rows have no reliable tracer-project column, so a global arrival page
-    is unavoidable.  Crucially, this never constructs the unbounded FutureSet
-    subqueries that timed out production: each page is <=200 driver-bound refs,
-    is expanded project-locally, and the shared query/deadline cap fails closed
-    if unrelated traffic is too large to prove exhaustion. Score rows are
-    project-scoped before paging via ``tracer_project_id``.
+    Eval configs and score project IDs scope each change stream before LIMIT.
+    Include the reference in the key: revisions of one relation can share a
+    landing timestamp while referring to different rows.
     """
 
     affected: list[tuple[str, str, str]] = []
-    after_order: Any | None = None
-    after_id = ""
+    after = None
+    keys = ("arrival_order", "relation_id", "trace_id", "span_id", "session_id")
+    order_by = ", ".join(keys)
+    # An integer key: a bound datetime would lose its microseconds, and a page
+    # of rows sharing one second would then never advance.
+    order_sql = _arrival_order_sql(arrival_column)
     while True:
         keyset = ""
         params: dict[str, Any] = {
@@ -804,33 +815,25 @@ def _read_relation_refs_paged(
             "nil_uuid": NIL_UUID,
             "relation_page_size": _RELATION_PAGE_SIZE,
         }
-        if after_order is not None:
-            params.update(
-                {"relation_after_order": after_order, "relation_after_id": after_id}
-            )
-            keyset = f"""
-              AND (
-                  {arrival_column} > %(relation_after_order)s
-                  OR (
-                      {arrival_column} = %(relation_after_order)s
-                      AND toString(id) > %(relation_after_id)s
-                  )
-              )
-            """
+        if after is not None:
+            params["relation_after"] = after
+            keyset = f"WHERE tuple({order_by}) > %(relation_after)s"
         page = _execute(
             analytics,
             f"""
-            SELECT
-                {arrival_column} AS arrival_order,
-                toString(id) AS relation_id,
-                ifNull(toString(trace_id), '') AS trace_id,
-                ifNull(toString(observation_span_id), '') AS span_id,
-                ifNull(toString(trace_session_id), '') AS session_id
-            FROM {table}
-            WHERE {arrival_predicate}
-              {project_predicate}
-              {keyset}
-            ORDER BY arrival_order, relation_id
+            SELECT * FROM (
+                SELECT
+                    {order_sql} AS arrival_order,
+                    toString(id) AS relation_id,
+                    ifNull(toString(trace_id), '') AS trace_id,
+                    ifNull(toString(observation_span_id), '') AS span_id,
+                    ifNull(toString(trace_session_id), '') AS session_id
+                FROM {table}
+                WHERE {arrival_predicate}
+                  {project_predicate}
+            )
+            {keyset}
+            ORDER BY {order_by}
             LIMIT %(relation_page_size)s
             """,
             params,
@@ -838,6 +841,11 @@ def _read_relation_refs_paged(
         )
         if not page:
             break
+        key = tuple(page[-1][column] for column in keys)
+        if after is not None and key <= after:
+            raise ContinuousCandidateReadError(
+                "continuous relation page did not advance"
+            )
         refs = [
             (str(row["trace_id"]), str(row["span_id"]), str(row["session_id"]))
             for row in page
@@ -858,9 +866,7 @@ def _read_relation_refs_paged(
             ),
             budget=budget,
         )
-        last = page[-1]
-        after_order = last["arrival_order"]
-        after_id = str(last["relation_id"])
+        after = key
         if len(page) < _RELATION_PAGE_SIZE:
             break
     return list(dict.fromkeys(affected))
@@ -947,17 +953,15 @@ def _read_changed_end_user_ids(
 ) -> tuple[str, ...]:
     rows = _read_candidate_rows(
         analytics,
-        """
+        f"""
         SELECT DISTINCT toString(end_user_id) AS end_user_id
         FROM end_users
         PREWHERE project_id = toUUID(%(project_id)s)
-        WHERE version >= %(arrival_floor)s
-          AND version < %(arrival_ceiling)s
+        WHERE {_arrival_window_sql("version")}
         """,
         {
             "project_id": project_id,
-            "arrival_floor": floor,
-            "arrival_ceiling": ceiling,
+            **_arrival_window_bounds(floor, ceiling),
             "candidate_limit": _MAX_PUBLIC_CANDIDATES + 1,
         },
         budget,
@@ -983,10 +987,12 @@ def _read_changed_remap_ids(
     after_version: Any | None = None
     after_old = ""
     after_new = ""
+    # version is DateTime64(6), and one remap build writes thousands of rows
+    # with the same value: page it by integer microseconds, not a datetime.
+    order_sql = _arrival_order_sql("version")
     while True:
         params: dict[str, Any] = {
-            "arrival_floor": floor,
-            "arrival_ceiling": ceiling,
+            **_arrival_window_bounds(floor, ceiling),
             "remap_page_size": _RELATION_PAGE_SIZE,
         }
         keyset = ""
@@ -998,11 +1004,11 @@ def _read_changed_remap_ids(
                     "remap_after_new": after_new,
                 }
             )
-            keyset = """
+            keyset = f"""
               AND (
-                  version > %(remap_after_version)s
+                  {order_sql} > %(remap_after_version)s
                   OR (
-                      version = %(remap_after_version)s
+                      {order_sql} = %(remap_after_version)s
                       AND (
                           toString(old_id) > %(remap_after_old)s
                           OR (
@@ -1017,12 +1023,11 @@ def _read_changed_remap_ids(
             analytics,
             f"""
             SELECT
-                version AS arrival_order,
+                {order_sql} AS arrival_order,
                 toString(old_id) AS old_id,
                 toString(new_id) AS new_id
             FROM {table} FINAL
-            WHERE version >= %(arrival_floor)s
-              AND version < %(arrival_ceiling)s
+            WHERE {_arrival_window_sql("version")}
               {keyset}
             ORDER BY arrival_order, old_id, new_id
             LIMIT %(remap_page_size)s
@@ -1032,13 +1037,14 @@ def _read_changed_remap_ids(
         )
         if not page:
             break
+        last = page[-1]
+        key = (last["arrival_order"], str(last["old_id"]), str(last["new_id"]))
+        if after_version is not None and key <= (after_version, after_old, after_new):
+            raise ContinuousCandidateReadError("continuous remap page did not advance")
         for row in page:
             values.extend((str(row["old_id"]), str(row["new_id"])))
         _bounded_unique(values, budget=budget)
-        last = page[-1]
-        after_version = last["arrival_order"]
-        after_old = str(last["old_id"])
-        after_new = str(last["new_id"])
+        after_version, after_old, after_new = key
         if len(page) < _RELATION_PAGE_SIZE:
             break
     return _bounded_unique(values, budget=budget)
@@ -1309,6 +1315,61 @@ def _epoch_nanoseconds(value: datetime) -> int:
         + delta.seconds * 1_000_000_000
         + delta.microseconds * 1_000
     )
+
+
+def _epoch_microseconds(value: datetime) -> int:
+    return _epoch_nanoseconds(value) // 1_000
+
+
+def _arrival_order_sql(arrival_column: str) -> str:
+    """The arrival key as an integer that a bound parameter compares exactly.
+
+    clickhouse-driver binds a ``datetime`` parameter in whole seconds, so a
+    DateTime64 arrival column is compared, ordered and paged by its epoch
+    microseconds. ``_version`` already holds integer nanoseconds.
+    """
+
+    if arrival_column == "_version":
+        return arrival_column
+    return f"toUnixTimestamp64Micro({arrival_column})"
+
+
+def _arrival_window_sql(arrival_column: str) -> str:
+    """``[floor, ceiling)`` on a DateTime64 arrival column, in microseconds."""
+
+    order_sql = _arrival_order_sql(arrival_column)
+    return (
+        f"{order_sql} >= %(arrival_floor_us)s AND {order_sql} < %(arrival_ceiling_us)s"
+    )
+
+
+def _cdc_arrival_window_sql(arrival_column: str, fallback_column: str) -> str:
+    """``[floor, ceiling)`` on a CDC landing time, else on the row's own time.
+
+    A CDC row is in the window when its landing time is. A row whose landing
+    time was never filled (the 1970 sentinel, anything before
+    ``_CDC_UNSET_SYNCED_AT_BEFORE_US``) is in the window when
+    ``fallback_column`` is. A row with a real landing time is judged on that
+    time only: landing outside the window keeps it out even when its change
+    time is inside. The whole predicate is parenthesized because callers AND
+    tenant and keyset predicates after it.
+    """
+
+    fallback_sql = _arrival_order_sql(fallback_column)
+    return (
+        f"(({_arrival_window_sql(arrival_column)}) "
+        f"OR ({_arrival_order_sql(arrival_column)} "
+        f"< {_CDC_UNSET_SYNCED_AT_BEFORE_US} "
+        f"AND {fallback_sql} >= %(arrival_floor_us)s "
+        f"AND {fallback_sql} < %(arrival_ceiling_us)s))"
+    )
+
+
+def _arrival_window_bounds(floor: datetime, ceiling: datetime) -> dict[str, int]:
+    return {
+        "arrival_floor_us": _epoch_microseconds(floor),
+        "arrival_ceiling_us": _epoch_microseconds(ceiling),
+    }
 
 
 __all__ = [

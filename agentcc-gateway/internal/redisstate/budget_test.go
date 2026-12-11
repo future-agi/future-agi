@@ -178,6 +178,56 @@ func TestBudgetStore_Redis_SeedSpend(t *testing.T) {
 	}
 }
 
+func TestBudgetStore_Redis_NamedKeySnapshotFloor(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+
+	store := NewBudgetStore(client, "test:budget:floor:"+time.Now().Format("150405.000000")+":")
+	store.at = time.Date(2020, 7, 1, 0, 0, 0, 0, time.UTC)
+	previous := *store
+	previous.at = store.at.Add(-time.Second)
+	for _, tc := range []struct {
+		key        string
+		live, want float64
+	}{
+		{"smaller", 2, 8},
+		{"larger", 11, 11},
+	} {
+		if _, ok := previous.RecordSpend("org", "key", tc.key, "monthly", "", tc.live); !ok {
+			t.Fatal("could not record live spend")
+		}
+		if !store.SeedSpendFloorAt("org", "key", tc.key, "monthly", previous.at, 8, nil) {
+			t.Fatal("could not seed snapshot")
+		}
+		if got, _, ok := previous.GetSpend("org", "key", tc.key, "monthly"); !ok || got != tc.want {
+			t.Errorf("%s balance = %v, ok=%v; want %v", tc.key, got, ok, tc.want)
+		}
+		if got, _, ok := store.GetSpend("org", "key", tc.key, "monthly"); !ok || got != 0 {
+			t.Errorf("%s balance outside snapshot window = %v, ok=%v; want 0", tc.key, got, ok)
+		}
+	}
+}
+
+func TestBudgetStore_Redis_FloorComparesIntegerMicros(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	store := NewBudgetStore(client, "test:budget:floor:"+time.Now().Format("150405.000000")+":")
+	store.at = time.Now().UTC()
+	key := store.budgetKey("org", "key", "large", "monthly")
+	const floor int64 = 10_000_000_000_000_000
+	for _, live := range []int64{floor - 1, floor + 1} {
+		if err := client.Redis().HSet(t.Context(), key, "total", live).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if !store.SeedSpendFloorAt("org", "key", "large", "monthly", store.at, 10_000_000_000, nil) {
+			t.Fatal("could not seed snapshot")
+		}
+		if got, err := client.Redis().HGet(t.Context(), key, "total").Int64(); err != nil || got != max(live, floor) {
+			t.Errorf("floor on %d micros = %d, err=%v; want %d", live, got, err, max(live, floor))
+		}
+	}
+}
+
 func TestBudgetStore_Redis_PerKeySpend(t *testing.T) {
 	client := skipIfNoRedis(t)
 	defer client.Close()

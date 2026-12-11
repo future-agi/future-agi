@@ -13,6 +13,8 @@ Reference: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 from enum import Enum
 from typing import Any, Optional
 
+from tracer.utils.attribute_text import text_attribute
+
 
 class SemanticConvention(str, Enum):
     """Supported semantic convention sources."""
@@ -994,17 +996,19 @@ class AttributeRegistry:
         return SemanticConvention.UNKNOWN
 
     @classmethod
-    def normalize_span_kind(cls, raw_value: str) -> str:
+    def normalize_span_kind(cls, raw_value: Any) -> str:
         """
         Normalize span kind/operation to the internal format.
 
         Maps various convention values to our internal span kinds:
         - llm, chain, tool, retriever, embedding, agent, reranker, guardrail, evaluator, conversation
+
+        A value that is not text (``text_attribute``) is "unknown".
         """
         if not raw_value:
             return "unknown"
 
-        value = raw_value.lower().strip()
+        value = text_attribute(raw_value).lower().strip()
 
         # Direct mappings
         direct_map = {
@@ -1015,6 +1019,7 @@ class AttributeRegistry:
             "embeddings": "embedding",
             "execute_tool": "tool",
             "invoke": "chain",
+            "invoke_agent": "agent",
             # Standard span kinds
             "llm": "llm",
             "chain": "chain",
@@ -1026,6 +1031,7 @@ class AttributeRegistry:
             "guardrail": "guardrail",
             "evaluator": "evaluator",
             "conversation": "conversation",
+            "internal": "internal",
         }
 
         return direct_map.get(value, "unknown")

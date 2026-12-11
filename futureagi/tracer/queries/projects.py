@@ -1,4 +1,4 @@
-"""Read-side queryset filters for the project list.
+"""Read-side project scopes and project list filters.
 
 Houses the ``filters`` JSON → queryset translation for
 ``ProjectView.list_projects`` so the view stays thin and the logic is
@@ -9,13 +9,49 @@ unit-testable without HTTP (mirrors the other helpers in this package, e.g.
 import json
 
 import structlog
-from django.db.models import BooleanField, QuerySet
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    IntegerField,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Cast, JSONObject
 
+from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import _reads_every_workspace
 from tracer.models.project import Project
 from tracer.utils.filters import normalize_filter_item
 
 logger = structlog.get_logger(__name__)
+
+
+def projects_for_config_request(request) -> QuerySet[Project]:
+    """Projects visible to this task or eval configuration request.
+
+    A default workspace also sees the organization's projects that have no
+    workspace (created before workspaces), as the project list does.
+    """
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return Project.no_workspace_objects.none()
+
+    projects = Project.no_workspace_objects.filter(organization=organization)
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        return projects.filter(workspace_scope_q(Project, workspace))
+    if _reads_every_workspace(request):
+        return projects
+    return projects.none()
 
 
 def _tag_substring_filter(
@@ -39,15 +75,17 @@ def _tag_substring_filter(
     pattern = f"%{esc}%"
     table = Project._meta.db_table
     cond = RawSQL(
-        f'EXISTS (SELECT 1 FROM jsonb_array_elements_text('
-        f'CASE WHEN jsonb_typeof("{table}".tags) = \'array\' '
-        f'THEN "{table}".tags ELSE \'[]\'::jsonb END) AS _tag WHERE _tag ILIKE %s)',
+        f"EXISTS (SELECT 1 FROM jsonb_array_elements_text("
+        f"CASE WHEN jsonb_typeof(\"{table}\".tags) = 'array' "
+        f"THEN \"{table}\".tags ELSE '[]'::jsonb END) AS _tag WHERE _tag ILIKE %s)",
         (pattern,),
         output_field=BooleanField(),
     )
     queryset = queryset.annotate(**{alias: cond})
     return (
-        queryset.exclude(**{alias: True}) if negate else queryset.filter(**{alias: True})
+        queryset.exclude(**{alias: True})
+        if negate
+        else queryset.filter(**{alias: True})
     )
 
 
@@ -113,3 +151,56 @@ def apply_project_list_filters(
                 )
 
     return queryset
+
+
+def annotate_linked_agent(queryset: QuerySet[Project]) -> QuerySet[Project]:
+    """Attach the deterministically chosen linked agent `{id, name}` via Subquery.
+
+    Explicit ``production_project`` links rank ahead of active hosted
+    ``observability_provider`` links; code agents (``agent_kind == "source"``)
+    are excluded from the ``observability_provider`` branch so their simulation
+    export project is never reported as a production link (matching
+    ``simulate.services.agent_overview.observe_project``). Ties break
+    deterministically by ``-updated_at`` then ``-id``. Zero N+1 queries.
+    """
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+
+    linked_agents = (
+        AgentDefinition.no_workspace_objects.annotate(
+            _agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        )
+        .filter(
+            Q(production_project_id=OuterRef("id"))
+            | (
+                Q(
+                    observability_provider__project_id=OuterRef("id"),
+                    observability_provider__enabled=True,
+                    observability_provider__deleted=False,
+                )
+                & (Q(_agent_kind__isnull=True) | ~Q(_agent_kind="source"))
+            ),
+            organization_id=OuterRef("organization_id"),
+        )
+        .annotate(
+            _link_priority=Case(
+                When(production_project_id=OuterRef("id"), then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            _linked_agent_payload=JSONObject(
+                id=Cast("id", output_field=CharField()),
+                name="agent_name",
+            ),
+        )
+        .order_by("_link_priority", "-updated_at", "-id")
+    )
+    return queryset.annotate(
+        linked_agent_payload=Subquery(
+            linked_agents.values("_linked_agent_payload")[:1],
+            output_field=JSONField(),
+        )
+    )

@@ -62,8 +62,8 @@ describe("CoverageMatrix", () => {
   it("draws the pairwise grid from rows / columns / cells, zeros included", () => {
     render(<CoverageMatrix jobId="job-1" search="" filters={{}} defaultOpen />);
     // Row-axis levels (humanized) and column-axis levels render as the grid axes.
-    expect(screen.getByText("Authenticate Otp")).toBeInTheDocument();
-    expect(screen.getByText("Prompt Injection")).toBeInTheDocument();
+    expect(screen.getByText("Authenticate otp")).toBeInTheDocument();
+    expect(screen.getByText("Prompt injection")).toBeInTheDocument();
     // The forced-overlays checklist reads from per_axis.overlay.counts.
     expect(screen.getByText("Destructive / irreversible")).toBeInTheDocument();
   });
@@ -87,5 +87,46 @@ describe("CoverageMatrix", () => {
     expect(screen.getByLabelText("Loading coverage")).toBeInTheDocument();
     expect(screen.queryByText(/0 scenarios/)).toBeNull();
     expect(screen.queryByText("0%")).toBeNull();
+  });
+
+  const openWith = (workflows, versioned = true) => {
+    useScenarioCoverage.mockReturnValue({
+      data: { ...coverageSample, workflows },
+    });
+    render(
+      <CoverageMatrix
+        jobId="job-1"
+        search=""
+        filters={{}}
+        versioned={versioned}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
+  };
+
+  it("shows each use case's proof, marking what's missing", () => {
+    openWith([
+      {
+        workflow: "Refunds",
+        success: 2,
+        refusal: 0,
+        wrong_result: 1,
+        missing: ["refusal"],
+      },
+    ]);
+    const row = screen.getByRole("row", { name: /Refunds/ });
+    expect(row).toHaveTextContent("2");
+    expect(row).toHaveTextContent("Missing");
+    expect(row).toHaveTextContent("1");
+  });
+
+  it("says why the proof is empty", () => {
+    openWith([]);
+    expect(screen.getByText(/Nothing to count yet/)).toBeInTheDocument();
+  });
+
+  it("leaves the proof out when the environment has no versioning", () => {
+    openWith([], false);
+    expect(screen.queryByText("Proof per use case")).toBeNull();
   });
 });

@@ -1,4 +1,10 @@
+export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
+export const DESIGN_READING = "reading";
+
 export const ENV_STATUS = {
+  // A design, waiting for the person to approve it.
+  AWAITING_APPROVAL: "awaiting_approval",
+  READING: "reading",
   BUILDING: "building",
   NOT_RUN: "not_run",
   RUNNING: "running",
@@ -10,10 +16,22 @@ export const ENV_STATUS = {
   READY: "ready",
 };
 
+// A design job's states before it builds, from the backend once it supports
+// them: the list's `status` and the job's `status.stage`.
+export const DESIGN_STATE = {
+  DESIGNING: "designing",
+  AWAITING_APPROVAL: "awaiting_approval",
+};
+
 // The unfinished values of the list endpoint's own status (building | running |
 // completed | failed, from harness_environment.status_for). A cancel in flight
 // stays building/running until it lands as failed, so these two cover it.
+export const PARKED_REFETCH_MS = 30000;
+
 export const LIVE_ENV_STATUSES = new Set([
+  ENV_STATUS.AWAITING_APPROVAL,
+  ENV_STATUS.READING,
+  ...Object.values(DESIGN_STATE),
   ENV_STATUS.BUILDING,
   ENV_STATUS.RUNNING,
 ]);
@@ -29,23 +47,26 @@ export const BUILD_STATUS = {
   FAILED: "failed",
 };
 
-// Semantic status colours the designer chose for the run-state pill. Kept as
-// literals in this one module — error.main is a different red
-// and accent tokens shift in dark mode, so neither substitutes cleanly.
+// The label and status role (theme.palette.status.<role>) of each run-state
+// pill; StatusBadge turns the role into colours.
 export const STATUS_META = {
-  building: { label: "Building", color: "#7857FC" },
-  not_run: { label: "Not run yet", color: "#9CA3AF" },
-  running: { label: "Running…", color: "#2563EB" },
-  finalizing: { label: "Finalizing", color: "#7857FC" },
-  cancelling: { label: "Cancelling", color: "#DC2626" },
-  cancelled: { label: "Cancelled", color: "#9CA3AF" },
-  passed: { label: "Passed", color: "#16A34A" },
-  failed: { label: "Failed", color: "#DC2626" },
-  // Built and runnable. Green like the workspace's Live pill.
-  ready: { label: "Ready", color: "#16A34A" },
+  awaiting_approval: { label: "Awaiting approval", role: "warning" },
+  reading: { label: "Reading the agent", role: "info" },
+  building: { label: "Building", role: "info" },
+  // A design job drafting its proposal; the list still treats it as building.
+  designing: { label: "Designing", role: "info" },
+  not_run: { label: "Not run yet", role: "neutral" },
+  running: { label: "Running", role: "info" },
+  finalizing: { label: "Finalizing", role: "info" },
+  cancelling: { label: "Cancelling", role: "neutral" },
+  cancelled: { label: "Cancelled", role: "neutral" },
+  passed: { label: "Passed", role: "success" },
+  failed: { label: "Failed", role: "danger" },
+  // Built and runnable.
+  ready: { label: "Ready", role: "success" },
   // Preflight checks that don't apply to the current source (e.g. a repo source
-  // has no hosted provider to reach). Same muted grey as an un-run row.
-  skipped: { label: "Skipped", color: "#9CA3AF" },
+  // has no hosted provider to reach). Same neutral as an un-run row.
+  skipped: { label: "Skipped", role: "neutral" },
 };
 
 export const ROW_ACTION = { RUN: "run", DELETE: "delete" };
@@ -58,6 +79,7 @@ export const ROW_ACTION_LABEL = {
 };
 
 export const BUILDING_TOOLTIP = "Wait for setup to finish";
+export const AWAITING_APPROVAL_TOOLTIP = "Approve its design first";
 
 export const DELETE_DIALOG_COPY = {
   title: "Delete environment?",
@@ -66,9 +88,18 @@ export const DELETE_DIALOG_COPY = {
   confirm: "Delete",
 };
 
-// The delete button's red — kept out of JSX so it never drifts (see C7).
-export const DELETE_TONE = { main: "#DC2626", hover: "#B91C1C" };
+// A delete refused while a version is locked: an admin can unlock it from there.
+// ``pair`` names the unlocked versions, as LOCK_COPY does; null when unknown.
+export const DELETE_REFUSAL_COPY = {
+  unlock: "Unlock versions",
+  unlocked: (label, pair) =>
+    pair ? `Unlocked ${pair} (lock ${label}).` : `Unlocked lock ${label}.`,
+};
+
+// A field the list API doesn't send at all (not even as null). Cells draw a
+// "Coming soon" chip for it; a field sent as null draws a dash instead.
+export const NOT_PROVIDED = Symbol("not provided");
 
 export const EMPTY_MESSAGE = "No environments yet";
-export const ROW_HEIGHT = 52;
+export { ROW_HEIGHT } from "src/theme/sizes";
 export const DEFAULT_PAGE_SIZE = 25;

@@ -21,16 +21,38 @@ import AgentDetailIndexRedirect from "../AgentDetailIndexRedirect";
 import { agentDetailPath, resolveVersionId } from "../agentDetailTabs";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
+      changeVersion: (id) =>
+        `/simulate/agent-definitions/${id}/versions/change/`,
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
       versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
+      deleteOne: (id) => `/simulate/agent-definitions/${id}/delete/`,
     },
   },
+}));
+
+const auth = { role: "Owner" };
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
+
+let epochsAllowed = true;
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: (feature) => ({
+    allowed: feature === "fix_my_agent" ? epochsAllowed : true,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
+const enqueueSnackbar = vi.fn();
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSnackbar: () => ({ enqueueSnackbar }),
 }));
 
 let currentLocation;
@@ -64,6 +86,9 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="epochs" element={<Tab name="epochs" />} />
+              <Route path="constraints" element={<Tab name="constraints" />} />
+              <Route path="connections" element={<Tab name="connections" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -77,11 +102,20 @@ const renderAt = (url) => {
 
 // The agent detail, its paginated versions list (newest first, `pageSize`
 // per page) and each version's own detail.
-const serve = (detail, { pageSize = 10 } = {}) => {
+const serve = (detail, { pageSize = 10, epochsAllowed = false } = {}) => {
   const all = [...(detail.versions ?? [])].sort(
     (a, b) => b.version_number - a.version_number,
   );
   axios.get.mockImplementation((url, config) => {
+    if (url.includes("/api/capabilities")) {
+      return Promise.resolve({
+        data: {
+          features: {
+            fix_my_agent: { allowed: epochsAllowed },
+          },
+        },
+      });
+    }
     if (!url.includes(detail.id)) {
       return Promise.reject(new Error(`unexpected ${url}`));
     }
@@ -109,6 +143,10 @@ const base = (a) => `/dashboard/agents/connected/${a.id}`;
 
 beforeEach(() => {
   axios.get.mockReset();
+  axios.delete.mockReset();
+  enqueueSnackbar.mockReset();
+  auth.role = "Owner";
+  epochsAllowed = true;
 });
 
 describe("agentDetailTabs", () => {
@@ -142,19 +180,206 @@ describe("AgentDetailLayout", () => {
     expect(
       await screen.findByRole("heading", { name: "Northwind Pharmacy" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Vapi")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("agent-source-badge")).getByLabelText("Vapi"),
+    ).toBeInTheDocument();
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).toHaveTextContent(HOSTED.assistant_id);
-    expect(subline).toHaveTextContent("Created 13-10-2026");
-    expect(subline).toHaveTextContent("No environments");
+    expect(subline).toHaveTextContent(/Connected \d+d ago/);
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
-  it("shows GitHub and the environment count for a code agent", async () => {
+  it.each([
+    ["a Vapi", HOSTED, "v2 already matches what's on Vapi"],
+    [
+      "a Retell",
+      { ...HOSTED, source: "retell" },
+      "v2 already matches what's on Retell",
+    ],
+    ["a GitHub", CODE, "v2 is already at the latest commit"],
+  ])(
+    "syncs %s agent from the header and says when nothing changed",
+    async (_kind, agent, message) => {
+      serve(agent);
+      axios.post.mockResolvedValue({
+        data: { up_to_date: true, version: { version_name_display: "v2" } },
+      });
+      renderAt(`${base(agent)}/overview`);
+      const sync = await screen.findByRole("button", { name: "Sync" });
+      expect(sync).toBeEnabled();
+      fireEvent.click(sync);
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          `/simulate/agent-definitions/${agent.id}/versions/change/`,
+          { kind: "sync" },
+        ),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, {
+          variant: "info",
+        }),
+      );
+    },
+  );
+
+  it("re-enters a connected agent's credentials for an explicitly chosen destination", async () => {
+    serve({ ...HOSTED, connected: true });
+    axios.put.mockResolvedValue({ data: {} });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Re-enter voice credentials",
+      }),
+    );
+    const save = await screen.findByRole("button", {
+      name: "Save credentials",
+    });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText("Provider")).toHaveValue("");
+    expect(screen.getByLabelText("Assistant ID")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Provider"), {
+      target: { value: "bland" },
+    });
+    fireEvent.change(screen.getByLabelText("Pathway ID"), {
+      target: { value: "new-pathway" },
+    });
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "example-key" },
+    });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED.id}/edit/`,
+        {
+          provider: "bland",
+          assistant_id: "new-pathway",
+          api_key: "example-key",
+          source_version_id: HOSTED.active_version.id,
+        },
+      ),
+    );
+  });
+
+  it("keeps Sync from a viewer", async () => {
+    auth.role = "workspace_viewer";
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview`);
+    expect(await screen.findByRole("button", { name: "Sync" })).toBeDisabled();
+  });
+
+  it("names the environment that manages the agent", async () => {
+    serve({
+      ...HOSTED,
+      managed_by: { id: "env-1", name: "Refund flow" },
+      managed_by_environment: true,
+    });
+    renderAt(`${base(HOSTED)}/overview`);
+    const managed = await screen.findByTestId("agent-managed-by");
+    expect(managed).toHaveTextContent("Managed by Refund flow");
+    expect(managed).toHaveAttribute("role", "link");
+  });
+
+  it("says an environment manages the agent when the page can't name it", async () => {
+    serve({ ...HOSTED, managed_by: null, managed_by_environment: true });
+    renderAt(`${base(HOSTED)}/overview`);
+    const managed = await screen.findByTestId("agent-managed-by");
+    expect(managed).toHaveTextContent("Managed by an environment");
+    expect(managed).not.toHaveAttribute("role");
+  });
+
+  it("offers an upload for an uploaded agent", async () => {
+    serve({ ...CODE, source: "archive" });
+    renderAt(`${base(CODE)}/overview`);
+    const upload = await screen.findByRole("button", {
+      name: "Upload new version",
+    });
+    expect(upload).toBeEnabled();
+    fireEvent.click(upload);
+    expect(
+      await screen.findByText(`Add version v${CODE.version_count + 1}`),
+    ).toBeInTheDocument();
+  });
+
+  it("blocks Delete while an environment tests the agent", async () => {
     serve(CODE);
     renderAt(`${base(CODE)}/overview`);
-    const subline = await screen.findByTestId("agent-detail-subline");
-    expect(subline).toHaveTextContent("GitHub");
-    expect(subline).toHaveTextContent("1 environment");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    const item = await screen.findByRole("menuitem", { name: /^Delete/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent(
+      "Tested by 1 environment. Delete those environments first.",
+    );
+  });
+
+  it("gives a viewer no More menu, so no Delete", async () => {
+    auth.role = "workspace_viewer";
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview`);
+    await screen.findByRole("heading", { name: "Northwind Pharmacy" });
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+
+  it("deletes an agent after confirming and goes back to Connected agents", async () => {
+    serve(HOSTED);
+    axios.delete.mockResolvedValue({ data: { message: "ok" } });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(axios.delete).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(axios.delete).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED.id}/delete/`,
+      ),
+    );
+    await waitFor(() =>
+      expect(currentLocation.pathname).toBe("/dashboard/agents/connected"),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Northwind Pharmacy deleted", {
+      variant: "success",
+    });
+  });
+
+  it("shows the server's reason when the agent can't be deleted", async () => {
+    serve(HOSTED);
+    axios.delete.mockRejectedValue({
+      response: {
+        data: { detail: "Northwind is tested by 1 environment." },
+      },
+    });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Northwind is tested by 1 environment.",
+        { variant: "error" },
+      ),
+    );
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
+  });
+
+  it("shows the GitHub badge without repeating GitHub or an environment count in the subline for a code agent", async () => {
+    serve(CODE);
+    renderAt(`${base(CODE)}/overview`);
+    expect(await screen.findByTestId("agent-source-badge")).toHaveTextContent(
+      "GitHub",
+    );
+    const subline = screen.getByTestId("agent-detail-subline");
+    expect(subline).not.toHaveTextContent("GitHub");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it("keeps the header and tabs in place while the agent loads", async () => {
@@ -171,7 +396,8 @@ describe("AgentDetailLayout", () => {
   it("goes back to Connected agents", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByText(HOSTED.agent_name);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(currentLocation.pathname).toBe("/dashboard/agents/connected");
   });
 
@@ -188,15 +414,43 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows Constraints, Improvements and Connections as disabled Coming soon tabs", async () => {
+  it("shows Connections and hides Epochs and Constraints when fix_my_agent is not allowed", async () => {
+    epochsAllowed = false;
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
-    ["Constraints", "Improvements", "Connections"].forEach((name) => {
-      const tab = screen.getByRole("tab", { name: new RegExp(name) });
-      expect(tab).toBeDisabled();
-      expect(within(tab).getByLabelText("Coming soon")).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Connections" }),
+    ).toBeInTheDocument();
+    ["Epochs", "Constraints", "Improvements"].forEach((name) => {
+      expect(
+        screen.queryByRole("tab", { name: new RegExp(name) }),
+      ).not.toBeInTheDocument();
     });
+  });
+
+  it("opens Connections on a hosted agent", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/connections`);
+    await screen.findByTestId("tab-connections");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/connections`);
+  });
+
+  it("shows the Epochs tab when fix_my_agent is allowed and opens it by path", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview?v=v1-id`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Epochs" }));
+    await screen.findByTestId("tab-epochs");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/epochs`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("shows the Constraints tab when fix_my_agent is allowed and navigates to it", async () => {
+    serve(CODE);
+    renderAt(`${base(CODE)}/overview`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Constraints" }));
+    await screen.findByTestId("tab-constraints");
+    expect(currentLocation.pathname).toBe(`${base(CODE)}/constraints`);
   });
 
   it("opens Environments on a hosted agent", async () => {
@@ -218,7 +472,7 @@ describe("AgentDetailLayout", () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     const select = await screen.findByRole("combobox");
-    await waitFor(() => expect(select).toHaveTextContent("v2 · active"));
+    await waitFor(() => expect(select).toHaveTextContent("v2 · in production"));
   });
 
   it("writes the picked version to ?v= and clears it for the active one", async () => {
@@ -266,6 +520,18 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.search).toBe("?v=v1-id");
   });
 
+  it("drops tab-local filters and keeps only ?v= when leaving the Epochs tab", async () => {
+    serve(HOSTED);
+    renderAt(
+      `${base(HOSTED)}/epochs?v=v1-id&environment=env-1&status=ready&search=flight&page=2`,
+    );
+    await screen.findByTestId("tab-epochs");
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    await screen.findByTestId("tab-overview");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
   it("switches tabs by path", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
@@ -293,11 +559,47 @@ describe("AgentDetailLayout", () => {
     expect(screen.queryByText("Server error")).toBeNull();
   });
 
-  it("shows the server's message when the agent can't be loaded", async () => {
+  it("shows the server's message when the agent can't be loaded and refetches capabilities on Retry", async () => {
     axios.get.mockRejectedValue({ message: "Agent definition not found" });
-    renderAt(`${base(HOSTED)}/overview`);
+    const client = renderAt(`${base(HOSTED)}/overview`);
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
     expect(
       await screen.findByText("Agent definition not found"),
     ).toBeInTheDocument();
+
+    const callsBefore = axios.get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["capabilities"],
+    });
+  });
+
+  it("shows Synced in the header when a GitHub agent has an imported version and source_checked_at is null", async () => {
+    serve({
+      ...CODE,
+      source: "github",
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt(`${base(CODE)}/overview`);
+    expect(await screen.findByText(/Synced /)).toBeInTheDocument();
+    expect(screen.queryByText("Not synced yet")).toBeNull();
+  });
+
+  it("shows Not synced yet in the header before a GitHub agent has an active version", async () => {
+    serve({
+      ...CODE,
+      id: "code-reading-only",
+      source: "github",
+      active_version: null,
+      versions: [],
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt("/dashboard/agents/connected/code-reading-only/overview");
+    expect(await screen.findByText("Not synced yet")).toBeInTheDocument();
   });
 });

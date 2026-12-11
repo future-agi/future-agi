@@ -95,6 +95,55 @@ func TestBuildConverseRequest_ResponseFormatJSONSchema(t *testing.T) {
 	}
 }
 
+// The Converse toolSpec carries strict as given; an unset value stays out.
+func TestBuildConverseRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "bedrock/us.anthropic.claude-3-5-sonnet-20240620-v1:0",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			cr, _ := buildConverseRequest(req)
+			if cr.ToolConfig == nil || len(cr.ToolConfig.Tools) != 1 {
+				t.Fatalf("toolConfig = %+v, want 1 tool", cr.ToolConfig)
+			}
+			encoded, err := json.Marshal(cr.ToolConfig.Tools[0])
+			if err != nil {
+				t.Fatalf("encoding tool: %v", err)
+			}
+			var wire struct {
+				ToolSpec map[string]json.RawMessage `json:"toolSpec"`
+			}
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", encoded, err)
+			}
+			if got := string(wire.ToolSpec["strict"]); got != tc.want {
+				t.Errorf("toolSpec.strict = %q, want %q: %s", got, tc.want, encoded)
+			}
+			if string(wire.ToolSpec["name"]) != `"get_weather"` {
+				t.Errorf("toolSpec.name = %s, want \"get_weather\"", wire.ToolSpec["name"])
+			}
+		})
+	}
+}
+
 func TestTranslateConverseResponse_Basic(t *testing.T) {
 	text := "Hello there"
 	modelID := "arn:aws:bedrock:us-east-1:123:inference-profile/global.anthropic.claude-sonnet-4-5-20250929-v1:0"

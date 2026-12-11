@@ -3,6 +3,8 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
+	"time"
 )
 
 // ChatCompletionResponse represents an OpenAI-compatible chat completion response.
@@ -84,6 +86,10 @@ type Usage struct {
 	TotalTokens             int              `json:"total_tokens"`
 	PromptTokensDetails     *json.RawMessage `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *json.RawMessage `json:"completion_tokens_details,omitempty"`
+	// CacheCreationInputTokens is the write subset of PromptTokens. CacheCreation
+	// breaks that subset down by lifetime when the upstream reports it.
+	CacheCreationInputTokens int            `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
@@ -94,14 +100,66 @@ type Usage struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-func (u *Usage) UnmarshalJSON(data []byte) error {
-	type Alias Usage
-	var a Alias
+type CacheCreation struct {
+	FiveMinuteTokens int `json:"ephemeral_5m_input_tokens,omitempty"`
+	OneHourTokens    int `json:"ephemeral_1h_input_tokens,omitempty"`
+
+	extra map[string]json.RawMessage
+}
+
+func (c *CacheCreation) UnmarshalJSON(data []byte) error {
+	type alias CacheCreation
+	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	*u = Usage(a)
-	extra, err := captureExtra(data, reflect.TypeFor[Usage]())
+	var err error
+	a.extra, err = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+	if err != nil {
+		return err
+	}
+	*c = CacheCreation(a)
+	return nil
+}
+
+func (c CacheCreation) MarshalJSON() ([]byte, error) {
+	type alias CacheCreation
+	data, err := json.Marshal(alias(c))
+	if err != nil {
+		return nil, err
+	}
+	return mergeExtra(data, c.extra)
+}
+
+// UnmarshalJSON normalizes input/output token aliases while preserving provider extras.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	type Alias Usage
+	var a struct {
+		Alias
+		PromptTokens     *int `json:"prompt_tokens"`
+		CompletionTokens *int `json:"completion_tokens"`
+		InputTokens      *int `json:"input_tokens"`
+		OutputTokens     *int `json:"output_tokens"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*u = Usage(a.Alias)
+	// An explicit zero in the canonical spelling must win over its alias.
+	if a.PromptTokens != nil {
+		u.PromptTokens = *a.PromptTokens
+	} else if a.InputTokens != nil {
+		u.PromptTokens = *a.InputTokens
+	}
+	if a.CompletionTokens != nil {
+		u.CompletionTokens = *a.CompletionTokens
+	} else if a.OutputTokens != nil {
+		u.CompletionTokens = *a.OutputTokens
+	}
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	extra, err := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
 	if err != nil {
 		return err
 	}
@@ -116,6 +174,38 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return mergeExtra(data, u.Extra)
+}
+
+// CachedTokens is prompt_tokens_details.cached_tokens: the part of
+// PromptTokens read from the provider's prompt cache, or 0 if not reported.
+func (u *Usage) CachedTokens() int {
+	if u == nil {
+		return 0
+	}
+	raw := u.Extra["input_tokens_details"] // Responses API spelling
+	if u.PromptTokensDetails != nil {
+		raw = *u.PromptTokensDetails
+	}
+	if len(raw) == 0 {
+		return 0
+	}
+	var details struct {
+		CachedTokens int `json:"cached_tokens"`
+	}
+	if json.Unmarshal(raw, &details) != nil {
+		return 0
+	}
+	return details.CachedTokens
+}
+
+// CachedTokensDetails is a prompt_tokens_details block stating cached tokens,
+// or nil when there are none.
+func CachedTokensDetails(cachedTokens int) *json.RawMessage {
+	if cachedTokens <= 0 {
+		return nil
+	}
+	raw := json.RawMessage(`{"cached_tokens":` + strconv.Itoa(cachedTokens) + `}`)
+	return &raw
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block.
@@ -138,6 +228,18 @@ type StreamChunk struct {
 	// that sends its citations on the last chunk rather than in a whole
 	// response needs this to reach a streaming caller. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// ProvisionalUsage carries reported prompt counts for accounting if the
+	// stream ends before final usage. It is not a client-visible usage chunk.
+	ProvisionalUsage *Usage `json:"-"`
+
+	// Acknowledgement marks a chunk sent on the upstream's acknowledgement,
+	// before any output: the Responses route's response.created. It is sent
+	// at once, but the routing latency is measured to the next chunk.
+	Acknowledgement bool `json:"-"`
+	// ReceivedAt is when the provider read this chunk from upstream, if it
+	// records it, so latency is not stretched by a slow client downstream.
+	ReceivedAt time.Time `json:"-"`
 }
 
 func (c *StreamChunk) UnmarshalJSON(data []byte) error {
@@ -183,10 +285,26 @@ type Delta struct {
 }
 
 type ToolCallDelta struct {
-	Index    int           `json:"index"`
-	ID       string        `json:"id,omitempty"`
-	Type     string        `json:"type,omitempty"`
-	Function *FunctionCall `json:"function,omitempty"`
+	Index    int                `json:"index"`
+	ID       string             `json:"id,omitempty"`
+	Type     string             `json:"type,omitempty"`
+	Function *FunctionCallDelta `json:"function,omitempty"`
+}
+
+// FunctionCallDelta is the function part of one streamed tool-call delta.
+//
+// It is not FunctionCall: a complete call always has a name, but a stream
+// sends the name once, on the first delta of a call, and every later delta
+// carries only an arguments fragment. Name is omitempty so that an
+// arguments-only delta goes out without a "name" key, as OpenAI sends it.
+// Writing "name":"" instead tells a client that accumulates the call that its
+// name is now empty, and the call is lost.
+//
+// Arguments is not omitempty: the first delta of a call carries
+// "arguments":"" in the OpenAI shape, and clients append it either way.
+type FunctionCallDelta struct {
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments"`
 }
 
 // ModelObject represents a model in the /v1/models response.
@@ -219,9 +337,9 @@ type EnrichedModelObject struct {
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).
 type ModelPricingAPI struct {
-	InputPerMTokens       float64 `json:"input_per_m_tokens"`
-	OutputPerMTokens      float64 `json:"output_per_m_tokens"`
-	CachedInputPerMTokens float64 `json:"cached_input_per_m_tokens,omitempty"`
+	InputPerMTokens       float64  `json:"input_per_m_tokens"`
+	OutputPerMTokens      float64  `json:"output_per_m_tokens"`
+	CachedInputPerMTokens *float64 `json:"cached_input_per_m_tokens,omitempty"`
 }
 
 // ModelCapsAPI is the API representation of model capabilities.

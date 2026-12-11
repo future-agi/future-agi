@@ -24,9 +24,13 @@ const openAIProviderID = "openai"
 
 // resolveOpenAIProvider returns the org's own "openai" provider when it has
 // one configured, and otherwise the global one, which keys limited to their
-// org's providers may not use.
+// org's providers may not use. An org whose config could not be built gets
+// neither (unbuiltOrgError).
 func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		if pcfg := orgCfg.Providers[openAIProviderID]; pcfg != nil && pcfg.Enabled && pcfg.HasCredentials() {
 			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, openAIProviderID, pcfg.APIKey, pcfg)
@@ -85,7 +89,7 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 	rc.TraceID = r.Header.Get("x-agentcc-trace-id")
 	rc.EndpointType = "assistants"
 	rc.Metadata["assistants_operation"] = operation
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = h.clientIP(r)
 
 	setAuthMetadataFromRequest(rc, r)
 	// Caller dimensions, from the x-agentcc-metadata header.
@@ -120,6 +124,11 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, method, upstreamPath string, body []byte, queryParams url.Values) []byte {
+	// These calls skip the pipeline, but not its access checks.
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return nil
+	}
 	respBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, method, upstreamPath, body, queryParams)
 	if err != nil {
 		models.WriteErrorFromError(w, err)

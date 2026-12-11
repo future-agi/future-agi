@@ -121,7 +121,7 @@ Write-Host ""
 Write-Host "  +-------------------------------------------+" -ForegroundColor Blue
 Write-Host "  |   Future AGI . self-hosted installer       |" -ForegroundColor Blue
 Write-Host "  +-------------------------------------------+" -ForegroundColor Blue
-$recordedDistributed = (Test-Path '.env') -and [bool](Select-String -Path '.env' -Pattern '^COMPOSE_FILE=.*docker-compose\.distributed\.yml' -Quiet)
+$recordedDistributed = (Get-EnvValue 'COMPOSE_FILE') -like '*docker-compose.distributed.yml*'
 if ($Distributed -or $recordedDistributed) {
   Write-Host "  mode: Distributed . one container per service" -ForegroundColor DarkGray
 } else {
@@ -173,15 +173,20 @@ if (-not (Test-Path '.env')) {
   Write-EnvLines (Read-EnvLines)  # rewrite without any inherited BOM
   Ok "Created .env from .env.example"
 } else {
-  $existingLines = Read-EnvLines
-  $existingKeys = @{}
+  # A key counts as present when Compose would read it from .env (an indented
+  # or `export KEY=` line too), so the example's line never lands after it
+  # and wins.
+  $existingLines = @(Read-EnvLines)
+  $existingKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($line in $existingLines) {
-    if ($line -match '^([A-Z][A-Z0-9_]*)=') { $existingKeys[$matches[1]] = $true }
+    $assignment = Split-EnvLine $line
+    if ($null -ne $assignment) { [void]$existingKeys.Add($assignment.Key) }
   }
   $added = 0
   $newLines = @() + $existingLines
-  foreach ($line in [System.IO.File]::ReadAllLines('.env.example')) {
-    if ($line -match '^([A-Z][A-Z0-9_]*)=' -and -not $existingKeys.ContainsKey($matches[1])) {
+  # Anchored to the PowerShell location, as in Read-EnvLines.
+  foreach ($line in [System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example'))) {
+    if ($line -match '^([A-Z][A-Z0-9_]*)=' -and -not $existingKeys.Contains($matches[1])) {
       $newLines += $line
       $added++
     }
@@ -206,9 +211,14 @@ if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
   Warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md > Reset a password)."
 }
 
+# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
 function Test-TelemetryOff {
-  $value = Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED'
-  return ("$value" -match '^(1|true|yes|on)$')
+  $dnt = "$(Get-ComposeEnvValue 'DO_NOT_TRACK')".Trim()
+  $analytics = "$(Get-ComposeEnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
+  $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')".Trim()
+  if ($dnt -and $dnt -ne '0') { return $true }
+  if ($analytics -and $analytics -notmatch '^(1|true|yes|on)$') { return $true }
+  return ($disabled -match '^(1|true|yes|on)$')
 }
 
 # What deployment telemetry sends, before any account (and so any admin
@@ -240,7 +250,16 @@ function Show-TelemetryNotice {
 # install, and of which stack. Deletion happens only behind the explicit
 # -WipeVolumes switch and targets exact Compose volume names; no wildcard or
 # broad Docker cleanup command is used.
-# The environment, then .env, then the compose files' `name:`.
+# The environment, then .env, then the compose files' `name:`. Exported but
+# empty, COMPOSE_PROJECT_NAME still wins over .env, and Compose then names the
+# project after the compose files or the directory: with a name in .env,
+# another project than the one .env records, whose volumes -WipeVolumes would
+# delete. That is refused, as bin/update and bin/uninstall refuse it.
+$shellProjectName = [Environment]::GetEnvironmentVariable('COMPOSE_PROJECT_NAME')
+$recordedProjectName = Get-EnvValue 'COMPOSE_PROJECT_NAME'
+if ($null -ne $shellProjectName -and $shellProjectName -ceq '' -and $recordedProjectName) {
+  Die "COMPOSE_PROJECT_NAME is set but empty in your shell, so Docker Compose ignores .env's COMPOSE_PROJECT_NAME=$recordedProjectName and names the project after the compose file or the directory: the installer would act on that project, not the one .env records. If this is an unrelated export, run 'Remove-Item Env:COMPOSE_PROJECT_NAME' (and remove it wherever your profile or system settings set it) to use the name recorded in .env. If this checkout really belongs to that fallback project, write its name, non-empty, as COMPOSE_PROJECT_NAME in .env and remove the empty export."
+}
 $projectName = Get-ComposeEnvValue 'COMPOSE_PROJECT_NAME' 'futureagi'
 $persistentVolumeSuffixes = @(
   'app-data',
@@ -688,8 +707,10 @@ if ($FromSource) {
 # ---- pull ----
 Step "Pulling images"
 
-# Service and image of every service in the resolved compose file.
+# Service and image of every service in the resolved compose file, and the
+# services with a `build:` section, in its order.
 $serviceImages = @()
+$buildableServices = @()
 $inServices = $false
 $service = $null
 foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
@@ -700,6 +721,8 @@ foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
     $service = $matches[1]
   } elseif ($service -and $line -match '^    image: (.+)$') {
     $serviceImages += [pscustomobject]@{ Service = $service; Image = $matches[1].Trim().Trim('"') }
+  } elseif ($service -and $line -match '^    build:') {
+    $buildableServices += $service
   }
 }
 
@@ -707,8 +730,26 @@ foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
 # distributed stack's fi-collector) and are never pulled. The distributed stack also skips
 # anything it builds itself; the standalone install pulls every other image, so
 # a failed pull can never turn into a surprise source build.
+# bin/update pins the distributed stack's fi-collector to a published release
+# (FI_COLLECTOR_VERSION in .env). A pinned fi-collector is pulled like every
+# other published image and never built: a build from this checkout would
+# replace the verified release image under the release's tag. Whether it is
+# pinned comes from the image Compose resolved for it above, which reads the
+# shell over .env, and .env with its quotes, comments and `export ` lines;
+# -FromSource always builds.
+$collectorImage = @($serviceImages | Where-Object { $_.Service -eq 'fi-collector' } | ForEach-Object { $_.Image }) | Select-Object -First 1
+$collectorPinned = [bool]($IsDistributed -and -not $FromSource -and $collectorImage -and
+  $collectorImage -clike 'futureagi/fi-collector:?*' -and $collectorImage -cne 'futureagi/fi-collector:local')
+# Every other service with `build:` (one a docker-compose.override.yml adds,
+# say) is still built from this checkout, by name, before the stack starts.
+# Services sharing the pinned image (fi-property-catalog-consumer) are not.
+$buildServices = @()
+if ($collectorPinned) {
+  $sharesPin = @($serviceImages | Where-Object { $_.Image -ceq $collectorImage } | ForEach-Object { $_.Service })
+  $buildServices = @($buildableServices | Where-Object { $sharesPin -cnotcontains $_ })
+}
 $pullArgs = @('pull')
-if ($IsDistributed) {
+if ($IsDistributed -and -not $collectorPinned) {
   $pullHelp = (& $DcCmd @DcArgs pull --help 2>&1 | Out-String)
   if ($pullHelp -match '--ignore-buildable') {
     $pullArgs += '--ignore-buildable'
@@ -716,6 +757,8 @@ if ($IsDistributed) {
 }
 $pullServices = @()
 foreach ($entry in $serviceImages) {
+  # Built by name before the stack starts.
+  if ($buildServices -ccontains $entry.Service) { continue }
   if (-not $entry.Image.EndsWith(':local')) {
     $pullServices += $entry.Service
     continue
@@ -768,10 +811,22 @@ if ($appEntry -and $VmArch) {
 # ---- bring up ----
 Step "Starting the stack"
 if ($IsDistributed) {
+  # --build rebuilds fi-collector from this checkout, so a stale image tag
+  # doesn't carry old source into a new install. A pinned fi-collector was
+  # pulled above, so every other service with `build:` is built by name first
+  # and the stack starts with --no-build, which never rebuilds the pinned image.
+  $buildFlag = if ($collectorPinned) { '--no-build' } else { '--build' }
+  if ($buildServices.Count -gt 0) {
+    Append-Log @("running: $DcText build $($buildServices -join ' ')")
+    Invoke-Compose build @buildServices
+    if ($LASTEXITCODE -ne 0) {
+      Die "docker compose build $($buildServices -join ' ') failed; the output above names the error. Fix it, then re-run .\bin\install.ps1."
+    }
+  }
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  Invoke-Compose up -d --build --wait --wait-timeout 1200
+  Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200
   if ($LASTEXITCODE -ne 0) {
     Die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   }
@@ -853,6 +908,7 @@ function Save-ReadinessDiagnostics {
       'property-catalog-runtime-volume-init',
       'property-catalog-topic-init',
       'property-catalog-clickhouse-bootstrap',
+      'metrics-schema-bootstrap',
       'fi-collector',
       'fi-property-catalog-consumer',
       'backend'
@@ -987,7 +1043,7 @@ while ($true) {
     $migrationsApplied = Get-AppliedMigrationCount
     if ($migrationsApplied -gt $lastMigrationsApplied) {
       $lastMigrationsApplied = $migrationsApplied
-      Say "  migrations in progress ($migrationsApplied applied), extending the readiness window"
+      Say "  migrations in progress ($migrationsApplied migration attempts seen), extending the readiness window"
       $deadline = $now.AddSeconds($readyTimeout)
       if ($deadline -gt $hardDeadline) { $deadline = $hardDeadline }
     }

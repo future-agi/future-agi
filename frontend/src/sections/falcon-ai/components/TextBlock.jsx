@@ -4,12 +4,125 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { alpha, useTheme } from "@mui/material/styles";
+import {
+  InsideLinkContext,
+  isAllowedLinkHref,
+  safeMarkdownComponents,
+  safeUrlTransform,
+} from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
+import { useRouter } from "src/routes/hooks";
+
+const SafeLink = safeMarkdownComponents.a;
+
+// How a markdown link is handled:
+// - "internal": a /dashboard page on the app's origin; goes through the router.
+// - "external": any other http(s) link, including non-dashboard paths on the
+//   app's own origin; opens in a new tab.
+// - "other": mailto: and in-page #anchors; left to SafeLink.
+// - "blocked": anything else, shown as plain text. That includes
+//   protocol-relative //host links, which the URL parser would otherwise
+//   resolve to another site, and which markdown's own URL filter lets through
+//   as "relative".
+function classifyLink(href) {
+  if (typeof href !== "string") return { kind: "blocked" };
+  // The URL parser ignores control characters (a tab inside "/\t/host" turns
+  // it into "//host"), so look at the link the way it will.
+  // eslint-disable-next-line no-control-regex
+  const raw = href.replace(/[\u0000-\u001f]/g, "").trim();
+  if (!raw || /^[/\\]{2}/.test(raw)) return { kind: "blocked" };
+  if (!isAllowedLinkHref(raw)) return { kind: "blocked" };
+  if (raw.startsWith("#")) return { kind: "other" };
+  let url;
+  try {
+    url = new URL(raw, window.location.href);
+  } catch {
+    return { kind: "blocked" };
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return { kind: "other" };
+  }
+  // Only the dashboard's own pages are routes. Any other path on this origin
+  // (a static file, an API path, /auth/...) would hit the 404 route or reload
+  // the app, so it opens in a new tab like an external link.
+  const isDashboardPath =
+    url.pathname === "/dashboard" || url.pathname.startsWith("/dashboard/");
+  if (url.origin === window.location.origin && isDashboardPath) {
+    return { kind: "internal", to: `${url.pathname}${url.search}${url.hash}` };
+  }
+  return { kind: "external" };
+}
+
+// Replies and tool output are untrusted text. A plain <a> would reload the
+// whole app on an in-app path (closing the sidebar, dropping unsaved page
+// state) and would replace this tab with any external page.
+function FalconLink({ node, href, children, ...rest }) {
+  const router = useRouter();
+  const link = classifyLink(href);
+
+  if (link.kind === "blocked") return <span>{children}</span>;
+
+  if (link.kind === "internal") {
+    const handleClick = (event) => {
+      // Leave new-tab and new-window gestures to the browser.
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      router.push(link.to);
+    };
+    return (
+      <a {...rest} href={link.to} onClick={handleClick}>
+        {/* As SafeLink does: an image inside must not add a second <a>. */}
+        <InsideLinkContext.Provider value={true}>
+          {children}
+        </InsideLinkContext.Provider>
+      </a>
+    );
+  }
+
+  if (link.kind === "external") {
+    return (
+      <SafeLink href={href} {...rest}>
+        {children}
+        <Box
+          component="span"
+          aria-hidden="true"
+          data-external-link-cue=""
+          sx={{ display: "inline-flex", ml: 0.25, verticalAlign: "-0.1em" }}
+        >
+          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+        </Box>
+      </SafeLink>
+    );
+  }
+
+  return (
+    <SafeLink href={href} {...rest}>
+      {children}
+    </SafeLink>
+  );
+}
+
+FalconLink.propTypes = {
+  node: PropTypes.object,
+  href: PropTypes.string,
+  children: PropTypes.node,
+};
+
+// Everything SafeMarkdown does, with Falcon's own link handling in place of
+// its `a`. SafeMarkdown always puts its own components last, so the override
+// has to be applied here rather than passed in.
+const MARKDOWN_COMPONENTS = { ...safeMarkdownComponents, a: FalconLink };
 
 function CodeBlockWrapper({ children, className }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [copied, setCopied] = useState(false);
 
   // Extract language from className (e.g., "language-js")
@@ -31,12 +144,8 @@ function CodeBlockWrapper({ children, className }) {
         sx={{
           fontFamily: "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
           fontSize: "0.875em",
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.08)
-            : alpha(theme.palette.common.black, 0.06),
-          color: isDark
-            ? theme.palette.primary.light || "#A792FD"
-            : theme.palette.primary.dark || "#5A41BD",
+          bgcolor: "background.neutral",
+          color: "primary.main",
           borderRadius: "4px",
           px: 0.75,
           py: 0.25,
@@ -49,7 +158,16 @@ function CodeBlockWrapper({ children, className }) {
 
   // Code block
   return (
-    <Box sx={{ position: "relative", my: 1.5 }}>
+    <Box
+      sx={{
+        position: "relative",
+        my: 1.5,
+        border: 1,
+        borderColor: "border.default",
+        borderRadius: "8px",
+        overflow: "hidden",
+      }}
+    >
       {/* Header bar */}
       <Box
         sx={{
@@ -58,23 +176,19 @@ function CodeBlockWrapper({ children, className }) {
           justifyContent: "space-between",
           px: 1.5,
           py: 0.75,
-          bgcolor: isDark ? "#1e1e1e" : "#f6f6f6",
-          borderTopLeftRadius: "10px",
-          borderTopRightRadius: "10px",
+          bgcolor: "background.neutral",
           borderBottom: 1,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.06)
-            : alpha(theme.palette.common.black, 0.06),
+          borderColor: "divider",
         }}
       >
         <Box
           component="span"
           sx={{
-            fontSize: 11,
+            fontSize: 12,
             fontFamily: "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
             color: "text.disabled",
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
+            textTransform: "none",
+            letterSpacing: 0,
           }}
         >
           {language}
@@ -83,14 +197,13 @@ function CodeBlockWrapper({ children, className }) {
           size="small"
           onClick={handleCopy}
           sx={{
-            p: 0.25,
             color: "text.disabled",
             "&:hover": { color: "text.secondary" },
           }}
           title={copied ? "Copied!" : "Copy code"}
         >
           <Iconify
-            icon={copied ? "mdi:check" : "mdi:content-copy"}
+            icon={copied ? "solar:check-linear" : "solar:copy-linear"}
             width={14}
           />
         </IconButton>
@@ -101,13 +214,11 @@ function CodeBlockWrapper({ children, className }) {
           m: 0,
           p: 1.5,
           overflow: "auto",
-          fontSize: 13,
+          fontSize: 12,
           lineHeight: 1.6,
           fontFamily: "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
-          bgcolor: isDark ? "#161616" : "#fafafa",
-          color: isDark ? "#e4e4e7" : "#1a1a1a",
-          borderBottomLeftRadius: "10px",
-          borderBottomRightRadius: "10px",
+          bgcolor: "background.paper",
+          color: "text.primary",
         }}
       >
         <code>{children}</code>
@@ -122,15 +233,12 @@ CodeBlockWrapper.propTypes = {
 };
 
 export default function TextBlock({ content }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   if (!content) return null;
 
   return (
     <Box
       sx={{
-        fontSize: 14,
+        fontSize: 12,
         lineHeight: 1.7,
         color: "text.primary",
         wordBreak: "break-word",
@@ -149,25 +257,21 @@ export default function TextBlock({ content }) {
           color: "text.primary",
         },
         "& h1": { fontSize: 20 },
-        "& h2": { fontSize: 17 },
-        "& h3": { fontSize: 15 },
+        "& h2": { fontSize: 16 },
+        "& h3": { fontSize: 12 },
         // Tables
         "& table": {
           borderCollapse: "collapse",
           width: "100%",
           my: 1.5,
-          fontSize: 13,
+          fontSize: 12,
           borderRadius: "8px",
           overflow: "hidden",
           border: 1,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.08)
-            : alpha(theme.palette.common.black, 0.08),
+          borderColor: "border.default",
         },
         "& th": {
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.06)
-            : alpha(theme.palette.common.black, 0.03),
+          bgcolor: "background.neutral",
           fontWeight: 600,
           px: 1.5,
           py: 1,
@@ -175,27 +279,18 @@ export default function TextBlock({ content }) {
           fontSize: 12,
           color: "text.secondary",
           borderBottom: 1,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.08)
-            : alpha(theme.palette.common.black, 0.08),
+          borderColor: "border.default",
         },
         "& td": {
           px: 1.5,
           py: 0.75,
           borderBottom: 1,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.04)
-            : alpha(theme.palette.common.black, 0.04),
-          fontSize: 13,
+          borderColor: "divider",
+          fontSize: 12,
           color: "text.primary",
         },
         "& tr:last-child td": {
           borderBottom: 0,
-        },
-        "& tr:nth-of-type(even) td": {
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.02)
-            : alpha(theme.palette.common.black, 0.015),
         },
         // Lists
         "& ul, & ol": {
@@ -212,9 +307,7 @@ export default function TextBlock({ content }) {
         },
         // Links
         "& a": {
-          color: isDark
-            ? theme.palette.primary.light || "#A792FD"
-            : "primary.main",
+          color: "primary.main",
           textDecoration: "none",
           fontWeight: 500,
           "&:hover": {
@@ -224,9 +317,7 @@ export default function TextBlock({ content }) {
         // Blockquotes
         "& blockquote": {
           borderLeft: 3,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.12)
-            : alpha(theme.palette.primary.main, 0.3),
+          borderColor: "border.default",
           pl: 2,
           ml: 0,
           my: 1.5,
@@ -237,9 +328,7 @@ export default function TextBlock({ content }) {
         "& hr": {
           border: "none",
           borderTop: 1,
-          borderColor: isDark
-            ? alpha(theme.palette.common.white, 0.08)
-            : alpha(theme.palette.common.black, 0.08),
+          borderColor: "border.default",
           my: 2,
         },
         // Strong / em
@@ -251,7 +340,9 @@ export default function TextBlock({ content }) {
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={safeUrlTransform}
         components={{
+          ...MARKDOWN_COMPONENTS,
           code({ className, children, ..._ }) {
             // In react-markdown v9, code inside <pre> has a className
             // while inline code does not

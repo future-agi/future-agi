@@ -10,36 +10,47 @@ import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
-from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     mixpanel_slack_notfy,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import (
+    EmailDomainKind,
+    classify_email_domain,
+    default_organization_name,
+    normalize_domain_separators,
+    normalize_email_domain,
+)
+from tfc.constants.email import is_disposable_email_domain as is_disposable_email_domain
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -119,6 +130,117 @@ def resolve_org_role(user, organization):
     return None
 
 
+def is_owner_membership(membership):
+    """True for an Owner row: level Owner or above, or no level and the
+    legacy Owner role. Matches the filter in ``lock_owner_memberships``."""
+    if membership.level is not None:
+        return membership.level >= Level.OWNER
+    return membership.role == OrganizationRoles.OWNER
+
+
+def lock_owner_memberships(organization, target_membership_id):
+    """Lock the organization's active Owner memberships and the target row.
+
+    One ``SELECT ... FOR UPDATE`` ordered by id takes every lock, so callers
+    that change Owner rows always lock in the same order and cannot deadlock
+    each other. The target row is included whatever its state; it is ``None``
+    when it no longer exists (soft-deleted rows are skipped).
+
+    Returns ``(target, active_owner_count)``, both read under the lock.
+    """
+    owner_q = Q(level__gte=Level.OWNER)
+    owner_q |= Q(level__isnull=True, role=OrganizationRoles.OWNER)
+    rows = list(
+        OrganizationMembership.no_workspace_objects.select_for_update()
+        .filter(organization=organization)
+        .filter((Q(is_active=True) & owner_q) | Q(pk=target_membership_id))
+        .order_by("id")
+    )
+    target_key = str(target_membership_id)
+    target = next((row for row in rows if str(row.pk) == target_key), None)
+    active_owner_count = sum(
+        1 for row in rows if row.is_active and is_owner_membership(row)
+    )
+    return target, active_owner_count
+
+
+def lock_account_and_membership(organization, target_user, *, no_key=False):
+    """Lock ``target_user``'s account row, then their membership row in
+    ``organization``, and return that row (active or not) or ``None``.
+
+    For callers that read neither the Owner rows nor the legacy role: nothing
+    else is locked, so two of them working on different members never wait on
+    each other's rows. The order, account row then membership, is the one
+    ``lock_account_and_owner_memberships`` takes. With ``no_key=True``,
+    concurrent grants can reference the membership while its role and active
+    state remain stable.
+    """
+    target_user.lock_row()
+    return (
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
+        .filter(user=target_user, organization=organization)
+        .order_by("pk")
+        .first()
+    )
+
+
+def lock_account_and_owner_memberships(organization, target_user):
+    """Lock ``target_user``'s account row, then the organization's active
+    Owner memberships and the target's membership.
+
+    The account row comes first and the membership rows after it, the order
+    ``User.lock_row`` documents, and the membership rows are taken by
+    ``lock_owner_memberships``.
+
+    Returns ``(target_membership, target_is_owner, owner_count)``, read under
+    the locks. ``target_membership`` is the target's row here, active or not,
+    or ``None``. The target is an Owner through an active Owner membership.
+    Only an account with no membership row here at all is read from the
+    legacy ``organization_role``; then ``owner_count`` also counts the other
+    such accounts. Someone removed from the organization keeps their row, so
+    the legacy role they keep is never counted.
+    """
+    target_user.lock_row()
+    target_id = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target_user, organization=organization
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    target_membership, owner_count = lock_owner_memberships(organization, target_id)
+    if target_membership is not None:
+        target_is_owner = target_membership.is_active and is_owner_membership(
+            target_membership
+        )
+        return target_membership, target_is_owner, owner_count
+
+    has_any_membership = OrganizationMembership._base_manager.filter(
+        user=target_user, organization=organization
+    ).exists()
+    if (
+        has_any_membership
+        or not target_user.is_active
+        or target_user.organization_role != OrganizationRoles.OWNER
+    ):
+        return None, False, owner_count
+    # The other such accounts are locked too, in id order as the membership
+    # rows are, so two of them removing each other cannot both read the
+    # other as still there.
+    legacy_owner_ids = list(
+        User.objects.select_for_update()
+        .filter(
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+        .exclude(organization_memberships__organization=organization)
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    return None, True, owner_count + len(legacy_owner_ids)
+
+
 def get_user_organization(user):
     """Get the user's active organization from membership (not the FK)."""
     from accounts.models.organization_membership import OrganizationMembership
@@ -196,80 +318,14 @@ class WorkEmailRequired(Exception):
         super().__init__(message)
 
 
-# Throwaway providers we have seen at signup but upstream has not picked up.
-# accounts/disposable_domains.py is regenerated wholesale every Thursday, so an
-# entry added there by hand disappears at the next refresh -- this set is the
-# durable place for them. Drop one once upstream ships it; keeping it is
-# harmless, just noise.
-EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
-    {
-        "insight-travel.my.id",
-        "uberip.com",
-    }
-)
-
-
-def is_disposable_email_domain(domain):
-    """True if the domain, or any parent of it, is a known throwaway provider.
-
-    Walks the suffixes so a single blocklist entry also covers a provider's
-    subdomains -- Mailinator hands out `anything.mailinator.com`, and an exact
-    match on `mailinator.com` would miss every one of them. The bare TLD is
-    never tested, so a stray entry there can't take out a whole namespace.
-    """
-    domain_parts = domain.split(".")
-    for i in range(len(domain_parts) - 1):
-        suffix = ".".join(domain_parts[i:])
-        if (
-            suffix in DISPOSABLE_EMAIL_DOMAINS
-            or suffix in EXTRA_DISPOSABLE_EMAIL_DOMAINS
-        ):
-            return True
-    return False
-
-
-def is_work_email(email):
-    """
-    Returns True if the email appears to be a work email,
-    i.e. its domain is not one of the common free providers.
-    """
-    # Normalize the email
+def is_work_email(email: str) -> bool:
+    """Check the address format, SAML requirement and company domain."""
     email = email.strip().lower()
 
-    # Basic email format validation
-    if not re.match(r"^[^@]+@[^@]+\.[^@]+$", email):
+    local, separator, domain = email.partition("@")
+    address = local + separator + normalize_domain_separators(domain)
+    if not re.fullmatch(r"[^@]+@[^@]+\.[^@]+", address):
         return False
-
-    # List of free email domains (modify as needed)
-    free_domains = {
-        "gmail.com",
-        "googlemail.com",
-        "outlook.com",
-        "hotmail.com",
-        "live.com",
-        "msn.com",
-        "yahoo.com",
-        "aol.com",
-        "icloud.com",
-        "me.com",
-        "protonmail.com",
-        "proton.me",
-        "zoho.com",
-        "yandex.com",
-        "mail.com",
-        "gmx.com",
-        "rediffmail.com",
-        "qq.com",
-        "foxmail.com",
-        "rocketmail.com",
-        "yandex.ru",
-        "mailinator.com",
-        "yopmail.com",
-        "web-library.net",
-        "example.com",
-        "noreply.github.com",  # GitHub's no-reply emails
-        "github.com",  # In case GitHub emails are used
-    }
 
     saml_org_ids = SAMLMetadataModel.objects.values_list("organization_id", flat=True)
     logger.info(f"ORG IDS: {saml_org_ids}")
@@ -282,16 +338,12 @@ def is_work_email(email):
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
-    # Extract the domain part from the email
-    domain = email.split("@")[-1]
-
-    if domain in free_domains:
-        return False
-
-    return not is_disposable_email_domain(domain)
+    domain = normalize_email_domain(domain)
+    return classify_email_domain(domain) is EmailDomainKind.COMPANY
 
 
-def first_signup(data, mode=None, telemetry_source="web"):
+@transaction.atomic
+def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True):
     if not data.get("email"):
         raise Exception("Email not provided")
 
@@ -306,15 +358,7 @@ def first_signup(data, mode=None, telemetry_source="web"):
         generated_password = generate_password()
         data["password"] = generated_password
     data.pop("allow_email", False)  # Remove but don't store
-    # Extract domain from email
-    email_parts = data["email"].split("@")
-    domain = email_parts[1]
-
-    if domain in FREE_EMAIL_DOMAINS:
-        data["company_name"] = ""
-    else:
-        # For work emails, use domain as before
-        data["company_name"] = domain.split(".")[0]
+    data["company_name"] = default_organization_name(data["email"])
 
     # Only managed cloud requires a work address. A self-hosted install — EE
     # licensed or not — is run by people signing up on whatever address they
@@ -385,16 +429,26 @@ def first_signup(data, mode=None, telemetry_source="web"):
                 organization=organization, type="system"
             )
             transaction.on_commit(
-                lambda key_id=system_key.id, org_id=organization.id: _record_signup_api_key_event(
-                    key_id, org_id
+                lambda key_id=system_key.id, org_id=organization.id: (
+                    _record_signup_api_key_event(key_id, org_id)
                 )
             )
-        if generated_password:
-            process_post_registration(user.id, generated_password)
+        # The intent and account commit together. Only the E2E image's explicit
+        # clean-actor endpoint opts out; public signup always uses the default.
+        if seed_demo_data:
+            from accounts.models.demo_seed import DemoSeedRequest
+
+            DemoSeedRequest.objects.create(user=user, organization=organization)
+            transaction.on_commit(
+                lambda user_id=user.id, password=generated_password: (
+                    process_post_registration(user_id, password)
+                ),
+                robust=True,
+            )
 
         transaction.on_commit(
-            lambda user_id=user.id, source=telemetry_source: _fire_deployment_telemetry_registration(
-                user_id, source
+            lambda user_id=user.id, source=telemetry_source: (
+                _fire_deployment_telemetry_registration(user_id, source)
             )
         )
         return user
@@ -417,7 +471,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")
     # UserSignupSerializer trims the password before it validates and stores it.
-    validate_password(password.strip())
+    validate_password(password.strip(), user=User(email=email, name=full_name))
     signup_data = {
         "email": email,
         "full_name": full_name,
@@ -434,8 +488,74 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     return first_signup(signup_data, telemetry_source=telemetry_source)
 
 
+def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
+    """Check invitees under account locks held by the caller's write transaction."""
+    if not emails:
+        return False
+
+    # Match User.save's lock order. Both locks last until the invite transaction ends.
+    with cooperative_pg_response_writer():
+        accounts = (
+            User.objects.select_for_update(no_key=True)
+            .alias(email_lower=Lower("email"))
+            .filter(email_lower__in=[email.lower() for email in emails])
+            .order_by("pk")
+        )
+        for account in accounts:
+            if account.is_deactivated:
+                logger.info(
+                    "workspace_invite_refused_deactivated_account",
+                    user_id=str(account.id),
+                )
+                return True
+    return False
+
+
+def removed_membership_refusal(user, organization, email):
+    """The error code for inviting ``user`` back into ``organization``, if any.
+
+    A membership row in the organization that was removed or deactivated comes
+    back only through Reactivate or an organization Admin's invite, which check
+    who may restore it and at what level. Returns ``INVITE_PENDING_EXPIRED``
+    when the account has never been active and every invite still pending for
+    ``email`` has expired, ``INVITE_MEMBERSHIP_REMOVED`` for any other such row,
+    and ``None`` for a current member, an account with no membership row here,
+    or one that has never been active and holds an invite it can still accept.
+    """
+    org_memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=organization
+    )
+    if not org_memberships.exists():
+        return None
+    live_membership = org_memberships.filter(deleted=False).first()
+    if live_membership is not None and live_membership.is_active:
+        return None
+    # Only an account that has never been active is still waiting to join;
+    # any other inactive row was removed or deactivated, whatever invite was
+    # left open. The invite must also be one that can still be accepted.
+    if live_membership is not None and not user.is_active and not user.ever_activated:
+        pending_invites = list(
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=email,
+                status=InviteStatus.PENDING,
+            )
+        )
+        if any(not invite.is_expired for invite in pending_invites):
+            return None
+        if pending_invites:
+            return "INVITE_PENDING_EXPIRED"
+    return "INVITE_MEMBERSHIP_REMOVED"
+
+
 def persist_pending_org_invite(
-    organization, target_email, org_role, workspace_role, workspaces, invited_by
+    organization,
+    target_email,
+    org_role,
+    workspace_role,
+    workspaces,
+    invited_by,
+    workspace_access=None,
 ):
     """Create or refresh the PENDING OrganizationInvite for a newly invited user.
 
@@ -446,22 +566,30 @@ def persist_pending_org_invite(
 
     Keyed on (organization, target_email, status=PENDING) to match the
     unique_pending_invite_per_org_email constraint. org_role may be None for
-    workspace-only invites (falls back to Level.VIEWER).
+    workspace-only invites (falls back to Level.VIEWER). workspace_access,
+    when given, is written as is instead of workspace_role in each of
+    workspaces. An existing pending invite also gets a fresh expiry, so the
+    new email has a full validity period. Returns the invite.
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
-    ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
-    OrganizationInvite.objects.update_or_create(
+    if workspace_access is None:
+        ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
+        workspace_access = [
+            {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
+        ]
+    invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
         defaults={
             "level": org_level,
-            "workspace_access": [
-                {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
-            ],
+            "workspace_access": workspace_access,
             "invited_by": invited_by,
         },
     )
+    if not created:
+        invite.refresh_expiration()
+    return invite
 
 
 def refresh_pending_invite_expiration(organization, email):
@@ -490,7 +618,7 @@ def build_invite_accept_link(user):
     the API so an admin can share it manually when SMTP isn't configured.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = invite_token_generator.make_token(user)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
@@ -509,6 +637,9 @@ def build_invite_links(emails):
     return {
         user.email.lower(): build_invite_accept_link(user)
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            ~User.ever_activated_q(),
             email_lower__in=lowered,
             is_active=False,
         )
@@ -526,7 +657,11 @@ def build_password_reset_link(uidb64, token):
 
 
 def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user."""
+    """Send invite email to the target user.
+
+    Log lines name the account and organization by id, never the address.
+    """
+    existing = None
     try:
         org_name = organization.display_name or organization.name
 
@@ -534,13 +669,24 @@ def send_invite_email(email, organization, inviter):
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}
+        elif existing and existing.is_deactivated:
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            logger.info(
+                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+            )
+            return
         elif existing:
             # Inactive user — send invite with activation token
             template = "invite_user.html"
             extra_context = {"invite_link": build_invite_accept_link(existing)}
         else:
             # No user record yet; email will be sent once the user signs up.
-            logger.info("invite_email_skipped_no_user", email=email)
+            logger.info(
+                "invite_email_skipped_no_user",
+                user_id="unknown account",
+                organization_id=str(organization.id),
+            )
             return
 
         email_helper(
@@ -555,8 +701,15 @@ def send_invite_email(email, organization, inviter):
             },
             [email],
         )
-    except Exception:
-        logger.exception("invite_email_failed", email=email)
+    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
+        # Mail errors often repeat the recipient address, so log the failure
+        # class only, without the exception text or traceback.
+        logger.error(
+            "invite_email_failed",
+            user_id=str(existing.id) if existing else "unknown account",
+            organization_id=str(getattr(organization, "id", "")),
+            error_type=type(e).__name__,
+        )
 
 
 def send_signup_email(generated_password, user_email, user_name):
@@ -696,21 +849,23 @@ def send_hubspot_notification(user):
         logger.info("Contact Created Successfully in HubSpot")
         updated = True
     except requests.exceptions.RequestException as e:
-        logger.error(
-            f"Failed to Create Contact in HubSpot: {str(e)}, Response: {response_text}"
-        )
-
         # Only attempt to update if contact already exists (409 Conflict)
         # Other errors (auth, validation, etc.) should not trigger an update attempt
         should_try_update = response is not None and response.status_code == 409
 
         if not should_try_update:
+            logger.error(
+                f"Failed to Create Contact in HubSpot: {str(e)}, Response: {response_text}"
+            )
             err = f"Create failed: {str(e)}, Response: {response_text}"
             return updated, err
 
         if not hubspot_is_configured("HUBSPOT_UPDATE_URL"):
+            logger.error("hubspot_contact_update_not_configured", status_code=409)
             err = f"Create failed: {str(e)}, and HUBSPOT_UPDATE_URL is not set"
             return updated, err
+
+        logger.info("hubspot_contact_exists", status_code=409, action="update")
 
         update_contact = {
             "properties": {
@@ -805,11 +960,42 @@ def record_hubspot_login(user):
         return None
 
 
-def _run_post_registration(user_id, generated_password):
+def _dispatch_demo_seeding(organization_id):
+    """Hand seeding to its own activity so seeder retries never re-run the
+    notifications in ``_run_post_registration``. The seeder raises on
+    transient failures by design and the post-registration activity retries;
+    sharing that retry boundary would resend the welcome email, HubSpot
+    request and Slack notification on every seeding failure. A failed
+    dispatch stays safe to swallow here: the DemoSeedRequest row committed by
+    the caller is re-dispatched by the recover-demo-seeding schedule."""
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    import tfc.temporal.background_tasks.activities  # noqa: F401
+    from tfc.temporal.drop_in import start_activity
+
+    try:
+        start_activity(
+            "seed_demo_data_activity",
+            args=(str(organization_id),),
+            queue="default",
+            task_id=f"seed-demo-data-{organization_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=2,
+        )
+    except Exception:
+        logger.warning(
+            "demo_seed_dispatch_deferred_to_recovery",
+            organization_id=str(organization_id),
+            exc_info=True,
+        )
+
+
+def _run_post_registration(user_id, generated_password, organization_id=None):
     """Process post-registration steps in a separate thread"""
     user = User.objects.get(id=user_id)
     if user:
-        send_signup_email(generated_password, user.email, user.name)
+        if generated_password:
+            send_signup_email(generated_password, user.email, user.name)
 
         # Each of these returns without a network call unless its key is set
         # (HUBSPOT_API_TOKEN, SLACK_WEBHOOK_CHANNEL), so a self-hosted install
@@ -818,15 +1004,17 @@ def _run_post_registration(user_id, generated_password):
             updated, err = send_hubspot_notification(user)
             send_slack_notification(user, updated=updated, err=err)
 
-        org = get_user_organization(user)
-        if org:
-            from accounts.user_onboard import (
-                create_demo_traces_and_spans,
-                upload_demo_dataset,
-            )
+        org = get_user_organization(user) if organization_id is None else None
+        org_id = organization_id or (org.id if org else None)
+        if org_id is None:
+            return
+        from accounts.models.demo_seed import DemoSeedRequest
 
-            upload_demo_dataset(org.id, str(user.id))
-            create_demo_traces_and_spans(str(org.id))
+        # Also accept workflows dispatched by older app versions.
+        DemoSeedRequest.objects.get_or_create(
+            organization_id=org_id, defaults={"user": user}
+        )
+        _dispatch_demo_seeding(org_id)
 
 
 def existing_member_access_will_change(
@@ -865,14 +1053,29 @@ def existing_member_access_will_change(
 
 
 # TODO: use async views to replace this code. its wrong
-def process_post_registration(user_id, generated_password):
-    """Process post-registration steps using Temporal"""
+def process_post_registration(user_id, generated_password, organization_id=None):
+    """Best-effort fast path; the persisted seed request is recovered on a schedule."""
+    from temporalio.common import WorkflowIDConflictPolicy
+
     # Import the activity to register it
     import tfc.temporal.background_tasks.activities  # noqa: F401
+    from accounts.models.demo_seed import DemoSeedRequest
     from tfc.temporal.drop_in import start_activity
 
+    if organization_id is None:
+        organization = get_user_organization(User.objects.get(id=user_id))
+        organization_id = organization.id if organization else None
+    # Marketplace / additional-org onboarding also needs a durable intent.
+    if organization_id is not None:
+        DemoSeedRequest.objects.get_or_create(
+            organization_id=organization_id, defaults={"user_id": user_id}
+        )
     start_activity(
         "run_post_registration_activity",
         args=(user_id, generated_password),
+        kwargs={"organization_id": str(organization_id)} if organization_id else {},
         queue="default",
+        task_id=f"post-registration-{organization_id or user_id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        dispatch_timeout_seconds=2,
     )

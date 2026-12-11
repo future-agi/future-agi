@@ -16,16 +16,23 @@ const { propertyCatalogOptionsSpy } = vi.hoisted(() => ({
   propertyCatalogOptionsSpy: vi.fn(),
 }));
 
+// The chart stub keeps the props of its latest render, so a test can read the
+// plotted series and call the chart's own event handlers.
+const apexChart = vi.hoisted(() => ({ props: null }));
 vi.mock("react-apexcharts", () => ({
-  default: ({ series, options }) => (
-    <div
-      data-testid="apex-chart"
-      data-primary-series-name={series?.[0]?.name}
-      data-traffic-series-name={series?.[1]?.name}
-      data-traffic-axis-series-name={options?.yaxis?.[1]?.seriesName}
-      data-primary-first-y={series?.[0]?.data?.[0]?.y}
-    />
-  ),
+  default: (props) => {
+    apexChart.props = props;
+    const { series, options } = props;
+    return (
+      <div
+        data-testid="apex-chart"
+        data-primary-series-name={series?.[0]?.name}
+        data-traffic-series-name={series?.[1]?.name}
+        data-traffic-axis-series-name={options?.yaxis?.[1]?.seriesName}
+        data-primary-first-y={series?.[0]?.data?.[0]?.y}
+      />
+    );
+  },
 }));
 
 const datePickerProps = vi.hoisted(() => ({ current: null }));
@@ -115,6 +122,49 @@ const advanceMetricPagination = (sentinel, intersection) => {
   fireEvent.wheel(sentinel.parentElement, { deltaY: 1 });
 };
 
+// Answers every graph request with one complete, exact latency read whose
+// points are the given buckets.
+const serveLatencyBuckets = (buckets) =>
+  axios.post.mockResolvedValue({
+    data: {
+      status: true,
+      result: {
+        metric_name: "latency",
+        data: buckets,
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-09-01T11:00:00Z",
+      },
+    },
+  });
+
+const latencyBucket = (timestamp, value = 12, traffic = 1) => ({
+  timestamp,
+  value,
+  primary_traffic: traffic,
+});
+
+// Points of the line series in the chart's latest render.
+const plottedLatencyPoints = () => apexChart.props.series[0].data;
+
+// Mounts the graph for the latency tests' project, passing any extra props.
+const mountLatencyGraph = (extraProps = {}) =>
+  renderWithQueryClient(
+    <PrimaryGraph observeIdOverride="project-override" {...extraProps} />,
+  );
+
+// Node applies a changed TZ to every later local-time Date operation.
+const switchTimezone = (zone) => vi.stubEnv("TZ", zone);
+
+// India Standard Time is UTC+05:30 all year, so reading a UTC bucket as local
+// time moves it visibly. The offset check fails the test when the switch did
+// not take, rather than letting it pass under UTC.
+const switchToIndiaTime = () => {
+  switchTimezone("Asia/Kolkata");
+  expect(new Date(2026, 8, 1, 10).getTimezoneOffset()).toBe(-330);
+};
+
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => {
@@ -156,7 +206,88 @@ describe("PrimaryGraph", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("plots an offset UTC bucket at its instant and leaves out unreadable buckets in IST", async () => {
+    switchToIndiaTime();
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T10:00:00+00:00"),
+      // Unparsable: left out by the graph.
+      latencyBucket("not-a-timestamp", 999, 999),
+      // Blank: removed by the response contract.
+      latencyBucket("", 999, 999),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const points = plottedLatencyPoints();
+    expect(points).toHaveLength(1);
+    expect(points[0].x).toBe(Date.parse("2026-09-01T10:00:00Z"));
+  });
+
+  it.each([
+    { bucket: "2026-09-01T10:00:00", utcInstant: "2026-09-01T10:00:00Z" },
+    { bucket: "2026-09-01 10:00:00", utcInstant: "2026-09-01T10:00:00Z" },
+    { bucket: "2026-09-01", utcInstant: "2026-09-01T00:00:00Z" },
+  ])(
+    "plots the offset-free bucket $bucket at $utcInstant in IST",
+    async ({ bucket, utcInstant }) => {
+      switchToIndiaTime();
+      serveLatencyBuckets([latencyBucket(bucket)]);
+
+      mountLatencyGraph();
+
+      expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+      expect(plottedLatencyPoints()[0].x).toBe(Date.parse(utcInstant));
+    },
+  );
+
+  it("applies a dragged zoom as UTC bounds that name the same instants in any timezone", async () => {
+    switchToIndiaTime();
+    const from = "2026-09-01T10:00:00.123Z";
+    const to = "2026-09-01T11:00:00.456Z";
+    const applyRange = vi.fn();
+    serveLatencyBuckets([latencyBucket(from)]);
+    mountLatencyGraph({ setDateFilter: applyRange });
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+
+    const selection = { min: Date.parse(from), max: Date.parse(to) };
+    const { zoomed } = apexChart.props.options.chart.events;
+    act(() => zoomed(null, { xaxis: selection }));
+
+    const [applied] = applyRange.mock.lastCall;
+    expect(applied).toEqual({ dateFilter: [from, to], dateOption: "Custom" });
+    // Read back in another timezone, the bounds still name the dragged instants.
+    switchTimezone("UTC");
+    expect(applied.dateFilter.map(Date.parse)).toEqual([
+      selection.min,
+      selection.max,
+    ]);
+  });
+
+  it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
+    axios.post.mockResolvedValue({ data: { result: {
+      metric_name: "cost", query_complete: true, query_status: "complete", query_sampled: false,
+      data: [{ timestamp: "2026-10-20T12:00:00Z", value: 0.625, primary_traffic: 2,
+        cost_coverage: { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 } }],
+    } } });
+    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" defaultMetric="cost" />);
+    const chart = await screen.findByTestId("apex-chart");
+    expect(chart).not.toHaveAttribute("data-primary-first-y");
+    expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
+  });
+
+  it("requests the version split on the active trace graph only after the operator chooses it", async () => {
+    const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
+      filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };
+    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" allowSkillSplit extraFilters={[filter]} />);
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
+    fireEvent.click(screen.getByLabelText("Split by skill version"));
+    await waitFor(() => expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"));
   });
 
   it("uses observeIdOverride as the graph project id", async () => {

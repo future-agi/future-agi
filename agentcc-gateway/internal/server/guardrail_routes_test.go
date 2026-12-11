@@ -7,16 +7,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -54,6 +58,10 @@ func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/v1/embeddings":
+		fmt.Fprint(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}]}`)
+	case r.URL.Path == "/v1/messages/count_tokens":
+		fmt.Fprint(w, `{"input_tokens":1}`)
 	case r.URL.Path == "/v1/chat/completions" && stream:
 		sse(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{"content":`+string(text)+`}}]}`,
 			`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,
@@ -159,6 +167,46 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 	}
 }
 
+func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
+	up := &dialectUpstream{reply: "ok"}
+	upstream := httptest.NewServer(up)
+	defer upstream.Close()
+	org := &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+		"keyword-blocklist": {Enabled: true, Action: "block", ConfidenceThreshold: .5},
+	}}
+	srv, _ := runtimePolicyServer(t, upstream.URL, org, map[string]guardrails.Guardrail{
+		"keyword-blocklist": blocklist.New(map[string]interface{}{"words": []interface{}{"fixtureword"}}),
+	})
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		for _, tc := range []struct {
+			text, params string
+			status       int
+		}{
+			{"fixtureword", `{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
+			{"fixtureword", `42`, http.StatusBadRequest},               // the parameters are not a schema object
+			// Valid native fields the canonical conversion does not list are
+			// forwarded unchanged, as the body always was.
+			{"hello", `{"type":"OBJECT","properties":{"n":{"type":"INTEGER","format":"int32"}}}`, http.StatusOK},
+			{"hello", `{"type":"OBJECT","properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}},"propertyOrdering":["b","a"]}`, http.StatusOK},
+		} {
+			before := up.served()
+			body := `{"contents":[{"role":"user","parts":[{"text":"` + tc.text + `"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.8-flash:"+action, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			wantCalls := 0
+			if tc.status == http.StatusOK {
+				wantCalls = 1
+			}
+			if calls := up.served() - before; w.Code != tc.status || calls != wantCalls {
+				t.Fatalf("%s %s: status %d, upstream calls %d; want %d and %d calls: %s", action, tc.params, w.Code, calls, tc.status, wantCalls, w.Body.String())
+			}
+		}
+	}
+}
+
 // An output guardrail's block refuses a non-streamed response on every route.
 // Chat used to answer 500 "no response from provider"; the other routes sent
 // the blocked text.
@@ -238,5 +286,77 @@ func TestBlockedResponseIsNotCached(t *testing.T) {
 	}
 	if up.served()-before != 2 {
 		t.Fatalf("upstream calls = %d; want 2, one per request", up.served()-before)
+	}
+}
+
+// createdStamp matches a chunk's creation time. The gateway stamps the usage
+// chunk it adds to a stream when it is written, so two otherwise identical
+// streams differ there whenever they straddle a second.
+var createdStamp = regexp.MustCompile(`"created":\d+`)
+
+func withoutCreated(body string) string {
+	return createdStamp.ReplaceAllString(body, `"created":0`)
+}
+
+// Key policies are evaluated on every wire format, independently of static rules.
+func TestKeyGuardrailPolicyRoutes(t *testing.T) {
+	for _, rt := range guardedRoutes {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s stream=%v", rt.name, stream), func(t *testing.T) {
+				up := &dialectUpstream{reply: "safe reply"}
+				upstream := httptest.NewServer(up)
+				defer upstream.Close()
+				cfg := config.DefaultConfig()
+				cfg.Auth.Enabled = true
+				cfg.Auth.Keys = []config.AuthKeyConfig{
+					{Name: "a", Key: "sk-agentcc-policy-a", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "org-policy"}},
+					{Name: "b", Key: "sk-agentcc-policy-b", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "org-policy"}},
+				}
+				cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
+				cfg.Providers["anthropic"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"claude-sonnet-5-5"}}
+				cfg.Providers["gemini"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
+				cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
+				store := tenant.NewStore()
+				policy := &tenant.KeyGuardrailPolicy{ID: "test", Name: "test", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
+				store.Set("org-policy", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}})
+				registry := map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)}
+				grEngine := guardrails.NewEngine(cfg.Guardrails, registry)
+				providersRegistry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys := auth.NewKeyStore(cfg.Auth)
+				srv := New(cfg, "", providersRegistry, pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(grEngine, registry, nil, nil, store)), keys, grEngine, nil, nil, testModelDBPtr(), store, nil)
+				srv.ready.Store(true)
+				send := func(key string) *httptest.ResponseRecorder {
+					req := rt.request(stream, "deploy with "+awsKey)
+					req.Header.Set("Authorization", "Bearer "+key)
+					w := httptest.NewRecorder()
+					srv.httpServer.Handler.ServeHTTP(w, req)
+					return w
+				}
+				enforce := send("sk-agentcc-policy-a")
+				if enforce.Code != 403 || up.served() != 0 {
+					t.Fatalf("enforce status=%d calls=%d body=%s", enforce.Code, up.served(), enforce.Body.String())
+				}
+				other := send("sk-agentcc-policy-b")
+				if other.Code != 200 {
+					t.Fatalf("other status=%d body=%s", other.Code, other.Body.String())
+				}
+				policy.Mode = "monitor"
+				monitor := send("sk-agentcc-policy-a")
+				for name, values := range monitor.Header() {
+					if strings.HasPrefix(strings.ToLower(name), "x-agentcc-guardrail-") && strings.Join(values, ",") != other.Header().Get(name) {
+						t.Fatalf("monitor changed header %s: %v", name, values)
+					}
+				}
+				if monitor.Code != 200 || monitor.Header().Get("x-agentcc-guardrail-triggered") != "" || withoutCreated(monitor.Body.String()) != withoutCreated(other.Body.String()) {
+					t.Fatalf("monitor status=%d header=%q body=%s other=%s", monitor.Code, monitor.Header().Get("x-agentcc-guardrail-triggered"), monitor.Body.String(), other.Body.String())
+				}
+				if again := send("sk-agentcc-policy-b"); again.Code != 200 {
+					t.Fatalf("other monitor status=%d", again.Code)
+				}
+			})
+		}
 	}
 }
