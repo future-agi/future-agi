@@ -645,7 +645,7 @@ def _turn_value_requests(tool_calls, schema_by_id, static_choices_by_field):
     turn asks for, in order, each once: those the agent will read from the
     store. A call it will refuse or answer from the configured choices is left
     out; the agent deals with it as before."""
-    asked = {}
+    asked: dict[tuple[str, str], None] = {}
     for tool_call in tool_calls:
         if tool_call.function.name != "get_field_values":
             continue
