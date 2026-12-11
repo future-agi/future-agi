@@ -24,6 +24,8 @@ Nothing here touches ClickHouse, and trajectory items are never deleted (see
 
 from __future__ import annotations
 
+import json
+import time
 import uuid
 from collections.abc import Iterable
 from datetime import timedelta
@@ -48,6 +50,14 @@ BUDGET_LEDGER_KEY = "traj:budget:reservations:1"
 BUDGET_WITNESS_KEY = "traj:budget:initialized:1"
 EMPTY_BUDGET_LEDGER = "1;"
 EMPTY_BUDGET_WITNESS = "0"
+# Which Redis holds the seen store (Go: SeenStoreIDKey, SeenStoreLocationKey).
+# The store's Redis holds a random id; each collector names it every minute in
+# its field of a hash on the collectors' own Redis (the gate key's Redis).
+STORE_ID_KEY = "traj:store:id"
+STORE_LOCATION_KEY = "traj:store:location"
+# A field older than this is a collector that stopped (Go refreshes each
+# minute: trajectory.SeenLocationRefresh).
+LOCATION_FRESHNESS = timedelta(minutes=5)
 
 SCAN_COUNT = 1000
 UNLINK_BATCH = 500
@@ -155,6 +165,64 @@ def open_separate_seen_redis():
     )
 
 
+def check_seen_store_location(
+    shared, store, *, now_s: float | None = None
+) -> tuple[str, dict[str, int]]:
+    """Whether ``store`` is the Redis the running collectors keep their seen
+    store on.
+
+    ``shared`` is the collectors' own Redis (``open_seen_redis``), where each
+    collector names its store's id in ``STORE_LOCATION_KEY``. Returns
+    ``(problem, detail)``. ``problem`` is "" when every fresh field names the
+    id ``store`` holds, or when no field is fresh (no collector runs the
+    store, so there is nothing to act against); else
+    ``seen_store_location_unreadable``, ``seen_store_location_split`` (the
+    collectors name different stores, as during a repoint) or
+    ``seen_store_location_mismatch``. ``detail`` holds counts only, never an
+    id or an address.
+    """
+    from redis.exceptions import RedisError
+
+    now = time.time() if now_s is None else now_s
+    try:
+        fields = shared.hgetall(STORE_LOCATION_KEY) or {}
+        target = store.get(STORE_ID_KEY)
+    except (RedisError, OSError):
+        return "seen_store_location_unreadable", {}
+    named: set[str] = set()
+    fresh = 0
+    for body in fields.values():
+        try:
+            value = json.loads(body)
+            store_id = str(value["store"])
+            age = now - int(value["written_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if age <= LOCATION_FRESHNESS.total_seconds():
+            fresh += 1
+            named.add(store_id)
+    detail = {"fresh_location_writers": fresh}
+    if not named:
+        return "", detail
+    if len(named) > 1:
+        return "seen_store_location_split", detail
+    if target not in named:
+        return "seen_store_location_mismatch", detail
+    return "", detail
+
+
+def redis_target(client) -> str:
+    """``host:port db=N`` (or the socket path) of a client, with no
+    credentials."""
+    pool = getattr(client, "connection_pool", None)
+    kwargs = getattr(pool, "connection_kwargs", None) or {}
+    if kwargs.get("path"):
+        where = f"unix:{kwargs['path']}"
+    else:
+        where = f"{kwargs.get('host', '?')}:{kwargs.get('port', '?')}"
+    return f"redis={where} db={kwargs.get('db', '?')}"
+
+
 __all__ = [
     "ALL_SEEN_KEYS_PATTERN",
     "BUDGET_LEDGER_KEY",
@@ -164,11 +232,16 @@ __all__ = [
     "EPOCH_KEY",
     "GC_MARGIN",
     "IN_FLIGHT_MARGIN",
+    "LOCATION_FRESHNESS",
     "MAX_REUSE_AGE_CAP",
     "SEEN_KEY_PREFIX",
     "SEEN_V2_KEY_PREFIX",
+    "STORE_ID_KEY",
+    "STORE_LOCATION_KEY",
+    "check_seen_store_location",
     "open_seen_redis",
     "open_separate_seen_redis",
+    "redis_target",
     "reset_seen_store",
     "scan_unlink",
 ]

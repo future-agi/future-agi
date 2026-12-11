@@ -81,19 +81,16 @@ func newRedisClientFrom(env redisEnv, addr, password string, getenv func(string)
 // FI_TRAJECTORY_SEEN_REDIS_ADDR, with FI_TRAJECTORY_SEEN_REDIS_PASSWORD and
 // FI_TRAJECTORY_SEEN_REDIS_TLS (never the collector Redis's password or TLS
 // flag). It returns nil, and the store uses the collector's Redis, when the
-// address is unset or dedup is not active, so dormant dedup builds nothing.
-// An address set while the shared store is off (FI_TRAJECTORY_SEEN_REDIS=off)
-// contradicts itself and refuses startup.
+// address is unset or dedup is not active, so dormant dedup builds and checks
+// nothing. With dedup active, an address set while the shared store is off
+// (FI_TRAJECTORY_SEEN_REDIS=off) contradicts itself and refuses startup.
 func seenRedisFrom(cfg trajectory.Config, getenv func(string) string) (*redis.Client, error) {
 	addr := strings.TrimSpace(getenv(seenRedisEnv.addr))
-	if addr == "" {
+	if addr == "" || !cfg.Active() {
 		return nil, nil
 	}
 	if !cfg.SeenRedisEnabled() {
 		return nil, errors.New(seenRedisEnv.addr + " is set but FI_TRAJECTORY_SEEN_REDIS is off: unset one of them")
-	}
-	if !cfg.Active() {
-		return nil, nil
 	}
 	return newRedisClientFrom(seenRedisEnv, addr, getenv(seenRedisEnv.password), getenv)
 }
@@ -104,9 +101,9 @@ func seenRedisFrom(cfg trajectory.Config, getenv func(string) string) (*redis.Cl
 // exactly as without the feature. The billing flag alone wires nothing.
 //
 // seenRdb, when not nil, is the seen store's own Redis (seenRedisFrom): the
-// store's keys (entries, epoch, reservation ledger, reuse contract) and its
-// memory checks go there. The gate key stays on rdb, with metering, the usage
-// stream and its billed claims.
+// store's keys (entries, epoch, reservation ledger, reuse contract, store id)
+// and its memory checks go there. The gate key and the store location stay
+// on rdb, with metering, the usage stream and its billed claims.
 func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Config, writer *chwriter.Writer, rdb, seenRdb *redis.Client, authenticator *auth.Authenticator) []server.Option {
 	if !cfg.Active() {
 		return nil
@@ -118,6 +115,12 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 			"event", "trajectory_seen_redis_separate")
 	}
 	seen := trajectory.NewSeenStoreFor(cfg, store)
+	if rdb != nil {
+		// Tells the backend which Redis holds the store (by its id, no
+		// address), next to the gate key, so its reset and gate commands
+		// refuse a seen store the collectors do not use.
+		seen.PublishLocationTo(rdb)
+	}
 	if err := seen.CheckRedisBudgetAtStartup(ctx, log); err != nil {
 		log.Warn("trajectory Redis memory budget prevents dedup from starting",
 			"event", "trajectory_dedup_gate_closed", "reason", err.Error())

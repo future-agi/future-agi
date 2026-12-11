@@ -17,9 +17,13 @@ deploy. Rows already written keep hydrating.
   contract (``traj:contract:v2``) within ``CONTRACT_FRESHNESS``, each with
   contract version 2 and a reuse age within ``MAX_REUSE_AGE_CAP``;
 - no collector on the legacy seen-store layout is running (a legacy key
-  would mean an unbounded reuse age).
+  would mean an unbounded reuse age);
+- every running collector names, in ``traj:store:location``, the seen store
+  whose contract was read (``check_seen_store_location``).
 
-``close_gate`` deletes the key. It reads nothing first and works while
+When the seen store has a Redis of its own, the contract is read there and
+the legacy keys on both Redis; the key itself is always on the collectors'
+Redis. ``close_gate`` deletes the key. It reads nothing first and works while
 ClickHouse is down.
 """
 
@@ -47,6 +51,7 @@ from tracer.services.trajectory_seen_contract import (
     MAX_REUSE_AGE_CAP,
     SCAN_COUNT,
     SEEN_KEY_PREFIX,
+    check_seen_store_location,
 )
 
 logger = structlog.get_logger(__name__)
@@ -127,6 +132,15 @@ def legacy_seen_keys_present(client) -> bool:
         return next(iter(keys), None) is not None
     except (RedisError, OSError):
         return True
+
+
+def _legacy_keys_present(client, store) -> bool:
+    """Legacy keys on the seen store's Redis or on the collectors' own: a
+    legacy collector writes to its FI_AUTH_REDIS_ADDR Redis whatever Redis
+    the current collectors give the store."""
+    if legacy_seen_keys_present(store):
+        return True
+    return store is not client and legacy_seen_keys_present(client)
 
 
 def read_contract_writers(
@@ -247,8 +261,12 @@ def open_gate(
             refusals.append("too_few_contract_writers")
         detail["fresh_contract_writers"] = len(fresh)
         detail["expected_collectors"] = expect_collectors
-    if legacy_seen_keys_present(store):
+    if _legacy_keys_present(client, store):
         refusals.append("legacy_seen_keys_present")
+    location, location_detail = check_seen_store_location(client, store, now_s=now_s)
+    detail.update(location_detail)
+    if location:
+        refusals.append(location)
 
     if refusals:
         return GateReport("refused", refusals, detail)
@@ -302,7 +320,10 @@ def gate_status(
     detail["contract_writers"] = [asdict(w) for w in writers]
     if error:
         detail["contract_error"] = error
-    detail["legacy_seen_keys_present"] = legacy_seen_keys_present(store)
+    detail["legacy_seen_keys_present"] = _legacy_keys_present(client, store)
+    location, location_detail = check_seen_store_location(client, store)
+    detail.update(location_detail)
+    detail["seen_store_location"] = location or "ok"
     if probe is not None:
         cluster = (cluster if cluster is not None else _probe_cluster()).strip()
         refusals, schema_detail = _schema_refusals(probe, cluster)

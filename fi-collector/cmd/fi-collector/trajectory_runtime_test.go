@@ -383,10 +383,18 @@ func TestSeenRedisFromBuildsOnlyForActiveDedupWithAnAddress(t *testing.T) {
 	if c, err := seenRedisFrom(active, noEnv); c != nil || err != nil {
 		t.Fatalf("no address must build nothing: %v %v", c, err)
 	}
-	// Dormant dedup builds nothing, whatever the address.
+	// Dormant dedup builds and checks nothing, whatever the address (even
+	// with the shared store off).
 	addr := getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_ADDR": "seen:6379"})
 	if c, err := seenRedisFrom(dormant, addr); c != nil || err != nil {
 		t.Fatalf("dormant dedup must build nothing: %v %v", c, err)
+	}
+	dormantOff, err := trajectory.ConfigFromEnv(trajectory.Config{}, getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS": "off"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := seenRedisFrom(dormantOff, addr); c != nil || err != nil {
+		t.Fatalf("dormant dedup must not refuse its seen Redis settings: %v %v", c, err)
 	}
 	// The store's own Redis takes its own password and TLS flag, never the
 	// collector Redis's.
@@ -438,9 +446,32 @@ func TestSeenRedisFromRefusesWithoutShowingTheAddress(t *testing.T) {
 	}
 }
 
+// keyCommands counts the commands one client sends that name key.
+type keyCommands struct {
+	key string
+	n   atomic.Int64
+}
+
+func (h *keyCommands) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *keyCommands) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		for _, arg := range cmd.Args()[1:] {
+			if arg == h.key {
+				h.n.Add(1)
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *keyCommands) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
 // TestTrajectoryOptionsSeenStoreChecksItsOwnRedis: with a separate seen
 // Redis, the startup memory check reads that Redis and not the collector's,
-// and the store puts no key on the collector's Redis.
+// and the gate still reads its key on the collector's Redis.
 func TestTrajectoryOptionsSeenStoreChecksItsOwnRedis(t *testing.T) {
 	memory := func(t *testing.T, mr *miniredis.Miniredis, maxmemory int) {
 		t.Helper()
@@ -471,6 +502,10 @@ func TestTrajectoryOptionsSeenStoreChecksItsOwnRedis(t *testing.T) {
 			defer rdb.Close()
 			seenRdb := redis.NewClient(&redis.Options{Addr: seen.Addr()})
 			defer seenRdb.Close()
+			collectorGate := &keyCommands{key: trajectory.DefaultGateKey}
+			seenGate := &keyCommands{key: trajectory.DefaultGateKey}
+			rdb.AddHook(collectorGate)
+			seenRdb.AddHook(seenGate)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			logs := &guardedBuffer{}
@@ -482,10 +517,17 @@ func TestTrajectoryOptionsSeenStoreChecksItsOwnRedis(t *testing.T) {
 			if !strings.Contains(logs.String(), "trajectory_seen_redis_separate") {
 				t.Fatalf("a separate seen Redis must be logged: %s", logs.String())
 			}
-			for _, k := range collector.Keys() {
-				if strings.HasPrefix(k, "traj:") {
-					t.Fatalf("the seen store wrote %s to the collector's Redis", k)
-				}
+			if !tc.wired {
+				return
+			}
+			// The gate's first check reads its key at once, on the
+			// collector's Redis only.
+			deadline := time.Now().Add(5 * time.Second)
+			for collectorGate.n.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if collectorGate.n.Load() == 0 || seenGate.n.Load() != 0 {
+				t.Fatalf("gate key reads: collector %d, seen %d", collectorGate.n.Load(), seenGate.n.Load())
 			}
 		})
 	}

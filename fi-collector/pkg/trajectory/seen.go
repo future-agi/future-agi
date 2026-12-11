@@ -139,6 +139,18 @@ const (
 	SeenContractTTL     = 24 * time.Hour
 	SeenContractRefresh = time.Hour
 
+	// SeenStoreIDKey holds a random id of the Redis the seen store lives on
+	// (SET NX, no TTL). SeenStoreLocationKey is a HASH on the collector's own
+	// Redis (FI_AUTH_REDIS_ADDR, SeenStore.PublishLocationTo): field = writer
+	// id, value = SeenLocation JSON naming that id, written every
+	// SeenLocationRefresh and removed on shutdown. The backend's
+	// trajectory_seen_reset and trajectory_store_gate compare it with the id
+	// on the Redis they act on, so neither acts on a seen store the
+	// collectors do not use. No address is written.
+	SeenStoreIDKey       = "traj:store:id"
+	SeenStoreLocationKey = "traj:store:location"
+	SeenLocationRefresh  = time.Minute
+
 	// SeenDefaultRedisMaxFraction reserves at most this share of maxmemory
 	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
@@ -382,6 +394,7 @@ type lruEntry struct {
 // Shared seen writes require a usable memory sample when a budget is enabled.
 type SeenStore struct {
 	rdb      *redis.Client
+	location *redis.Client // the collector's Redis, for SeenStoreLocationKey
 	rSession time.Duration // generation length for session/trace scopes
 	rProject time.Duration // generation length for __project__
 	nowFn    func() time.Time
@@ -1458,6 +1471,69 @@ type SeenContract struct {
 	KeyLifetimeSeconds int64 `json:"key_lifetime_s"`
 }
 
+// SeenLocation is the value of one writer's field in SeenStoreLocationKey.
+type SeenLocation struct {
+	// Store is the SeenStoreIDKey value of the Redis the writer's store uses.
+	Store string `json:"store"`
+	// WrittenAt is when the field was last written (unix seconds).
+	WrittenAt int64 `json:"written_at"`
+}
+
+// PublishLocationTo makes Run write this collector's SeenStoreLocationKey
+// field on shared, the collector's own Redis (which holds the dedup gate
+// key), whether or not the store has a Redis of its own. Call it before Run.
+func (s *SeenStore) PublishLocationTo(shared *redis.Client) {
+	if s != nil {
+		s.location = shared
+	}
+}
+
+// WriteLocation makes sure the store's Redis holds a SeenStoreIDKey, then
+// writes this collector's SeenStoreLocationKey field naming it, refreshes the
+// key's TTL, and removes fields older than SeenContractTTL (collectors that
+// stopped without removing theirs). It does nothing without both clients.
+func (s *SeenStore) WriteLocation(ctx context.Context) error {
+	if s == nil || s.rdb == nil || s.location == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	if err := s.rdb.SetNX(rctx, SeenStoreIDKey, hex.EncodeToString(b[:]), 0).Err(); err != nil {
+		return err
+	}
+	id, err := s.rdb.Get(rctx, SeenStoreIDKey).Result()
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	body, err := json.Marshal(SeenLocation{Store: id, WrittenAt: now.Unix()})
+	if err != nil {
+		return err
+	}
+	pipe := s.location.TxPipeline()
+	pipe.HSet(rctx, SeenStoreLocationKey, s.writerID, string(body))
+	pipe.Expire(rctx, SeenStoreLocationKey, SeenContractTTL)
+	all := pipe.HGetAll(rctx, SeenStoreLocationKey)
+	if _, err := pipe.Exec(rctx); err != nil {
+		return err
+	}
+	var stale []string
+	for field, raw := range all.Val() {
+		var l SeenLocation
+		if json.Unmarshal([]byte(raw), &l) != nil || now.Sub(time.Unix(l.WrittenAt, 0)) > SeenContractTTL {
+			stale = append(stale, field)
+		}
+	}
+	if len(stale) > 0 {
+		return s.location.HDel(rctx, SeenStoreLocationKey, stale...).Err()
+	}
+	return nil
+}
+
 // WriteContract writes this collector's field of SeenContractKey with the
 // store's own reuse age, refreshes the key's TTL, and removes fields whose
 // written_at is older than SeenContractTTL (collectors that stopped without
@@ -1503,8 +1579,10 @@ func (s *SeenStore) WriteContract(ctx context.Context) error {
 // Run does the store's background work until ctx ends: a startup Redis check
 // (a WARN when it fails), this collector's SeenContractKey field written at
 // once and every SeenContractRefresh (with Stats logged), and the field
-// removed on shutdown. It returns at once for an LRU-only store. The server
-// starts it only when the trajectory store is active.
+// removed on shutdown. With PublishLocationTo it also writes this collector's
+// SeenStoreLocationKey field at once and every SeenLocationRefresh, and
+// removes it on shutdown. It returns at once for an LRU-only store. The
+// server starts it only when the trajectory store is active.
 func (s *SeenStore) Run(ctx context.Context) {
 	s.run(ctx, SeenContractRefresh)
 }
@@ -1521,16 +1599,31 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 			s.logRateLimited("contract", slog.LevelWarn, "trajectory_seen_redis_error", "op", "contract", "err", err.Error())
 		}
 	}
+	// The location write touches the collector's Redis too, so its failures
+	// are logged, not counted as seen-store Redis errors.
+	locate := func() {
+		if err := s.WriteLocation(ctx); err != nil && ctx.Err() == nil {
+			s.logRateLimited("location", slog.LevelWarn, "trajectory_seen_redis_error", "op", "location", "err", err.Error())
+		}
+	}
 	write()
+	locate()
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	lt := time.NewTicker(SeenLocationRefresh)
+	defer lt.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			_ = s.rdb.HDel(dctx, SeenContractKey, s.writerID).Err()
+			if s.location != nil {
+				_ = s.location.HDel(dctx, SeenStoreLocationKey, s.writerID).Err()
+			}
 			cancel()
 			return
+		case <-lt.C:
+			locate()
 		case <-t.C:
 			write()
 			st := s.Stats()

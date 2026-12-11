@@ -83,7 +83,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "telemetry_record_act_step",
         # Trajectory store operations on the collectors' Redis: the gate sets or
         # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
-        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        # reset sets traj:epoch and unlinks every traj:seen:* key, on the seen
+        # store's own Redis when FI_TRAJECTORY_SEEN_REDIS_URL names one.
         "trajectory_store_gate",
         "trajectory_seen_reset",
         # Reads ClickHouse with readonly=2, but unless --no-state it keeps the

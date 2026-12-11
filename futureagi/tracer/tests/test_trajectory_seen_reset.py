@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import override_settings
 
+from tracer.management.commands import trajectory_seen_reset as reset_command
 from tracer.services.trajectory_seen_contract import (
     BUDGET_LEDGER_KEY,
     BUDGET_WITNESS_KEY,
     EMPTY_BUDGET_LEDGER,
     EMPTY_BUDGET_WITNESS,
     EPOCH_KEY,
+    STORE_ID_KEY,
+    STORE_LOCATION_KEY,
 )
+from tracer.tests.trajectory_ops_support import FakeRedis
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Written by collectors that enforce the reuse bound; not a seen set.
@@ -75,35 +81,63 @@ def test_trajectory_seen_reset_changes_epoch_and_removes_only_traj_seen_keys(
     assert "traj:" not in out.getvalue() and epoch not in out.getvalue()
 
 
-def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url):
-    """With FI_TRAJECTORY_SEEN_REDIS_URL the reset clears the store's own
-    Redis and leaves the collectors' shared Redis alone."""
-    import redis
+def _collectors_name(shared, store_id):
+    body = {"store": store_id, "written_at": int(time.time())}
+    shared.hset(STORE_LOCATION_KEY, "collector-0", json.dumps(body))
 
+
+def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url, monkeypatch):
+    """With FI_TRAJECTORY_SEEN_REDIS_URL the reset clears the store's own
+    Redis (the test Redis here) and only reads the collectors' Redis, where
+    they name that store."""
     url, client = reset_redis_url
-    shared_url = url.rsplit("/", 1)[0] + "/15"
-    shared = redis.Redis.from_url(shared_url, decode_responses=True, socket_timeout=5)
-    shared.flushdb()
-    try:
-        client.sadd("traj:seen:own:1", "h")
-        client.set(EPOCH_KEY, "old-epoch")
-        shared.sadd("traj:seen:shared:1", "h")
-        shared.set(EPOCH_KEY, "shared-epoch")
-        out = io.StringIO()
-        with override_settings(
-            REDIS_URL=shared_url,
-            FI_TRAJECTORY_SEEN_REDIS_DB=15,
-            FI_TRAJECTORY_SEEN_REDIS_URL=url,
-        ):
-            call_command("trajectory_seen_reset", stdout=out)
-        assert not client.exists("traj:seen:own:1")
-        assert client.get(EPOCH_KEY) not in (None, "old-epoch")
-        assert shared.exists("traj:seen:shared:1")
-        assert shared.get(EPOCH_KEY) == "shared-epoch"
-        assert "removed 1 seen-set keys" in out.getvalue()
-    finally:
-        shared.flushdb()
-        shared.close()
+    client.sadd("traj:seen:own:1", "h")
+    client.set(EPOCH_KEY, "old-epoch")
+    client.set(STORE_ID_KEY, "store-a")
+    shared = FakeRedis()
+    _collectors_name(shared, "store-a")
+    monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
+    out = io.StringIO()
+    with override_settings(FI_TRAJECTORY_SEEN_REDIS_URL=url):
+        call_command("trajectory_seen_reset", stdout=out)
+    assert not client.exists("traj:seen:own:1")
+    assert client.get(EPOCH_KEY) not in (None, "old-epoch")
+    assert client.get(STORE_ID_KEY) == "store-a"
+    assert shared.calls == ["hgetall"] and shared.closed
+    assert "removed 1 seen-set keys" in out.getvalue()
+    assert "db=14" in out.getvalue()
+
+
+@pytest.mark.parametrize("separate", [True, False])
+def test_reset_refuses_a_store_the_collectors_do_not_use(
+    reset_redis_url, monkeypatch, separate
+):
+    """It changes nothing when the running collectors name another store:
+    their own Redis (no setting here) or another one (a setting here)."""
+    url, client = reset_redis_url
+    client.sadd("traj:seen:own:1", "h")
+    client.set(EPOCH_KEY, "old-epoch")
+    client.set(STORE_ID_KEY, "store-a")
+    if separate:
+        shared = FakeRedis()
+        _collectors_name(shared, "store-b")
+        monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
+        settings = {"FI_TRAJECTORY_SEEN_REDIS_URL": url}
+    else:
+        # The collectors' Redis is the one this backend would reset.
+        _collectors_name(client, "store-b")
+        settings = {
+            "REDIS_URL": url,
+            "FI_TRAJECTORY_SEEN_REDIS_DB": 14,
+            "FI_TRAJECTORY_SEEN_REDIS_URL": "",
+        }
+    with (
+        override_settings(**settings),
+        pytest.raises(CommandError, match="seen_store_location_mismatch"),
+    ):
+        call_command("trajectory_seen_reset", stdout=io.StringIO())
+    assert client.exists("traj:seen:own:1")
+    assert client.get(EPOCH_KEY) == "old-epoch"
 
 
 def _run_reset(url):

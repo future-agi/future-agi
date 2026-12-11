@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     reset_read_state_cache,
 )
 from tracer.services.trajectory_gate import CONTRACT_KEY
+from tracer.services.trajectory_seen_contract import STORE_ID_KEY, STORE_LOCATION_KEY
 from tracer.tests.trajectory_ops_support import (
     FakeRedis,
     contract_field,
@@ -271,16 +273,29 @@ def test_open_with_scripted_ready_schema_sets_key(monkeypatch):
 
 # --------------------------------------------------------------------------- #
 # A seen store with a Redis of its own (FI_TRAJECTORY_SEEN_REDIS_URL): its
-# contract and legacy keys are read there; the gate key stays on the
-# collectors' Redis, so --close never depends on the new setting.
+# contract is read there; the gate key stays on the collectors' Redis, so
+# --close never depends on the new setting. The collectors name their store
+# (traj:store:location on their Redis) and --open refuses any other.
 # --------------------------------------------------------------------------- #
+def _locate(shared, store, *names, store_id="store-a", age_s=0):
+    """``store`` holds ``store_id``; each of ``names`` is one collector's
+    location field on ``shared``, ``age_s`` old."""
+    if store_id is not None:
+        store.set(STORE_ID_KEY, store_id)
+    for n, name in enumerate(names):
+        body = {"store": name, "written_at": int(time.time()) - age_s}
+        shared.hset(STORE_LOCATION_KEY, f"collector-{n}", json.dumps(body))
+
+
 def test_open_with_a_separate_seen_redis_reads_the_contract_there(monkeypatch):
     shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    _locate(shared, store, "store-a")
     monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
     report = _run(
         monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
     )
     assert report["status"] == "opened"
+    assert report["detail"]["fresh_location_writers"] == 1
     assert GATE_KEY in shared.strings and GATE_KEY not in store.strings
     assert "seen_redis_target" in report and "redis_target" in report
     assert shared.closed and store.closed
@@ -291,6 +306,7 @@ def test_open_with_a_separate_seen_redis_ignores_a_contract_left_on_the_shared_o
 ):
     """Contract entries written before the store moved do not count."""
     shared, store = _redis_with_writers(("collector-0", {})), FakeRedis()
+    _locate(shared, store, "store-a")
     monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
     report = _refused(
         monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
@@ -298,9 +314,13 @@ def test_open_with_a_separate_seen_redis_ignores_a_contract_left_on_the_shared_o
     assert report["refusals"] == ["too_few_contract_writers"]
 
 
-def test_open_with_a_separate_seen_redis_checks_legacy_keys_there(monkeypatch):
+@pytest.mark.parametrize("where", ["store", "shared"])
+def test_legacy_keys_on_either_redis_refuse_open(monkeypatch, where):
+    """A legacy collector writes to its own Redis, whatever the others use."""
     shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
-    store.set("traj:seen:11111111-1111-4111-8111-111111111111:sess", "x")
+    _locate(shared, store, "store-a")
+    legacy = "traj:seen:11111111-1111-4111-8111-111111111111:sess"
+    (store if where == "store" else shared).set(legacy, "x")
     monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
     report = _refused(
         monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
@@ -308,32 +328,76 @@ def test_open_with_a_separate_seen_redis_checks_legacy_keys_there(monkeypatch):
     assert report["refusals"] == ["legacy_seen_keys_present"]
 
 
-def test_close_with_a_separate_seen_redis_deletes_only_the_shared_key(monkeypatch):
-    shared, store = FakeRedis(), FakeRedis()
+@pytest.mark.parametrize(
+    ("separate", "names", "refusal"),
+    [
+        # Collectors on their own store; this backend has no setting.
+        (False, ("store-b",), "seen_store_location_mismatch"),
+        # This backend names a store the collectors do not use.
+        (True, ("store-b",), "seen_store_location_mismatch"),
+        # Collectors split between two stores (a repoint in progress).
+        (True, ("store-a", "store-b"), "seen_store_location_split"),
+    ],
+)
+def test_open_refused_when_the_collectors_name_another_store(
+    monkeypatch, separate, names, refusal
+):
+    store = _redis_with_writers(("collector-0", {}))
+    shared = FakeRedis() if separate else store
+    _locate(shared, store, *names)
+    monkeypatch.setattr(
+        command, "open_separate_seen_redis", lambda: store if separate else None
+    )
+    report = _refused(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["refusals"] == [refusal]
+
+
+def test_open_ignores_location_fields_of_stopped_collectors(monkeypatch):
+    shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
+    _locate(shared, store, "store-b", age_s=6 * 60)
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    report = _run(
+        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert report["status"] == "opened"
+    assert report["detail"]["fresh_location_writers"] == 0
+
+
+def test_close_never_opens_the_seen_stores_redis(monkeypatch):
+    """Not even a setting redis-py cannot parse stops the stop button."""
+    shared = FakeRedis()
     shared.set(GATE_KEY, "{}")
     shared.calls.clear()
+
+    def no_store():
+        raise AssertionError("--close must not open the seen store's Redis")
 
     def no_probe():
         raise AssertionError("--close must not build a ClickHouse probe")
 
     monkeypatch.setattr(command, "open_seen_redis", lambda: shared)
-    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
+    monkeypatch.setattr(command, "open_separate_seen_redis", no_store)
     monkeypatch.setattr(trajectory_gate, "backend_read_probe", no_probe)
-    call_command("trajectory_store_gate", "--close", stdout=io.StringIO())
+    out = io.StringIO()
+    call_command("trajectory_store_gate", "--close", stdout=out)
     assert GATE_KEY not in shared.strings
-    assert shared.calls == ["delete"] and store.calls == []
-    assert shared.closed and store.closed
+    assert shared.calls == ["delete"] and shared.closed
+    assert "seen_redis_target" not in json.loads(out.getvalue())
 
 
 def test_status_with_a_separate_seen_redis_reads_each_key_where_it_lives(monkeypatch):
     shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
     shared.set(GATE_KEY, "{}")
+    _locate(shared, store, "store-a")
     monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
     report = _run(monkeypatch, shared, SchemaProbe().probe, "--status")
     writers = [w["writer"] for w in report["detail"]["contract_writers"]]
     assert report["detail"]["gate_open"] is True
     assert writers == ["collector-0"]
     assert report["detail"]["legacy_seen_keys_present"] is False
+    assert report["detail"]["seen_store_location"] == "ok"
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -368,7 +432,7 @@ def test_gate_key_is_the_collectors_key():
 )
 def test_redis_target_names_the_redis_without_credentials(kwargs, expected):
     client = SimpleNamespace(connection_pool=SimpleNamespace(connection_kwargs=kwargs))
-    target = command._redis_target(client)
+    target = command.redis_target(client)
     assert target == expected
     assert "s3cret-pw" not in target
     assert "gate-user" not in target
