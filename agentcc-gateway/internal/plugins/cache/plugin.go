@@ -154,17 +154,20 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	// Edge cache: check conditional request (If-None-Match → 304) only when
-	// the entry still exists in the cache store (never revalidate expired,
-	// evicted, or output-blocked entries).
-	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() && p.edgeHandler.IsEligible(rc) {
+	// the request is synchronous, eligible, and the entry still exists in the
+	// cache store (never revalidate expired, evicted, or output-blocked entries).
+	// Load the stored response into rc.Response so post-plugins (including output
+	// guardrails) inspect it before the handler answers 304 Not Modified.
+	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
 		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
-				if _, exists := p.store.Get(key); exists {
+				if resp, exists := p.store.Get(key); exists {
+					resp = restoreCarriage(rc, resp)
+					rc.Response = resp
+					rc.Flags.CacheHit = true
 					rc.Metadata["cache_status"] = "hit_conditional"
 					p.edgeHandler.SetHeaders(rc, "HIT")
-					// Return 304 via short-circuit with nil response (handler checks for 304).
-					rc.Flags.CacheHit = true
-					return pipeline.ResultShortCircuit(nil)
+					return pipeline.ResultShortCircuit(resp)
 				}
 			}
 		}
@@ -217,6 +220,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	currentFP, bypass := p.keyPolicyCacheState(rc)
 	if bypass || rc.Metadata["cache_status"] == "skip_key_policy" {
 		skipKeyPolicyCache(rc)
+		return pipeline.ResultContinue()
+	}
+	// Never retain edge cache headers on an errored request (including an output
+	// guardrail blocking a cached hit).
+	if len(rc.Errors) > 0 {
+		clearEdgeCacheMetadata(rc)
 		return pipeline.ResultContinue()
 	}
 	// Post plugins can run without this plugin's request stage. A cache_key
@@ -380,14 +389,22 @@ const cacheInitializedMetadata = "cache_request_initialized"
 // for, so a response served by another one is not stored under that key.
 const cacheFallbackMetadata = "cache_fallback_model"
 
-func clearCacheMetadata(rc *models.RequestContext) {
+func clearEdgeCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
-		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
 		delete(rc.Metadata, key)
 	}
+}
+
+func clearCacheMetadata(rc *models.RequestContext) {
+	for _, key := range []string{
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
+		"cache_semantic_partition", "cache_similarity", "cache_status",
+	} {
+		delete(rc.Metadata, key)
+	}
+	clearEdgeCacheMetadata(rc)
 }
 
 func skipKeyPolicyCache(rc *models.RequestContext) {

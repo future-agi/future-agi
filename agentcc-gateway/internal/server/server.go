@@ -338,6 +338,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		delete(rc.Metadata, "if_none_match")
+		delete(rc.Metadata, "edge_worker_version")
+		delete(rc.Metadata, "edge_region")
+		rc.Metadata["async_request"] = "true"
 
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {

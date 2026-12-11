@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/edge"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -146,13 +147,25 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("Cache-Control"); v != "" {
 		rc.Metadata["cache_control"] = v
 	}
-	if v := r.Header.Get("If-None-Match"); v != "" {
-		rc.Metadata["if_none_match"] = v
+	if v := r.Header.Get("x-agentcc-edge-region"); v != "" {
+		rc.Metadata["edge_region"] = v
+	}
+	if v := r.Header.Get(edge.WorkerVersionHeader); v != "" {
+		rc.Metadata["edge_worker_version"] = v
+	}
+	if r.Header.Get("x-agentcc-async") == "true" {
+		rc.Metadata["async_request"] = "true"
+		return
+	}
+	if r.Header.Get(edge.WorkerVersionHeader) == edge.WorkerVersion {
+		if v := r.Header.Get("If-None-Match"); v != "" {
+			rc.Metadata["if_none_match"] = v
+		}
 	}
 }
 
 func isConditionalCacheHit(rc *models.RequestContext) bool {
-	return rc.Flags.CacheHit && rc.Metadata["cache_status"] == "hit_conditional" && rc.Response == nil
+	return rc.Flags.CacheHit && rc.Metadata["cache_status"] == "hit_conditional" && len(rc.Errors) == 0
 }
 
 func (h *Handlers) writeConditionalCacheHit(w http.ResponseWriter, rc *models.RequestContext) {
@@ -2403,9 +2416,18 @@ func (h *Handlers) setAgentccHeaders(w http.ResponseWriter, rc *models.RequestCo
 	h.setAgentccHeadersForProvider(w, rc, provider)
 }
 
+func (h *Handlers) setAgentccErrorHeaders(w http.ResponseWriter, rc *models.RequestContext) {
+	provider, _ := h.servingProvider(rc)
+	h.setAgentccHeadersInternal(w, rc, provider, false)
+}
+
 // Chat retries can switch between base and org instances with the same ID.
 // Pass the successful instance rather than reconstructing it from routing metadata.
 func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
+	h.setAgentccHeadersInternal(w, rc, provider, len(rc.Errors) == 0)
+}
+
+func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, includeEdgeCache bool) {
 	w.Header().Set("x-agentcc-provider", rc.Provider)
 	if rc.ResolvedModel != "" {
 		w.Header().Set("x-agentcc-model-used", rc.ResolvedModel)
@@ -2426,14 +2448,16 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 	} else if rc.Flags.CacheHit {
 		w.Header().Set("x-agentcc-cache", "hit")
 	}
-	if v := rc.Metadata["edge_cache_control"]; v != "" {
-		w.Header().Set("Cache-Control", v)
-	}
-	if v := rc.Metadata["edge_cache_vary"]; v != "" {
-		addVaryHeader(w.Header(), v)
-	}
-	if v := rc.Metadata["edge_cache_etag"]; v != "" {
-		w.Header().Set("ETag", v)
+	if includeEdgeCache {
+		if v := rc.Metadata["edge_cache_control"]; v != "" {
+			w.Header().Set("Cache-Control", v)
+		}
+		if v := rc.Metadata["edge_cache_vary"]; v != "" {
+			addVaryHeader(w.Header(), v)
+		}
+		if v := rc.Metadata["edge_cache_etag"]; v != "" {
+			w.Header().Set("ETag", v)
+		}
 	}
 	// A cache hit makes no provider attempt, so nothing above set the notes
 	// header. Report the notes the cache restored with the cached response;
@@ -2492,14 +2516,30 @@ func latencyString(d time.Duration) string {
 }
 
 func addVaryHeader(headers http.Header, value string) {
+	existingTokens := make(map[string]struct{})
 	for _, existing := range headers.Values("Vary") {
 		for _, part := range strings.Split(existing, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), value) {
-				return
+			if token := strings.ToLower(strings.TrimSpace(part)); token != "" {
+				existingTokens[token] = struct{}{}
 			}
 		}
 	}
-	headers.Add("Vary", value)
+	var toAdd []string
+	for _, part := range strings.Split(value, ",") {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		lower := strings.ToLower(token)
+		if _, seen := existingTokens[lower]; seen {
+			continue
+		}
+		existingTokens[lower] = struct{}{}
+		toAdd = append(toAdd, token)
+	}
+	if len(toAdd) > 0 {
+		headers.Add("Vary", strings.Join(toAdd, ", "))
+	}
 }
 
 func splitCSV(s string) []string {
@@ -2744,9 +2784,10 @@ func isBlockedMetadataKey(key string) bool {
 		// Another measured-usage key the cost plugin prices must be added here
 		// by hand.
 		return true
-	case "edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag", "if_none_match":
-		// Edge cache outputs and conditional request headers belong to the server;
-		// edge_cache_opt_in remains a caller option.
+	case "edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
+		"edge_region", "edge_worker_version", "if_none_match", "async_request":
+		// Edge cache outputs, worker markers, async markers, and conditional request
+		// headers belong to the server; edge_cache_opt_in remains a caller option.
 		return true
 	case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
 		models.MetadataVideoGlobalScopes, models.MetadataVideoWire:

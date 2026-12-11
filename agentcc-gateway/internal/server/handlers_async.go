@@ -56,6 +56,16 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	}
 
 	now := time.Now()
+	jobMeta := copyMetadata(rc.Metadata)
+	if jobMeta == nil {
+		jobMeta = make(map[string]string, 1)
+	}
+	// Async jobs always produce full stored responses; never replay HTTP
+	// conditional revalidation headers into the background worker.
+	delete(jobMeta, "if_none_match")
+	delete(jobMeta, "edge_worker_version")
+	delete(jobMeta, "edge_region")
+	jobMeta["async_request"] = "true"
 	job := &async.Job{
 		ID:           async.GenerateJobID(),
 		Status:       async.StatusQueued,
@@ -63,7 +73,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		Principal:    caller.principal,
 		EndpointType: rc.EndpointType,
 		Request:      rc.Request,
-		Metadata:     copyMetadata(rc.Metadata),
+		Metadata:     jobMeta,
 		CreatedAt:    now,
 		TTL:          ttl,
 		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC

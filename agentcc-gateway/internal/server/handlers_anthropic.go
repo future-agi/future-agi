@@ -345,11 +345,12 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			writeAnthropicErrorFromError(w, err)
 			return
 		}
-		h.setAgentccHeaders(w, rc)
 		if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
+			h.setAgentccErrorHeaders(w, rc)
 			writeAnthropicErrorFromError(w, rejection)
 			return
 		}
+		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -358,7 +359,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 
 	// Translation path: count_tokens is not supported for non-Anthropic backends.
 	// Token counts are available in the usage block of the actual /v1/messages response.
-	h.setAgentccHeaders(w, rc)
+	h.setAgentccErrorHeaders(w, rc)
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
@@ -403,7 +404,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	})
 	if err != nil {
 		if rejection != nil {
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 		}
 		writeAnthropicErrorFromError(w, err)
 		return
@@ -458,14 +459,14 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 	}
 	translator, ok := translation.InboundFor("anthropic")
 	if !ok || rc.Response == nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"request was answered internally but the response could not be formatted")
 		return
 	}
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"failed to format response: "+err.Error())
 		return
@@ -502,7 +503,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			stream.Close()
 		}
 		if rejection != nil {
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 		}
 		writeAnthropicErrorFromError(w, err)
 		return
@@ -688,7 +689,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
 			status, body, ct := inspectionErrorFromCanonical(w, translator, apiErr)
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(status)
 			w.Write(body)
@@ -699,7 +700,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: err.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(body)
@@ -720,7 +721,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "no response from provider",
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -766,7 +767,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)

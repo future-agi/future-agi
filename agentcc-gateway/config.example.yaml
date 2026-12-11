@@ -498,6 +498,12 @@ routing:
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
 #   #   x-agentcc-cache-force-refresh: true  # Skip cache read, refresh entry
 #   #   Cache-Control: no-store            # Skip caching entirely
+#   edge:
+#     enabled: false                       # Also requires per-org cache.enabled: true
+#     default_ttl: 300                     # seconds (Cache-Control: public, max-age)
+#     max_size: 65536                      # bytes
+#     cacheable_models: []                 # empty = all eligible models
+#     require_opt_in: false                # require edge_cache_opt_in: "true" metadata
 
 # rate_limiting:
 #   enabled: true
@@ -869,6 +875,9 @@ logging:
 #   prefix: "agentcc:"
 
 # Edge / region-aware routing.
+# After upgrading the gateway, regenerate the edge worker script from
+# GET /-/admin/edge/config and redeploy it so requests carry the current
+# x-agentcc-edge-worker-version header for conditional 304 revalidation.
 # edge:
 #   enabled: true
 #   regions:

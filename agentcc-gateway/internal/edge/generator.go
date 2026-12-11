@@ -7,6 +7,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
+// WorkerVersionHeader identifies the generated edge worker schema version sent to the gateway.
+const WorkerVersionHeader = "x-agentcc-edge-worker-version"
+
+// WorkerVersion is the current generated edge worker version.
+const WorkerVersion = "2"
+
 // Generate produces a complete edge worker script (JavaScript) from the edge config.
 // The worker handles:
 // - Geographic routing to the nearest backend region
@@ -55,11 +61,12 @@ func regionConfig(regions []config.EdgeRegionConfig) string {
 }
 
 func cacheConfig(cache config.EdgeCacheConfig) string {
-	return fmt.Sprintf(`const CACHE_ENABLED = %t;
+	return fmt.Sprintf(`const EDGE_WORKER_VERSION = %q;
+const CACHE_ENABLED = %t;
 const CACHE_DEFAULT_TTL = %d; // seconds
 const CACHE_MAX_SIZE = %d; // bytes
 
-`, cache.Enabled, cache.DefaultTTL, cache.MaxSize)
+`, WorkerVersion, cache.Enabled, cache.DefaultTTL, cache.MaxSize)
 }
 
 func selectBackendFunc() string {
@@ -87,6 +94,9 @@ async function buildCacheKey(request, body) {
   const metadata = request.headers.get("x-agentcc-metadata") || "";
   const providerLock = request.headers.get("x-agentcc-provider-lock") || "";
   const guardrailPolicy = request.headers.get("x-guardrail-policy") || "";
+  const asyncHeader = request.headers.get("x-agentcc-async") || "";
+  const anthropicVersion = request.headers.get("anthropic-version") || "";
+  const providerKey = request.headers.get("x-agentcc-provider-key") || "";
   const keyMaterial = JSON.stringify([
     request.method,
     url.pathname,
@@ -98,6 +108,9 @@ async function buildCacheKey(request, body) {
     metadata,
     providerLock,
     guardrailPolicy,
+    asyncHeader,
+    anthropicVersion,
+    providerKey,
     body,
   ]);
   const encoder = new TextEncoder();
@@ -188,6 +201,38 @@ function resolveEdgeCacheTTL(proxyResponse) {
   return CACHE_DEFAULT_TTL;
 }
 
+// Per-request headers that must not be stored or replayed stale on edge hits.
+function isVolatileResponseHeader(name) {
+  const lower = name.toLowerCase();
+  return (
+    lower === "x-agentcc-cost" ||
+    lower === "x-agentcc-credits-used" ||
+    lower === "x-agentcc-credits-remaining" ||
+    lower === "x-agentcc-latency-ms" ||
+    lower === "x-agentcc-request-id" ||
+    lower === "x-agentcc-trace-id" ||
+    lower === "retry-after" ||
+    lower.startsWith("x-ratelimit-") ||
+    lower.startsWith("ratelimit-")
+  );
+}
+
+// Ensure Vary lists every gateway credential header without duplicates.
+function ensureRequiredVary(headers) {
+  const varyTokens = new Set(
+    (headers.get("vary") || "")
+      .split(",")
+      .map(v => v.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  for (const required of ["Authorization", "x-api-key", "x-goog-api-key"]) {
+    if (!varyTokens.has(required.toLowerCase())) {
+      headers.append("Vary", required);
+      varyTokens.add(required.toLowerCase());
+    }
+  }
+}
+
 `
 }
 
@@ -225,6 +270,7 @@ func fetchHandler(cacheEnabled bool) string {
       headers.set(key, value);
     }
     headers.set("x-agentcc-edge-region", backend.name);
+    headers.set("x-agentcc-edge-worker-version", EDGE_WORKER_VERSION);
 
 `)
 
@@ -232,13 +278,14 @@ func fetchHandler(cacheEnabled bool) string {
 		b.WriteString(`    // Revalidate cached responses with the gateway before serving any hit
     // so authentication, authorization, and org/key cache policies always run.
     const hasAuth = hasCallerCredential(request, url);
+    const isAsync = (request.headers.get("x-agentcc-async") || "").trim().toLowerCase() === "true";
     const reqCC = parseCacheControl(request.headers.get("cache-control"));
     const reqNoStore = "no-store" in reqCC;
     const reqForceRefresh =
       "no-cache" in reqCC ||
       reqCC["max-age"] === "0" ||
       request.headers.get("x-agentcc-cache-force-refresh") === "true";
-    const canUseCache = CACHE_ENABLED && !isStream && hasAuth && !reqNoStore;
+    const canUseCache = CACHE_ENABLED && !isStream && !isAsync && hasAuth && !reqNoStore;
     const canReadCache = canUseCache && !reqForceRefresh;
 
     let cacheKey = null;
@@ -285,10 +332,33 @@ func fetchHandler(cacheEnabled bool) string {
         !("private" in revalidatedCC) &&
         !revalidatedCacheStatus.startsWith("skip")
       ) {
-        const resp = new Response(cachedResponse.body, cachedResponse);
-        resp.headers.set("x-agentcc-edge-cache", "hit");
-        resp.headers.set("x-agentcc-edge-region", backend.name);
-        return resp;
+        const respHeaders = new Headers(cachedResponse.headers);
+        for (const key of Array.from(respHeaders.keys())) {
+          if (isVolatileResponseHeader(key)) {
+            respHeaders.delete(key);
+          }
+        }
+        for (const [key, value] of proxyResponse.headers) {
+          const lower = key.toLowerCase();
+          if (
+            isVolatileResponseHeader(lower) ||
+            lower === "x-agentcc-cache" ||
+            lower === "cache-control" ||
+            lower === "etag" ||
+            lower === "vary" ||
+            lower === "date"
+          ) {
+            respHeaders.set(key, value);
+          }
+        }
+        ensureRequiredVary(respHeaders);
+        respHeaders.set("x-agentcc-edge-cache", "hit");
+        respHeaders.set("x-agentcc-edge-region", backend.name);
+        return new Response(cachedResponse.body, {
+          status: cachedResponse.status,
+          statusText: cachedResponse.statusText,
+          headers: respHeaders,
+        });
       }
       await caches.default.delete(cacheKey);
       headers.delete("if-none-match");
@@ -311,13 +381,13 @@ func fetchHandler(cacheEnabled bool) string {
             const bodyBuffer = await responseToCache.arrayBuffer();
             if (CACHE_MAX_SIZE === 0 || bodyBuffer.byteLength <= CACHE_MAX_SIZE) {
               const cacheHeaders = new Headers(responseToCache.headers);
-              cacheHeaders.set("Cache-Control", "public, max-age=" + ttl);
-              const varyTokens = (cacheHeaders.get("vary") || "")
-                .split(",")
-                .map(v => v.trim().toLowerCase());
-              if (!varyTokens.includes("authorization")) {
-                cacheHeaders.append("Vary", "Authorization");
+              for (const key of Array.from(cacheHeaders.keys())) {
+                if (isVolatileResponseHeader(key)) {
+                  cacheHeaders.delete(key);
+                }
               }
+              cacheHeaders.set("Cache-Control", "public, max-age=" + ttl);
+              ensureRequiredVary(cacheHeaders);
               const cacheable = new Response(bodyBuffer, {
                 status: responseToCache.status,
                 headers: cacheHeaders,

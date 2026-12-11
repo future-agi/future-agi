@@ -282,6 +282,14 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	}
 
 	if nativeResp == nil {
+		if rc.Flags.ShortCircuited && rc.Response != nil {
+			completionResp := models.CompletionResponseFromChat(rc.Response)
+			h.setAgentccHeaders(w, rc)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(completionResp)
+			return
+		}
 		models.WriteError(w, models.ErrInternal("no response from provider"))
 		return
 	}

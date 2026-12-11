@@ -194,6 +194,11 @@ func TestGenerateCacheKeyIncludesCallerIdentityAndPath(t *testing.T) {
 		`"x-goog-api-key"`,
 		`"x-agentcc-cache-namespace"`,
 		`"x-agentcc-metadata"`,
+		`"x-agentcc-provider-lock"`,
+		`"x-guardrail-policy"`,
+		`"x-agentcc-async"`,
+		`"anthropic-version"`,
+		`"x-agentcc-provider-key"`,
 		"JSON.stringify(",
 		"SHA-256",
 	} {
@@ -220,6 +225,8 @@ func TestGenerateAuthenticatesBeforeServingCacheHit(t *testing.T) {
 		t.Fatal("generated worker must contact the gateway for authentication before serving any cache hit")
 	}
 	for _, want := range []string{
+		"EDGE_WORKER_VERSION",
+		`"x-agentcc-edge-worker-version"`,
 		"hasCallerCredential",
 		`"if-none-match"`,
 		"proxyResponse.status === 304",
@@ -245,6 +252,10 @@ func TestGenerateHonoursGatewayCacheControlAndETag(t *testing.T) {
 		`varyValues.includes("*")`,
 		`"public, max-age="`,
 		`"Authorization"`,
+		`"x-api-key"`,
+		`"x-goog-api-key"`,
+		"ensureRequiredVary",
+		"isVolatileResponseHeader",
 		`"x-agentcc-cache-force-refresh"`,
 		"bodyBuffer.byteLength <= CACHE_MAX_SIZE",
 	} {
@@ -257,6 +268,9 @@ func TestGenerateHonoursGatewayCacheControlAndETag(t *testing.T) {
 func TestGeneratedWorkerBehavior(t *testing.T) {
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("node binary is required in CI to run TestGeneratedWorkerBehavior: %v", err)
+		}
 		t.Skip("node binary not available in PATH")
 	}
 
@@ -310,9 +324,13 @@ globalThis.caches = {
 
 const keys = new Map([
   ["sk-org-a", { org: "orgA" }],
+  ["sk-org-a2", { org: "orgA" }],
   ["sk-org-b", { org: "orgB" }],
   ["sk-key-a", { org: "orgA" }],
+  ["sk-key-a2", { org: "orgA" }],
   ["sk-key-b", { org: "orgB" }],
+  ["sk-goog-a", { org: "orgA" }],
+  ["sk-goog-a2", { org: "orgA" }],
 ]);
 const revoked = new Set();
 const orgCacheDisabled = new Set();
@@ -321,22 +339,32 @@ let backendCalls = 0;
 let oversizedNext = false;
 let bad304Mode = "";
 let quotedPrivateNext = false;
+let freshRateLimitOn304 = false;
+let lastUpstreamHeaders = null;
 
 function extractRawKey(headers) {
   const auth = headers.get("authorization") || "";
   if (auth.startsWith("Bearer ")) return auth.slice(7);
-  return headers.get("x-api-key") || "";
+  return headers.get("x-api-key") || headers.get("x-goog-api-key") || "";
 }
 
 globalThis.fetch = async (url, init) => {
   backendCalls++;
   const parsed = new URL(url);
   const headers = new Headers(init.headers);
+  lastUpstreamHeaders = headers;
   const rawKey = extractRawKey(headers);
   const info = keys.get(rawKey);
   if (!info || revoked.has(rawKey)) {
     return new Response(JSON.stringify({ error: "unauthorized" }), {
       status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (headers.get("x-agentcc-async") === "true") {
+    return new Response(JSON.stringify({ job_id: "async-1", status: "queued" }), {
+      status: 202,
       headers: { "Content-Type": "application/json" },
     });
   }
@@ -371,18 +399,26 @@ globalThis.fetch = async (url, init) => {
   }
 
   const ns = headers.get("x-agentcc-cache-namespace") || "default";
-  const etag = '"' + createHash("sha256").update(info.org + "|" + ns + "|" + body).digest("hex").slice(0, 32) + '"';
+  const etag = '"' + createHash("sha256").update("etag:" + info.org + "|" + ns + "|" + body).digest("hex").slice(0, 32) + '"';
   const forceRefresh = headers.get("x-agentcc-cache-force-refresh") === "true";
   const reqCC = (headers.get("cache-control") || "").toLowerCase();
   const ifNoneMatch = headers.get("if-none-match") || "";
-  if (!forceRefresh && !reqCC.includes("no-cache") && !reqCC.includes("no-store") && ifNoneMatch === etag) {
+  const workerVersion = headers.get("x-agentcc-edge-worker-version") || "";
+  const varyHeader = "Authorization, x-api-key, x-goog-api-key";
+  if (
+    workerVersion === "2" &&
+    !forceRefresh &&
+    !reqCC.includes("no-cache") &&
+    !reqCC.includes("no-store") &&
+    ifNoneMatch === etag
+  ) {
     if (bad304Mode === "empty-etag") {
       bad304Mode = "";
       return new Response(null, {
         status: 304,
         headers: {
           "Cache-Control": "public, max-age=300",
-          "Vary": "Authorization",
+          "Vary": varyHeader,
           "x-agentcc-cache": "hit_conditional",
         },
       });
@@ -394,19 +430,27 @@ globalThis.fetch = async (url, init) => {
         headers: {
           "ETag": '"other-etag"',
           "Cache-Control": "public, max-age=300",
-          "Vary": "Authorization",
+          "Vary": varyHeader,
           "x-agentcc-cache": "hit_conditional",
         },
       });
     }
+    const headers304 = {
+      "ETag": etag,
+      "Cache-Control": "public, max-age=300",
+      "Vary": varyHeader,
+      "x-agentcc-cache": "hit_conditional",
+    };
+    if (freshRateLimitOn304) {
+      freshRateLimitOn304 = false;
+      headers304["x-ratelimit-limit-requests"] = "60";
+      headers304["x-ratelimit-remaining-requests"] = "12";
+      headers304["x-ratelimit-reset-requests"] = "7";
+      headers304["x-agentcc-request-id"] = "req-fresh";
+    }
     return new Response(null, {
       status: 304,
-      headers: {
-        "ETag": etag,
-        "Cache-Control": "public, max-age=300",
-        "Vary": "Authorization",
-        "x-agentcc-cache": "hit_conditional",
-      },
+      headers: headers304,
     });
   }
 
@@ -418,7 +462,7 @@ globalThis.fetch = async (url, init) => {
         "Content-Type": "application/json",
         "ETag": etag,
         "Cache-Control": 'public, private="", max-age=300',
-        "Vary": "Authorization",
+        "Vary": varyHeader,
         "x-agentcc-cache": "miss",
       },
     });
@@ -432,7 +476,7 @@ globalThis.fetch = async (url, init) => {
         "Content-Type": "application/json",
         "ETag": etag,
         "Cache-Control": "public, max-age=300",
-        "Vary": "Authorization",
+        "Vary": varyHeader,
         "x-agentcc-cache": "miss",
       },
     });
@@ -444,8 +488,15 @@ globalThis.fetch = async (url, init) => {
       "Content-Type": "application/json",
       "ETag": etag,
       "Cache-Control": "public, max-age=300",
-      "Vary": "Authorization",
+      "Vary": varyHeader,
       "x-agentcc-cache": "miss",
+      "x-agentcc-cost": "0.004200",
+      "x-agentcc-credits-used": "0.004200",
+      "x-agentcc-credits-remaining": "9.995800",
+      "x-ratelimit-limit-requests": "60",
+      "x-ratelimit-remaining-requests": "59",
+      "x-ratelimit-reset-requests": "60",
+      "x-agentcc-request-id": "req-" + backendCalls,
     },
   });
 };
@@ -472,19 +523,34 @@ async function invoke(path, reqHeaders, body) {
 
 const chatBody = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "private prompt" }] });
 
-// 1. Org A prime (miss -> cached with ETag + public Cache-Control).
+// 1. Org A prime (miss -> cached with ETag + public Cache-Control; miss keeps cost/rate-limit headers).
 const r1 = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, chatBody);
 assert.equal(r1.status, 200);
 assert.equal(r1.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(r1.headers.get("x-agentcc-cost"), "0.004200");
+assert.equal(r1.headers.get("x-ratelimit-remaining-requests"), "59");
+assert.equal(lastUpstreamHeaders.get("x-agentcc-edge-worker-version"), "2");
 assert.equal(JSON.parse(r1.text).org, "orgA");
 assert.equal(cacheStore.size, 1);
 
-// 2. Org A repeat -> gateway authenticates and returns 304 -> worker serves cached response.
+// 2. Org A repeat -> gateway authenticates and returns 304 -> worker serves cached response
+// with full Vary headers and without replaying stale cost or rate-limit headers.
 const r2 = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, chatBody);
 assert.equal(r2.status, 200);
 assert.equal(r2.headers.get("x-agentcc-edge-cache"), "hit");
+assert.equal(r2.headers.get("x-agentcc-cache"), "hit_conditional");
 assert.equal(r2.text, r1.text);
-assert.ok((r2.headers.get("vary") || "").toLowerCase().includes("authorization"));
+const r2Vary = (r2.headers.get("vary") || "").toLowerCase();
+assert.ok(r2Vary.includes("authorization"));
+assert.ok(r2Vary.includes("x-api-key"));
+assert.ok(r2Vary.includes("x-goog-api-key"));
+assert.equal(r2.headers.get("x-agentcc-cost"), null);
+assert.equal(r2.headers.get("x-agentcc-credits-used"), null);
+assert.equal(r2.headers.get("x-agentcc-credits-remaining"), null);
+assert.equal(r2.headers.get("x-ratelimit-limit-requests"), null);
+assert.equal(r2.headers.get("x-ratelimit-remaining-requests"), null);
+assert.equal(r2.headers.get("x-ratelimit-reset-requests"), null);
+assert.equal(r2.headers.get("x-agentcc-request-id"), null);
 
 // 3. Unauthenticated caller with identical body must get 401, never Org A's cached completion.
 const r3 = await invoke("/v1/chat/completions", {}, chatBody);
@@ -567,12 +633,48 @@ assert.equal(r11Hit.status, 200);
 assert.equal(r11Hit.headers.get("x-agentcc-edge-cache"), "hit");
 assert.equal(r11Hit.text, r11.text);
 
-// 12. x-api-key callers with identical body must stay isolated.
+// 12. Same-org keys using the same credential header style must stay isolated in the worker cache,
+// proving key isolation comes from buildCacheKey (not only from the gateway's org-scoped ETag).
+const sizeBeforeStep12 = cacheStore.size;
 const r12a = await invoke("/v1/chat/completions", { "x-api-key": "sk-key-a" }, chatBody);
-const r12b = await invoke("/v1/chat/completions", { "x-api-key": "sk-key-b" }, chatBody);
+assert.equal(r12a.headers.get("x-agentcc-edge-cache"), "miss");
 assert.equal(JSON.parse(r12a.text).org, "orgA");
-assert.equal(JSON.parse(r12b.text).org, "orgB");
+assert.equal(cacheStore.size, sizeBeforeStep12 + 1);
+
+const r12a2 = await invoke("/v1/chat/completions", { "x-api-key": "sk-key-a2" }, chatBody);
+assert.equal(r12a2.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.equal(JSON.parse(r12a2.text).org, "orgA");
+assert.notEqual(JSON.parse(r12a2.text).call, JSON.parse(r12a.text).call);
+assert.equal(cacheStore.size, sizeBeforeStep12 + 2);
+
+const r12b = await invoke("/v1/chat/completions", { "x-api-key": "sk-key-b" }, chatBody);
 assert.equal(r12b.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.equal(JSON.parse(r12b.text).org, "orgB");
+assert.equal(cacheStore.size, sizeBeforeStep12 + 3);
+
+// Original sk-key-a entry must remain intact (not overwritten by sk-key-a2 or sk-key-b).
+const r12aHit = await invoke("/v1/chat/completions", { "x-api-key": "sk-key-a" }, chatBody);
+assert.equal(r12aHit.headers.get("x-agentcc-edge-cache"), "hit");
+assert.equal(r12aHit.text, r12a.text);
+
+// Same-org keys using Authorization: Bearer and x-goog-api-key must also have distinct worker keys.
+const bearerScopeBody = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "same-org-bearer" }] });
+const r12Bearer1 = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, bearerScopeBody);
+const r12Bearer2 = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a2" }, bearerScopeBody);
+assert.equal(r12Bearer1.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(r12Bearer2.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.notEqual(JSON.parse(r12Bearer1.text).call, JSON.parse(r12Bearer2.text).call);
+
+const googScopeBody = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "same-org-goog" }] });
+const r12Goog1 = await invoke("/v1beta/models/gpt-4o:generateContent", { "x-goog-api-key": "sk-goog-a" }, googScopeBody);
+const r12Goog2 = await invoke("/v1beta/models/gpt-4o:generateContent", { "x-goog-api-key": "sk-goog-a2" }, googScopeBody);
+assert.equal(r12Goog1.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(r12Goog2.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.notEqual(JSON.parse(r12Goog1.text).call, JSON.parse(r12Goog2.text).call);
 
 // 13. Oversized chunked response (no Content-Length) exceeding CACHE_MAX_SIZE must not be cached.
 const sizeBefore = cacheStore.size;
@@ -644,6 +746,75 @@ assert.equal(r18a.status, 200);
 assert.equal(r18b.status, 200);
 assert.equal(r18b.headers.get("x-agentcc-edge-cache"), "miss");
 assert.notEqual(JSON.parse(r18a.text).call, JSON.parse(r18b.text).call);
+
+// 19. Fresh rate-limit headers on gateway 304 replace miss values while omitting stale cost.
+const rlBody = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "fresh-rl" }] });
+const r19Miss = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, rlBody);
+assert.equal(r19Miss.status, 200);
+assert.equal(r19Miss.headers.get("x-agentcc-cost"), "0.004200");
+assert.equal(r19Miss.headers.get("x-ratelimit-remaining-requests"), "59");
+freshRateLimitOn304 = true;
+const r19Hit = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, rlBody);
+assert.equal(r19Hit.status, 200);
+assert.equal(r19Hit.headers.get("x-agentcc-edge-cache"), "hit");
+assert.equal(r19Hit.headers.get("x-ratelimit-remaining-requests"), "12");
+assert.equal(r19Hit.headers.get("x-ratelimit-reset-requests"), "7");
+assert.equal(r19Hit.headers.get("x-agentcc-request-id"), "req-fresh");
+assert.equal(r19Hit.headers.get("x-agentcc-cost"), null);
+assert.equal(r19Hit.headers.get("x-agentcc-credits-used"), null);
+assert.equal(r19Hit.headers.get("x-agentcc-credits-remaining"), null);
+
+// 20. Async requests (x-agentcc-async: true) bypass edge cache revalidation and storage.
+const sizeBeforeAsync = cacheStore.size;
+const r20 = await invoke("/v1/chat/completions", {
+  "Authorization": "Bearer sk-org-a",
+  "x-agentcc-async": "true",
+}, rlBody);
+assert.equal(r20.status, 202);
+assert.equal(r20.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.equal(JSON.parse(r20.text).job_id, "async-1");
+assert.equal(cacheStore.size, sizeBeforeAsync);
+const r20SyncHit = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-org-a" }, rlBody);
+assert.equal(r20SyncHit.status, 200);
+assert.equal(r20SyncHit.headers.get("x-agentcc-edge-cache"), "hit");
+assert.equal(r20SyncHit.text, r19Miss.text);
+
+// 21. Distinct anthropic-version and x-agentcc-provider-key headers produce distinct cache keys.
+const headerScopeBody = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "header-scope" }] });
+const sizeBeforeHeaderScope = cacheStore.size;
+const r21a = await invoke("/v1/messages", {
+  "Authorization": "Bearer sk-org-a",
+  "anthropic-version": "2023-06-01",
+}, headerScopeBody);
+const r21b = await invoke("/v1/messages", {
+  "Authorization": "Bearer sk-org-a",
+  "anthropic-version": "2024-06-01",
+}, headerScopeBody);
+assert.equal(r21a.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(r21b.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.equal(cacheStore.size, sizeBeforeHeaderScope + 2);
+
+const r21c = await invoke("/v1/chat/completions", {
+  "Authorization": "Bearer sk-org-a",
+  "x-agentcc-provider-key": "byok-key-1",
+}, headerScopeBody);
+const r21d = await invoke("/v1/chat/completions", {
+  "Authorization": "Bearer sk-org-a",
+  "x-agentcc-provider-key": "byok-key-2",
+}, headerScopeBody);
+assert.equal(r21c.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(r21d.headers.get("x-agentcc-edge-cache"), "miss");
+assert.equal(lastUpstreamHeaders.get("if-none-match"), null);
+assert.equal(cacheStore.size, sizeBeforeHeaderScope + 4);
+
+// 22. Worker overwrites caller-supplied x-agentcc-edge-worker-version with the current version marker.
+await invoke("/v1/chat/completions", {
+  "Authorization": "Bearer sk-org-a",
+  "x-agentcc-edge-worker-version": "1",
+}, rlBody);
+assert.equal(lastUpstreamHeaders.get("x-agentcc-edge-worker-version"), "2");
 `
 
 	runnerPath := filepath.Join(dir, "runner.mjs")
