@@ -379,11 +379,15 @@ export default function BuildEnvironmentDrawer({
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
       if (world && !picked)
-        push({ kind: "setup", item: worldItem(world, worldWay.tab) });
+        push({
+          kind: "setup",
+          item: worldItem(world, worldWay.tab),
+          resumed: true,
+        });
       return;
     }
     if (!picked && (startItems.includes(item) || availableItems.includes(item)))
-      push({ kind: "setup", item });
+      push({ kind: "setup", item, resumed: true });
   }, [
     open,
     showingCatalogue,
@@ -653,6 +657,8 @@ export default function BuildEnvironmentDrawer({
               aria-hidden={!!top || undefined}
               inert={top ? "" : undefined}
               sx={{
+                // A resumed setup opens in place; the start screen never flashes under it.
+                visibility: resumingSetup ? "hidden" : undefined,
                 height: "100%",
                 display: "flex",
                 flexDirection: "column",
@@ -678,6 +684,7 @@ export default function BuildEnvironmentDrawer({
                 key={layer.at}
                 direction="left"
                 in={!layer.leaving}
+                appear={!layer.resumed}
                 container={stageRef.current}
                 timeout={slideMs}
                 onExited={() => removeLayer(layer.at)}
