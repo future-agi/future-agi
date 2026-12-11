@@ -1,5 +1,6 @@
 import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
+import { ZIP_KIND, kindOf, uploadDetailsOf, uploadIconOf } from "./uploadKind";
 
 const DRAFT_KEYS = {
   [GITHUB_SOURCE]: "agents.connect.github.draft",
@@ -103,3 +104,38 @@ export const draftHasProgress = (draft) =>
   !!draft.link?.trim() ||
   !!draft.repository ||
   !!draft.name?.trim();
+
+/** A strip row for a kept upload or GitHub connect draft, keyed by its source. */
+export function connectDraftRow(source, draft) {
+  if (!draft || !draftHasProgress(draft)) return null;
+  if (source === UPLOAD_SOURCE) {
+    const { folder } = draft;
+    return {
+      key: source,
+      icon: uploadIconOf(folder),
+      name: folder?.name || draft.name?.trim() || "Upload",
+      details: folder ? uploadDetailsOf(folder) : "",
+      scanId: draft.scanId || null,
+      doneLabel: "Uploaded and read",
+      idleLabel: folder ? "Uploaded" : "",
+      discardLabel:
+        kindOf(folder) === ZIP_KIND
+          ? "Discard this ZIP"
+          : "Discard this folder",
+    };
+  }
+  if (source !== GITHUB_SOURCE) return null;
+  return {
+    key: source,
+    icon: "mdi:github",
+    name:
+      draft.repository?.full_name ||
+      draft.link?.trim() ||
+      draft.name?.trim() ||
+      "GitHub",
+    // The flow only resumes a scan it knows the source of.
+    scanId: draft.scanSource ? draft.scanId || null : null,
+    doneLabel: "Repository read",
+    discardLabel: "Discard this repository",
+  };
+}

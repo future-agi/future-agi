@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
-import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
+import {
+  UploadLockContext,
+  useUploadLock,
+} from "src/sections/simulate/environments/components/uploadLock";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
@@ -17,6 +20,7 @@ import PlatformConnectFlow from "./PlatformConnectFlow";
 import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
+import DraftStrip from "./DraftStrip";
 import {
   AGENT_CONNECT_ITEMS,
   COMING_SOON_FRAMEWORKS,
@@ -29,10 +33,18 @@ import {
 } from "./connectSources";
 import {
   clearConnectDraft,
-  hasConnectDraft,
+  connectDraftRow,
+  readConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
 import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
+
+// The kept drafts, except the one the open drawer is showing.
+const draftRows = (openSource) =>
+  [UPLOAD_SOURCE, GITHUB_SOURCE]
+    .filter((source) => source !== openSource)
+    .map((source) => connectDraftRow(source, readConnectDraft(source)))
+    .filter(Boolean);
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
@@ -50,14 +62,14 @@ export default function ConnectAgentPage() {
   const onPlatform = PLATFORM_SOURCES.includes(source);
   const drawerOpen = onGitHub || onUpload || onPlatform;
   const opened = drawerOpen ? connectItemOf(source) : null;
-  const [confirmClose, setConfirmClose] = useState(false);
   const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
+  // An upload in flight dies if its drawer or this page goes, so both stay put.
+  const [uploading, reportUpload] = useUploadLock();
+  // sessionStorage doesn't re-render; a discard from the strip does this.
+  const [, refreshDrafts] = useReducer((n) => n + 1, 0);
+  // Closing keeps the draft; the strip below the header brings it back.
   const close = () => {
-    if (hasConnectDraft(source)) {
-      setConfirmClose(true);
-      return;
-    }
-    setParams(withPrefill());
+    if (!uploading) setParams(withPrefill());
   };
   // A folder dropped on the page is already uploaded and being read, so the
   // drawer opens with the agents it found listed under the folder.
@@ -67,11 +79,6 @@ export default function ConnectAgentPage() {
       UPLOAD_SOURCE,
     );
     setParams(withPrefill({ source: UPLOAD_SOURCE }));
-  };
-  const discard = () => {
-    clearConnectDraft(source);
-    setConfirmClose(false);
-    setParams(withPrefill());
   };
 
   const { note: readingNote } = useConnectWays();
@@ -91,120 +98,127 @@ export default function ConnectAgentPage() {
     );
 
   return (
-    <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
-      <Helmet>
-        <title>New agent · Agents</title>
-      </Helmet>
-      <PageHeader
-        back={
-          <IconButton
-            size="small"
-            aria-label="Back to agents"
-            onClick={() => navigate(CONNECTED_AGENTS_PATH)}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
-          </IconButton>
-        }
-        title="New agent"
-        description="Connect it from where it runs today."
-      />
-      <ConnectSection
-        head={false}
-        items={pageItems}
-        onPick={pickSource}
-        sdkSlot={
-          <SdkFrameworks
-            liveItems={LIVE_FRAMEWORKS}
-            comingSoonItems={COMING_SOON_FRAMEWORKS}
-            onPick={pickSource}
-            readingNote={readingNote}
-          />
-        }
-        uploadSlot={
-          <UploadDropZone
-            onScanned={openScanned}
-            disabled={drawerOpen || !readingAvailable}
-            unavailableNote={readingNote}
-          />
-        }
-      />
-      <SideDrawer open={drawerOpen} onClose={close} width={960}>
-        {drawerOpen && (
-          <Box
-            sx={{
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
-            }}
-          >
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.5}
+    <UploadLockContext.Provider value={reportUpload}>
+      <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
+        <Helmet>
+          <title>New agent · Agents</title>
+        </Helmet>
+        <PageHeader
+          back={
+            <IconButton
+              size="small"
+              aria-label="Back to agents"
+              disabled={uploading}
+              onClick={() => navigate(CONNECTED_AGENTS_PATH)}
+            >
+              <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+            </IconButton>
+          }
+          title="New agent"
+          description="Connect it from where it runs today."
+        />
+        <DraftStrip
+          disabled={uploading}
+          sx={{ mb: 2 }}
+          rows={draftRows(drawerOpen ? source : null).map((row) => ({
+            ...row,
+            onOpen: () => setParams(withPrefill({ source: row.key })),
+            onDiscard: () => {
+              clearConnectDraft(row.key);
+              refreshDrafts();
+            },
+          }))}
+        />
+        <ConnectSection
+          head={false}
+          items={
+            uploading
+              ? pageItems.map((item) => ({ ...item, disabled: true }))
+              : pageItems
+          }
+          onPick={pickSource}
+          sdkSlot={
+            <SdkFrameworks
+              liveItems={LIVE_FRAMEWORKS}
+              comingSoonItems={COMING_SOON_FRAMEWORKS}
+              onPick={pickSource}
+              readingNote={readingNote}
+              disabled={uploading}
+            />
+          }
+          uploadSlot={
+            <UploadDropZone
+              onScanned={openScanned}
+              disabled={drawerOpen || !readingAvailable}
+              unavailableNote={readingNote}
+            />
+          }
+        />
+        {/* Beside the page: a click outside never closes it or loses the scan. */}
+        <SideDrawer
+          open={drawerOpen}
+          onClose={close}
+          closeDisabled={uploading}
+          width={960}
+          beside
+        >
+          {drawerOpen && (
+            <Box
               sx={{
-                px: 2.5,
-                py: 1.75,
-                pr: 6,
-                borderBottom: "1px solid",
-                borderColor: "divider",
-                flexShrink: 0,
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                minHeight: 0,
               }}
             >
-              <BrandLogoTile
-                logo={opened?.logo}
-                icon={opened?.icon}
-                size={32}
-              />
-              <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-                {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
-              </Typography>
-            </Stack>
-            <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-              {onPlatform ? (
-                <PlatformConnectFlow
-                  key={source}
-                  platform={source}
-                  prefillProjectId={prefillProjectId}
-                  prefillProjectName={prefillProjectName}
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={1.5}
+                sx={{
+                  px: 2.5,
+                  py: 1.75,
+                  pr: 6,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                  flexShrink: 0,
+                }}
+              >
+                <BrandLogoTile
+                  logo={opened?.logo}
+                  icon={opened?.icon}
+                  size={32}
                 />
-              ) : onUpload ? (
-                <UploadConnectFlow
-                  onSourceKind={setUploadKind}
-                  prefillProjectId={prefillProjectId}
-                  prefillProjectName={prefillProjectName}
-                />
-              ) : (
-                <GitHubConnectFlow
-                  outcome={params.get("github") || undefined}
-                  prefillProjectId={prefillProjectId}
-                  prefillProjectName={prefillProjectName}
-                />
-              )}
+                <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
+                  {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
+                </Typography>
+              </Stack>
+              <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+                {onPlatform ? (
+                  <PlatformConnectFlow
+                    key={source}
+                    platform={source}
+                    prefillProjectId={prefillProjectId}
+                    prefillProjectName={prefillProjectName}
+                  />
+                ) : onUpload ? (
+                  <UploadConnectFlow
+                    onSourceKind={setUploadKind}
+                    prefillProjectId={prefillProjectId}
+                    prefillProjectName={prefillProjectName}
+                  />
+                ) : (
+                  <GitHubConnectFlow
+                    outcome={params.get("github") || undefined}
+                    prefillProjectId={prefillProjectId}
+                    prefillProjectName={prefillProjectName}
+                  />
+                )}
+              </Box>
             </Box>
-          </Box>
-        )}
-      </SideDrawer>
-      <ConfirmDialog
-        open={confirmClose}
-        onClose={() => setConfirmClose(false)}
-        title="Discard this agent?"
-        content={
-          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
-            The scan results and anything you entered will be discarded.
-          </Typography>
-        }
-        action={
-          <Button
-            size="small"
-            variant="contained"
-            color="error"
-            onClick={discard}
-          >
-            Discard
-          </Button>
-        }
-      />
-    </Box>
+          )}
+        </SideDrawer>
+      </Box>
+    </UploadLockContext.Provider>
   );
 }

@@ -43,7 +43,8 @@ vi.mock("src/api/integrations", () => ({
   useSourceBranches: (...args) => mockBranches(...args),
 }));
 
-vi.mock("src/api/agents/agentConnect", () => ({
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  scanOpen: (await importOriginal()).scanOpen,
   useConnectAvailability: () => mockAvailability(),
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ data: null, isLoading: false, isError: false }),
@@ -640,6 +641,60 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
+  it("closes the upload drawer without asking and offers its draft back", async () => {
+    sessionStorage.clear();
+    const key = "agents.connect.upload.draft";
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        stage: "pick",
+        folder: { kind: "folder", name: "support-agent", sourceId: "src-1" },
+        scanId: "scan-1",
+      }),
+    );
+    renderPage("/dashboard/agents/connect?source=upload");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    const strip = await screen.findByTestId("draft-strip");
+    expect(within(strip).getByText("support-agent")).toBeInTheDocument();
+    expect(within(strip).getByText("Finding agents")).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
+
+    fireEvent.click(within(strip).getByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    fireEvent.click(
+      within(await screen.findByTestId("draft-strip")).getByRole("button", {
+        name: "Discard this folder",
+      }),
+    );
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
+  it("holds the drawer and what is behind it while a folder uploads", async () => {
+    sessionStorage.clear();
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    renderPage("/dashboard/agents/connect?source=upload");
+    const file = new File(["x"], "main.py");
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "agent/main.py",
+    });
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][webkitdirectory]'),
+      { target: { files: [file] } },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Close" })).toBeDisabled(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Back to agents" }),
+    ).toBeDisabled();
+    expect(row("GitHub")).toBeDisabled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
     renderPage();
 
@@ -688,7 +743,6 @@ describe("ConnectAgentPage", () => {
     fireEvent.click(row("Vapi"));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    expect(screen.queryByText("Discard this agent?")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("textbox", { name: "Assistant ID" }),
     ).not.toBeInTheDocument();

@@ -602,7 +602,11 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toHaveAttribute("aria-selected", "true");
   });
 
-  it("has a back arrow to the list, and an X that asks before closing", async () => {
+  it("has a back arrow to the list, and an X that closes and keeps the draft", async () => {
+    sessionStorage.clear();
+    const key = "environments.build.github.flow";
+    const draft = { stage: "pick", link: "https://github.com/acme/agent" };
+    sessionStorage.setItem(key, JSON.stringify(draft));
     const onClose = render();
     connect("GitHub");
     fireEvent.click(
@@ -614,25 +618,33 @@ describe("BuildEnvironmentDrawer setup", () => {
       expect(screen.queryByText("Paste a repo link")).not.toBeInTheDocument(),
     );
     connect("GitHub");
+    // A click outside never closes it.
+    fireEvent.mouseDown(document.querySelector(".MuiBackdrop-root"));
+    fireEvent.click(document.querySelector(".MuiBackdrop-root"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: /Discard/ })).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(key))).toMatchObject(draft);
+  });
+
+  it("asks before closing a setup that keeps no draft, once it is typed in", async () => {
+    const onClose = render();
+    fireEvent.click(screen.getByRole("button", { name: "Build from scratch" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Build from scratch" }));
+    const [field] = await screen.findAllByRole("textbox");
+    fireEvent.change(field, { target: { value: "A support desk" } });
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = (
       await screen.findByText("Discard this environment?")
     ).closest("[role='dialog']");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Discard this environment?"),
-      ).not.toBeInTheDocument(),
-    );
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByText("Paste a repo link")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    const again = (
-      await screen.findByText("Discard this environment?")
-    ).closest("[role='dialog']");
-    fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("says which way it is on, and reopens it with what was typed but no key", () => {
@@ -821,22 +833,27 @@ describe("BuildEnvironmentDrawer setup", () => {
       ready_to_submit: true,
       credentials: { scanned_files: 2, requirements: [], probe: [] },
     });
-    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
-      agents: [
-        {
-          name: "support",
-          entry: "agents/support/agent.py",
-          subfolder: "agents/support",
-          envNames: [],
-        },
-        {
-          name: "billing",
-          entry: "agents/billing/agent.py",
-          subfolder: "agents/billing",
-          envNames: [],
-        },
-      ],
-    });
+    const preflight = chooseScannedAgent(
+      "github",
+      ["support", "billing"],
+      "billing",
+      {
+        agents: [
+          {
+            name: "support",
+            entry: "agents/support/agent.py",
+            subfolder: "agents/support",
+            envNames: [],
+          },
+          {
+            name: "billing",
+            entry: "agents/billing/agent.py",
+            subfolder: "agents/billing",
+            envNames: [],
+          },
+        ],
+      },
+    );
     expect(preflight).toBeEnabled();
     fireEvent.click(preflight);
     await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
@@ -859,22 +876,27 @@ describe("BuildEnvironmentDrawer setup", () => {
       ready_to_submit: true,
       credentials: { scanned_files: 2, requirements: [], probe: [] },
     });
-    const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
-      agents: [
-        {
-          name: "support",
-          entry: "agents/shared/support.py",
-          subfolder: "agents/shared",
-          envNames: [],
-        },
-        {
-          name: "billing",
-          entry: "agents/shared/billing.py",
-          subfolder: "agents/shared",
-          envNames: [],
-        },
-      ],
-    });
+    const preflight = chooseScannedAgent(
+      "github",
+      ["support", "billing"],
+      "billing",
+      {
+        agents: [
+          {
+            name: "support",
+            entry: "agents/shared/support.py",
+            subfolder: "agents/shared",
+            envNames: [],
+          },
+          {
+            name: "billing",
+            entry: "agents/shared/billing.py",
+            subfolder: "agents/shared",
+            envNames: [],
+          },
+        ],
+      },
+    );
     expect(preflight).toBeEnabled();
     fireEvent.click(preflight);
     await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
@@ -1001,9 +1023,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     expect(
       screen.getByRole("button", { name: "Select Knowledge Base" }),
     ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: "Run preflight" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
     expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
     expect(

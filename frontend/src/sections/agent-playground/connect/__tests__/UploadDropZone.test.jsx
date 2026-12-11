@@ -4,9 +4,12 @@ import UploadDropZone from "../UploadDropZone";
 
 const mockUpload = vi.fn();
 const mockStartScan = vi.fn();
+const mockScan = vi.fn();
 
-vi.mock("src/api/agents/agentConnect", () => ({
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  ...(await importOriginal()),
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
+  useAgentScan: () => mockScan(),
 }));
 
 vi.mock("src/pages/dashboard/harness/sourceUpload", async (importOriginal) => ({
@@ -33,6 +36,7 @@ const folderInput = (container) =>
 
 describe("UploadDropZone", () => {
   beforeEach(() => {
+    mockScan.mockReturnValue({ data: undefined, isError: false });
     auth.role = "Member";
     mockUpload.mockReset();
     mockStartScan.mockReset();
@@ -206,8 +210,14 @@ describe("UploadDropZone", () => {
     act(() => finish());
 
     expect(onScanned).not.toHaveBeenCalled();
+    // Not "read" until the scan has actually finished.
     expect(await screen.findByTestId("connect-upload-ready")).toHaveTextContent(
-      "agent",
+      "Finding agents",
+    );
+    mockScan.mockReturnValue({ data: { status: "completed" }, isError: false });
+    rerender(<UploadDropZone onScanned={onScanned} />);
+    expect(screen.getByTestId("connect-upload-ready")).toHaveTextContent(
+      "Uploaded and read",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

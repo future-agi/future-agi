@@ -22,6 +22,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import SideDrawer from "../components/SideDrawer";
+import { UploadLockContext, useUploadLock } from "../components/uploadLock";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
@@ -88,6 +89,9 @@ const headerSx = {
   flexShrink: 0,
 };
 
+// These setups keep a draft (no API keys in it), so closing them loses nothing.
+const DRAFT_PANELS = new Set(["repo", "upload", "hosted", "livekit", "phone"]);
+
 const titleOf = (layer, titles = {}) =>
   titles[layer.at] ||
   (layer.kind === "connect"
@@ -102,8 +106,9 @@ const titleOf = (layer, titles = {}) =>
  * form. Every layer stays mounted under the one above, so going back finds it
  * as it was. Each layer slides in over the one below, as the design's nested drawers
  * do. The back arrow (and Esc) slides it back out; the X closes the whole
- * drawer. While a build is being created nothing closes, so its hand-off
- * to the environment page always runs.
+ * drawer and keeps the drafts, which the page offers to continue. A click
+ * outside never closes it. While a build is being created or a file is
+ * uploading nothing closes, so the hand-off and the upload always finish.
  */
 export default function BuildEnvironmentDrawer({
   open,
@@ -126,8 +131,12 @@ export default function BuildEnvironmentDrawer({
   const [layers, setLayers] = useState([]);
   // "catalog", or "worlds" while browsing every prebuilt world (standalone fallback).
   const [view, setView] = useState("catalog");
-  const [busy, setBusy] = useState(false);
+  const [creating, setBusy] = useState(false);
+  const [uploading, reportUpload] = useUploadLock();
+  const busy = creating || uploading;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Setups typed into that keep no draft; × asks before losing them.
+  const typedIn = useRef(new Set());
   const [agentWay, setAgentWay] = useState(null);
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
@@ -235,18 +244,18 @@ export default function BuildEnvironmentDrawer({
   }, [topAt, count]);
 
   const finish = () => {
-    clearBuildDrafts();
     setLayers([]);
     setView("catalog");
     setSamples([]);
     setAgentWay(null);
     setResumeFrom(null);
     setConfirmDiscard(false);
+    typedIn.current.clear();
     onClose();
   };
   const requestClose = () => {
     if (busy) return;
-    if (live.length || agentWay) setConfirmDiscard(true);
+    if (live.some((l) => typedIn.current.has(l.at))) setConfirmDiscard(true);
     else finish();
   };
   const back = () => {
@@ -476,7 +485,7 @@ export default function BuildEnvironmentDrawer({
             agent, or customize a copy.
           </Typography>
         </Box>
-        <CloseButton label="Close" onClick={closeAll} />
+        <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
   } else {
@@ -505,7 +514,7 @@ export default function BuildEnvironmentDrawer({
         >
           Build from scratch
         </Button>
-        <CloseButton label="Close" onClick={closeAll} />
+        <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
   }
@@ -610,83 +619,91 @@ export default function BuildEnvironmentDrawer({
   return (
     <SideDrawer
       open={open}
-      onClose={(_event, reason) =>
-        reason === "backdropClick" ? requestClose() : close()
-      }
+      onClose={(_event, reason) => {
+        if (reason !== "backdropClick") close();
+      }}
       width={DRAWER_WIDTH}
       hideClose
     >
-      <ConnectNewAgentContext.Provider value={connectApi}>
-        <Box
-          ref={stageRef}
-          sx={{
-            position: "relative",
-            height: "100%",
-            overflow: "hidden",
-          }}
-        >
+      <UploadLockContext.Provider value={reportUpload}>
+        <ConnectNewAgentContext.Provider value={connectApi}>
           <Box
-            aria-hidden={!!top || undefined}
-            inert={top ? "" : undefined}
+            ref={stageRef}
             sx={{
+              position: "relative",
               height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
+              overflow: "hidden",
             }}
           >
-            {showingCatalogue ? (
-              <EnvironmentCatalogueView
-                inDrawer
-                onBack={onBackFromCatalogue || finish}
-                backLabel="Back to build environment"
-                onClose={closeAll}
-              />
-            ) : (
-              <>
-                {header}
-                <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
-              </>
-            )}
-          </Box>
-          {layers.map((layer) => (
-            <Slide
-              key={layer.at}
-              direction="left"
-              in={!layer.leaving}
-              container={stageRef.current}
-              timeout={slideMs}
-              onExited={() => removeLayer(layer.at)}
+            <Box
+              aria-hidden={!!top || undefined}
+              inert={top ? "" : undefined}
+              sx={{
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                minHeight: 0,
+              }}
             >
-              <Box
-                aria-hidden={layer !== top || undefined}
-                inert={layer !== top ? "" : undefined}
-                sx={{
-                  position: "absolute",
-                  inset: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  minHeight: 0,
-                  bgcolor: "background.paper",
-                  boxShadow: (t) =>
-                    `-10px 0 40px ${alpha(t.palette.common.black, 0.18)}`,
-                }}
+              {showingCatalogue ? (
+                <EnvironmentCatalogueView
+                  inDrawer
+                  onBack={onBackFromCatalogue || finish}
+                  backLabel="Back to build environment"
+                  onClose={closeAll}
+                />
+              ) : (
+                <>
+                  {header}
+                  <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+                </>
+              )}
+            </Box>
+            {layers.map((layer) => (
+              <Slide
+                key={layer.at}
+                direction="left"
+                in={!layer.leaving}
+                container={stageRef.current}
+                timeout={slideMs}
+                onExited={() => removeLayer(layer.at)}
               >
-                {layerHeader(layer)}
                 <Box
-                  ref={(el) => {
-                    if (el) scrollBoxes.current.set(layer.at, el);
-                    else scrollBoxes.current.delete(layer.at);
+                  aria-hidden={layer !== top || undefined}
+                  inert={layer !== top ? "" : undefined}
+                  sx={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    minHeight: 0,
+                    bgcolor: "background.paper",
+                    boxShadow: (t) =>
+                      `-10px 0 40px ${alpha(t.palette.common.black, 0.18)}`,
                   }}
-                  sx={{ ...scrollSx, ...layerPad(layer) }}
                 >
-                  {layerBody(layer)}
+                  {layerHeader(layer)}
+                  <Box
+                    ref={(el) => {
+                      if (el) scrollBoxes.current.set(layer.at, el);
+                      else scrollBoxes.current.delete(layer.at);
+                    }}
+                    sx={{ ...scrollSx, ...layerPad(layer) }}
+                    onChange={
+                      layer.kind === "setup" &&
+                      !DRAFT_PANELS.has(layer.item.setup.panel)
+                        ? () => typedIn.current.add(layer.at)
+                        : undefined
+                    }
+                  >
+                    {layerBody(layer)}
+                  </Box>
                 </Box>
-              </Box>
-            </Slide>
-          ))}
-        </Box>
-      </ConnectNewAgentContext.Provider>
+              </Slide>
+            ))}
+          </Box>
+        </ConnectNewAgentContext.Provider>
+      </UploadLockContext.Provider>
       <ConfirmDialog
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}

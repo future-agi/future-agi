@@ -29,6 +29,7 @@ import usePrefersReducedMotion from "./usePrefersReducedMotion";
  *   width?: number | string | Record<string, number | string>,
  *   keepMounted?: boolean,
  *   hideClose?: boolean,
+ *   closeDisabled?: boolean,
  *   beside?: boolean,
  *   overlay?: boolean,
  *   children?: import("react").ReactNode,
@@ -40,6 +41,7 @@ export default function SideDrawer({
   width = 480,
   keepMounted = false,
   hideClose = false,
+  closeDisabled = false,
   beside = false,
   overlay = false,
   children,
@@ -99,6 +101,7 @@ export default function SideDrawer({
         <IconButton
           aria-label="Close"
           onClick={onClose}
+          disabled={closeDisabled}
           size="small"
           sx={{
             position: "absolute",
@@ -136,6 +139,8 @@ SideDrawer.propTypes = {
   keepMounted: PropTypes.bool,
   // For a drawer whose header places its own close button.
   hideClose: PropTypes.bool,
+  // Greys the close button while work in the drawer can't be left; the caller still ignores Escape.
+  closeDisabled: PropTypes.bool,
   beside: PropTypes.bool,
   // Slide over the current drawer while keeping it visible underneath.
   overlay: PropTypes.bool,
