@@ -13,7 +13,7 @@ from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from slack_sdk.webhook import WebhookClient
+from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from tfc.routers import force_primary
 from tfc.temporal import temporal_activity
@@ -184,8 +184,6 @@ def _send_slack_notification(
     if not monitor.slack_webhook_url:
         return
 
-    webhook = WebhookClient(monitor.slack_webhook_url)
-
     title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
 
     blocks = [
@@ -209,14 +207,18 @@ def _send_slack_notification(
         )
 
     try:
-        webhook.send(blocks=blocks)
-        logger.info(f"Sent {alert_type} Slack notification for monitor {monitor.id}")
-    except Exception as e:
-        # Broad on purpose: network errors are not SlackApiError, and an escape
-        # here would retry the whole task and double-fire the alert.
-        logger.error(
-            f"Failed to send {alert_type} Slack notification for monitor {monitor.id}: {e}"
-        )
+        # The path carries a Slack token; keep it out of HTTP spans and errors.
+        with suppress_http_instrumentation():
+            post_webhook(
+                monitor.slack_webhook_url,
+                json={"blocks": blocks},
+                headers={"Content-Type": "application/json"},
+                timeout=30,
+            )
+        logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
+        # Best effort: a delivery failure must not retry the whole alert.
+        logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
 
 
 def _send_webhook_notification(

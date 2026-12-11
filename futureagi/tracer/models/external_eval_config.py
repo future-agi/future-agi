@@ -7,6 +7,8 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.utils.base_model import BaseModel
+from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_httpx import check_outbound_url
 
 
 class PlatformChoices(models.TextChoices):
@@ -87,9 +89,19 @@ class ExternalEvalConfig(BaseModel):
                             "credentials": f"Values for these credentials cannot be null or empty for {self.platform} platform: {', '.join(invalid_value_keys)}"
                         }
                     )
+            if self.platform == PlatformChoices.LANGFUSE:
+                host = self.credentials.get("langfuse_host")
+                try:
+                    check_outbound_url(host, allow_unresolvable=True)
+                except SsrfBlocked as exc:
+                    raise ValidationError({"credentials": str(exc)}) from None
 
     def save(self, *args, **kwargs):
-        self.full_clean()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or any(
+            field in update_fields for field in ("platform", "credentials")
+        ):
+            self.full_clean()
         super().save(*args, **kwargs)
 
     def __str__(self):
