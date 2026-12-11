@@ -257,4 +257,47 @@ describe("StatusFilterChips", () => {
       screen.queryByRole("button", { name: "Failed" }),
     ).not.toBeInTheDocument();
   });
+
+  describe("over several trials", () => {
+    const tallied = (name, met, failed, failedIn = []) => ({
+      name,
+      passed: failed ? false : true,
+      trials: { met, failed, total: 3, failedIn },
+    });
+
+    it("marks a sub-goal met in some trials as flaky, with each tally", () => {
+      render(
+        <TraceCheckLines
+          subGoals={[
+            tallied("owner", 3, 0),
+            tallied("closing", 2, 1, [1]),
+            tallied("priority", 1, 2, [1, 2]),
+            tallied("summary", 0, 3, [1, 2, 3]),
+          ]}
+        />,
+      );
+      const group = screen.getByTestId("trace-check-group-subGoals");
+      expect(group).toHaveTextContent("Sub-goals · 1 failed · 2 flaky of 4");
+      const names = within(group)
+        .getAllByText(/^(owner|closing|priority|summary)$/)
+        .map((node) => node.textContent);
+      expect(names).toEqual(["summary", "closing", "priority"]);
+      expect(group).toHaveTextContent("0/3");
+      expect(group).toHaveTextContent("2/3");
+      expect(group).toHaveTextContent("1/3");
+      expect(
+        screen.getByLabelText(
+          /closing: Failed.*Met in 2 of 3 trials · failed in trial 1/,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("shows no tally for one trial", () => {
+      render(<TraceCheckLines subGoals={goals([false, true])} />);
+      expect(
+        screen.getByTestId("trace-check-group-subGoals"),
+      ).toHaveTextContent("Sub-goals · 1 of 2 failed");
+      expect(screen.queryByText(/^\d+\/\d+$/)).toBeNull();
+    });
+  });
 });

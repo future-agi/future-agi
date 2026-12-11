@@ -8,7 +8,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
   SUB_GOAL_SUBJECT_KIND,
+  SUB_GOAL_VERDICT,
   findMatchingSubGoal,
+  resolveSubGoalVerdict,
   subGoalKey,
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
@@ -434,12 +436,31 @@ export function scenarioEvaluation(evaluation) {
 }
 
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
-// that judged it passed.
-function scenarioSubGoals(trialRows) {
+// that judged it passed. With more than one trial, each also carries `trials`:
+// how many met it, failed it and ran it, and which trials failed it.
+export function scenarioSubGoals(trialRows) {
   const byGoal = new Map();
-  trialRows.forEach((row) =>
+  const tally = new Map();
+  trialRows.forEach((row, position) =>
     (row.sub_goal_results ?? []).forEach((goal) => {
       const key = subGoalKey(goal);
+      const count = tally.get(key) ?? {
+        met: 0,
+        failed: 0,
+        total: 0,
+        failedIn: [],
+      };
+      const verdict = resolveSubGoalVerdict({
+        verdict: goal.verdict,
+        passed: goal.passed,
+      });
+      count.total += 1;
+      if (verdict === SUB_GOAL_VERDICT.PASSED) count.met += 1;
+      if (verdict === SUB_GOAL_VERDICT.FAILED) {
+        count.failed += 1;
+        count.failedIn.push(row.trial_index ?? position + 1);
+      }
+      tally.set(key, count);
       const seen = byGoal.get(key);
       if (!seen) {
         byGoal.set(key, { ...goal });
@@ -459,7 +480,11 @@ function scenarioSubGoals(trialRows) {
       }
     }),
   );
-  return [...byGoal.values()];
+  if (trialRows.length < 2) return [...byGoal.values()];
+  return [...byGoal.entries()].map(([key, goal]) => ({
+    ...goal,
+    trials: tally.get(key),
+  }));
 }
 
 /**

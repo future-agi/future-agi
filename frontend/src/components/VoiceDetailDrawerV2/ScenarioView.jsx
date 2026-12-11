@@ -174,6 +174,21 @@ KeyValueRow.propTypes = {
   value: PropTypes.any,
 };
 
+const fieldName = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ")
+    .trim();
+
+// Situation, then the ideal outcome, then the rest by name; the flow last.
+const FIELD_ORDER = ["situation", "ideal outcome", "outcome", "expected"];
+const fieldRank = (name) => {
+  const field = fieldName(name);
+  if (field === "scenario flow") return FIELD_ORDER.length + 1;
+  const rank = FIELD_ORDER.indexOf(field);
+  return rank === -1 ? FIELD_ORDER.length : rank;
+};
+
 // A persona with nothing to show: missing, blank, an empty object, or an object
 // whose fields are all empty (`persona_details` sends nulls and [] when unset).
 const ScenarioView = ({ data }) => {
@@ -197,12 +212,11 @@ const ScenarioView = ({ data }) => {
         others.push({ key, col });
       }
     });
-    others.sort((a, b) => {
-      // scenario_flow last
-      if (a.col?.column_name === "scenario_flow") return 1;
-      if (b.col?.column_name === "scenario_flow") return -1;
-      return (a.col?.column_name || "").localeCompare(b.col?.column_name || "");
-    });
+    others.sort(
+      (a, b) =>
+        fieldRank(a.col?.column_name) - fieldRank(b.col?.column_name) ||
+        (a.col?.column_name || "").localeCompare(b.col?.column_name || ""),
+    );
     return { personaEntry: persona, otherEntries: others };
   }, [columns]);
 
@@ -215,7 +229,12 @@ const ScenarioView = ({ data }) => {
     : data?.persona_details;
   const hasPersona = !isEmptyPersona(personaValue);
 
-  const scenarioText = data?.scenario;
+  // A situation field already says what the scenario is, so its text isn't
+  // shown again above the persona.
+  const hasSituation = otherEntries.some(
+    ({ col }) => fieldName(col?.column_name) === "situation",
+  );
+  const scenarioText = hasSituation ? null : data?.scenario;
 
   // Filter sections based on the search query. Matches against the scenario
   // text, persona value, and every other column's name + stringified value.

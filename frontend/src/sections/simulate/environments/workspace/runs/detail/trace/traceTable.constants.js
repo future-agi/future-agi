@@ -369,6 +369,23 @@ export const CHECK_LINE_COPY = {
   heading: { subGoals: "Sub-goals", evals: "Required evals" },
   failedOf: (failed, total, someApply) =>
     `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
+  flakyOf: (failed, flaky, total, someApply) =>
+    `${failed ? `${failed} failed · ` : ""}${flaky} flaky of ${total}${someApply ? " that apply" : ""}`,
+  // A sub-goal over several trials: met in how many of those that graded it.
+  tally: ({ met, failed }) => `${met}/${met + failed}`,
+  trialsLine: ({ met, failed, total, failedIn = [] }) => {
+    const graded = met + failed;
+    const parts = [`Met in ${met} of ${graded} trials`];
+    if (failedIn.length)
+      parts.push(
+        `failed in trial${failedIn.length > 1 ? "s" : ""} ${failedIn.join(", ")}`,
+      );
+    if (total > graded)
+      parts.push(
+        `${total - graded} trial${total - graded > 1 ? "s" : ""} not graded`,
+      );
+    return parts.join(" · ");
+  },
   passedOf: (kind, passed, total, someApply) =>
     `${passed} of ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
   allPassed: (kind, total, someApply) =>
@@ -385,6 +402,7 @@ export const CHECK_LINE_COPY = {
   critical: "critical",
   state: {
     failed: "Failed",
+    flaky: "Flaky",
     passed: "Passed",
     inconclusive: "Inconclusive",
     unmeasured: "Unmeasured",

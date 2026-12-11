@@ -23,6 +23,7 @@ const SHOWN = 3;
 
 const STATE = {
   failed: { icon: "solar:close-circle-linear", color: "status.danger.fg" },
+  flaky: { icon: "solar:danger-circle-linear", color: "status.warning.fg" },
   passed: { icon: "solar:check-circle-linear", color: "status.success.fg" },
   inconclusive: {
     icon: "solar:question-circle-linear",
@@ -36,6 +37,7 @@ const STATE = {
 
 const ORDER = [
   "failed",
+  "flaky",
   "unmeasured",
   "not_scored",
   "inconclusive",
@@ -59,11 +61,18 @@ function subGoalItem(goal, index) {
           : verdict === SUB_GOAL_VERDICT.FAILED
             ? "failed"
             : "inconclusive";
+  // Over several trials: met in some and failed in others is flaky.
+  const trials =
+    goal.trials?.total > 1 && goal.trials.met + goal.trials.failed > 0
+      ? goal.trials
+      : null;
+  const flaky = state === "failed" && trials?.met > 0;
   return {
     key: `goal-${goal.name}-${index}`,
     name: subGoalLabel(goal) || goal.name,
-    state,
+    state: flaky ? "flaky" : state,
     verdict,
+    trials,
     unscoredResult: goal.result || null,
     reason: goal.reason || "",
     evidence: goal.evidence || null,
@@ -101,6 +110,7 @@ function countLine(kind, items, notEvaluated) {
   const count = (state) =>
     applicable.filter((one) => one.state === state).length;
   const failed = count("failed");
+  const flaky = count("flaky");
   const passed = count("passed");
   const notScored = count("not_scored");
   const unmeasured = count("unmeasured");
@@ -114,6 +124,8 @@ function countLine(kind, items, notEvaluated) {
   if (notEvaluated && !failed && !passed) return C.notEvaluated;
   if (!applicable.length) return C.noneApply(items.length);
   if (unmeasured === applicable.length) return C.notMeasured(unmeasured);
+  if (flaky)
+    return `${C.flakyOf(failed, flaky, applicable.length, someApply)}${suffix}`;
   if (failed)
     return `${C.failedOf(failed, applicable.length, someApply)}${suffix}`;
   if (count("waiting") === applicable.length)
@@ -126,14 +138,20 @@ function countLine(kind, items, notEvaluated) {
 function Row({ item }) {
   const look = STATE[item.state];
   if (item.isSubGoal) {
-    const accessibleLabel = subGoalTooltipAccessibleLabel({
-      name: item.name,
-      verdict: item.verdict,
-      unscoredResult: item.unscoredResult,
-      reason: item.reason,
-      evidence: item.evidence,
-      citedTurn: item.citedTurn,
-    });
+    const trialsLine = item.trials ? C.trialsLine(item.trials) : null;
+    const accessibleLabel = [
+      subGoalTooltipAccessibleLabel({
+        name: item.name,
+        verdict: item.verdict,
+        unscoredResult: item.unscoredResult,
+        reason: item.reason,
+        evidence: item.evidence,
+        citedTurn: item.citedTurn,
+      }),
+      trialsLine,
+    ]
+      .filter(Boolean)
+      .join(". ");
     return (
       <SubGoalTooltip
         name={item.name}
@@ -142,6 +160,7 @@ function Row({ item }) {
         reason={item.reason}
         evidence={item.evidence}
         citedTurn={item.citedTurn}
+        subtitle={trialsLine}
       >
         <Stack
           direction="row"
@@ -175,6 +194,21 @@ function Row({ item }) {
               sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
             >
               {C.critical}
+            </Typography>
+          )}
+          {item.trials && (
+            <Typography
+              aria-hidden="true"
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                flexShrink: 0,
+                ml: "auto !important",
+                pl: 1,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {C.tally(item.trials)}
             </Typography>
           )}
         </Stack>
@@ -239,6 +273,12 @@ Row.propTypes = {
     citedTurn: PropTypes.number,
     isSubGoal: PropTypes.bool,
     critical: PropTypes.bool,
+    trials: PropTypes.shape({
+      met: PropTypes.number,
+      failed: PropTypes.number,
+      total: PropTypes.number,
+      failedIn: PropTypes.arrayOf(PropTypes.number),
+    }),
   }).isRequired,
 };
 
@@ -262,11 +302,7 @@ function Group({ kind, items, notEvaluated }) {
       {shown.map((item) => (
         <Row key={item.key} item={item} />
       ))}
-      <Collapse
-        in={open}
-        timeout={reduceMotion ? 0 : "auto"}
-        unmountOnExit
-      >
+      <Collapse in={open} timeout={reduceMotion ? 0 : "auto"} unmountOnExit>
         <Stack spacing={0.5}>
           {rest.map((item) => (
             <Row key={item.key} item={item} />
