@@ -6,6 +6,11 @@ every URL left out, the recordings of the call it was copied from included,
 where that call's environment keeps no recordings and, with no environment
 to read, where it keeps them too. Fields that hold no URL are kept. A context
 still holding a URL in a key once its URLs are left out is not handed over.
+
+A call context sent in the mapping or the config names no call either. On
+all three routes, and in a composite child's link config, it reaches the
+judge and the usage log the same way, checked on the keyword arguments the
+judge is run with.
 """
 
 import json
@@ -24,10 +29,16 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from model_hub.utils.composite_execution import CompositeRunOutcome
 from model_hub.views import separate_evals as playground
+from model_hub.views.utils import evals as evals_module
+from tfc.constants.api_calls import APICallStatusChoices
 
 pytestmark = pytest.mark.django_db
 
 COMPOSITE_ROUTES = ("saved", "adhoc")
+# Where a call context is sent below the top level of a run.
+MAPPED_PLACES = ("mapping", "config")
+# No required keys, so the inputs reach the judge as sent.
+JUDGED_CONFIG = {"output": "Pass/Fail", "eval_type_id": "CustomPromptEvaluator"}
 # No id, a null id and a blank id each name no call.
 NO_ID_FIELDS = {"no-id": {}, "null-id": {"id": None}, "blank-id": {"id": "   "}}
 NO_IDS = list(NO_ID_FIELDS.values())
@@ -313,3 +324,270 @@ def test_a_composite_run_hands_on_no_id_less_call_context_with_a_url_key(
     call_args = composite_post(route, _url_key_context(call_execution, shape))
 
     assert _judge_context_with_no_url(call_args, call_execution) is None
+
+
+# --- A call context sent in the mapping or config, run up to the judge -------
+
+
+class _RecordingJudge:
+    """The evaluator a run builds; keeps the keyword arguments it is run with."""
+
+    def __init__(self, runs):
+        self.runs = runs
+        self.cost = {"total_cost": 0}
+        self.token_usage = {}
+
+    def run(self, **kwargs):
+        self.runs.append(kwargs)
+        return SimpleNamespace(
+            eval_results=[
+                {
+                    "data": "Passed",
+                    "failure": False,
+                    "reason": "model-free capture",
+                    "runtime": 0,
+                    "model": "turing_large",
+                    "metrics": None,
+                    "metadata": {},
+                }
+            ]
+        )
+
+
+@pytest.fixture
+def judge(monkeypatch):
+    """Run each eval for real up to its judge, which keeps the keyword
+    arguments it is run with (``runs``); ``logged`` keeps each usage log
+    config as written."""
+    seen = SimpleNamespace(runs=[], logged=[])
+
+    def log_run(organization, api_call_type, config=None, **_kwargs):
+        logged = json.dumps(config or {}, default=str)
+        seen.logged.append(logged)
+        return SimpleNamespace(
+            log_id="idless-context-log",
+            config=logged,
+            status=APICallStatusChoices.PROCESSING.value,
+            input_token_count=0,
+            save=Mock(),
+        )
+
+    def build_judge(*_args, **_kwargs):
+        return _RecordingJudge(seen.runs)
+
+    def map_fields(_runner, required_field, mapping, **_kwargs):
+        # The plain path: each mapped key to its value, as sent.
+        return dict(zip(required_field, mapping, strict=False))
+
+    monkeypatch.setattr(evals_module, "log_and_deduct_cost_for_api_request", log_run)
+    try:
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *_a, **_k: SimpleNamespace(allowed=True),
+        )
+        monkeypatch.setattr("ee.usage.services.emitter.emit", lambda _event: None)
+    except ImportError:
+        pass
+    monkeypatch.setattr(
+        "tfc.ee_gates.ee_model_gate_for_template", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        "evaluations.engine.instance.resolve_version", lambda *_a, **_k: None
+    )
+    runner = "model_hub.views.utils.evals.EvaluationRunner"
+    monkeypatch.setattr(f"{runner}._create_eval_instance", build_judge)
+    monkeypatch.setattr(f"{runner}.map_fields", map_fields)
+    monkeypatch.setattr(f"{runner}.format_output", lambda *_a, **_k: "Passed")
+    ground_truth = "model_hub.views.utils.evals.GroundTruthService"
+    monkeypatch.setattr(f"{ground_truth}.inject_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(f"{ground_truth}.resolve_preview_examples", lambda **_k: None)
+    return seen
+
+
+@pytest.fixture
+def playground_run(auth_client, organization, workspace):
+    """Post a single playground run with ``body``."""
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"idless-context-judged-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(JUDGED_CONFIG),
+        model="turing_large",
+        visible_ui=True,
+    )
+
+    def post(body):
+        response = auth_client.post(
+            "/model-hub/eval-playground/",
+            {"template_id": str(template.id), "use_working_copy": True, **body},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        return response
+
+    return post
+
+
+@pytest.fixture
+def composite_run(auth_client, monkeypatch, organization, workspace):
+    """Post a composite run, saved or ad hoc, with ``body``, its one child
+    run with ``child_config`` as its link config. ``kept`` holds the mapping,
+    as written, of the composite's own usage row and, when saved, of its
+    records."""
+    kept = []
+
+    def keep_mapping(*_args, mapping=None, **_kwargs):
+        kept.append(json.dumps(mapping, default=str))
+
+    monkeypatch.setattr(
+        "model_hub.utils.composite_execution._log_composite_usage", keep_mapping
+    )
+    monkeypatch.setattr(playground, "_persist_composite_evaluation", keep_mapping)
+    suffix = uuid.uuid4().hex[:8]
+    child = EvalTemplate.no_workspace_objects.create(
+        name=f"idless-context-judged-child-{suffix}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(JUDGED_CONFIG),
+        model="turing_large",
+        visible_ui=True,
+    )
+    parent = EvalTemplate.no_workspace_objects.create(
+        name=f"idless-context-judged-composite-{suffix}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={},
+        visible_ui=True,
+        template_type="composite",
+        aggregation_enabled=False,
+        aggregation_function="weighted_avg",
+    )
+    CompositeEvalChild.objects.create(parent=parent, child=child, order=0, weight=1.0)
+
+    def post(route, body, child_config=None):
+        body = {"model": "", **body}
+        if route == "saved":
+            url = f"/model-hub/eval-templates/{parent.id}/composite/execute/"
+            if child_config is not None:
+                parent.composite_children.update(config=child_config)
+        else:
+            url = "/model-hub/eval-templates/composite/execute-adhoc/"
+            body["child_template_ids"] = [str(child.id)]
+            body["aggregation_enabled"] = False
+            if child_config is not None:
+                body["child_configs"] = {str(child.id): child_config}
+        response = auth_client.post(url, body, format="json")
+        assert response.status_code == 200, response.data
+        # A child that fails is reported with a 200 too.
+        assert response.data["result"]["completed_children"] == 1, response.data
+        return response
+
+    post.kept = kept
+    return post
+
+
+def _sent_in(place, context):
+    """A run's mapping and config, with ``context`` as the call context sent
+    in ``place``: the mapping, the config with an empty mapping, or the
+    config's own mapping."""
+    return {
+        "mapping": {"mapping": {"call_context": context}, "config": {}},
+        "config": {"mapping": {}, "config": {"call_context": context}},
+        "config-mapping": {
+            "mapping": {},
+            "config": {"mapping": {"call_context": context}},
+        },
+    }[place]
+
+
+def _judge_kwargs_with_no_url(judge, call):
+    """The keyword arguments of the one judge run, once checked to hold no URL
+    and none of ``call``'s recordings, with no URL in its usage log either."""
+    [run_kwargs] = judge.runs
+    assert "://" not in json.dumps(run_kwargs, default=str)
+    recordings = playground.call_recording_urls(call)
+    assert recordings
+    assert not playground.payload_holds_any(run_kwargs, recordings)
+    [logged] = judge.logged
+    assert "://" not in logged
+    return run_kwargs
+
+
+def _composite_mapping_kept_with_no_url(composite_run, route):
+    """The mapping the composite's own usage row is written with, and a saved
+    composite's records, hold no URL."""
+    assert len(composite_run.kept) == (2 if route == "saved" else 1)
+    for kept in composite_run.kept:
+        assert "://" not in kept
+
+
+@pytest.mark.parametrize("place", (*MAPPED_PLACES, "config-mapping"))
+def test_a_single_run_hands_the_judge_a_mapped_call_context_with_no_url(
+    judge, playground_run, call_execution, place
+):
+    playground_run(_sent_in(place, _id_less_context(call_execution, {})))
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    _assert_recording_fields_hold_no_recording(run_kwargs["call_context"])
+    _assert_fields_without_a_url_are_kept(run_kwargs["call_context"])
+
+
+@pytest.mark.parametrize("route", COMPOSITE_ROUTES)
+@pytest.mark.parametrize("place", MAPPED_PLACES)
+def test_a_composite_run_hands_the_judge_a_mapped_call_context_with_no_url(
+    judge, composite_run, call_execution, route, place
+):
+    composite_run(route, _sent_in(place, _id_less_context(call_execution, {})))
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    _assert_recording_fields_hold_no_recording(run_kwargs["call_context"])
+    _assert_fields_without_a_url_are_kept(run_kwargs["call_context"])
+    _composite_mapping_kept_with_no_url(composite_run, route)
+
+
+@pytest.mark.parametrize("route", COMPOSITE_ROUTES)
+def test_a_composite_child_config_hands_the_judge_no_call_context_url(
+    judge, composite_run, call_execution, route
+):
+    # A child's link config is laid over the run's config for that child.
+    composite_run(
+        route,
+        {"mapping": {}, "config": {}},
+        child_config={"call_context": _id_less_context(call_execution, {})},
+    )
+
+    run_kwargs = _judge_kwargs_with_no_url(judge, call_execution)
+    _assert_recording_fields_hold_no_recording(run_kwargs["call_context"])
+    _assert_fields_without_a_url_are_kept(run_kwargs["call_context"])
+    _composite_mapping_kept_with_no_url(composite_run, route)
+
+
+@pytest.mark.parametrize("place", MAPPED_PLACES)
+def test_a_single_run_hands_the_judge_no_mapped_call_context_with_a_url_key(
+    judge, playground_run, call_execution, place
+):
+    # Sent at the top level too, where it is not handed over: the copy sent
+    # below it does not stand in for it.
+    context = _url_key_context(call_execution, "top-level-key")
+
+    playground_run({**_sent_in(place, context), "call_context": context})
+
+    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+
+
+@pytest.mark.parametrize("route", COMPOSITE_ROUTES)
+@pytest.mark.parametrize("place", MAPPED_PLACES)
+def test_a_composite_run_hands_the_judge_no_mapped_call_context_with_a_url_key(
+    judge, composite_run, call_execution, route, place
+):
+    context = _url_key_context(call_execution, "top-level-key")
+
+    composite_run(route, {**_sent_in(place, context), "call_context": context})
+
+    assert "call_context" not in _judge_kwargs_with_no_url(judge, call_execution)
+    _composite_mapping_kept_with_no_url(composite_run, route)
