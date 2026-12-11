@@ -1,0 +1,356 @@
+"""Connector catalog filtering, OAuth-first ranking, and fast search helpers.
+
+Provides:
+1. Dead-host and placeholder/demo host filtering so unreachable upstreams are
+   never offered as connectable.
+2. OAuth-first provider classification and ranking so OAuth/instant flows are
+   preferred over manual API-key entry.
+3. Fast in-memory search, pagination, and honest dynamic catalog summaries
+   that never inflate verified counts for unreviewed ("listed") entries.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
+
+_URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
+_VERIFIED_TIERS = frozenset({"verified", "optimized"})
+_OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
+_MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
+
+# Representative audited hosts known to fail DNS resolution (NXDOMAIN/NODATA)
+# or point at dead vendor origins. Callers can also extend via extra_hosts.
+UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
+    {
+        "admin.cloud-ara.tyk.io",
+        "api.acryldata.io",
+        "api.acumatica.com",
+        "api.ada.cx",
+        "api.agiloft.com",
+        "api.alation.com",
+        "api.anaqua.com",
+        "api.anomalo.com",
+        "api.appdynamics.com",
+        "api.asknicely.com",
+        "api.auditboard.com",
+        "api.bardeen.ai",
+        "api.benchling.com",
+        "api.beyondtrustcloud.com",
+        "api.blackline.com",
+        "api.blueprismcloud.com",
+        "api.camunda.io",
+        "api.chronosphere.io",
+        "api.collibra.com",
+        "api.coupahost.com",
+        "api.cyberark.com",
+        "api.dataiku.com",
+        "api.delighted.com",
+        "api.docebo.com",
+        "api.gainsightcloud.com",
+        "api.glean.com",
+        "api.gooddata.com",
+        "api.humanloop.com",
+        "api.icertis.com",
+        "api.immuta.com",
+        "api.instana.io",
+        "api.jitterbit.com",
+        "api.kubecost.com",
+        "api.lakefs.cloud",
+        "moodledemo.net",
+        "test.salesforce.com",
+    }
+)
+
+
+def extract_provider_host(url_template: str | None) -> str | None:
+    """Extract normalized lowercase hostname from an HTTP(S) URL or template."""
+    if not isinstance(url_template, str):
+        return None
+    raw = url_template.strip()
+    if not raw or "{" in raw.split("/", 3)[2:3][0] if "/" in raw else False:
+        return None
+    match = _URL_HOST_RE.match(raw)
+    if not match:
+        return None
+    authority = match.group(1)
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[-1]
+    if "{" in authority or "}" in authority:
+        return None
+    host = authority.split(":", 1)[0].strip().lower().rstrip(".")
+    return host or None
+
+
+def is_placeholder_or_demo_host(
+    host: str | None,
+    *,
+    include_example_domain: bool = False,
+) -> bool:
+    """Return True if host is a demo, sandbox, or placeholder origin."""
+    h = host.strip().lower().rstrip(".") if isinstance(host, str) else ""
+    if not h or h == "localhost" or h.endswith((".test", ".invalid", ".localhost")):
+        return False
+    if h == "moodledemo.net" or h.endswith(".moodledemo.net"):
+        return True
+    for label in h.split("."):
+        if label in ("demo", "sandbox"):
+            return True
+        if include_example_domain and label == "example":
+            return True
+        if label.startswith(("demo-", "sandbox-", "your-")):
+            return True
+    return False
+
+
+def provider_has_host_selector(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when the user supplies their own tenant host at connect time."""
+    if not isinstance(provider, Mapping):
+        return False
+    cred = provider.get("credential")
+    auth = provider.get("auth")
+    parts: list[Any] = []
+    if isinstance(cred, Mapping) and isinstance(cred.get("customer_parts"), list):
+        parts.extend(cred["customer_parts"])
+    if isinstance(auth, Mapping):
+        if isinstance(auth.get("credentialParts"), list):
+            parts.extend(auth["credentialParts"])
+        if isinstance(auth.get("parts"), list):
+            parts.extend(auth["parts"])
+    return any(
+        isinstance(part, Mapping) and part.get("kind") in ("host_selector", "host")
+        for part in parts
+    )
+
+
+def _provider_auth_kind(provider: Mapping[str, Any] | None) -> str:
+    if not isinstance(provider, Mapping):
+        return ""
+    cred = provider.get("credential")
+    auth = provider.get("auth")
+    raw = (
+        (cred.get("kind") if isinstance(cred, Mapping) else None)
+        or (auth.get("kind") if isinstance(auth, Mapping) else None)
+        or provider.get("auth_kind")
+        or ""
+    )
+    return str(raw).strip().lower()
+
+
+def is_explicit_oauth_sandbox_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Allow explicit OAuth sandbox providers (e.g. Salesforce Sandbox OAuth)."""
+    if not isinstance(provider, Mapping):
+        return False
+    pid = str(provider.get("id") or "").lower()
+    return "sandbox" in pid and _provider_auth_kind(provider) in _OAUTH_AUTH_KINDS
+
+
+def is_unreachable_or_placeholder_url(
+    url_template: str | None,
+    *,
+    allow_sandbox: bool = False,
+    has_host_selector: bool = False,
+    extra_unreachable_hosts: frozenset[str] = frozenset(),
+) -> bool:
+    """Return True when a URL targets an audited dead or demo/placeholder host."""
+    host = extract_provider_host(url_template)
+    if not host:
+        return False
+    if host in UNREACHABLE_CONNECTOR_HOSTS or host in extra_unreachable_hosts:
+        if allow_sandbox and host == "test.salesforce.com":
+            return False
+        return True
+    if not has_host_selector and not allow_sandbox and is_placeholder_or_demo_host(host):
+        return True
+    return False
+
+
+def has_unreachable_host(
+    provider: Mapping[str, Any] | None,
+    *,
+    extra_unreachable_hosts: frozenset[str] = frozenset(),
+) -> bool:
+    """Return True if any upstream URL on `provider` is unreachable or placeholder."""
+    if not isinstance(provider, Mapping):
+        return False
+    allow_sandbox = is_explicit_oauth_sandbox_provider(provider)
+    has_selector = provider_has_host_selector(provider)
+    for key in ("url_template", "url", "base_url", "mcp_url"):
+        candidate = provider.get(key)
+        if candidate and is_unreachable_or_placeholder_url(
+            candidate,
+            allow_sandbox=allow_sandbox,
+            has_host_selector=has_selector,
+            extra_unreachable_hosts=extra_unreachable_hosts,
+        ):
+            return True
+    return False
+
+
+def classify_auth_mode(provider: Mapping[str, Any] | None) -> str:
+    """Classify a connector provider into `oauth`, `managed`, or `api_key`."""
+    kind = _provider_auth_kind(provider)
+    if kind in _OAUTH_AUTH_KINDS:
+        return "oauth"
+    if kind in _MANAGED_AUTH_KINDS:
+        return "managed"
+    return "api_key"
+
+
+def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Return True if the provider supports one-click OAuth sign-in."""
+    return classify_auth_mode(provider) == "oauth"
+
+
+def rank_providers_oauth_first(
+    providers: Sequence[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Order providers OAuth-first, then managed/instant, then manual API key.
+
+    Within the same auth class, verified/optimized tiers sort ahead of listed.
+    """
+    auth_rank = {"oauth": 0, "managed": 1, "api_key": 2}
+
+    def _sort_key(item: tuple[int, Mapping[str, Any]]) -> tuple[int, int, int]:
+        idx, prov = item
+        mode = classify_auth_mode(prov)
+        tier = str(prov.get("tier") or "").strip().lower()
+        tier_rank = 0 if tier in _VERIFIED_TIERS else 1
+        return (auth_rank.get(mode, 2), tier_rank, idx)
+
+    return [prov for _, prov in sorted(enumerate(providers), key=_sort_key)]
+
+
+def filter_app_providers(
+    app: Mapping[str, Any],
+    *,
+    extra_unreachable_hosts: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Return a normalized app record with dead hosts removed and OAuth ranked first."""
+    raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
+    reachable = [
+        p
+        for p in raw_providers
+        if not has_unreachable_host(p, extra_unreachable_hosts=extra_unreachable_hosts)
+    ]
+    ranked = rank_providers_oauth_first(reachable)
+    result = dict(app)
+    result["providers"] = ranked
+    if raw_providers and not ranked:
+        result["status"] = "coming_soon"
+        result["default_provider"] = None
+        result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
+    elif ranked:
+        result["default_provider"] = ranked[0].get("id")
+        result["auth_mode"] = classify_auth_mode(ranked[0])
+    return result
+
+
+def summarize_catalog_counts(apps: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Compute honest dynamic catalog counts directly from live catalog records.
+
+    Never fabricates verified counts for unreviewed ("listed") entries.
+    """
+    connectable = 0
+    coming_soon = 0
+    verified = 0
+    inline_tools = 0
+    oauth_ready = 0
+
+    for app in apps:
+        if not isinstance(app, Mapping):
+            continue
+        is_held = str(app.get("status") or "").lower() == "coming_soon"
+        if is_held:
+            coming_soon += 1
+        else:
+            connectable += 1
+
+        providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
+        primary = providers[0] if providers else None
+        tier = str((primary or {}).get("tier") or app.get("tier") or "").lower()
+        if not is_held and tier in _VERIFIED_TIERS:
+            verified += 1
+        if not is_held and primary is not None and is_oauth_first_provider(primary):
+            oauth_ready += 1
+
+        for prov in providers:
+            tools = prov.get("tools")
+            if isinstance(tools, list):
+                inline_tools += len(tools)
+
+    total = connectable + coming_soon
+    return {
+        "total": total,
+        "connectable": connectable,
+        "coming_soon": coming_soon,
+        "verified": verified,
+        "listed": max(0, total - verified),
+        "oauth_ready": oauth_ready,
+        "inline_tools": inline_tools,
+    }
+
+
+def search_and_paginate_catalog(
+    apps: Sequence[Mapping[str, Any]],
+    *,
+    query: str = "",
+    category: str = "",
+    auth_mode: str = "",
+    page: int = 1,
+    limit: int = 48,
+    include_unreachable: bool = False,
+) -> dict[str, Any]:
+    """Filter, rank, search, and paginate catalog records in a single linear pass."""
+    q = (query or "").strip().lower()
+    cat = (category or "").strip().lower()
+    mode_filter = (auth_mode or "").strip().lower()
+    safe_limit = max(1, min(int(limit or 48), 200))
+    safe_page = max(1, int(page or 1))
+
+    normalized: list[dict[str, Any]] = []
+    for raw in apps:
+        if not isinstance(raw, Mapping):
+            continue
+        app = filter_app_providers(raw)
+        if not include_unreachable and (
+            app.get("unavailable_reason") == ENDPOINT_UNREACHABLE_REASON
+        ):
+            continue
+        if cat and str(app.get("category") or "").strip().lower() != cat:
+            continue
+        if mode_filter and str(app.get("auth_mode") or "").lower() != mode_filter:
+            continue
+        if q:
+            haystack = " ".join(
+                (
+                    str(app.get("id") or ""),
+                    str(app.get("name") or ""),
+                    str(app.get("description") or ""),
+                    str(app.get("category") or ""),
+                )
+            ).lower()
+            if q not in haystack:
+                continue
+        normalized.append(app)
+
+    total = len(normalized)
+    total_pages = max(1, math.ceil(total / safe_limit)) if total else 1
+    start = (safe_page - 1) * safe_limit
+    end = start + safe_limit
+    page_items = normalized[start:end]
+
+    return {
+        "results": page_items,
+        "count": total,
+        "page": safe_page,
+        "limit": safe_limit,
+        "total_pages": total_pages,
+        "next": safe_page + 1 if safe_page < total_pages else None,
+        "previous": safe_page - 1 if safe_page > 1 else None,
+        "summary": summarize_catalog_counts(normalized),
+    }
