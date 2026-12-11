@@ -3,7 +3,7 @@ package contentbounds
 import "testing"
 
 // Explicit architecture design fixtures, NOT production defaults. Inherited
-// transport limits (including R19g 64 KiB) must still be supplied by callers.
+// transport limits (such as a stricter 64 KiB cap) must still be supplied by callers.
 func designLimits() Limits {
 	return Limits{
 		MaxReadBytes: 4 << 20, MaxItemBytes: 256 << 10,

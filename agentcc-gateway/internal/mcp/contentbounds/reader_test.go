@@ -100,7 +100,7 @@ func TestReaderFailuresAreValueFree(t *testing.T) {
 func TestHugeStringsKeysAndNumbersRefuseBeforeReadingBody(t *testing.T) {
 	for _, prefix := range []string{`"`, `{"`, `1`} {
 		l := designLimits()
-		l.MaxReadBytes = 65536 // Existing stricter R19g cap, supplied explicitly.
+		l.MaxReadBytes = 65536 // Stricter inherited transport cap, supplied explicitly.
 		b := byte('a')
 		if prefix == "1" {
 			b = '1'
