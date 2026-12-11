@@ -344,6 +344,9 @@ def test_usage_keeps_only_publish_paths_the_skills_api_accepts(mcp_session):
                 {"path": "a" * MAX_PATH, "content": "x"},
                 {"path": "a" * (MAX_PATH + 1), "content": "x"},
                 {"path": "a" * 10_000, "content": "x"},
+                {"path": "../SKILL.md", "content": "x"},
+                {"path": "/SKILL.md", "content": "x"},
+                {"path": "scripts\\run.sh", "content": "x"},
                 {"path": f"references/{secret}.md", "content": "x"},
             ]
         },
@@ -354,6 +357,9 @@ def test_usage_keeps_only_publish_paths_the_skills_api_accepts(mcp_session):
     stored = mcp_session.usage_records.get().request_params["files"]
     assert [item["path"] for item in stored] == [
         "a" * MAX_PATH,
+        "[Filtered]",
+        "[Filtered]",
+        "[Filtered]",
         "[Filtered]",
         "[Filtered]",
         "references/[redacted, 20 chars].md",

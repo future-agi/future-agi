@@ -314,15 +314,15 @@ def _without_secrets(text: str) -> str:
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256.
 
-    A path longer than the skills API accepts is not kept, and a secret in a
-    kept path is redacted.
+    Only a path the skills API accepts is kept, and a secret in a kept path is
+    redacted.
     """
-    from model_hub.services.skills_hub.limits import MAX_PATH
+    from model_hub.services.skills_hub.checks import path_is_valid
 
     if not isinstance(item, dict):
         return REDACTED
     path = item.get("path")
-    if isinstance(path, str) and len(path) <= MAX_PATH:
+    if path_is_valid(path):
         path = _without_secrets(path)
     else:
         path = REDACTED
@@ -367,8 +367,8 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     is free text, kept as sent within its schema's length); any other value is
     stored as REDACTED. A name the tool does not define is stored only when it
     is plain (see PLAIN_ARGUMENT_NAME), up to MAX_STORED_UNKNOWN_NAMES of them;
-    the rest are only counted. Each file keeps its path (cut and redacted as in
-    _file_summary), size and sha256.
+    the rest are only counted. Each file keeps its path (only a valid one, and
+    redacted, as in _file_summary), size and sha256.
     """
     if tool_name not in FILE_TEXT_TOOLS:
         return params
