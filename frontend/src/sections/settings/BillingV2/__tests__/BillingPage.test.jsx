@@ -140,7 +140,7 @@ describe("BillingPageV2", () => {
       if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
       if (url.includes("payment-methods"))
         return Promise.resolve(MOCK_PAYMENT_METHODS);
-      return Promise.resolve({ data: { result: {} } });
+      return Promise.reject({ response: { status: 404 } });
     });
   });
 
@@ -226,7 +226,7 @@ describe("BillingPageV2", () => {
       if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
       if (url.includes("payment-methods"))
         return Promise.resolve({ data: { result: { paymentMethods: [] } } });
-      return Promise.resolve({ data: { result: {} } });
+      return Promise.reject({ response: { status: 404 } });
     });
 
     const { default: BillingPageV2 } = await import("../BillingPage");
@@ -235,5 +235,23 @@ describe("BillingPageV2", () => {
     await waitFor(() => {
       expect(screen.getByText(/Free plan/i)).toBeInTheDocument();
     });
+  });
+
+  it("hides DataRetentionSection cleanly without an error banner when /usage/v2/retention/ returns 404", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Current Period")).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("data-retention-section")).toBeNull();
+    });
+    expect(
+      screen.queryByText(
+        /Unable to load your current data retention settings/i,
+      ),
+    ).toBeNull();
   });
 });

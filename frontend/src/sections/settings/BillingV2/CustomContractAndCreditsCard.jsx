@@ -10,6 +10,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   Tooltip,
@@ -17,62 +18,39 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
-import { formatExactMoney } from "src/sections/common/format/money";
+import StatusBadge from "src/components/status-badge";
+import { formatUsdCents } from "src/sections/common/format/money";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import BillingCard from "./BillingCard";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
-const usd = (value) => formatExactMoney(value, { grouping: true });
+const usd = (value) => formatUsdCents(value, { grouping: true });
 
 const CONTRACT_STATUS_META = {
-  active: { label: "Active", color: "success", icon: "solar:check-circle-bold" },
-  pending_payment: {
-    label: "Pending Bank Transfer",
-    color: "warning",
-    icon: "solar:clock-circle-linear",
-  },
-  paused: {
-    label: "Paused",
-    color: "default",
-    icon: "solar:pause-circle-linear",
-  },
-  expired: {
-    label: "Expired",
-    color: "error",
-    icon: "solar:danger-circle-linear",
-  },
-  canceled: {
-    label: "Canceled",
-    color: "error",
-    icon: "solar:close-circle-linear",
-  },
+  active: { label: "Active", role: "success" },
+  pending_payment: { label: "Pending Bank Transfer", role: "warning" },
+  paused: { label: "Paused", role: "neutral" },
+  expired: { label: "Expired", role: "danger" },
+  canceled: { label: "Canceled", role: "danger" },
+};
+
+const CONTRACT_INACTIVE_SUFFIX = {
+  expired: "Expired",
+  canceled: "Canceled",
+  paused: "Paused",
+  pending_payment: "Pending payment",
 };
 
 const INVOICE_STATUS_META = {
-  paid: { label: "Paid", color: "success", icon: "solar:check-circle-bold" },
-  pending_transfer: {
-    label: "Pending Transfer",
-    color: "warning",
-    icon: "solar:clock-circle-linear",
-  },
-  pending: {
-    label: "Pending Transfer",
-    color: "warning",
-    icon: "solar:clock-circle-linear",
-  },
-  open: {
-    label: "Pending Transfer",
-    color: "warning",
-    icon: "solar:clock-circle-linear",
-  },
-  draft: { label: "Draft", color: "default", icon: "solar:clock-circle-linear" },
-  void: { label: "Void", color: "default", icon: "solar:close-circle-linear" },
-  overdue: {
-    label: "Overdue",
-    color: "error",
-    icon: "solar:danger-circle-linear",
-  },
+  paid: { label: "Paid", role: "success" },
+  pending_transfer: { label: "Pending Transfer", role: "warning" },
+  pending: { label: "Pending Transfer", role: "warning" },
+  open: { label: "Pending Transfer", role: "warning" },
+  sent: { label: "Sent", role: "info" },
+  draft: { label: "Draft", role: "neutral" },
+  void: { label: "Void", role: "neutral" },
+  overdue: { label: "Overdue", role: "danger" },
 };
 
 const PAYMENT_RAIL_LABELS = {
@@ -92,7 +70,10 @@ const CATEGORY_SHORT_LABELS = {
   sandbox: "Sandboxes",
   gateway: "AI Gateway",
   ai_gateway: "AI Gateway",
+  gateway_mcp: "Gateway & MCP",
   mcp: "MCP",
+  deployments: "Deployments",
+  agent_deployments: "Deployments",
   living_memory: "Living Memory",
   memory: "Living Memory",
   simulate: "Simulate",
@@ -205,7 +186,9 @@ function formatPaymentRailLabel(contract) {
     return "Startup Program";
   }
   if (contract.payment_rail_label) return contract.payment_rail_label;
-  return PAYMENT_RAIL_LABELS[contract.payment_rail] || contract.payment_rail || "";
+  return (
+    PAYMENT_RAIL_LABELS[contract.payment_rail] || contract.payment_rail || ""
+  );
 }
 
 function formatCategoryChip(code, index, labels) {
@@ -221,60 +204,59 @@ function formatCategoryChip(code, index, labels) {
 function formatLimitEntries(customLimits) {
   if (!customLimits || typeof customLimits !== "object") return [];
   return Object.entries(customLimits)
-    .filter(([, value]) => value !== null && value !== undefined && value !== "")
+    .filter(
+      ([key, value]) =>
+        Object.prototype.hasOwnProperty.call(CUSTOM_LIMIT_META, key) &&
+        value !== null &&
+        value !== undefined &&
+        value !== "",
+    )
     .map(([key, value]) => {
       const meta = CUSTOM_LIMIT_META[key];
-      if (meta) {
-        return { key, label: meta.label, value: meta.format(value) };
-      }
-      const label = key
-        .replace(/[_-]+/g, " ")
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-      return {
-        key,
-        label,
-        value:
-          typeof value === "number"
-            ? value.toLocaleString("en-US")
-            : String(value),
-      };
+      return { key, label: meta.label, value: meta.format(value) };
     });
 }
 
-function StatusPill({ status, map }) {
+function ContractStatusBadge({ status, map }) {
   const config = map[status] || {
     label: status ? String(status).replace(/_/g, " ") : "Active",
-    color: "default",
-    icon: "solar:clock-circle-linear",
+    role: "neutral",
   };
   return (
-    <Chip
-      size="small"
-      variant="outlined"
-      color={config.color}
-      icon={<Iconify icon={config.icon} width={14} />}
+    <StatusBadge
+      status={status}
       label={config.label}
+      role={config.role}
+      variant="badge"
     />
   );
 }
 
-StatusPill.propTypes = {
+ContractStatusBadge.propTypes = {
   status: PropTypes.string,
   map: PropTypes.object.isRequired,
 };
 
 function ScopedCreditGrantRow({ grant, compact }) {
-  const monthly = Number(grant.monthly_amount_usd ?? 0);
-  const remaining = Number(grant.remaining_balance_usd ?? 0);
+  const monthlyRaw = grant.monthly_amount_usd ?? 0;
+  const remainingRaw = grant.remaining_balance_usd ?? 0;
+  const monthly = Number(monthlyRaw);
+  const remaining = Number(remainingRaw);
   const pct =
-    monthly > 0 ? Math.max(0, Math.min(100, (remaining / monthly) * 100)) : 0;
-  const resetLabel = formatUtcDate(grant.next_refill_at, { includeYear: false });
+    Number.isFinite(monthly) && monthly > 0 && Number.isFinite(remaining)
+      ? Math.max(0, Math.min(100, (remaining / monthly) * 100))
+      : 0;
+  const resetLabel = formatUtcDate(grant.next_refill_at, {
+    includeYear: false,
+  });
   const categories = (grant.eligible_categories || []).map((code, index) =>
     formatCategoryChip(code, index, grant.eligible_category_labels),
   );
   const durationParts = [];
   if (grant.months_granted != null && grant.total_months != null) {
-    durationParts.push(`Month ${grant.months_granted} of ${grant.total_months}`);
+    durationParts.push(
+      `Month ${grant.months_granted} of ${grant.total_months}`,
+    );
   }
   if (resetLabel) {
     durationParts.push(`Resets ${resetLabel}`);
@@ -319,7 +301,7 @@ function ScopedCreditGrantRow({ grant, compact }) {
           color="text.primary"
           sx={TABULAR}
         >
-          {`${usd(remaining)} / ${usd(monthly)}`}
+          {`${usd(remainingRaw)} / ${usd(monthlyRaw)}`}
           <Box
             component="span"
             sx={{ color: "text.secondary", fontWeight: 400, ml: 0.5 }}
@@ -353,7 +335,7 @@ function ScopedCreditGrantRow({ grant, compact }) {
                 key={code}
                 size="small"
                 variant="outlined"
-                color="primary"
+                color="default"
                 label={shortLabel}
               />
             );
@@ -384,7 +366,9 @@ export default function CustomContractAndCreditsCard({
   const headingId = useId();
   const [copiedWire, setCopiedWire] = useState(false);
 
-  const hasContract = Boolean(customContract && customContract.plan_display_name);
+  const hasContract = Boolean(
+    customContract && customContract.plan_display_name,
+  );
   const grants = Array.isArray(scopedCredits?.grants)
     ? scopedCredits.grants
     : [];
@@ -397,25 +381,33 @@ export default function CustomContractAndCreditsCard({
     customContract?.expired === true || customContract?.status === "expired",
   );
   const effectiveStatus = isExpired ? "expired" : customContract?.status;
-  const bannerHeadline = isExpired
-    ? `${planDisplayName} (Expired)`
-    : customContract?.plan_key === "startup" ||
-        planDisplayName.toLowerCase() === "startup plan"
+  const isActiveContract = Boolean(
+    hasContract &&
+      customContract?.active === true &&
+      !isExpired &&
+      effectiveStatus === "active",
+  );
+  const inactiveSuffix =
+    CONTRACT_INACTIVE_SUFFIX[effectiveStatus] || "Inactive";
+  const bannerHeadline = isActiveContract
+    ? customContract?.plan_key === "startup" ||
+      planDisplayName.toLowerCase() === "startup plan"
       ? "You are on the Startup Plan"
-      : `You are on ${planDisplayName}`;
+      : `You are on ${planDisplayName}`
+    : `${planDisplayName} (${inactiveSuffix})`;
   const cadenceLabel = formatCadenceLabel(customContract);
   const railLabel = formatPaymentRailLabel(customContract);
   const cadenceAndRail = [cadenceLabel, railLabel].filter(Boolean).join(" · ");
   const contractPriceUsd = Number(customContract?.contract_price_usd);
   const showPrice =
-    hasContract &&
-    !isExpired &&
+    isActiveContract &&
     Number.isFinite(contractPriceUsd) &&
     contractPriceUsd > 0;
   const endDateLabel = formatUtcDate(customContract?.contract_end_date);
-  const nextInvoiceLabel = isExpired
-    ? null
-    : formatUtcDate(customContract?.next_invoice_date);
+  const nextInvoiceLabel =
+    isActiveContract || effectiveStatus === "pending_payment"
+      ? formatUtcDate(customContract?.next_invoice_date)
+      : null;
   const wireInstructions =
     typeof customContract?.wire_instructions === "string"
       ? customContract.wire_instructions.trim()
@@ -423,11 +415,11 @@ export default function CustomContractAndCreditsCard({
   const recentInvoices = Array.isArray(customContract?.recent_invoices)
     ? customContract.recent_invoices
     : [];
-  const showBankSection =
+  const showWireSection =
     !compact &&
     (customContract?.payment_rail === "mercury_bank_transfer" ||
-      Boolean(wireInstructions) ||
-      recentInvoices.length > 0);
+      Boolean(wireInstructions));
+  const showInvoicesTable = !compact && recentInvoices.length > 0;
   const limitEntries = formatLimitEntries(customContract?.custom_limits);
 
   const handleCopyWire = async () => {
@@ -443,338 +435,365 @@ export default function CustomContractAndCreditsCard({
   };
 
   return (
-    <BillingCard
+    <Stack
+      spacing={2}
       aria-labelledby={headingId}
       data-testid={
         compact
           ? "pricing-custom-contract-banner"
           : "billing-custom-contract-card"
       }
-      sx={compact ? { p: { xs: 2, sm: 2.5 }, mb: 3 } : undefined}
+      sx={compact ? { mb: 3 } : undefined}
     >
-      <Stack spacing={compact ? 2 : 2.5}>
-        {/* 1. Plan & Billing Rail Header */}
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          alignItems={{ xs: "flex-start", sm: "center" }}
-          justifyContent="space-between"
-          spacing={1.5}
-        >
-          <Box sx={{ minWidth: 0 }}>
+      <BillingCard sx={compact ? { p: { xs: 2, sm: 2.5 } } : undefined}>
+        <Stack spacing={compact ? 2 : 2.5}>
+          {/* 1. Plan & Billing Rail Header */}
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "flex-start", sm: "center" }}
+            justifyContent="space-between"
+            spacing={1.5}
+          >
+            <Box sx={{ minWidth: 0 }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                flexWrap="wrap"
+                spacing={1}
+                useFlexGap
+              >
+                <Typography
+                  id={headingId}
+                  component="h2"
+                  typography={compact ? "m3" : "m1"}
+                  fontWeight={600}
+                  color="text.primary"
+                >
+                  {compact ? bannerHeadline : planDisplayName}
+                </Typography>
+                {hasContract && (
+                  <Chip
+                    size="small"
+                    color="default"
+                    variant="outlined"
+                    label={planDisplayName}
+                  />
+                )}
+                {effectiveStatus && (
+                  <ContractStatusBadge
+                    status={effectiveStatus}
+                    map={CONTRACT_STATUS_META}
+                  />
+                )}
+              </Stack>
+              {cadenceAndRail && (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ mt: 0.5 }}
+                >
+                  {cadenceAndRail}
+                </Typography>
+              )}
+            </Box>
+
             <Stack
               direction="row"
-              alignItems="center"
+              alignItems="baseline"
+              spacing={2}
               flexWrap="wrap"
-              spacing={1}
               useFlexGap
+              sx={{ flexShrink: 0 }}
             >
-              <Typography
-                id={headingId}
-                component="h2"
-                typography={compact ? "m3" : "m1"}
-                fontWeight={600}
-                color="text.primary"
-              >
-                {compact ? bannerHeadline : planDisplayName}
-              </Typography>
-              {hasContract && (
-                <Chip
-                  size="small"
-                  color="primary"
-                  variant="outlined"
-                  label={planDisplayName}
-                />
+              {showPrice && (
+                <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
+                  <Typography typography="s3" color="text.secondary">
+                    Contract price
+                  </Typography>
+                  <Typography
+                    typography="m3"
+                    fontWeight={600}
+                    color="text.primary"
+                    sx={TABULAR}
+                  >
+                    {usd(customContract.contract_price_usd)}
+                  </Typography>
+                </Box>
               )}
-              {effectiveStatus && (
-                <StatusPill
-                  status={effectiveStatus}
-                  map={CONTRACT_STATUS_META}
-                />
+              {nextInvoiceLabel && (
+                <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
+                  <Typography typography="s3" color="text.secondary">
+                    Next invoice
+                  </Typography>
+                  <Typography typography="s1" fontWeight={500} sx={TABULAR}>
+                    {nextInvoiceLabel}
+                  </Typography>
+                </Box>
+              )}
+              {endDateLabel && (
+                <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
+                  <Typography typography="s3" color="text.secondary">
+                    {isExpired ? "Contract ended" : "Contract ends"}
+                  </Typography>
+                  <Typography typography="s1" fontWeight={500} sx={TABULAR}>
+                    {endDateLabel}
+                  </Typography>
+                </Box>
               )}
             </Stack>
-            {cadenceAndRail && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                sx={{ mt: 0.5 }}
-              >
-                {cadenceAndRail}
-              </Typography>
-            )}
-          </Box>
+          </Stack>
 
-          <Stack
-            direction="row"
-            alignItems="baseline"
-            spacing={2}
-            flexWrap="wrap"
-            useFlexGap
-            sx={{ flexShrink: 0 }}
-          >
-            {showPrice && (
-              <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
-                <Typography typography="s3" color="text.secondary">
-                  Contract price
-                </Typography>
+          {/* 2. Category-Scoped Monthly Credits Panel */}
+          {hasCredits && (
+            <Stack spacing={1.25} data-testid="scoped-credits-panel">
+              {!compact && <Divider />}
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                flexWrap="wrap"
+                spacing={1}
+              >
                 <Typography
                   typography="m3"
                   fontWeight={600}
                   color="text.primary"
-                  sx={TABULAR}
                 >
-                  {usd(contractPriceUsd)}
+                  Monthly Scoped Credits
                 </Typography>
-              </Box>
-            )}
-            {nextInvoiceLabel && (
-              <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
-                <Typography typography="s3" color="text.secondary">
-                  Next invoice
-                </Typography>
-                <Typography typography="s1" fontWeight={500} sx={TABULAR}>
-                  {nextInvoiceLabel}
-                </Typography>
-              </Box>
-            )}
-            {endDateLabel && (
-              <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
-                <Typography typography="s3" color="text.secondary">
-                  {isExpired ? "Contract ended" : "Contract ends"}
-                </Typography>
-                <Typography typography="s1" fontWeight={500} sx={TABULAR}>
-                  {endDateLabel}
-                </Typography>
-              </Box>
-            )}
-          </Stack>
-        </Stack>
+                {scopedCredits.total_remaining_usd != null &&
+                  scopedCredits.total_monthly_usd != null &&
+                  grants.length > 1 && (
+                    <Typography
+                      typography="s2"
+                      color="text.secondary"
+                      sx={TABULAR}
+                    >
+                      {`Total: ${usd(scopedCredits.total_remaining_usd)} / ${usd(scopedCredits.total_monthly_usd)}`}
+                    </Typography>
+                  )}
+              </Stack>
 
-        {/* 2. Category-Scoped Monthly Credits Panel */}
-        {hasCredits && (
-          <Stack spacing={1.25} data-testid="scoped-credits-panel">
-            {!compact && <Divider />}
-            <Stack
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              flexWrap="wrap"
-              spacing={1}
-            >
-              <Typography typography="m3" fontWeight={600} color="text.primary">
-                Monthly Scoped Credits
+              <Stack spacing={1.25}>
+                {grants.map((grant) => (
+                  <ScopedCreditGrantRow
+                    key={grant.id ?? grant.name}
+                    grant={grant}
+                    compact={compact}
+                  />
+                ))}
+              </Stack>
+
+              <Typography typography="s3" color="text.secondary">
+                Automatically covers eligible product usage first. Other
+                products, add-ons, and plan upgrades remain available on
+                standard billing.
               </Typography>
-              {scopedCredits.total_remaining_usd != null &&
-                scopedCredits.total_monthly_usd != null &&
-                grants.length > 1 && (
-                  <Typography
-                    typography="s2"
-                    color="text.secondary"
-                    sx={TABULAR}
-                  >
-                    {`Total: ${usd(scopedCredits.total_remaining_usd)} / ${usd(scopedCredits.total_monthly_usd)}`}
-                  </Typography>
-                )}
             </Stack>
+          )}
 
-            <Stack spacing={1.25}>
-              {grants.map((grant) => (
-                <ScopedCreditGrantRow
-                  key={grant.id ?? grant.name}
-                  grant={grant}
-                  compact={compact}
-                />
-              ))}
-            </Stack>
+          {/* 3. Direct Bank Transfer Wire Instructions */}
+          {showWireSection && (
+            <Stack spacing={1.5} data-testid="bank-transfer-section">
+              <Divider />
+              <Typography typography="m3" fontWeight={600} color="text.primary">
+                {customContract?.payment_rail === "mercury_bank_transfer"
+                  ? "Direct Bank Transfer (Mercury)"
+                  : "Wire / ACH Transfer Instructions"}
+              </Typography>
 
-            <Typography typography="s3" color="text.secondary">
-              Automatically covers eligible product usage first. Other products,
-              add-ons, retention extensions, and plan upgrades remain available
-              on standard billing.
-            </Typography>
-          </Stack>
-        )}
-
-        {/* 3. Mercury Bank Transfer / Custom Invoices section */}
-        {showBankSection && (
-          <Stack spacing={1.5} data-testid="bank-transfer-section">
-            <Divider />
-            <Typography typography="m3" fontWeight={600} color="text.primary">
-              {customContract?.payment_rail === "mercury_bank_transfer"
-                ? "Direct Bank Transfer (Mercury) & Invoices"
-                : "Contract Invoices"}
-            </Typography>
-
-            {wireInstructions && (
-              <Box
-                data-testid="wire-instructions-block"
-                sx={{
-                  p: 1.5,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1.5,
-                  bgcolor: "background.neutral",
-                }}
-              >
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  spacing={1}
-                  sx={{ mb: 0.75 }}
-                >
-                  <Typography typography="s2" fontWeight={600}>
-                    Wire / ACH transfer instructions
-                  </Typography>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    data-testid="copy-wire-instructions"
-                    startIcon={
-                      <Iconify
-                        icon={
-                          copiedWire
-                            ? "solar:check-circle-linear"
-                            : "solar:copy-linear"
-                        }
-                        width={14}
-                      />
-                    }
-                    onClick={handleCopyWire}
-                  >
-                    {copiedWire ? "Copied" : "Copy"}
-                  </Button>
-                </Stack>
-                <Typography
-                  component="pre"
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{
-                    m: 0,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    fontFamily: "monospace",
-                  }}
-                >
-                  {wireInstructions}
-                </Typography>
-              </Box>
-            )}
-
-            {recentInvoices.length > 0 && (
-              <Table
-                size="small"
-                aria-label="Contract invoices"
-                data-testid="custom-contract-invoices-table"
-              >
-                <TableHead>
-                  <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-                    <TableCell>Invoice</TableCell>
-                    <TableCell>PO #</TableCell>
-                    <TableCell>Period</TableCell>
-                    <TableCell align="right">Amount</TableCell>
-                    <TableCell align="right">Status</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {recentInvoices.map((inv) => {
-                    const start = formatUtcDate(inv.period_start);
-                    const end = formatUtcDate(inv.period_end);
-                    const period =
-                      start && end
-                        ? `${start} – ${end}`
-                        : inv.period || start || "—";
-                    return (
-                      <TableRow
-                        key={inv.id ?? inv.invoice_number}
-                        hover
-                        sx={{ height: ROW_HEIGHT.default }}
-                      >
-                        <TableCell>
-                          <Typography typography="s1" fontWeight={500}>
-                            {inv.invoice_number || "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography typography="s1" color="text.secondary">
-                            {inv.po_number || "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography typography="s1" color="text.secondary">
-                            {period}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="right">
-                          <Typography typography="s1" sx={TABULAR}>
-                            {usd(inv.amount_usd ?? inv.amount)}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="right">
-                          <StatusPill
-                            status={inv.status}
-                            map={INVOICE_STATUS_META}
-                          />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            )}
-          </Stack>
-        )}
-
-        {/* 4. Custom Limits Grid */}
-        {limitEntries.length > 0 && (
-          <Stack spacing={1.25} data-testid="custom-limits-grid">
-            <Divider />
-            <Typography typography="m3" fontWeight={600} color="text.primary">
-              Custom Organization Limits
-            </Typography>
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: {
-                  xs: "repeat(2, minmax(0, 1fr))",
-                  sm: "repeat(3, minmax(0, 1fr))",
-                  md: "repeat(4, minmax(0, 1fr))",
-                },
-                gap: 1.25,
-              }}
-            >
-              {limitEntries.map((entry) => (
+              {wireInstructions && (
                 <Box
-                  key={entry.key}
+                  data-testid="wire-instructions-block"
                   sx={{
-                    p: 1.25,
+                    p: 1.5,
                     border: "1px solid",
                     borderColor: "divider",
-                    borderRadius: 1.25,
-                    bgcolor: "background.paper",
+                    borderRadius: 1.5,
+                    bgcolor: "background.neutral",
                   }}
                 >
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    spacing={1}
+                    sx={{ mb: 0.75 }}
+                  >
+                    <Typography typography="s2" fontWeight={600}>
+                      Wire / ACH transfer instructions
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      data-testid="copy-wire-instructions"
+                      startIcon={
+                        <Iconify
+                          icon={
+                            copiedWire
+                              ? "solar:check-circle-linear"
+                              : "solar:copy-linear"
+                          }
+                          width={14}
+                        />
+                      }
+                      onClick={handleCopyWire}
+                    >
+                      {copiedWire ? "Copied" : "Copy"}
+                    </Button>
+                  </Stack>
                   <Typography
-                    typography="s3"
+                    component="pre"
+                    typography="s2"
                     color="text.secondary"
-                    sx={{ display: "block" }}
+                    sx={{
+                      m: 0,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      fontFamily: "monospace",
+                    }}
                   >
-                    {entry.label}
-                  </Typography>
-                  <Typography
-                    typography="s1"
-                    fontWeight={600}
-                    color="text.primary"
-                    sx={{ ...TABULAR, mt: 0.25 }}
-                  >
-                    {entry.value}
+                    {wireInstructions}
                   </Typography>
                 </Box>
-              ))}
-            </Box>
-          </Stack>
-        )}
-      </Stack>
-    </BillingCard>
+              )}
+            </Stack>
+          )}
+
+          {/* 4. Custom Limits Grid (allowlisted keys only) */}
+          {limitEntries.length > 0 && (
+            <Stack spacing={1.25} data-testid="custom-limits-grid">
+              <Divider />
+              <Typography typography="m3" fontWeight={600} color="text.primary">
+                Custom Organization Limits
+              </Typography>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: {
+                    xs: "repeat(2, minmax(0, 1fr))",
+                    sm: "repeat(3, minmax(0, 1fr))",
+                    md: "repeat(4, minmax(0, 1fr))",
+                  },
+                  gap: 1.25,
+                }}
+              >
+                {limitEntries.map((entry) => (
+                  <Box
+                    key={entry.key}
+                    sx={{
+                      p: 1.25,
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRadius: 1.25,
+                      bgcolor: "background.paper",
+                    }}
+                  >
+                    <Typography
+                      typography="s3"
+                      color="text.secondary"
+                      sx={{ display: "block" }}
+                    >
+                      {entry.label}
+                    </Typography>
+                    <Typography
+                      typography="s1"
+                      fontWeight={600}
+                      color="text.primary"
+                      sx={{ ...TABULAR, mt: 0.25 }}
+                    >
+                      {entry.value}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </Stack>
+          )}
+        </Stack>
+      </BillingCard>
+
+      {/* Contract invoices table sits outside the bordered card per DS layout rules */}
+      {showInvoicesTable && (
+        <Box>
+          <Typography
+            typography="m3"
+            fontWeight={600}
+            color="text.primary"
+            sx={{ mb: 1 }}
+          >
+            Contract Invoices
+          </Typography>
+          <TableContainer
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1.5,
+              bgcolor: "background.paper",
+            }}
+          >
+            <Table
+              size="small"
+              aria-label="Contract invoices"
+              data-testid="custom-contract-invoices-table"
+            >
+              <TableHead>
+                <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
+                  <TableCell>Invoice</TableCell>
+                  <TableCell>PO #</TableCell>
+                  <TableCell>Period</TableCell>
+                  <TableCell align="right">Amount</TableCell>
+                  <TableCell align="right">Status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {recentInvoices.map((inv) => {
+                  const start = formatUtcDate(inv.period_start);
+                  const end = formatUtcDate(inv.period_end);
+                  const period =
+                    start && end
+                      ? `${start} – ${end}`
+                      : inv.period || start || "—";
+                  return (
+                    <TableRow
+                      key={inv.id ?? inv.invoice_number}
+                      hover
+                      sx={{ height: ROW_HEIGHT.default }}
+                    >
+                      <TableCell>
+                        <Typography typography="s1" fontWeight={500}>
+                          {inv.invoice_number || "—"}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <Typography typography="s1" color="text.secondary">
+                          {inv.po_number || "—"}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <Typography typography="s1" color="text.secondary">
+                          {period}
+                        </Typography>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Typography typography="s1" sx={TABULAR}>
+                          {usd(inv.amount_usd ?? inv.amount)}
+                        </Typography>
+                      </TableCell>
+                      <TableCell align="right">
+                        <ContractStatusBadge
+                          status={inv.status}
+                          map={INVOICE_STATUS_META}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
+      )}
+    </Stack>
   );
 }
 

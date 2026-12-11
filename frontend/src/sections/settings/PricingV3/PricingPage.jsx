@@ -725,20 +725,31 @@ export default function PricingPage() {
     data?.custom_contract ?? customBilling?.custom_contract ?? null;
   const customContract =
     rawCustomContract &&
+    rawCustomContract.active === true &&
     rawCustomContract.expired !== true &&
     rawCustomContract.status !== "expired"
       ? rawCustomContract
       : null;
   const scopedCredits =
     data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
+  const hasScopedCredits =
+    Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0;
   const rawPlanChangeLocked =
     data?.planChangeLocked ?? data?.plan_change_locked ?? false;
+  const serverAllowPlanChange =
+    data?.allowPlanChange ?? data?.allow_plan_change;
+  const serverAllowSelfServeAddons =
+    data?.allowSelfServeAddons ?? data?.allow_self_serve_addons;
   const planChangeLocked =
-    customContract?.allow_plan_change === true ? false : rawPlanChangeLocked;
+    rawPlanChangeLocked || serverAllowPlanChange === false;
   const allowSelfServeAddons =
-    customContract?.allow_self_serve_addons === true || !planChangeLocked;
+    !rawPlanChangeLocked && serverAllowSelfServeAddons !== false;
   const planChangeLockedReason =
-    data?.planChangeLockedReason ?? data?.plan_change_locked_reason ?? "";
+    data?.planChangeLockedReason ||
+    data?.plan_change_locked_reason ||
+    (planChangeLocked
+      ? "Plan changes are managed under your custom billing contract."
+      : "");
   const customDetails = data?.customDetails ?? data?.custom_details ?? null;
   const tiers = data?.tiers || [];
   const addons = data?.addons || [];
@@ -760,14 +771,12 @@ export default function PricingPage() {
         sx={{ mb: 3 }}
       />
 
-      {(customContract || scopedCredits) && (
-        <Box mb={3}>
-          <CustomContractAndCreditsCard
-            customContract={customContract}
-            scopedCredits={scopedCredits}
-            compact
-          />
-        </Box>
+      {(customContract || hasScopedCredits) && (
+        <CustomContractAndCreditsCard
+          customContract={customContract}
+          scopedCredits={scopedCredits}
+          compact
+        />
       )}
 
       {planChangeLocked && (
@@ -960,39 +969,39 @@ export default function PricingPage() {
         !isCustomPricing &&
         !planChangeLocked &&
         !customContract && (
-        <Alert
-          severity="success"
-          icon={false}
-          sx={{ mb: 3, "& .MuiAlert-message": { width: 1 } }}
-        >
-          <Stack direction="row" alignItems="center" spacing={2}>
-            <Iconify
-              icon="solar:check-circle-bold"
-              width={24}
-              sx={{ color: "success.main" }}
-            />
-            <Box>
-              <Typography variant="subtitle2" fontWeight={600}>
-                Current: {currentAddon?.display_name || "Pay-as-you-go"}
-                {currentAddon && (
-                  <Chip
-                    label={`${fCurrency(currentAddon.platform_fee_monthly)}/mo`}
-                    size="small"
-                    sx={{ ml: 1 }}
-                  />
-                )}
-              </Typography>
-              {data?.billing_interval && (
-                <Typography variant="caption" color="text.secondary">
-                  Billed {data.billing_interval}
-                  {data?.billing_period_end &&
-                    ` \u00b7 Renews ${data.billing_period_end}`}
+          <Alert
+            severity="success"
+            icon={false}
+            sx={{ mb: 3, "& .MuiAlert-message": { width: 1 } }}
+          >
+            <Stack direction="row" alignItems="center" spacing={2}>
+              <Iconify
+                icon="solar:check-circle-bold"
+                width={24}
+                sx={{ color: "success.main" }}
+              />
+              <Box>
+                <Typography variant="subtitle2" fontWeight={600}>
+                  Current: {currentAddon?.display_name || "Pay-as-you-go"}
+                  {currentAddon && (
+                    <Chip
+                      label={`${fCurrency(currentAddon.platform_fee_monthly)}/mo`}
+                      size="small"
+                      sx={{ ml: 1 }}
+                    />
+                  )}
                 </Typography>
-              )}
-            </Box>
-          </Stack>
-        </Alert>
-      )}
+                {data?.billing_interval && (
+                  <Typography variant="caption" color="text.secondary">
+                    Billed {data.billing_interval}
+                    {data?.billing_period_end &&
+                      ` \u00b7 Renews ${data.billing_period_end}`}
+                  </Typography>
+                )}
+              </Box>
+            </Stack>
+          </Alert>
+        )}
 
       {/* Tiers: Free / PAYG (hidden for custom pricing) */}
       {!isCustomPricing && !planChangeLocked && (

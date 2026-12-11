@@ -10,10 +10,15 @@
 export const PLAN_ALIAS_MAP = Object.freeze({
   free: "developer",
   developer: "developer",
+  payg: "team",
+  startup: "team",
   team: "team",
+  boost: "business",
+  scale: "business",
   business: "business",
   business_security: "business",
   enterprise: "enterprise",
+  custom: "enterprise",
 });
 
 // ── Feature Labels (camelCase key → display label) ──────────────────────

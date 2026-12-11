@@ -32,6 +32,7 @@ vi.mock("src/utils/axios", () => ({
         downgradeToFree: "/usage/v2/downgrade-to-free/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        customBilling: "/usage/custom-billing/",
       },
     },
   },
@@ -39,10 +40,6 @@ vi.mock("src/utils/axios", () => ({
 
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
-}));
-
-vi.mock("../useRawBillingSettings", () => ({
-  useRawBillingSettings: () => ({ data: {}, isLoading: false }),
 }));
 
 vi.mock("../PaymentMethods", () => ({
@@ -109,7 +106,7 @@ const ENTERPRISE_MERCURY_CONTRACT = {
   payment_rail: "mercury_bank_transfer",
   payment_rail_label: "Direct Bank Transfer (Mercury)",
   wire_instructions:
-    "Bank: Choice Financial Group (Mercury)\nRouting: 091311229\nAccount: 2024998811\nMemo: ACME-Q4",
+    "Bank: Example Bank (TEST)\nRouting: 000000001\nAccount: 000000000001\nMemo: ACME-Q4",
   contract_start_date: "2026-10-01",
   contract_end_date: "2027-10-01",
   next_invoice_date: "2027-01-01",
@@ -159,11 +156,17 @@ describe("CustomContractAndCreditsCard", () => {
     );
 
     const card = screen.getByTestId("billing-custom-contract-card");
-    expect(within(card).getByRole("heading", { name: "Startup Plan" })).toBeInTheDocument();
+    expect(
+      within(card).getByRole("heading", { name: "Startup Plan" }),
+    ).toBeInTheDocument();
     expect(within(card).getByText("Active")).toBeInTheDocument();
-    expect(within(card).getByText("Monthly · Startup Program")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Monthly · Startup Program"),
+    ).toBeInTheDocument();
     expect(within(card).getByText("$842.50 / $1,000.00")).toBeInTheDocument();
-    expect(within(card).getByText("Month 1 of 12 · Resets Jan 1")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Month 1 of 12 · Resets Jan 1"),
+    ).toBeInTheDocument();
     expect(within(card).getByText("Observe")).toBeInTheDocument();
     expect(within(card).getByText("Evaluate")).toBeInTheDocument();
     expect(
@@ -201,7 +204,7 @@ describe("CustomContractAndCreditsCard", () => {
 
     // Wire instructions + copy action
     expect(screen.getByTestId("wire-instructions-block")).toHaveTextContent(
-      "Routing: 091311229",
+      "Routing: 000000001",
     );
     await user.click(screen.getByTestId("copy-wire-instructions"));
     expect(writeText).toHaveBeenCalledWith(
@@ -292,16 +295,22 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
     expect(screen.getByTestId("plans-addons")).toBeInTheDocument();
   });
 
-  it("shows Enterprise Custom banner on PricingPage and keeps self-serve Add-ons active when allow_self_serve_addons is true", async () => {
+  it("shows Enterprise Custom banner on PricingPage and keeps self-serve Add-ons active when server sets allow_self_serve_addons=true", async () => {
     mockGet.mockImplementation((url) => {
       if (url === "/usage/v2/plans-and-addons/") {
         return Promise.resolve({
           data: {
             result: {
               current_plan: "enterprise",
-              plan_change_locked: true,
-              plan_change_locked_reason: "Managed by custom enterprise contract.",
-              custom_contract: ENTERPRISE_MERCURY_CONTRACT,
+              plan_change_locked: false,
+              allow_plan_change: false,
+              allow_self_serve_addons: true,
+              plan_change_locked_reason:
+                "Managed by custom enterprise contract.",
+              custom_contract: {
+                ...ENTERPRISE_MERCURY_CONTRACT,
+                status: "active",
+              },
               scoped_credits: { grants: [] },
             },
           },
@@ -318,9 +327,200 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
         name: "You are on Enterprise Custom",
       }),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("pricing-tiers")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("plans-addons")).toBeInTheDocument();
     });
+  });
+
+  it("hides both self-serve plans and add-ons when server returns allow_plan_change=false and allow_self_serve_addons=false", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "enterprise",
+              is_custom_pricing: false,
+              plan_change_locked: false,
+              plan_change_locked_reason: null,
+              allow_plan_change: false,
+              allow_self_serve_addons: false,
+              custom_contract: {
+                ...ENTERPRISE_MERCURY_CONTRACT,
+                status: "active",
+                allow_plan_change: false,
+                allow_self_serve_addons: false,
+              },
+              scoped_credits: { grants: [] },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    expect(
+      await screen.findByTestId("pricing-custom-contract-banner"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("pricing-tiers")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("plans-addons")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Plan changes are managed under your custom billing contract.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps marketplace plan_change_locked locked even if custom_contract.allow_plan_change is true", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "business",
+              is_custom_pricing: false,
+              plan_change_locked: true,
+              plan_change_locked_reason: "Managed by AWS Marketplace.",
+              allow_plan_change: true,
+              allow_self_serve_addons: true,
+              custom_contract: {
+                ...STARTUP_CONTRACT,
+                allow_plan_change: true,
+                allow_self_serve_addons: true,
+              },
+              scoped_credits: { grants: [] },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<PricingPage />);
+
+    expect(
+      await screen.findByText("Managed by AWS Marketplace."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("pricing-tiers")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("plans-addons")).not.toBeInTheDocument();
+  });
+
+  it("rounds 6-decimal scoped-credit balances to 2 decimals, labels gateway_mcp/deployments/sent, and hides non-allowlisted custom_limits", () => {
+    render(
+      <CustomContractAndCreditsCard
+        customContract={{
+          ...ENTERPRISE_MERCURY_CONTRACT,
+          status: "active",
+          custom_limits: {
+            max_gpus: 16,
+            internal_margin_note: "ops-only text",
+          },
+          recent_invoices: [
+            {
+              id: 202,
+              invoice_number: "INV-2026-12",
+              amount_usd: "1234.5678",
+              status: "sent",
+            },
+          ],
+        }}
+        scopedCredits={{
+          total_remaining_usd: 987.654321,
+          total_monthly_usd: 1000,
+          grants: [
+            {
+              id: 1,
+              name: "Startup Plan Monthly Credits",
+              eligible_categories: ["observe", "gateway_mcp", "deployments"],
+              monthly_amount_usd: 1000,
+              remaining_balance_usd: 987.654321,
+            },
+          ],
+        }}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(within(card).getByText("$987.65 / $1,000.00")).toBeInTheDocument();
+    expect(within(card).queryByText(/987\.654321/)).not.toBeInTheDocument();
+    expect(within(card).getByText("Gateway & MCP")).toBeInTheDocument();
+    expect(within(card).getByText("Deployments")).toBeInTheDocument();
+    expect(within(card).getByText("Sent")).toBeInTheDocument();
+    expect(within(card).getByText("$1,234.57")).toBeInTheDocument();
+    expect(within(card).getByText("Max GPUs")).toBeInTheDocument();
+    expect(
+      within(card).queryByText("Internal Margin Note"),
+    ).not.toBeInTheDocument();
+    expect(within(card).queryByText("ops-only text")).not.toBeInTheDocument();
+  });
+
+  it("shows status suffix and hides headline/price for canceled and paused contracts", () => {
+    const { rerender } = render(
+      <CustomContractAndCreditsCard
+        compact
+        customContract={{
+          ...ENTERPRISE_MERCURY_CONTRACT,
+          active: false,
+          status: "canceled",
+          plan_display_name: "Acme Enterprise",
+          contract_price_usd: 60000,
+        }}
+        scopedCredits={null}
+      />,
+    );
+
+    const banner = screen.getByTestId("pricing-custom-contract-banner");
+    expect(
+      within(banner).getByRole("heading", {
+        name: "Acme Enterprise (Canceled)",
+      }),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByText("$60,000.00")).not.toBeInTheDocument();
+
+    rerender(
+      <CustomContractAndCreditsCard
+        compact
+        customContract={{
+          ...ENTERPRISE_MERCURY_CONTRACT,
+          active: false,
+          status: "paused",
+          plan_display_name: "Acme Enterprise",
+          contract_price_usd: 60000,
+        }}
+        scopedCredits={null}
+      />,
+    );
+    expect(
+      within(banner).getByRole("heading", { name: "Acme Enterprise (Paused)" }),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByText("$60,000.00")).not.toBeInTheDocument();
+  });
+
+  it("shows ErrorState when /usage/custom-billing/ fails with 500 on BillingPage", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/billing-overview/") {
+        return Promise.resolve({
+          data: { result: { plan: "team", total: 29, line_items: [] } },
+        });
+      }
+      if (url === "/usage/custom-billing/") {
+        return Promise.reject({ response: { status: 500 } });
+      }
+      if (url === "/usage/v2/notifications/") {
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      }
+      if (url === "/usage/v2/invoices/") {
+        return Promise.resolve({ data: { result: { invoices: [] } } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<BillingPageV2 />);
+    expect(
+      await screen.findByText("Unable to load custom contract details"),
+    ).toBeInTheDocument();
   });
 
   it("never shows an expired contract as Active on CustomContractAndCreditsCard or PricingPage", async () => {

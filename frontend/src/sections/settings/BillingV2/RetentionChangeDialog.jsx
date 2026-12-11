@@ -1,15 +1,10 @@
 /**
  * Settings › Billing › Data retention & log storage — Change dialog.
  *
- * Calls POST /usage/v2/retention/preview/ for a live monthly cost estimate and
- * POST /usage/v2/retention/update/ on save. Never invents dollar estimates when
- * the server hasn't returned them.
- *
- * - Extending a window shows a calm proration note.
- * - Shortening a window warns of the 7-day grace period before deletion and
- *   requires typing CONFIRM before saving.
- * - For Gateway logs, also lets Owner/Admin pick between Off ($0),
- *   Raw gateway logs ($0.50/GB), and Full Observe traces ($1.00/GB).
+ * Calls POST retentionPreview for a live monthly cost estimate and
+ * POST retentionUpdate on save or scheduled-shortening cancellation.
+ * Keeps all money arithmetic in exact decimal helpers (formatUsdCents,
+ * sumMoneyValues) and displays retention and gateway-log costs on separate lines.
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -22,94 +17,48 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Skeleton,
+  FormControl,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
   Stack,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
-  alpha,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { enqueueSnackbar } from "notistack";
+import ContentSkeleton from "src/components/content-skeleton";
 import { ClosableDialog } from "src/components/custom-dialog";
-import axios, { endpoints } from "src/utils/axios";
-import { formatExactMoney } from "src/sections/common/format/money";
-import { BILLING_SETTINGS_QUERY_KEY } from "./useRawBillingSettings";
+import axios from "src/utils/axios";
+import {
+  formatUsdCents,
+  moneySign,
+  sumMoneyValues,
+} from "src/sections/common/format/money";
+import {
+  PLAN_ALLOWED_WINDOWS,
+  PLAN_UPGRADE_WINDOW_HINTS,
+  canonicalDataType,
+  getBillingV2Endpoint,
+  normalizeLogStorageMode,
+  resolveGatewayLogStorageOptions,
+} from "./retentionConstants";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
-const usd = (value) => formatExactMoney(value, { grouping: true });
-
-export const RETENTION_PREVIEW_ENDPOINT = "/usage/v2/retention/preview/";
-export const RETENTION_UPDATE_ENDPOINT = "/usage/v2/retention/update/";
-
-export const GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
-  Object.freeze({
-    key: "off",
-    aliases: Object.freeze(["off"]),
-    label: "Off",
-    rateLabel: "$0",
-    description: "Zero-data-retention passthrough. Aggregate counters only.",
-  }),
-  Object.freeze({
-    key: "raw_050",
-    aliases: Object.freeze(["raw_050", "raw"]),
-    label: "Raw gateway logs",
-    rateLabel: "$0.50/GB",
-    description:
-      "Request and response payloads kept for your selected retention window.",
-  }),
-  Object.freeze({
-    key: "observe_100",
-    aliases: Object.freeze(["observe_100", "indexed"]),
-    label: "Full Observe traces",
-    rateLabel: "$1.00/GB",
-    description:
-      "Promoted to Observe traces, searchable and ready for evaluations.",
-  }),
-]);
-
-function canonicalDataType(dataType) {
-  return dataType === "sim_recordings" ? "simulation_recordings" : dataType;
-}
-
-export function normalizeLogStorageMode(mode) {
-  if (!mode) return "off";
-  const found = GATEWAY_LOG_STORAGE_OPTIONS.find(
-    (opt) => opt.key === mode || opt.aliases.includes(mode),
-  );
-  return found ? found.key : "off";
-}
-
-const PLAN_WINDOW_OPTIONS = Object.freeze({
-  developer: Object.freeze([
-    Object.freeze({ days: 14, label: "14d", enabled: true }),
-  ]),
-  team: Object.freeze([
-    Object.freeze({ days: 30, label: "30d", enabled: true }),
-    Object.freeze({ days: 60, label: "60d", enabled: true }),
-    Object.freeze({ days: 90, label: "90d", enabled: true }),
-    Object.freeze({ days: 180, label: "180d", enabled: false, hint: "Business" }),
-    Object.freeze({ days: 365, label: "365d", enabled: false, hint: "Business" }),
-  ]),
-  business: Object.freeze([
-    Object.freeze({ days: 90, label: "90d", enabled: true }),
-    Object.freeze({ days: 180, label: "180d", enabled: true }),
-    Object.freeze({ days: 365, label: "365d", enabled: true }),
-  ]),
-  enterprise: Object.freeze([
-    Object.freeze({ days: 90, label: "90d", enabled: true }),
-    Object.freeze({ days: 180, label: "180d", enabled: true }),
-    Object.freeze({ days: 365, label: "365d", enabled: true }),
-    Object.freeze({ days: 730, label: "730d", enabled: true }),
-  ]),
-});
+const usd = (value) => formatUsdCents(value, { grouping: true });
 
 function finiteNumber(value) {
   if (value == null || value === "") return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+function absoluteMoneyValue(value) {
+  if (value == null || value === "") return null;
+  return String(value).trim().replace(/^[+-]/, "");
 }
 
 function formatGraceDeletionDate(serverDate) {
@@ -130,22 +79,25 @@ function formatGraceDeletionDate(serverDate) {
 }
 
 function buildWindowOptions(plan, allowedFromServer) {
-  const base = PLAN_WINDOW_OPTIONS[plan] || PLAN_WINDOW_OPTIONS.team;
-  if (!Array.isArray(allowedFromServer) || allowedFromServer.length === 0) {
-    return base;
-  }
-  const allowedSet = new Set(allowedFromServer.map(Number).filter(Number.isFinite));
+  const serverAllowed =
+    Array.isArray(allowedFromServer) && allowedFromServer.length > 0
+      ? allowedFromServer.map(Number).filter(Number.isFinite)
+      : PLAN_ALLOWED_WINDOWS[plan] || PLAN_ALLOWED_WINDOWS.team;
+  const allowedSet = new Set(serverAllowed);
+  const upgradeHints = PLAN_UPGRADE_WINDOW_HINTS[plan] || [];
+  const hintByDays = new Map(upgradeHints.map((h) => [h.days, h.hint]));
+
   const mergedDays = [
-    ...new Set([...base.map((w) => w.days), ...allowedSet]),
+    ...new Set([...allowedSet, ...upgradeHints.map((h) => h.days)]),
   ].sort((a, b) => a - b);
+
   return mergedDays.map((days) => {
-    const preset = base.find((w) => w.days === days);
     const enabled = allowedSet.has(days);
     return {
       days,
       label: `${days}d`,
       enabled,
-      hint: !enabled ? preset?.hint || "Higher plan" : undefined,
+      hint: !enabled ? hintByDays.get(days) || "Higher plan" : undefined,
     };
   });
 }
@@ -154,6 +106,7 @@ export default function RetentionChangeDialog({
   open,
   row,
   plan = "team",
+  gatewayLogStorageModes,
   onClose,
   onSaved,
 }) {
@@ -165,6 +118,12 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
+  const logStorageOptions = resolveGatewayLogStorageOptions(
+    gatewayLogStorageModes,
+  );
+  const allowCustomDays = Boolean(row?.allow_custom_days);
+  const pendingChange =
+    row?.pending_change?.days != null ? row.pending_change : null;
 
   const [selectedDays, setSelectedDays] = useState(currentDays);
   const [selectedLogMode, setSelectedLogMode] = useState(currentLogMode);
@@ -191,7 +150,7 @@ export default function RetentionChangeDialog({
   const isExtending = effectiveSelectedDays > currentDays;
   const confirmRequired = isShortening;
   const confirmValid = !confirmRequired || confirmText.trim() === "CONFIRM";
-  const selectedLogOption = GATEWAY_LOG_STORAGE_OPTIONS.find(
+  const selectedLogOption = logStorageOptions.find(
     (opt) => opt.key === effectiveSelectedLogMode,
   );
 
@@ -226,7 +185,7 @@ export default function RetentionChangeDialog({
       setPreviewError(false);
       return;
     }
-    if (daysChanged && plan !== "enterprise") {
+    if (daysChanged && !allowCustomDays) {
       const allowedOptions = buildWindowOptions(
         plan,
         row?.options ?? row?.allowed_windows,
@@ -246,8 +205,7 @@ export default function RetentionChangeDialog({
     setPreviewLoading(true);
     setPreviewError(false);
 
-    const previewUrl =
-      endpoints?.settings?.v2?.retentionPreview || RETENTION_PREVIEW_ENDPOINT;
+    const previewUrl = getBillingV2Endpoint("retentionPreview");
     const payload = {
       ...(daysChanged
         ? {
@@ -279,6 +237,7 @@ export default function RetentionChangeDialog({
     open,
     row,
     plan,
+    allowCustomDays,
     rowSynced,
     hasChanges,
     daysChanged,
@@ -287,10 +246,15 @@ export default function RetentionChangeDialog({
     effectiveSelectedLogMode,
   ]);
 
+  const invalidateRetentionQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  };
+
   const updateMutation = useMutation({
     mutationFn: () => {
-      const updateUrl =
-        endpoints?.settings?.v2?.retentionUpdate || RETENTION_UPDATE_ENDPOINT;
+      const updateUrl = getBillingV2Endpoint("retentionUpdate");
       return axios.post(updateUrl, {
         ...(daysChanged
           ? {
@@ -305,10 +269,7 @@ export default function RetentionChangeDialog({
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-      queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+      invalidateRetentionQueries();
       const message =
         logModeChanged && !daysChanged
           ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`
@@ -324,54 +285,97 @@ export default function RetentionChangeDialog({
         err?.message ??
         "Could not update retention policy";
       enqueueSnackbar(
-        typeof reason === "string" ? reason : "Could not update retention policy",
+        typeof reason === "string"
+          ? reason
+          : "Could not update retention policy",
         { variant: "error" },
       );
     },
   });
 
-  const busy = updateMutation.isPending;
+  const cancelShorteningMutation = useMutation({
+    mutationFn: () => {
+      const updateUrl = getBillingV2Endpoint("retentionUpdate");
+      return axios.post(updateUrl, {
+        data_type: canonicalDataType(row.data_type),
+        days: currentDays,
+      });
+    },
+    onSuccess: () => {
+      invalidateRetentionQueries();
+      enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
+      onSaved?.();
+      onClose();
+    },
+    onError: (err) => {
+      const reason =
+        err?.response?.data?.result ??
+        err?.result ??
+        err?.message ??
+        "Could not cancel scheduled shortening";
+      enqueueSnackbar(
+        typeof reason === "string"
+          ? reason
+          : "Could not cancel scheduled shortening",
+        { variant: "error" },
+      );
+    },
+  });
+
+  const busy = updateMutation.isPending || cancelShorteningMutation.isPending;
   const retentionPreview =
     preview?.retention && typeof preview.retention === "object"
       ? preview.retention
-      : preview;
+      : daysChanged
+        ? preview
+        : null;
   const logStoragePreview =
     preview?.gateway_log_storage &&
     typeof preview.gateway_log_storage === "object"
       ? preview.gateway_log_storage
+      : !daysChanged && logModeChanged
+        ? preview
+        : null;
+
+  const retentionMonthlyRaw = retentionPreview?.monthly_usd ?? null;
+  const logStorageMonthlyRaw = logStoragePreview?.monthly_usd ?? null;
+  const combinedMonthlyRaw =
+    daysChanged &&
+    logModeChanged &&
+    retentionMonthlyRaw != null &&
+    logStorageMonthlyRaw != null
+      ? sumMoneyValues([retentionMonthlyRaw, logStorageMonthlyRaw])
       : null;
 
-  const retentionMonthlyUsd = finiteNumber(retentionPreview?.monthly_usd);
-  const logStorageMonthlyUsd = finiteNumber(logStoragePreview?.monthly_usd);
-  const previewMonthlyUsd =
-    retentionMonthlyUsd != null && logStorageMonthlyUsd != null
-      ? retentionMonthlyUsd + logStorageMonthlyUsd
-      : (retentionMonthlyUsd ?? logStorageMonthlyUsd);
   const previewExtraGb = finiteNumber(
     retentionPreview?.extra_gb_month ?? retentionPreview?.extra_gb_mo,
   );
-  const previewRate = finiteNumber(
+  const retentionRateRaw =
     retentionPreview?.rate_usd_per_gb_month ??
-      retentionPreview?.rate_usd_per_gb_mo ??
-      logStoragePreview?.usd_per_gb ??
-      row?.extension_usd_per_gb_month ??
-      row?.rate_usd_per_gb_mo,
-  );
-  const previewHeadroom = finiteNumber(retentionPreview?.cap_headroom_usd);
-  const previewCap = finiteNumber(
-    retentionPreview?.hard_cap_usd ?? preview?.hard_cap_usd,
-  );
+    retentionPreview?.rate_usd_per_gb_mo ??
+    row?.extension_usd_per_gb_month ??
+    row?.rate_usd_per_gb_mo ??
+    null;
+  const logStorageRateRaw =
+    logStoragePreview?.usd_per_gb ?? selectedLogOption?.usdPerGb ?? null;
+  const previewHeadroomRaw =
+    retentionPreview?.cap_headroom_usd ?? preview?.cap_headroom_usd ?? null;
+  const previewHeadroomSign =
+    previewHeadroomRaw != null ? moneySign(previewHeadroomRaw) : null;
+  const previewCapRaw =
+    retentionPreview?.hard_cap_usd ?? preview?.hard_cap_usd ?? null;
   const previewCountsTowardMinimum =
     retentionPreview?.counts_toward_minimum ?? preview?.counts_toward_minimum;
-  const estimatedGb30d = finiteNumber(
-    row?.stored_gb ?? row?.estimated_gb_30d,
-  );
+  const estimatedGb30d = finiteNumber(row?.stored_gb ?? row?.estimated_gb_30d);
   const deletionDate = formatGraceDeletionDate(
     retentionPreview?.deletes_on ??
       retentionPreview?.deletion_date ??
       preview?.deletes_on ??
       preview?.deletion_date,
   );
+  const pendingDeletionDate = pendingChange
+    ? formatGraceDeletionDate(pendingChange.effective_on)
+    : null;
 
   return (
     <ClosableDialog
@@ -390,13 +394,44 @@ export default function RetentionChangeDialog({
       </DialogTitle>
       <DialogContent data-testid="retention-change-dialog">
         <Stack spacing={2.5} mt={1}>
+          {pendingChange && (
+            <Alert
+              severity="warning"
+              data-testid="retention-pending-shortening-notice"
+              action={
+                <Button
+                  size="small"
+                  color="inherit"
+                  disabled={busy}
+                  onClick={() => cancelShorteningMutation.mutate()}
+                  data-testid="retention-cancel-shortening-btn"
+                >
+                  Cancel scheduled shortening
+                </Button>
+              }
+            >
+              <Typography typography="s2" fontWeight={600}>
+                Scheduled shortening to {pendingChange.days} days on{" "}
+                {pendingDeletionDate}
+              </Typography>
+              <Typography typography="s3" color="text.secondary">
+                Cancel during the grace window to keep {currentDays} days.
+              </Typography>
+            </Alert>
+          )}
+
           {isGatewayLogs && (
-            <Box>
-              <Typography variant="subtitle2" fontWeight={600} mb={0.5}>
+            <FormControl component="fieldset" fullWidth>
+              <Typography
+                component="legend"
+                typography="s1"
+                fontWeight={600}
+                mb={0.5}
+              >
                 Gateway log storage
               </Typography>
               <Typography
-                variant="caption"
+                typography="s3"
                 color="text.secondary"
                 display="block"
                 mb={1.25}
@@ -404,78 +439,93 @@ export default function RetentionChangeDialog({
                 Choose whether AI Gateway request and response payloads are
                 stored.
               </Typography>
-              <Stack spacing={1} role="group" aria-label="Gateway log storage mode">
-                {GATEWAY_LOG_STORAGE_OPTIONS.map((opt) => {
-                  const selected = selectedLogMode === opt.key;
-                  return (
-                    <Box
-                      key={opt.key}
-                      role="button"
-                      tabIndex={busy ? -1 : 0}
-                      aria-pressed={selected}
-                      data-testid={`gateway-log-option-${opt.key}`}
-                      onClick={() => {
-                        if (!busy) setSelectedLogMode(opt.key);
-                      }}
-                      onKeyDown={(e) => {
-                        if (busy) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedLogMode(opt.key);
-                        }
-                      }}
-                      sx={{
-                        p: 1.5,
-                        borderRadius: "10px",
-                        border: "1px solid",
-                        borderColor: selected ? "primary.main" : "divider",
-                        bgcolor: (theme) =>
-                          selected
-                            ? alpha(
-                                theme.palette.primary.main,
-                                theme.palette.mode === "dark" ? 0.1 : 0.04,
-                              )
+              <RadioGroup
+                aria-label="Gateway log storage mode"
+                value={selectedLogMode}
+                onChange={(e) => {
+                  if (!busy) setSelectedLogMode(e.target.value);
+                }}
+              >
+                <Stack spacing={1}>
+                  {logStorageOptions.map((opt) => {
+                    const selected = selectedLogMode === opt.key;
+                    return (
+                      <Box
+                        key={opt.key}
+                        data-testid={`gateway-log-option-${opt.key}`}
+                        onClick={() => {
+                          if (!busy) setSelectedLogMode(opt.key);
+                        }}
+                        sx={{
+                          px: 1.5,
+                          py: 1.25,
+                          borderRadius: 1.25,
+                          border: "1px solid",
+                          borderColor: selected ? "primary.main" : "divider",
+                          bgcolor: selected
+                            ? "action.selected"
                             : "background.paper",
-                        cursor: busy ? "default" : "pointer",
-                        transition: "border-color 120ms ease",
-                      }}
-                    >
-                      <Stack
-                        direction="row"
-                        alignItems="baseline"
-                        justifyContent="space-between"
-                        spacing={1}
+                          cursor: busy ? "default" : "pointer",
+                          transition: "border-color 120ms ease",
+                        }}
                       >
-                        <Typography variant="body2" fontWeight={600}>
-                          {opt.label}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          fontWeight={600}
-                          sx={TABULAR}
-                        >
-                          {opt.rateLabel}
-                        </Typography>
-                      </Stack>
-                      <Typography variant="caption" color="text.secondary">
-                        {opt.description}
-                        {opt.key !== "off" && estimatedGb30d != null
-                          ? ` · ~${estimatedGb30d.toLocaleString("en-US")} GB/mo (last 30d)`
-                          : ""}
-                      </Typography>
-                    </Box>
-                  );
-                })}
-              </Stack>
-            </Box>
+                        <FormControlLabel
+                          value={opt.key}
+                          disabled={busy}
+                          sx={{
+                            m: 0,
+                            width: "100%",
+                            alignItems: "flex-start",
+                            "& .MuiFormControlLabel-label": { width: "100%" },
+                          }}
+                          control={
+                            <Radio size="small" sx={{ pt: 0.25, pr: 1 }} />
+                          }
+                          label={
+                            <Box sx={{ width: "100%" }}>
+                              <Stack
+                                direction="row"
+                                alignItems="baseline"
+                                justifyContent="space-between"
+                                spacing={1}
+                              >
+                                <Typography typography="s2" fontWeight={600}>
+                                  {opt.label}
+                                </Typography>
+                                <Typography
+                                  typography="s2"
+                                  fontWeight={600}
+                                  sx={TABULAR}
+                                >
+                                  {opt.rateLabel}
+                                </Typography>
+                              </Stack>
+                              <Typography
+                                typography="s3"
+                                color="text.secondary"
+                              >
+                                {opt.description}
+                                {opt.key !== "off" && estimatedGb30d != null
+                                  ? ` · ~${estimatedGb30d.toLocaleString("en-US")} GB/mo (last 30d)`
+                                  : ""}
+                              </Typography>
+                            </Box>
+                          }
+                        />
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              </RadioGroup>
+            </FormControl>
           )}
 
           <Box>
-            <Typography variant="subtitle2" fontWeight={600} mb={0.5}>
+            <Typography typography="s1" fontWeight={600} mb={0.5}>
               Retention window
             </Typography>
             {isDeveloper ? (
-              <Typography variant="body2" color="text.secondary">
+              <Typography typography="s2" color="text.secondary">
                 14 days (fixed on Developer). Upgrade to Team for 30–90 days.
               </Typography>
             ) : (
@@ -512,11 +562,7 @@ export default function RetentionChangeDialog({
                           {opt.days === includedDays ? " (included)" : ""}
                         </span>
                         {!opt.enabled && opt.hint && (
-                          <Typography
-                            variant="caption"
-                            color="text.disabled"
-                            sx={{ fontSize: "0.68rem", lineHeight: 1.1 }}
-                          >
+                          <Typography typography="s3" color="text.disabled">
                             {opt.hint}
                           </Typography>
                         )}
@@ -524,7 +570,7 @@ export default function RetentionChangeDialog({
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
-                {(plan === "enterprise" || row?.allow_custom_days) && (
+                {allowCustomDays && (
                   <Stack spacing={1} mt={1.5}>
                     <TextField
                       size="small"
@@ -533,7 +579,11 @@ export default function RetentionChangeDialog({
                       value={selectedDays}
                       onChange={(e) => {
                         const parsed = Number.parseInt(e.target.value, 10);
-                        if (Number.isFinite(parsed) && parsed >= 90 && parsed <= 3650) {
+                        if (
+                          Number.isFinite(parsed) &&
+                          parsed >= 90 &&
+                          parsed <= 3650
+                        ) {
                           setSelectedDays(parsed);
                           setConfirmText("");
                         }
@@ -553,83 +603,120 @@ export default function RetentionChangeDialog({
             )}
           </Box>
 
-          {/* Live monthly cost preview from /usage/v2/retention/preview/ */}
+          {/* Live monthly cost preview from retentionPreview */}
           {hasChanges && (
             <Box
               data-testid="retention-cost-preview"
               sx={{
                 p: 1.75,
-                borderRadius: "10px",
+                borderRadius: 1.25,
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: "background.neutral",
               }}
             >
               {previewLoading ? (
-                <Stack spacing={0.75}>
-                  <Skeleton variant="text" width="75%" />
-                  <Skeleton variant="text" width="50%" />
-                </Stack>
+                <ContentSkeleton
+                  variant="panel"
+                  label="Loading cost preview"
+                  sx={{ minHeight: 48 }}
+                />
               ) : previewError ? (
-                <Typography variant="caption" color="text.secondary">
+                <Typography typography="s3" color="text.secondary">
                   Live cost preview is unavailable right now.
                 </Typography>
               ) : preview ? (
                 <Stack spacing={0.5}>
-                  <Typography variant="body2" sx={TABULAR}>
-                    {daysChanged ? (
-                      <>
-                        {row?.label} kept {currentDays} → {selectedDays} days
-                        {previewExtraGb != null
-                          ? ` · ~${previewExtraGb.toLocaleString("en-US")} GB extra stored`
-                          : ""}
-                        {previewMonthlyUsd != null ? (
-                          <>
-                            {" · "}
-                            <Box component="span" fontWeight={600}>
-                              ≈ {usd(previewMonthlyUsd)}/mo
-                            </Box>
-                          </>
-                        ) : null}
-                        {previewRate != null
-                          ? ` at ${usd(previewRate)}/GB-mo`
-                          : ""}
-                      </>
-                    ) : (
-                      <>
-                        {selectedLogOption?.label || selectedLogMode}
-                        {selectedLogOption?.rateLabel
+                  {daysChanged && (
+                    <Typography
+                      typography="s2"
+                      sx={TABULAR}
+                      data-testid="retention-preview-line"
+                    >
+                      {row?.label} kept {currentDays} → {selectedDays} days
+                      {previewExtraGb != null
+                        ? ` · ~${previewExtraGb.toLocaleString("en-US")} GB extra stored`
+                        : ""}
+                      {retentionMonthlyRaw != null ? (
+                        <>
+                          {" · "}
+                          <Box component="span" fontWeight={600}>
+                            ≈ {usd(retentionMonthlyRaw)}/mo
+                          </Box>
+                        </>
+                      ) : retentionPreview?.measured === false ? (
+                        " · — (Unmeasured)"
+                      ) : null}
+                      {retentionRateRaw != null &&
+                      finiteNumber(retentionRateRaw) != null
+                        ? ` at ${usd(retentionRateRaw)}/GB-mo`
+                        : ""}
+                    </Typography>
+                  )}
+
+                  {logModeChanged && (
+                    <Typography
+                      typography="s2"
+                      sx={TABULAR}
+                      data-testid="gateway-log-preview-line"
+                    >
+                      {selectedLogOption?.label || selectedLogMode}
+                      {logStorageRateRaw != null &&
+                      finiteNumber(logStorageRateRaw) > 0
+                        ? ` (${usd(logStorageRateRaw)}/GB)`
+                        : selectedLogOption?.rateLabel
                           ? ` (${selectedLogOption.rateLabel})`
                           : ""}
-                        {previewMonthlyUsd != null ? (
-                          <>
-                            {" · "}
-                            <Box component="span" fontWeight={600}>
-                              ≈ {usd(previewMonthlyUsd)}/mo
-                            </Box>
-                          </>
-                        ) : logStoragePreview &&
-                          logStoragePreview.measured === false &&
-                          selectedLogMode !== "off" ? (
-                          " · billed per GB logged"
-                        ) : null}
-                      </>
-                    )}
-                  </Typography>
+                      {logStorageMonthlyRaw != null ? (
+                        <>
+                          {" · "}
+                          <Box component="span" fontWeight={600}>
+                            ≈ {usd(logStorageMonthlyRaw)}/mo
+                          </Box>
+                        </>
+                      ) : logStoragePreview &&
+                        logStoragePreview.measured === false &&
+                        selectedLogMode !== "off" ? (
+                        " · billed per GB logged"
+                      ) : null}
+                    </Typography>
+                  )}
+
+                  {combinedMonthlyRaw != null && (
+                    <Typography
+                      typography="s2"
+                      fontWeight={600}
+                      sx={TABULAR}
+                      data-testid="retention-combined-preview-line"
+                    >
+                      Combined estimate: ≈ {usd(combinedMonthlyRaw)}/mo
+                    </Typography>
+                  )}
+
                   {previewCountsTowardMinimum !== false && (
-                    <Typography variant="caption" color="text.secondary">
+                    <Typography typography="s3" color="text.secondary">
                       Counts toward your monthly usage minimum.
                     </Typography>
                   )}
-                  {previewHeadroom != null && (
+
+                  {previewHeadroomRaw != null && (
                     <Typography
-                      variant="caption"
-                      color="text.secondary"
+                      typography="s3"
+                      color={
+                        previewHeadroomSign < 0
+                          ? "error.main"
+                          : "text.secondary"
+                      }
                       sx={TABULAR}
+                      data-testid="retention-cap-headroom"
                     >
-                      {previewCap != null
-                        ? `Your ${usd(previewCap)} spend cap leaves ${usd(previewHeadroom)} headroom.`
-                        : `Leaves ${usd(previewHeadroom)} headroom under your spend cap.`}
+                      {previewHeadroomSign < 0
+                        ? previewCapRaw != null
+                          ? `This exceeds your ${usd(previewCapRaw)} spend cap by ${usd(absoluteMoneyValue(previewHeadroomRaw))}.`
+                          : `This exceeds your spend cap by ${usd(absoluteMoneyValue(previewHeadroomRaw))}.`
+                        : previewCapRaw != null
+                          ? `Your ${usd(previewCapRaw)} spend cap leaves ${usd(previewHeadroomRaw)} headroom.`
+                          : `Leaves ${usd(previewHeadroomRaw)} headroom under your spend cap.`}
                     </Typography>
                   )}
                 </Stack>
@@ -638,7 +725,7 @@ export default function RetentionChangeDialog({
           )}
 
           {isExtending && (
-            <Typography variant="body2" color="text.secondary">
+            <Typography typography="s2" color="text.secondary">
               Starts today. Billed monthly on the extra GB kept, prorated by
               day.
             </Typography>
@@ -647,10 +734,10 @@ export default function RetentionChangeDialog({
           {isShortening && (
             <Stack spacing={1.5}>
               <Alert severity="warning" data-testid="retention-shorten-warning">
-                <Typography variant="subtitle2" fontWeight={600}>
+                <Typography typography="s1" fontWeight={600}>
                   7-day grace window before deletion
                 </Typography>
-                <Typography variant="body2" mt={0.25}>
+                <Typography typography="s2" mt={0.25}>
                   {row?.label || "Data"} older than {selectedDays} days will be
                   deleted on {deletionDate}. You can cancel during the 7-day
                   grace window; after that, deletion cannot be undone.
@@ -680,7 +767,9 @@ export default function RetentionChangeDialog({
           color={isShortening ? "error" : "primary"}
           onClick={() => updateMutation.mutate()}
           loading={busy}
-          disabled={!hasChanges || !confirmValid || (isDeveloper && !isGatewayLogs)}
+          disabled={
+            !hasChanges || !confirmValid || (isDeveloper && !isGatewayLogs)
+          }
           data-testid="retention-save-btn"
         >
           Save
@@ -699,8 +788,14 @@ RetentionChangeDialog.propTypes = {
     included_days: PropTypes.number,
     options: PropTypes.arrayOf(PropTypes.number),
     allowed_windows: PropTypes.arrayOf(PropTypes.number),
-    extension_usd_per_gb_month: PropTypes.number,
-    rate_usd_per_gb_mo: PropTypes.number,
+    extension_usd_per_gb_month: PropTypes.oneOfType([
+      PropTypes.number,
+      PropTypes.string,
+    ]),
+    rate_usd_per_gb_mo: PropTypes.oneOfType([
+      PropTypes.number,
+      PropTypes.string,
+    ]),
     gateway_log_storage_mode: PropTypes.string,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
@@ -710,6 +805,9 @@ RetentionChangeDialog.propTypes = {
     allow_custom_days: PropTypes.bool,
   }),
   plan: PropTypes.string,
+  gatewayLogStorageModes: PropTypes.arrayOf(
+    PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
+  ),
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func,
 };

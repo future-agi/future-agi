@@ -9,6 +9,7 @@
  */
 
 import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import { useState } from "react";
 import PropTypes from "prop-types";
@@ -439,7 +440,11 @@ export default function BillingPageV2() {
     select: (res) => res.data?.result?.banners || [],
   });
 
-  const { data: customBilling } = useCustomBillingSummary(
+  const {
+    data: customBilling,
+    isError: customBillingError,
+    refetch: refetchCustomBilling,
+  } = useCustomBillingSummary(
     Boolean(
       !isLoading &&
         !billingData?.custom_contract &&
@@ -463,6 +468,10 @@ export default function BillingPageV2() {
     billingData?.custom_contract ?? customBilling?.custom_contract ?? null;
   const scopedCredits =
     billingData?.scoped_credits ?? customBilling?.scoped_credits ?? null;
+  const hasCustomContractOrCredits = Boolean(
+    (customContract && customContract.plan_display_name) ||
+      (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
+  );
 
   return (
     <Box>
@@ -520,14 +529,22 @@ export default function BillingPageV2() {
       )}
 
       {/* Custom contract & category-scoped monthly credits */}
-      {(customContract || scopedCredits) && (
+      {hasCustomContractOrCredits ? (
         <Box mb={3}>
           <CustomContractAndCreditsCard
             customContract={customContract}
             scopedCredits={scopedCredits}
           />
         </Box>
-      )}
+      ) : customBillingError ? (
+        <Box mb={3}>
+          <ErrorState
+            title="Unable to load custom contract details"
+            detail="Retry to refresh your contract and scoped credits."
+            onRetry={() => refetchCustomBilling()}
+          />
+        </Box>
+      ) : null}
 
       {/* Current period cost breakdown */}
       <CurrentPeriodSummary data={billingData} />
