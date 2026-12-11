@@ -85,7 +85,8 @@ READS_WITH_SIDE_EFFECTS = frozenset(
 # outside the platform): run_dataset_evals, create_experiment and
 # create_optimization_run are held like other writes. GeneratedAPITool also
 # refuses the tier to any openWorldHint tool, whatever this list says. A call
-# that sets one of the tool's HELD_WHEN_SET arguments is held all the same.
+# that sets one of the tool's HELD_WHEN_SET arguments, or carries an http or
+# https URL under one of its HELD_WHEN_URL arguments, is held all the same.
 IN_WORKSPACE_WRITES = frozenset(
     {
         # build-dataset
@@ -118,6 +119,17 @@ HELD_WHEN_SET: dict[str, tuple[str, ...]] = {
     "configure_dataset_evaluation": ("run",),
 }
 
+# Tools in IN_WORKSPACE_WRITES whose server fetches http and https URLs it is
+# given: add_dataset_rows downloads an image, audio or document cell value
+# that is such a URL into storage, from whichever host it names. The argument
+# names under which any string that is, as a whole, an http or https URL (at
+# any depth of lists and object values) makes the call hold after stored
+# content was read. Text that only mentions a URL, data: URIs and other
+# values keep the tier (ee.falcon_ai.tool_guard.changes_data).
+HELD_WHEN_URL: dict[str, tuple[str, ...]] = {
+    "add_dataset_rows": ("rows",),
+}
+
 
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
@@ -146,6 +158,7 @@ class GeneratedAPITool(BaseTool):
         )
         # Arguments that make one call of a tool in that tier hold anyway.
         self.held_when_set = HELD_WHEN_SET.get(generated.name, ())
+        self.held_when_url = HELD_WHEN_URL.get(generated.name, ())
 
     @property
     def input_schema(self) -> dict:

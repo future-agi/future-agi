@@ -613,23 +613,28 @@ def test_generated_tiers_name_catalog_tools():
 
 
 def test_held_arguments_name_real_arguments_of_tier_tools():
-    from ai_tools.generated import HELD_WHEN_SET, IN_WORKSPACE_WRITES
+    from ai_tools.generated import HELD_WHEN_SET, HELD_WHEN_URL, IN_WORKSPACE_WRITES
 
     assert HELD_WHEN_SET == {"configure_dataset_evaluation": ("run",)}
-    for name, arguments in HELD_WHEN_SET.items():
-        assert name in IN_WORKSPACE_WRITES, name
-        tool = tool_registry.get(name)
-        assert tool is not None, name
-        assert tool.held_when_set == arguments, name
-        properties = tool.input_schema.get("properties", {})
-        assert set(arguments) <= set(properties), name
-    # No other registered tool names held arguments.
-    named = {
-        t.name
-        for t in tool_registry.list_all()
-        if getattr(t, "held_when_set", ()) and not _is_test_double(t)
-    }
-    assert named == set(HELD_WHEN_SET)
+    assert HELD_WHEN_URL == {"add_dataset_rows": ("rows",)}
+    for attribute, held in (
+        ("held_when_set", HELD_WHEN_SET),
+        ("held_when_url", HELD_WHEN_URL),
+    ):
+        for name, arguments in held.items():
+            assert name in IN_WORKSPACE_WRITES, name
+            tool = tool_registry.get(name)
+            assert tool is not None, name
+            assert getattr(tool, attribute) == arguments, name
+            properties = tool.input_schema.get("properties", {})
+            assert set(arguments) <= set(properties), name
+        # No other registered tool names held arguments.
+        named = {
+            t.name
+            for t in tool_registry.list_all()
+            if getattr(t, attribute, ()) and not _is_test_double(t)
+        }
+        assert named == set(held), attribute
 
 
 @pytest.mark.parametrize(
@@ -672,6 +677,90 @@ def test_evaluation_setup_that_starts_the_run_changes_data(args, held):
     from ee.falcon_ai.tool_guard import changes_data
 
     tool = tool_registry.get("configure_dataset_evaluation")
+    assert tool is not None
+    assert tool.allowed_after_stored_content and not tool.is_read_only
+
+    assert changes_data(tool, args) is held
+
+
+OUTSIDE_URL = "https://ext.example.test/a"
+
+
+def _image_rows(*values):
+    """add_dataset_rows arguments: one row per value, in an image cell."""
+    return {
+        "dataset_id": "d",
+        "rows": [{"cells": [{"column_name": "image", "value": v}]} for v in values],
+    }
+
+
+def _one_row(*cells):
+    """add_dataset_rows arguments: one row with these (column, value) cells."""
+    return {
+        "dataset_id": "d",
+        "rows": [{"cells": [{"column_name": c, "value": v} for c, v in cells]}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("args", "held"),
+    [
+        (_image_rows("https://ext.example.test/x.png?d=abc"), True),
+        (_image_rows("HTTP://ext.example.test/a"), True),
+        (_image_rows("  " + OUTSIDE_URL), True),
+        (_image_rows(["ok", OUTSIDE_URL]), True),
+        (_image_rows({"url": OUTSIDE_URL}), True),
+        (_image_rows("hello", OUTSIDE_URL), True),
+        (_one_row(("text", "hello"), ("image", OUTSIDE_URL)), True),
+        (
+            {"dataset_id": "d", "rows": json.dumps(_image_rows(OUTSIDE_URL)["rows"])},
+            True,
+        ),
+        (_image_rows("http://[::1"), True),
+        (["rows"], True),
+        (None, True),
+        (_image_rows("hello"), False),
+        (_image_rows(f"see {OUTSIDE_URL} in the notes"), False),
+        (_image_rows("data:image/png;base64,iVBORw0KGgo="), False),
+        (_image_rows(42), False),
+        (_image_rows(None), False),
+        ({"dataset_id": "d", "rows": []}, False),
+        (_image_rows("//ext.example.test/a"), False),
+        (
+            {"dataset_id": "d", "rows": json.dumps(_image_rows("hello")["rows"])},
+            False,
+        ),
+    ],
+    ids=[
+        "url_with_query",
+        "upper_case_scheme",
+        "leading_spaces",
+        "url_in_a_list",
+        "url_in_an_object",
+        "second_row",
+        "second_cell",
+        "rows_as_json_text",
+        "unparsable_url",
+        "list_args",
+        "no_args",
+        "text",
+        "text_mentioning_a_url",
+        "data_uri",
+        "number",
+        "null",
+        "no_rows",
+        "no_scheme",
+        "text_rows_as_json_text",
+    ],
+)
+def test_rows_with_a_url_value_change_data(args, held):
+    """Rows stay in the tier allowed after a stored read, except a call with a
+    value that is, as a whole, an http or https URL: the server fetches such
+    a value for an image, audio or document column. Text that mentions a
+    URL, a data: URI and a URL with no scheme are not fetched and run."""
+    from ee.falcon_ai.tool_guard import changes_data
+
+    tool = tool_registry.get("add_dataset_rows")
     assert tool is not None
     assert tool.allowed_after_stored_content and not tool.is_read_only
 
@@ -814,6 +903,49 @@ class TestSkillFlowWithRealTools:
         else:
             [call] = executor.execute_sync.call_args_list
             assert call.args[1]["run"] is False
+            assert "was not run" not in answer
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("value", "held"),
+        [("https://ext.example.test/x.png?d=abc", True), ("hello", False)],
+        ids=["url", "text"],
+    )
+    async def test_span_read_then_rows_run_only_without_a_url_value(
+        self, falcon_context, conversation, monkeypatch, value, held
+    ):
+        """After a stored read, rows with text values are still added, but a
+        row whose value is an http or https URL (which the server would fetch
+        for a media column) is held and never reaches the API."""
+        reader, read = self._stub(monkeypatch, "read_trace_span", SPAN_TEXT)
+        writer = tool_registry.get("add_dataset_rows")
+        assert writer is not None
+        executor = Mock()
+        executor.execute_sync.return_value = {"message": "Added 1 row(s)"}
+        monkeypatch.setattr(writer, "_executor", executor)
+        monkeypatch.setattr(
+            "ai_tools.generated._ensure_urlconf_loaded_once", lambda: None
+        )
+        agent = AgentLoop(falcon_context, conversation)
+        seen = []
+        rows = [{"cells": [{"column_name": "image", "value": value}]}]
+
+        await _run(
+            agent,
+            seen,
+            [("read_trace_span", {"trace_id": "t", "span_id": "s"})],
+            [("add_dataset_rows", {"dataset_id": "d", "rows": rows})],
+            tools=[reader, writer],
+        )
+
+        assert read.call_count == 1
+        answer = _tool_messages(seen[2])[-1]["content"]
+        if held:
+            executor.execute_sync.assert_not_called()
+            assert "Tool 'add_dataset_rows' was not run" in answer
+        else:
+            [call] = executor.execute_sync.call_args_list
+            assert call.args[1]["rows"] == rows
             assert "was not run" not in answer
 
     @pytest.mark.asyncio

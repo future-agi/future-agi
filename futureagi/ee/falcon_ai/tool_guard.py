@@ -15,7 +15,9 @@ end users of the customer's own application. These rules follow:
    only create or update data inside the caller's own workspace (marked
    ``allowed_after_stored_content``). A call to such a tool that sets one of
    its ``held_when_set`` arguments (an evaluation setup that also starts the
-   run) is held like any other change. There is no in-chat
+   run), or carries an http or https URL under one of its ``held_when_url``
+   arguments (rows whose media cells the server would fetch), is held like
+   any other change. There is no in-chat
    approval step yet, so the model is told to describe the change and ask the
    user to send the request again in a new message; the next turn starts
    without stored content and the tool runs as usual, unless something in
@@ -56,14 +58,16 @@ end users of the customer's own application. These rules follow:
    in every later turn (``summary_read_stored_content``).
 
 Tools declare themselves through ``is_read_only``, ``returns_stored_content``,
-``allowed_after_stored_content`` and ``held_when_set`` (see
-``ai_tools.base.BaseTool``).
+``allowed_after_stored_content``, ``held_when_set`` and ``held_when_url``
+(see ``ai_tools.base.BaseTool``).
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from ee.agenthub.untrusted_content import data_block, neutralize
 
@@ -183,17 +187,23 @@ def changes_data(tool: Any, args: Any = None) -> bool:
 
     ``args`` are the call's arguments. A read-only tool never counts. A tool
     not marked ``allowed_after_stored_content`` always counts. A tool marked
-    so counts only for a call that sets one of its ``held_when_set``
-    arguments: present with any value other than None or False ("false", 0
-    and "" count as set). Arguments that are not an object cannot be checked,
-    so for such a tool they count too.
+    so counts only for a call that:
+
+    - sets one of its ``held_when_set`` arguments: present with any value
+      other than None or False ("false", 0 and "" count as set); or
+    - carries, under one of its ``held_when_url`` arguments, a string that is
+      as a whole an http or https URL (``_carries_a_url``).
+
+    Arguments that are not an object cannot be checked, so for a tool with
+    either list they count too.
     """
     if getattr(tool, "is_read_only", False):
         return False
     if not getattr(tool, "allowed_after_stored_content", False):
         return True
     held_when_set = tuple(getattr(tool, "held_when_set", ()) or ())
-    if not held_when_set:
+    held_when_url = tuple(getattr(tool, "held_when_url", ()) or ())
+    if not held_when_set and not held_when_url:
         return False
     if not isinstance(args, dict):
         return True
@@ -201,6 +211,41 @@ def changes_data(tool: Any, args: Any = None) -> bool:
         value = args.get(name)
         if value is not None and value is not False:
             return True
+    return any(_carries_a_url(args.get(name)) for name in held_when_url)
+
+
+def _carries_a_url(value: Any) -> bool:
+    """Whether ``value`` holds a string that is, as a whole, an http or https
+    URL, at any depth of lists and object values.
+
+    Each string is stripped and parsed with ``urlparse``, as the server does
+    before it fetches (tfc.utils.storage); one it cannot parse counts. Text
+    that only mentions a URL, a data: URI and a URL with no scheme do not
+    count. ``value`` itself, when it is a string that reads as JSON, is also
+    read as that JSON: the tool parses such a string for an argument that
+    expects a list or object (ai_tools.generated.GeneratedAPITool).
+    """
+    stack: list[Any] = [value]
+    if isinstance(value, str) and value.strip().startswith(("[", "{")):
+        try:
+            stack.append(json.loads(value.strip()))
+        except ValueError:
+            pass
+        except RecursionError:
+            return True
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str):
+            try:
+                scheme = urlparse(item.strip()).scheme.lower()
+            except ValueError:
+                return True
+            if scheme in ("http", "https"):
+                return True
     return False
 
 

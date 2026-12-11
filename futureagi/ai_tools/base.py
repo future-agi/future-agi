@@ -219,10 +219,15 @@ class BaseTool(ABC):
     #   evaluation run). A call that sets any of them to a value other than
     #   None or False is held like any other change after stored content was
     #   read (ee.falcon_ai.tool_guard.changes_data).
+    # held_when_url: for a tool in that tier, the argument names under which
+    #   the server fetches http and https URLs it is given (add_dataset_rows'
+    #   media cells). A call with any string there that is, as a whole, such a
+    #   URL is held the same way.
     is_read_only: bool = False
     returns_stored_content: bool = True
     allowed_after_stored_content: bool = False
     held_when_set: tuple[str, ...] = ()
+    held_when_url: tuple[str, ...] = ()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
