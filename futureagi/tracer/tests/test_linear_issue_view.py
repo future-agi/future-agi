@@ -740,9 +740,7 @@ def test_a_support_session_cannot_list_linear_teams(user, organization, workspac
 
 @pytest.mark.django_db
 @pytest.mark.usefixtures("_error_feed_entitled")
-def test_a_support_session_cannot_create_a_linear_issue(
-    user, organization, workspace
-):
+def test_a_support_session_cannot_create_a_linear_issue(user, organization, workspace):
     _linear_connection(organization, workspace, user, TOKEN_A)
     cluster = _feed_cluster(organization, workspace, "E-SUPPORT")
     url = f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/"
