@@ -30,6 +30,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // defaultBaseURL is the TwelveLabs REST API root. Override via provider config.
@@ -92,9 +93,12 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		id:      id,
 		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  cfg.APIKey,
+		// A redirect is not followed: it would carry the x-api-key header to
+		// whatever host the upstream names.
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			Timeout:       timeout,
+			CheckRedirect: netguard.RefuseRedirect,
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 		headers:   cfg.Headers,

@@ -40,6 +40,13 @@ type analyzeResponse struct {
 // chat completion request. It extracts a video URL (or asset id) and the text
 // prompt from the messages.
 func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest, error) {
+	// Pegasus cannot call tools. A request that declares tools or a
+	// tool_choice is refused before any upstream work, as the other providers
+	// refuse tool settings they cannot carry, rather than answered without them.
+	if len(req.Tools) > 0 || len(req.ToolChoice) > 0 {
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolsUnsupported)
+	}
+
 	model := resolveModelName(req.Model)
 	if model == "" || !strings.HasPrefix(model, "pegasus") {
 		model = defaultPegasusModel
@@ -265,6 +272,21 @@ func resolveModelName(model string) string {
 	return model
 }
 
+// msgToolsUnsupported is the refusal for a request that carries tools or a
+// tool_choice. It names no request content.
+const msgToolsUnsupported = "twelvelabs cannot call tools; send the request without tools and tool_choice"
+
+// maxErrorMessage bounds the upstream text an error passes on.
+const maxErrorMessage = 500
+
+// truncateMessage cuts s to maxErrorMessage bytes, marking the cut.
+func truncateMessage(s string) string {
+	if len(s) > maxErrorMessage {
+		return s[:maxErrorMessage] + "..."
+	}
+	return s
+}
+
 // parseError maps a TwelveLabs error envelope to an APIError. The envelope is
 // {"code": "...", "message": "..."}.
 func parseError(status int, body []byte) *models.APIError {
@@ -273,6 +295,7 @@ func parseError(status int, body []byte) *models.APIError {
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Message != "" {
+		errResp.Message = truncateMessage(errResp.Message)
 		switch {
 		case status == http.StatusUnauthorized:
 			return models.ErrUnauthorized("twelvelabs: " + errResp.Message)
@@ -289,9 +312,6 @@ func parseError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := truncateMessage(string(body))
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("twelvelabs error (HTTP %d): %s", status, msg))
 }
