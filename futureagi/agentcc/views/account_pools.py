@@ -112,7 +112,7 @@ def _forward_gateway(
 ):
     try:
         client = gateway_client.get_gateway_client()
-        return client.account_pools_request(
+        gw_status, body = client.account_pools_request(
             method,
             path,
             headers=_proxy_headers(*caller),
@@ -120,8 +120,24 @@ def _forward_gateway(
             json_body=json_body,
             timeout=timeout,
         )
+        if gw_status == status.HTTP_401_UNAUTHORIZED:
+            return (
+                status.HTTP_502_BAD_GATEWAY,
+                {
+                    "error": {
+                        "code": "gateway_auth_error",
+                        "message": "Gateway rejected internal authentication for Connected Accounts.",
+                    }
+                },
+            )
+        return gw_status, body
     except GatewayClientError as exc:
-        return exc.status_code, {"error": {"code": exc.error_code, "message": str(exc)}}
+        err_status = (
+            status.HTTP_502_BAD_GATEWAY
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED
+            else exc.status_code
+        )
+        return err_status, {"error": {"code": exc.error_code, "message": str(exc)}}
 
 
 class AccountPoolsCollectionView(APIView):
@@ -145,15 +161,23 @@ class AccountPoolsCollectionView(APIView):
                     org_id, caller_user_id=user_id, role=role
                 )
                 if persisted:
-                    try:
-                        rehydrate_org_accounts_to_gateway(
-                            gateway_client.get_gateway_client(),
-                            org_id,
-                            _proxy_headers(*caller),
-                        )
-                    except (GatewayClientError, OSError):
-                        logger.warning("account_pool_rehydrate_error", org_id=org_id)
-                    return Response({"accounts": persisted, "rehydrated": True})
+                    if role in ("admin", "owner"):
+                        try:
+                            rehydrate_org_accounts_to_gateway(
+                                gateway_client.get_gateway_client(),
+                                org_id,
+                                _proxy_headers(*caller),
+                            )
+                        except (GatewayClientError, OSError):
+                            logger.warning(
+                                "account_pool_rehydrate_error", org_id=org_id
+                            )
+                    return Response(
+                        {
+                            "accounts": persisted,
+                            "rehydrated": role in ("admin", "owner"),
+                        }
+                    )
             return Response(body, status=gw_status)
         return Response(
             {
@@ -182,7 +206,7 @@ class AccountPoolsCollectionView(APIView):
             )
         payload = dict(data)
         payload["auth_type"] = str(data.get("auth_type") or "oauth").strip().lower()
-        payload.setdefault("owner_user_id", user_id)
+        payload["owner_user_id"] = user_id
         if str(payload.get("provider") or "").lower() in ("codex", "openai-codex"):
             payload["provider"] = "openai-codex"
             payload.setdefault("oauth_provider", "openai-codex")
@@ -260,7 +284,9 @@ class AccountPoolsDetailView(APIView):
             "DELETE", f"/-/account-pools/{account_id}", caller
         )
         if 200 <= gw_status < 300 or gw_status == status.HTTP_404_NOT_FOUND:
-            soft_delete_persisted_account(caller[0], account_id)
+            soft_delete_persisted_account(
+                caller[0], account_id, caller_user_id=caller[1], role=caller[2]
+            )
         return Response(body or {}, status=gw_status)
 
 
