@@ -38,6 +38,7 @@ def _lookup_gateway_byok_key(
     try:
         from django.core.exceptions import ImproperlyConfigured
         from django.db import DatabaseError
+
         from model_hub.services.gateway_provider_keys import (
             lookup_gateway_provider_credential,
         )

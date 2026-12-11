@@ -75,9 +75,9 @@ def _lookup_org_byok_key(
     try:
         from django.core.exceptions import ImproperlyConfigured
         from django.db import DatabaseError
-        from model_hub.utils.model_endpoints import refuse_platform_values
 
         from model_hub.models.api_key import ApiKey
+        from model_hub.utils.model_endpoints import refuse_platform_values
     except ImportError:
         return None
 
