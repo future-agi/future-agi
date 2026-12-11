@@ -414,7 +414,9 @@ def test_a_reset_notice_closes_only_the_sockets_of_the_ended_sign_ins(monkeypatc
         control, old = sockets
         try:
             await sync_to_async(reset_password)(member)
-            # The member signs in again before the notice arrives.
+            # The member signs in again, with the new password, before the
+            # notice arrives.
+            await sync_to_async(member.refresh_from_db)()
             fresh = await open_simulation_socket(member, org, test_id)
             sockets.append(fresh)
             assert held

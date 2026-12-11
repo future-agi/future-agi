@@ -18,6 +18,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 
 from accounts.models.user import User
+from saml2_auth.tests.conftest import seat
 from saml2_auth.tests.test_config import _as_org_owner
 from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     SIGN_IN_ENDED_CLOSE_CODE,
@@ -73,6 +74,8 @@ def test_ending_saml_sign_ins_closes_their_open_sockets(
     make_saml_token,
 ):
     org, member = saml_tenants.org_a, saml_tenants.a2
+    # A member with no workspace seat is refused at connect.
+    seat(member, saml_tenants.workspace_a)
     _row, saml_token = make_saml_token(member, org, idp_a)
 
     async def run():
@@ -95,6 +98,7 @@ def test_ending_saml_sign_ins_closes_their_open_sockets(
 @pytest.mark.parametrize("event", ["idp-edit", "idp-removal", "revoke-command"])
 def test_a_saml_sign_in_ended_during_the_handshake_closes_the_socket_at_connect(
     event,
+    saml_tenants,
     idp_a,
     make_saml_token,
 ):
@@ -102,6 +106,8 @@ def test_a_saml_sign_in_ended_during_the_handshake_closes_the_socket_at_connect(
     # The organization's owner and one of its members, from the shared setup.
     owner = User.objects.get(email="a1@saml-a.test")
     member = User.objects.get(email="a2@saml-a.test")
+    # A member with no workspace seat is refused at connect.
+    seat(member, saml_tenants.workspace_a)
     _row, saml_token = make_saml_token(member, org, idp_a)
 
     async def run():
