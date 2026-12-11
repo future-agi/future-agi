@@ -1568,7 +1568,7 @@ class TestOneAgentPerRepository:
         _no_values(json.dumps(other_values.payload))
 
     def test_environment_created_repository_agent_does_not_require_found_check(
-        self, client, user, workspace, gates
+        self, auth_client, client, user, workspace, gates
     ):
         from simulate.services.agent_connect import found_check_required
 
@@ -1600,11 +1600,10 @@ class TestOneAgentPerRepository:
             check["name"] != "found_check" for check in preflight.json()["checks"]
         )
 
-        confirm = client.post(
+        confirm = auth_client.post(
             f"/simulate/agent-definitions/{definition.id}/found-check/",
             {},
             format="json",
-            **headers,
         )
         assert confirm.status_code == 200, confirm.content
 
@@ -1615,7 +1614,7 @@ class TestOneAgentPerRepository:
 
     @pytest.mark.parametrize("soft_deleted", [False, True])
     def test_preexisting_env_created_agent_without_found_checked_at_recovers(
-        self, client, user, workspace, gates, soft_deleted
+        self, auth_client, client, user, workspace, gates, soft_deleted
     ):
         from simulate.services.agent_connect import found_check_required
 
@@ -1654,11 +1653,10 @@ class TestOneAgentPerRepository:
         )
 
         # Even if a stale tab posts to found-check/, it must not 409 reading_not_finished.
-        confirm = client.post(
+        confirm = auth_client.post(
             f"/simulate/agent-definitions/{definition.id}/found-check/",
             {},
             format="json",
-            **headers,
         )
         assert confirm.status_code == 200, confirm.content
         definition.refresh_from_db()

@@ -2,6 +2,7 @@
 the one picked, and confirm what its first reading found."""
 
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -31,6 +32,7 @@ from simulate.serializers.response.agent_definition import (
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
+from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
     ProductionProjectConflict,
@@ -44,6 +46,8 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import reads_every_workspace, withholds_workspace_rows
 
 
 class _ConnectView(APIView):
@@ -70,12 +74,34 @@ class _ConnectView(APIView):
 
     @staticmethod
     def _scope(request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
+        """The organization and workspace the request resolved for the caller;
+        never the ones stored on the account."""
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            raise HostedHarnessError(
+                "organization_not_found", "Organization not found", status_code=404
+            )
+        workspace = request_workspace(request)
+        workspace_org_id = getattr(workspace, "organization_id", None)
+        if (
+            workspace is not None
+            and workspace_org_id is not None
+            and workspace_org_id != organization.id
+        ):
+            raise PermissionDenied("Access denied to this workspace")
+        return organization, workspace
+
+    @staticmethod
+    def _has_no_workspace_access(request, workspace) -> bool:
+        return withholds_workspace_rows(request) or (
+            workspace is None and not reads_every_workspace(request)
         )
-        workspace = getattr(request, "workspace", None) or getattr(
-            request.user, "workspace", None
-        )
+
+    @classmethod
+    def _write_scope(cls, request):
+        organization, workspace = cls._scope(request)
+        if cls._has_no_workspace_access(request, workspace):
+            raise PermissionDenied("Access denied to this workspace")
         return organization, workspace
 
 
@@ -145,7 +171,7 @@ class AgentScanView(_ConnectView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
-        organization, workspace = self._scope(request)
+        organization, workspace = self._write_scope(request)
         scan = agent_connect.start_scan(
             organization=organization,
             workspace=workspace,
@@ -199,7 +225,7 @@ class AgentConnectView(_ConnectView):
         from simulate.services.harness_agent_versions import staged_credential_files
         from simulate.services.harness_credentials import request_scope
 
-        organization, workspace = self._scope(request)
+        organization, workspace = self._write_scope(request)
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
@@ -253,6 +279,9 @@ class ConnectedAgentView(_ConnectView):
         )
 
         organization, workspace = self._scope(request)
+        if self._has_no_workspace_access(request, workspace):
+            empty = {"agent_id": None, "agent_name": None, "secret_refs": {}}
+            return Response(ConnectedAgentResponseSerializer(empty).data)
         query = request.validated_query_data
         config = {
             "assistant_id": query.get("assistant_id") or "",
@@ -317,10 +346,13 @@ class AgentFoundCheckView(_ConnectView):
         },
     )
     def post(self, request, agent_id, *args, **kwargs):
-        organization, _workspace = self._scope(request)
-        agent = AgentDefinition.objects.filter(
+        organization, workspace = self._write_scope(request)
+        agents = AgentDefinition.no_workspace_objects.filter(
             id=agent_id, organization=organization, deleted=False
-        ).first()
+        )
+        if workspace is not None:
+            agents = agents.filter(workspace_scope_q(AgentDefinition, workspace))
+        agent = agents.first()
         if agent is None:
             raise HostedHarnessError(
                 "agent_not_found", "Agent definition not found", status_code=404
