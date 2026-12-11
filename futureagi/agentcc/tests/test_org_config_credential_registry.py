@@ -1388,6 +1388,18 @@ def test_placeholder_is_kept_only_while_the_target_is_unchanged(
         assert _at(restored, place) == credential
 
 
+def test_every_target_of_the_registry_has_a_case_of_its_own():
+    # A target removed from the registry, or added to it, changes this list
+    # too, so no case above is dropped or added unseen.
+    targets = {
+        (collection.section, ".".join(collection.path), ".".join(path))
+        for collection in org_config_secrets._COLLECTIONS
+        if collection.section != "mcp"
+        for path in collection.targets
+    }
+    assert targets == {row[:3] for row in CHANGED_TARGETS}
+
+
 # ---------------------------------------------------------------------------
 # Addresses and list matching
 # ---------------------------------------------------------------------------
