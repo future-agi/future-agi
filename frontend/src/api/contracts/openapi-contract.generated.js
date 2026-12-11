@@ -19106,7 +19106,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentCreateV2Response",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -85184,6 +85184,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentCreateV2Response: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentCreateV2Result",
+        },
+      },
+    },
     ExperimentDatasetComparisonResponse: {
       required: ["status", "result"],
       type: "object",
@@ -110637,6 +110650,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         can_save: {
           title: "Can save",
           type: "boolean",
+        },
+        query_execution_available: {
+          title: "Query execution available",
+          type: "boolean",
+          default: true,
+        },
+        query_unavailable_reason: {
+          title: "Query unavailable reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -140877,6 +140901,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    ExperimentCreateV2Result: {
+      required: [
+        "id",
+        "experiment_id",
+        "name",
+        "status",
+        "dataset_id",
+        "message",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        snapshot_dataset_id: {
+          title: "Snapshot dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_type: {
+          title: "Experiment type",
+          type: "string",
+          "x-nullable": true,
+        },
+        workflow_id: {
+          title: "Workflow id",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
         },
       },
     },

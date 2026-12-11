@@ -581,6 +581,7 @@ import type {
   ExperimentComparisonDetailsResponseApi,
   ExperimentComparisonWeightsRequestApi,
   ExperimentCreateV2Api,
+  ExperimentCreateV2ResponseApi,
   ExperimentDatasetComparisonResponseApi,
   ExperimentDerivedVariablesResponseApi,
   ExperimentEvaluationStatsResponseApi,
@@ -41920,7 +41921,7 @@ export const modelHubExperimentsReRunCreate = async (
 };
 
 export type modelHubExperimentsV2CreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentCreateV2ResponseApi;
   status: 200;
 };
 
