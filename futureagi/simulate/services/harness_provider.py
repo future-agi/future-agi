@@ -1407,7 +1407,8 @@ def _connector_credential_readiness(
     verifiable = VALIDATED_API_KEYS - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`; other scan names are always required.
+    # required, over `scan_required_envs`, except a model key the scan requires;
+    # other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
@@ -1416,8 +1417,8 @@ def _connector_credential_readiness(
     conditional_keys = (
         (safe_optional_keys | safe_nullable_keys) - hard_keys
     ) & verifiable
-    safe_scan_required = (
-        set(filter_user_environment_names(scan_required_envs)) - conditional_keys
+    safe_scan_required = set(filter_user_environment_names(scan_required_envs)) - (
+        conditional_keys - LLM_API_KEYS
     )
     file_aliases = (
         set()
