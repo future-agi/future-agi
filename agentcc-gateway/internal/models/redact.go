@@ -164,16 +164,125 @@ func RedactForCaller(message string) string {
 	return removeNamed(RedactCredentials(message), registeredSecrets())
 }
 
+// textSpan is a half-open byte range [start, end) in a message.
+type textSpan struct {
+	start int
+	end   int
+}
+
 // removeNamed replaces each of secrets in message, verbatim and as JSON
-// escapes it. Secrets must already be trimmed and ordered longest first.
+// escapes it. Matched spans are collected against the original message and
+// merged before replacement so credentials that overlap at their edges are
+// removed whole.
 func removeNamed(message string, secrets []namedSecret) string {
+	if message == "" || len(secrets) == 0 {
+		return message
+	}
+	var spans []textSpan
 	for _, secret := range secrets {
-		message = strings.ReplaceAll(message, secret.raw, redacted)
+		spans = appendSecretSpans(spans, message, secret.raw)
 		if secret.escaped != "" {
-			message = strings.ReplaceAll(message, secret.escaped, redacted)
+			spans = appendSecretSpans(spans, message, secret.escaped)
 		}
 	}
-	return message
+	if len(spans) == 0 {
+		return message
+	}
+	return replaceMergedSpans(message, spans)
+}
+
+// appendSecretSpans appends every span of needle in message, including
+// self-overlapping occurrences. Overlapping or adjacent spans for needle are
+// merged as they are found.
+func appendSecretSpans(spans []textSpan, message, needle string) []textSpan {
+	if needle == "" || len(needle) > len(message) {
+		return spans
+	}
+	first := strings.Index(message, needle)
+	if first < 0 {
+		return spans
+	}
+	if first+len(needle) >= len(message) {
+		return append(spans, textSpan{start: first, end: first + len(needle)})
+	}
+	secondOff := strings.Index(message[first+1:], needle)
+	if secondOff < 0 {
+		return append(spans, textSpan{start: first, end: first + len(needle)})
+	}
+	return appendRemainingSecretSpans(spans, message, needle, first, first+1+secondOff)
+}
+
+// appendRemainingSecretSpans appends the match of needle at first and every
+// subsequent match from next onward in linear time using KMP so repeated
+// characters in message and needle cannot degrade quadratically.
+func appendRemainingSecretSpans(spans []textSpan, message, needle string, first, next int) []textSpan {
+	spans = append(spans, textSpan{start: first, end: first + len(needle)})
+
+	lps := make([]int, len(needle))
+	for i, k := 1, 0; i < len(needle); i++ {
+		for k > 0 && needle[i] != needle[k] {
+			k = lps[k-1]
+		}
+		if needle[i] == needle[k] {
+			k++
+			lps[i] = k
+		}
+	}
+
+	for i, k := next, 0; i < len(message); i++ {
+		for k > 0 && message[i] != needle[k] {
+			k = lps[k-1]
+		}
+		if message[i] == needle[k] {
+			k++
+			if k == len(needle) {
+				start := i - len(needle) + 1
+				end := i + 1
+				if start <= spans[len(spans)-1].end {
+					spans[len(spans)-1].end = end
+				} else {
+					spans = append(spans, textSpan{start: start, end: end})
+				}
+				k = lps[k-1]
+			}
+		}
+	}
+	return spans
+}
+
+// replaceMergedSpans sorts and merges overlapping or adjacent spans and
+// replaces each merged span in message with redacted.
+func replaceMergedSpans(message string, spans []textSpan) string {
+	if len(spans) == 0 {
+		return message
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+
+	var out strings.Builder
+	out.Grow(len(message))
+	cur := spans[0]
+	pos := 0
+	for _, s := range spans[1:] {
+		if s.start <= cur.end {
+			if s.end > cur.end {
+				cur.end = s.end
+			}
+			continue
+		}
+		out.WriteString(message[pos:cur.start])
+		out.WriteString(redacted)
+		pos = cur.end
+		cur = s
+	}
+	out.WriteString(message[pos:cur.start])
+	out.WriteString(redacted)
+	out.WriteString(message[cur.end:])
+	return out.String()
 }
 
 // trailingPunctuation ends a sentence rather than a URL.
