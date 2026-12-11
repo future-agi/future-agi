@@ -214,55 +214,136 @@ def test_persistence_encrypt_decrypt_roundtrip():
 
 def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin():
     now = timezone.now()
-    rows = [
-        {
-            "id": "log-1",
-            "started_at": now,
-            "created_at": now,
-            "provider": "openai-codex",
-            "model": "gpt-5.3-codex",
-            "resolved_model": "",
-            "api_key_id": "gw_key_alpha",
-            "user_id": "user-1",
-            "end_user": "",
-            "status_code": 200,
-            "is_error": False,
-            "total_tokens": 1200,
-            "cached_tokens": 200,
-            "cost": 0.015,
-            "latency_ms": 420,
-            "metadata": {
-                "account_pool_id": "acc_codex_1",
-                "account_pool_label": "Team Codex",
-                "account_pool_scope": "workspace",
-            },
-        },
-        {
-            "id": "log-2",
-            "started_at": now,
-            "created_at": now,
-            "provider": "openai-codex",
-            "model": "gpt-5.3-codex",
-            "resolved_model": "",
-            "api_key_id": "gw_key_alpha",
-            "user_id": "user-2",
-            "end_user": "",
-            "status_code": 500,
-            "is_error": True,
-            "total_tokens": 300,
-            "cached_tokens": 0,
-            "cost": 0.005,
-            "latency_ms": 180,
-            "metadata": {
-                "account_pool_id": "acc_codex_1",
-                "account_pool_label": "Team Codex",
-                "account_pool_scope": "workspace",
-            },
-        },
-    ]
-    fake_qs = MagicMock()
-    fake_qs.filter.return_value = fake_qs
-    fake_qs.values.return_value = rows
+
+    class _FakeAggQuerySet:
+        def __init__(self, rows=None):
+            self._rows = list(rows or [])
+            self.aggregate_calls = []
+            self.values_calls = []
+            self.slices = []
+
+        def filter(self, *args, **kwargs):
+            return self
+
+        def exclude(self, *args, **kwargs):
+            return self
+
+        def annotate(self, *args, **kwargs):
+            return self
+
+        def order_by(self, *args, **kwargs):
+            return self
+
+        def aggregate(self, **kwargs):
+            self.aggregate_calls.append(kwargs)
+            return {
+                "total_requests": 2,
+                "total_tokens": 1500,
+                "cached_tokens": 200,
+                "total_cost_usd": 0.02,
+                "error_count": 1,
+                "avg_latency_ms": 300.0,
+                "unique_users": 2,
+                "unique_api_keys": 1,
+            }
+
+        def values(self, *fields):
+            self.values_calls.append(fields)
+            if fields == ("_acc_id",):
+                rows = [
+                    {
+                        "_acc_id": "acc_codex_1",
+                        "requests": 2,
+                        "tokens": 1500,
+                        "cost_usd": 0.02,
+                        "errors": 1,
+                        "sample_provider": "openai-codex",
+                        "sample_label": "Team Codex",
+                        "sample_scope": "workspace",
+                    }
+                ]
+            elif fields == ("_acc_id", "_eff_model"):
+                rows = [
+                    {
+                        "_acc_id": "acc_codex_1",
+                        "_eff_model": "gpt-5.3-codex",
+                        "model_requests": 2,
+                    }
+                ]
+            elif fields == ("_user_bucket",):
+                rows = [
+                    {
+                        "_user_bucket": "user-1",
+                        "requests": 1,
+                        "tokens": 1200,
+                        "cost_usd": 0.015,
+                        "errors": 0,
+                        "account_count": 1,
+                    },
+                    {
+                        "_user_bucket": "user-2",
+                        "requests": 1,
+                        "tokens": 300,
+                        "cost_usd": 0.005,
+                        "errors": 1,
+                        "account_count": 1,
+                    },
+                ]
+            elif fields == ("_key_bucket",):
+                rows = [
+                    {
+                        "_key_bucket": "gw_key_alpha",
+                        "requests": 2,
+                        "tokens": 1500,
+                        "cost_usd": 0.02,
+                        "errors": 1,
+                        "account_count": 1,
+                    }
+                ]
+            else:
+                rows = [
+                    {
+                        "id": "log-1",
+                        "_eff_ts": now,
+                        "_acc_id": "acc_codex_1",
+                        "_meta_label": "Team Codex",
+                        "provider": "openai-codex",
+                        "_eff_model": "gpt-5.3-codex",
+                        "_eff_user": "user-1",
+                        "_eff_api_key": "gw_key_alpha",
+                        "status_code": 200,
+                        "total_tokens": 1200,
+                        "cost": 0.015,
+                        "latency_ms": 420,
+                    },
+                    {
+                        "id": "log-2",
+                        "_eff_ts": now,
+                        "_acc_id": "acc_codex_1",
+                        "_meta_label": "Team Codex",
+                        "provider": "openai-codex",
+                        "_eff_model": "gpt-5.3-codex",
+                        "_eff_user": "user-2",
+                        "_eff_api_key": "gw_key_alpha",
+                        "status_code": 500,
+                        "total_tokens": 300,
+                        "cost": 0.005,
+                        "latency_ms": 180,
+                    },
+                ]
+            sub = _FakeAggQuerySet(rows)
+            sub.slices = self.slices
+            return sub
+
+        def __getitem__(self, item):
+            assert isinstance(item, slice) and item.stop is not None
+            self.slices.append(item.stop)
+            return self._rows[item]
+
+        def __iter__(self):
+            raise AssertionError("Unbounded queryset iteration is forbidden")
+
+    fake_qs = _FakeAggQuerySet()
 
     req = factory.get("/agentcc/account-pools/analytics?range=7d")
     force_authenticate(req, user=_fake_user())
@@ -272,7 +353,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
             return_value=(("org-1", "user-1", "owner"), None),
         ),
         patch(
-            "agentcc.views.account_pool_analytics.AgentccRequestLog.no_workspace_objects.filter",
+            "agentcc.views.account_pool_analytics._build_filtered_queryset",
             return_value=fake_qs,
         ),
         patch("agentcc.views.account_pool_analytics._fetch_pool_meta", return_value={}),
@@ -289,11 +370,113 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
     ):
         resp = AccountPoolsAnalyticsView.as_view()(req)
     assert resp.status_code == 200
-    assert resp.data["summary"]["total_requests"] == 2
-    assert resp.data["summary"]["unique_users"] == 2
+    assert len(fake_qs.aggregate_calls) == 1
+    assert "unique_users" in fake_qs.aggregate_calls[0]
+    assert "unique_api_keys" in fake_qs.aggregate_calls[0]
+    assert fake_qs.slices == [200, 5000, 200, 200, 50]
+    assert resp.data["summary"] == {
+        "total_requests": 2,
+        "total_tokens": 1500,
+        "cached_tokens": 200,
+        "total_cost_usd": 0.02,
+        "error_count": 1,
+        "error_rate_pct": 50.0,
+        "avg_latency_ms": 300.0,
+        "unique_users": 2,
+        "unique_api_keys": 1,
+    }
     assert resp.data["by_account"][0]["account_pool_id"] == "acc_codex_1"
+    assert resp.data["by_account"][0]["top_model"] == "gpt-5.3-codex"
+    assert resp.data["by_account"][0]["error_rate_pct"] == 50.0
     assert resp.data["by_api_key"][0]["name"] == "Alpha Key"
+    assert resp.data["by_api_key"][0]["account_count"] == 1
     assert resp.data["by_user"][0]["email"] == "alice@example.com"
+    assert len(resp.data["recent_logs"]) == 2
+
+
+def test_analytics_sql_queries_compile_with_group_by_distinct_and_limits():
+    from django.db.models import Avg, Count, F, FloatField, Max, Sum, TextField, Value
+    from django.db.models.functions import Coalesce, NullIf
+
+    from agentcc.views import account_pool_analytics as analytics
+
+    cutoff = timezone.now()
+    for scope_key in ("all", "personal", "workspace"):
+        qs = analytics._build_filtered_queryset(
+            org_id="00000000-0000-0000-0000-000000000001",
+            caller_user_id="user-1",
+            role="member",
+            cutoff=cutoff,
+            scope_key=scope_key,
+            filter_account_id="acc_1",
+            filter_api_key_id="gw_key_1",
+            filter_user_id="user-1",
+            pool_meta={"acc_1": {"scope": "personal", "label": "Personal Codex"}},
+        )
+        base_sql = str(qs.query)
+        assert "user_id" in base_sql
+        assert "account_pool_id" in base_sql
+
+        empty_text = Value("", output_field=TextField())
+        acc_sql = str(
+            qs.values("_acc_id")
+            .annotate(
+                requests=Count("id"),
+                tokens=Coalesce(Sum("total_tokens"), Value(0)),
+                cost_usd=Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
+                errors=Count("id", filter=analytics._ERROR_Q),
+                sample_provider=Max(NullIf("provider", Value(""))),
+                sample_label=Max(
+                    NullIf("_meta_label", empty_text, output_field=TextField())
+                ),
+                sample_scope=Max(
+                    NullIf("_meta_scope", empty_text, output_field=TextField())
+                ),
+            )
+            .order_by("-requests", "_acc_id")[: analytics.MAX_GROUP_BUCKETS]
+            .query
+        )
+        assert "GROUP BY" in acc_sql
+        assert f"LIMIT {analytics.MAX_GROUP_BUCKETS}" in acc_sql
+
+        user_sql = str(
+            qs.values("_user_bucket")
+            .annotate(
+                requests=Count("id"),
+                account_count=Count("_acc_id", distinct=True),
+            )
+            .order_by("-requests", "_user_bucket")[: analytics.MAX_GROUP_BUCKETS]
+            .query
+        )
+        assert "DISTINCT" in user_sql
+
+        recent_sql = str(
+            qs.order_by(F("_eff_ts").desc(nulls_last=True), "-id")
+            .values("id", "_eff_ts", "_acc_id", "latency_ms")[
+                : analytics.MAX_RECENT_LOGS
+            ]
+            .query
+        )
+        assert f"LIMIT {analytics.MAX_RECENT_LOGS}" in recent_sql
+
+        summary_sql = str(
+            qs.values("_acc_id")
+            .annotate(
+                avg_latency_ms=Avg("latency_ms"),
+                cached_tokens=Coalesce(Sum("_cached_tokens"), Value(0)),
+                unique_users=Count(
+                    NullIf("_eff_user", empty_text, output_field=TextField()),
+                    distinct=True,
+                ),
+                unique_api_keys=Count(
+                    NullIf("_eff_api_key", empty_text, output_field=TextField()),
+                    distinct=True,
+                ),
+            )
+            .query
+        )
+        assert "AVG(" in summary_sql
+        assert "DISTINCT" in summary_sql
 
 
 def test_request_log_query_serializer_accepts_account_pool_id():
