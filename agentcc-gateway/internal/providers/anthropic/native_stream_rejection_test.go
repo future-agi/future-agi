@@ -11,9 +11,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A native stream the provider refuses with a 4xx reports the provider's
-// status mapped to gateway-owned fields; a 5xx reports 502. Neither carries
-// any of the provider's response body.
+// A native stream the provider refuses with a status in 400-599 reports that
+// status mapped to gateway-owned fields (code provider_<status>, a
+// status-derived message, and the upstream rejection marker). None of the
+// provider's response body is carried.
 func TestStreamAnthropicMessage_ProviderRejectionKeepsMappedStatus(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -25,8 +26,8 @@ func TestStreamAnthropicMessage_ProviderRejectionKeepsMappedStatus(t *testing.T)
 		{"unauthorized", http.StatusUnauthorized, models.ErrTypeAuthentication, http.StatusUnauthorized},
 		{"not found", http.StatusNotFound, models.ErrTypeNotFound, http.StatusNotFound},
 		{"rate limited", http.StatusTooManyRequests, models.ErrTypeRateLimit, http.StatusTooManyRequests},
-		{"server error", http.StatusInternalServerError, models.ErrTypeUpstream, http.StatusBadGateway},
-		{"unavailable", http.StatusServiceUnavailable, models.ErrTypeUpstream, http.StatusBadGateway},
+		{"server error", http.StatusInternalServerError, models.ErrTypeUpstream, http.StatusInternalServerError},
+		{"unavailable", http.StatusServiceUnavailable, models.ErrTypeUpstream, http.StatusServiceUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,6 +55,10 @@ func TestStreamAnthropicMessage_ProviderRejectionKeepsMappedStatus(t *testing.T)
 			}
 			if apiErr.Type != tt.wantType {
 				t.Errorf("APIError.Type = %q, want %q", apiErr.Type, tt.wantType)
+			}
+			if want := models.UpstreamRejection(tt.status); apiErr.Code != want.Code || apiErr.Message != want.Message ||
+				apiErr.UpstreamStatus != tt.status || apiErr.InspectedUpstreamRejection() == nil {
+				t.Errorf("APIError = %+v, want the upstream rejection for status %d", apiErr, tt.status)
 			}
 			if strings.Contains(apiErr.Message, "provider-detail-marker") {
 				t.Errorf("message %q carries the provider body", apiErr.Message)
