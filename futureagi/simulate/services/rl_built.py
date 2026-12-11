@@ -23,6 +23,7 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from minio.error import S3Error
 
 from simulate.models import HarnessAgentVersionRuntime
@@ -186,18 +187,25 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     return cua_rl_refusal(lock.environment)
 
 
-def _agent_runtime(job) -> Any | None:
-    """The facts the environment's default agent runs with."""
+def _agent_runtime(job, *, credential_blob: bool = True) -> Any | None:
+    """The facts the environment's default agent runs with. Without ``credential_blob``
+    the row comes without its blob, for a caller that only needs the bundle key."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if not job.agent_version_id:
         return None
-    return effective_runtime(
-        job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
-        ).first(),
+    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=job.agent_version_id
     )
+    if not credential_blob:
+        # Whether a discarded row was a legacy one, without reading its blob.
+        rows = rows.defer("credential_blob").annotate(
+            blobless=ExpressionWrapper(
+                Q(credential_blob__isnull=True) | Q(credential_blob=""),
+                output_field=BooleanField(),
+            )
+        )
+    return effective_runtime(job, rows.first())
 
 
 def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
@@ -316,7 +324,8 @@ def pair_unserved(
     )
     if kinds != (HashKind.TREE_V1, HashKind.TREE_V1):
         return frozenset()
-    runtime = _agent_runtime(job)
+    # A lock preview calls this, and it never reads the agent's credential blob.
+    runtime = _agent_runtime(job, credential_blob=False)
     if runtime is None:
         return frozenset()
     from simulate.models.harness_versioning import HarnessAssembledBundle

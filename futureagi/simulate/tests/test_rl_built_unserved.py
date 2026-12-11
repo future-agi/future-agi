@@ -295,7 +295,6 @@ def test_lock_persists_unserved_from_certify_report(
     # The lock read the certify report: the scenario it cannot serve got no split, so
     # nothing of the lock's own is left unserved.
     assert train_key not in rl_sessions.Playable.of(new_lock).roster
-    assert rl_built.unserved_known(new_lock) is True
     assert rl_built.unserved(new_lock) == {}
     assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
     new_lock.refresh_from_db()
@@ -409,7 +408,7 @@ def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock)
     bundle row without it. The next snapshot of the same bundle must fill it in, or every
     unservable train task stays listed until a first sandbox has booted."""
     built = authored(lock, "late-rl-serve")
-    _attach_agent_runtime(built.environment, commit="late-1", lock=built)
+    _attach_agent_runtime(built.environment, commit="late-1")
     train_key = sorted(
         k
         for k, split in rl_sessions.Playable.of(built).roster.items()
@@ -429,7 +428,7 @@ def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock)
     )
     assert first is not None and first.rl_certify_data is None
     cache.clear()
-    assert rl_built.unserved_known(built) is False
+    assert rl_built.unserved(built) == {}
     assert train_key in rl_sessions.Playable.of(built).train_tasks()
 
     second = assembly.seed_from_build(
@@ -444,7 +443,6 @@ def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock)
     assert second is not None and second.id == first.id
     # The bundle is the same one: only what it serves is new.
     assert second.object_key == "harness-sealed/early.tar.gz"
-    assert rl_built.unserved_known(built) is True
     assert rl_built.unserved(built) == {
         train_key: "kept as written for policy_conflict"
     }
@@ -506,7 +504,7 @@ def _relock_with_unserved(built, unserved, commit):
     """Unlock ``built``, seal a bundle for its pair that lists ``unserved``, and lock again."""
     from django.utils import timezone
 
-    _attach_agent_runtime(built.environment, commit=commit, lock=built)
+    _attach_agent_runtime(built.environment, commit=commit)
     built.unlocked_at = timezone.now()
     built.save(update_fields=["unlocked_at"])
     assert assembly.seed_from_build(
