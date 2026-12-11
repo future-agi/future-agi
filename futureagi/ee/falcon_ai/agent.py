@@ -238,6 +238,8 @@ class AgentLoop:
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
+        # Plan verdicts for tools the model calls by name, kept for this run only.
+        self._entitlement_verdicts = {}
         if tools_override is not None:
             self.tools = list(tools_override)
         else:
@@ -573,14 +575,20 @@ class AgentLoop:
                 if not tool:
                     tool = next((t for t in self.tools if t.name == tool_name), None)
                 # Deferred tool loading: if not in active tools, check full list
+                deferred = False
                 if not tool and hasattr(self, "_all_tools"):
                     tool = next(
                         (t for t in self._all_tools if t.name == tool_name), None
                     )
-                    if tool:
-                        # Auto-load the deferred tool into active list
-                        self.tools.append(tool)
-                        self._cached_openai_tools = None
+                    deferred = tool is not None
+                # The registry holds the whole catalog, so the model can name a
+                # tool the plan check dropped at load. A denial here is final.
+                if tool and tools_override is None and not await self._entitled(tool):
+                    tool = None
+                if tool and deferred:
+                    # Auto-load the deferred tool into active list
+                    self.tools.append(tool)
+                    self._cached_openai_tools = None
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -1047,6 +1055,19 @@ class AgentLoop:
         return ToolResult.error(
             "Access denied to this workspace", error_code="PERMISSION_DENIED"
         )
+
+    async def _entitled(self, tool) -> bool:
+        """Whether the plan covers a tool the model called by name.
+
+        The load step's check on this one tool, off the event loop as there.
+        The verdict is kept by tool name for the rest of the run.
+        """
+        if tool.name not in self._entitlement_verdicts:
+            kept = await database_sync_to_async(drop_unentitled_tools)(
+                [tool], self.tool_context.organization
+            )
+            self._entitlement_verdicts[tool.name] = bool(kept)
+        return self._entitlement_verdicts[tool.name]
 
     @database_sync_to_async
     def _execute_tool(self, tool, params):
