@@ -708,16 +708,14 @@ async def test_streamable_http_stores_generic_text_for_server_errors(
     protocol_client, user
 ):
     detail = "database exploded: PRIVATE-DETAIL"
-    with patch.object(
-        mcp_app.executor, "execute", side_effect=RuntimeError(detail)
-    ):
+    with patch.object(mcp_app.executor, "execute", side_effect=RuntimeError(detail)):
         async with protocol_client() as client:
             result = await client.call_tool("whoami", {})
 
     assert result.isError is True
-    record = await sync_to_async(
-        MCPUsageRecord.objects.get
-    )(session__user=user, tool_name="whoami")
+    record = await sync_to_async(MCPUsageRecord.objects.get)(
+        session__user=user, tool_name="whoami"
+    )
     assert record.error_message == "Tool execution failed"
     assert "PRIVATE-DETAIL" not in record.error_message
 
