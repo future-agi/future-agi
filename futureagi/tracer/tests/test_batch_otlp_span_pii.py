@@ -1368,7 +1368,7 @@ def test_json_batch_with_bare_nan_and_overflowing_identifier_keeps_all_spans(
         '"end_time_unix_nano": 1700000001000000000, '
         '"attributes": [{"key": "note", "value": {"string_value": "ok"}}]}'
         "]}]}]}"
-    ).encode("utf-8")
+    ).encode()
 
     monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
     monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())

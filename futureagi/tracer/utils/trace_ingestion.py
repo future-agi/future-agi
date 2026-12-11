@@ -794,6 +794,10 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                 span_name = "" if _is_nonfinite_float(raw_name) else raw_name
                 raw_status = span.get("status")
                 status_dict = raw_status if isinstance(raw_status, dict) else {}
+                raw_code = status_dict.get("code")
+                span_status = "UNSET"
+                if isinstance(raw_code, str):
+                    span_status = OTLP_STATUS_MAP.get(raw_code, "UNSET")
                 dropped_events = _finite_or_zero(span.get("dropped_events_count", 0))
                 dropped_links = _finite_or_zero(span.get("dropped_links_count", 0))
                 span_data = {
@@ -822,7 +826,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     ],
                     "dropped_events_count": dropped_events,
                     "dropped_links_count": dropped_links,
-                    "status": OTLP_STATUS_MAP.get(status_dict.get("code"), "UNSET"),
+                    "status": span_status,
                     "status_message": status_dict.get("message"),
                     "parent_id": _format_span_id(span.get("parent_span_id")),
                     "project_name": resource_attributes.get("project_name"),
