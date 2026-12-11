@@ -15,14 +15,20 @@ the latest-state read serves as one row: the link reads the evidence and
 serves the trace with no URL, where the trace detail answers unavailable
 (the recording outcome, no URL, is the same; the availability is not).
 A trace whose every stored row is served is read all the same, and served as
-its rows decide. A link whose organization is unknown reads no evidence:
-every span of it is served with no URL at all.
+its rows decide. So is a trace none of whose stored rows the evidence read
+selects, in an organization with no call: its evidence statement is sent,
+and the trace is served as stored. A client of the trace store that keeps its
+server's read-only mode is sent no evidence statement: the read is declined,
+and no trace is served. A link whose organization is unknown reads no
+evidence: every span of it is served with no URL at all.
 
 The links are opened through the public endpoint, and the trace store is the
 test database's real ``spans`` table, its merges stopped so that both stored
 versions of a span stay physical rows. The identity read is stood in for
-where a version is stored after it. No stored link has an unknown
-organization, so that link is resolved directly, with stand-ins.
+where a version is stored after it, and where the evidence read runs on a
+stand-in client, which the identity read would run on too. No stored link
+has an unknown organization, so that link is resolved directly, with
+stand-ins.
 """
 
 from __future__ import annotations
@@ -50,6 +56,7 @@ from tracer.services import simulation_recordings
 from tracer.services.clickhouse.v2 import trace_detail_reads
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
+from tracer.tests.test_recording_trace_evidence import _client_on, _Driver
 from tracer.tests.test_simulation_call_recordings import (
     CALL_URL,
     CHILD_ATTRIBUTES,
@@ -79,13 +86,14 @@ def versioned_trace(observe_project: Any) -> Iterator[Callable[..., str]]:
     """Seed a trace of one span stored in two versions; returns its id.
 
     The earlier version holds ``earlier`` as its attributes, and the later
-    one, which the link serves, those of a pulled call that names no call.
-    Both keep the one identity of the span, so the store reads the later one
-    as its latest version, unless ``apart`` is given: the later version is
-    then a second identity of the span, of the same hour, which the
-    latest-state read still serves as one row. ``trace_row``, when given, is
-    the trace's Postgres trace row. Merges of the spans table stay stopped
-    until the test ends, so both versions stay physical rows.
+    one, which the link serves, ``latest`` where given, else those of a
+    pulled call that names no call. Both keep the one identity of the span,
+    so the store reads the later one as its latest version, unless ``apart``
+    is given: the later version is then a second identity of the span, of the
+    same hour, which the latest-state read still serves as one row.
+    ``trace_row``, when given, is the trace's Postgres trace row. Merges of
+    the spans table stay stopped until the test ends, so both versions stay
+    physical rows.
     """
     client = _get_ch_client()
     client.command("SYSTEM STOP MERGES spans")
@@ -94,6 +102,7 @@ def versioned_trace(observe_project: Any) -> Iterator[Callable[..., str]]:
     def seed(
         earlier: dict[str, Any],
         *,
+        latest: dict[str, Any] | None = None,
         trace_row: dict[str, Any] | None = None,
         apart: timedelta | None = None,
     ) -> str:
@@ -108,9 +117,8 @@ def versioned_trace(observe_project: Any) -> Iterator[Callable[..., str]]:
         start = seeded.start
         if apart is not None:
             start = start.replace(minute=0, second=1, microsecond=0)
-        root = seeded._span(
-            trace_id, None, "conversation", linked_attributes(None), start
-        )
+        attributes = linked_attributes(None) if latest is None else latest
+        root = seeded._span(trace_id, None, "conversation", attributes, start)
         root["resource_attributes"] = {}
         # Strictly after the earlier version's own write, so the later one
         # holds the higher version whichever start time it has.
@@ -334,6 +342,44 @@ def test_a_shared_trace_with_every_stored_row_served_still_reads_the_evidence(
     assert STEREO_URL in _served(served["plain"].json()["data"])
 
 
+# Attributes of a span version that the evidence read selects nothing in
+# (``evidence_aliases_sql``): string values only, so ``attributes_extra``
+# holds none, under keys that are no link spelling, simulation mark, raw
+# provider log, metadata or eval attributes, and no URL.
+EARLIER_PLAIN = {"call.status": "ringing", "tts.voice": "alloy"}
+LATEST_PLAIN = {"call.status": "ended", "tts.voice": "alloy"}
+
+
+def test_a_shared_trace_whose_every_stored_row_names_nothing_is_still_read(
+    api_client, auth_client, versioned_trace, monkeypatch
+):
+    # Guard: no stored row of the trace, its earlier version included, is one
+    # the evidence read selects (no metadata or resource attributes either),
+    # and the organization has no call. The evidence statement is sent for
+    # the trace all the same, not only the size probe: the test fails where
+    # the link skips the read where no stored row is a candidate, as a read
+    # gated on a candidate probe that finds nothing does.
+    trace_id = versioned_trace(EARLIER_PLAIN, latest=LATEST_PLAIN)
+    path = _shared_link(auth_client, trace_id)
+    sent = _record_statements(monkeypatch)
+
+    resolved = _open(api_client, path)
+
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    evidence = simulation_recordings.evidence_statement(
+        simulation_recordings.EVIDENCE_CAP
+    )
+    assert evidence in sent
+    # Served as stored: the latest version, its content as written.
+    data = resolved.json()["data"]
+    assert data["summary"]["total_spans"] == 1
+    (entry,) = data["observation_spans"]
+    span = entry["observation_span"]
+    assert span["name"] == "latest content"
+    assert span["span_attributes"]["call.status"] == "ended"
+    assert span["span_attributes"]["tts.voice"] == "alloy"
+
+
 # --- No verdict --------------------------------------------------------------------
 
 
@@ -397,6 +443,78 @@ def test_a_shared_trace_is_unavailable_when_the_version_evidence_read_fails(
     assert "://" not in text
     # The trace detail serves no trace either.
     assert detail.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("rows", ["linked", "plain"])
+def test_a_shared_trace_is_unavailable_on_a_client_with_server_read_only_mode(
+    api_client,
+    auth_client,
+    versioned_trace,
+    observe_project,
+    organization,
+    workspace,
+    monkeypatch,
+    rows,
+):
+    # Guard: a client of the trace store that keeps its server's read-only
+    # mode drops a statement's own settings, so the evidence read sends it
+    # nothing and is declined: no verdict, so no trace. The test fails where
+    # the link serves the trace when the read is declined, or where a
+    # statement reaches that client; with ``plain`` rows, none of which the
+    # evidence read selects, it also fails where the read is skipped.
+    if rows == "linked":
+        call = linked_call(organization, workspace, "traces")
+        trace_id = versioned_trace(linked_attributes(call.id), trace_row=_trace_row())
+    else:
+        trace_id = versioned_trace(EARLIER_PLAIN, latest=LATEST_PLAIN)
+    path = _shared_link(auth_client, trace_id)
+    # The identity read would run on the stand-in client too: it is stood in
+    # for, finding the trace's one project. Both helper names, as above.
+    project_id = str(observe_project.id)
+    monkeypatch.setattr(
+        shared_link,
+        "_get_shared_trace_project_id",
+        lambda *_: project_id,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        shared_link,
+        "_shared_trace_identity",
+        lambda *_: (project_id, False),
+        raising=False,
+    )
+    # Keep twin: on a client that sends a statement's own settings the
+    # evidence statement reaches the store (which answers that no row names
+    # anything), and the trace is served.
+    kept = _Driver(project_id, trace_id)
+    _client_on(monkeypatch, kept, server_enforced_readonly=False)
+    served = _open(api_client, path)
+    assert served.status_code == status.HTTP_200_OK, served.content
+    evidence = simulation_recordings.evidence_statement(
+        simulation_recordings.EVIDENCE_CAP
+    )
+    assert any(query.startswith(evidence) for query, _, _ in kept.sent)
+
+    driver = _Driver(project_id, trace_id)
+    client = _client_on(monkeypatch, driver, server_enforced_readonly=True)
+    assert client.server_enforced_readonly is True
+    resolved = _open(api_client, path)
+
+    # Nothing reached the store: neither the size probe nor the evidence
+    # statement.
+    assert driver.sent == []
+    # No verdict, so no trace, as where the read fails.
+    assert resolved.status_code == status.HTTP_404_NOT_FOUND
+    body = resolved.json()
+    assert "no longer exists" in body["detail"]
+    assert "data" not in body
+    assert "trace" not in body
+    text = resolved.content.decode()
+    assert "observation_spans" not in text
+    assert "latest content" not in text
+    assert "customer-ended-call" not in text
+    assert "transcript" not in text
+    assert "://" not in text
 
 
 # --- Strict mode -------------------------------------------------------------------
