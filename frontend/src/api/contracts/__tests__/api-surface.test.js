@@ -107,12 +107,8 @@ describe("api surface contract", () => {
     );
   });
 
-  it("keeps the endpoint registry backed by generated contracts or documented pending exceptions", () => {
-    expect(Object.keys(API_CONTRACT_EXCEPTIONS).sort()).toEqual([
-      "/accounts/omega/session-exchange/",
-      "/omega-rollout/early-access/",
-      "/tracer/omega/deployments/{deployment_id}/observe/",
-    ]);
+  it("keeps the endpoint registry fully backed by generated contracts", () => {
+    expect(API_CONTRACT_EXCEPTIONS).toEqual({});
     expect(isApiContractExceptionPath("/usage/v2/usage-overview/")).toBe(false);
     expect(() => uncontractedApiPath("/model-hub/legacy/")).toThrow(
       "API contract exception path is not registered",

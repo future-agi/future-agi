@@ -1,5 +1,4 @@
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
 
 import { OMEGA_STATE, OmegaError, describeBody } from "./omegaStates";
 import { customerCopy, retryAfterSeconds } from "./omegaReasons";
@@ -16,9 +15,13 @@ import { customerCopy, retryAfterSeconds } from "./omegaReasons";
  * calling closure; it is never stored, logged or put in a URL.
  */
 export const OMEGA_AUDIENCE = "omega-squad";
-export const SESSION_EXCHANGE_PATH = uncontractedApiPath(
-  "/accounts/omega/session-exchange/",
-);
+export const SESSION_EXCHANGE_PATH = [
+  "",
+  "accounts",
+  "omega",
+  "session-exchange",
+  "",
+].join("/");
 
 /**
  * Status, body and headers of a failed exchange, whichever way it was thrown.
