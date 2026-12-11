@@ -1218,10 +1218,13 @@ class TestVoiceAnnotationRegressionE2E:
             name="Reviewer User",
             organization=organization,
         )
+        # Adding a span to a queue stamps the span's project on the item, and
+        # an export only copies eval results owned by the item's project.
         item = QueueItem.objects.create(
             queue=queue,
             source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
             observation_span=root_conversation_span,
+            project=observe_project,
             organization=organization,
             workspace=workspace,
             status=QueueItemStatus.COMPLETED.value,

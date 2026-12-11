@@ -10,10 +10,11 @@ import {
   Typography,
 } from "@mui/material";
 
+import MetricStrip from "src/components/metric-strip";
 import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
-import { formatCredits } from "./fixRunView";
+import { candidateNumber, formatCredits } from "./fixRunView";
 
 const num = { fontVariantNumeric: "tabular-nums" };
 
@@ -57,38 +58,13 @@ export default function FixCostTab({ fix }) {
   return (
     <Stack spacing={2}>
       <Box>
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "repeat(2, minmax(0, 1fr))",
-              md: `repeat(${cells.length}, minmax(0, 1fr))`,
-            },
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "8px",
-            bgcolor: "background.paper",
-            "& > *:not(:first-of-type)": {
-              borderLeft: "1px solid",
-              borderColor: "divider",
-            },
-          }}
-        >
-          {cells.map((c) => (
-            <Box
-              key={c.label}
-              data-testid={`cost-${c.label}`}
-              sx={{ px: 1.5, py: 1 }}
-            >
-              <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                {c.label}
-              </Typography>
-              <Typography sx={{ typography: "s2", fontWeight: 600, ...num }}>
-                {c.display}
-              </Typography>
-            </Box>
-          ))}
-        </Box>
+        <MetricStrip
+          items={cells.map((c) => ({
+            label: c.label,
+            value: c.display,
+            testId: `cost-${c.label}`,
+          }))}
+        />
         <Typography sx={{ typography: "s3", color: "text.subtitle", pt: 1 }}>
           {verify
             ? "Each checked version is billed like a simulation run on the checked scenarios and evaluations."
@@ -99,7 +75,7 @@ export default function FixCostTab({ fix }) {
       </Box>
       {candidateCosts.length > 0 && (
         <Box data-testid="cost-by-candidate">
-          <Typography sx={{ typography: "m3", mb: 1 }}>
+          <Typography sx={{ typography: "s1", fontWeight: 500, mb: 1 }}>
             Cost by candidate
           </Typography>
           <Table size="small" aria-label="Cost by candidate">
@@ -117,14 +93,14 @@ export default function FixCostTab({ fix }) {
                 >
                   <TableCell>
                     <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                      {`Candidate ${c.attempt}`}
+                      {`Candidate ${candidateNumber(c, fix.candidates)}`}
                       {c.version_number != null
                         ? ` · v${c.version_number}`
                         : ""}
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Typography sx={{ typography: "s2", ...num }}>
+                    <Typography sx={{ typography: "s1", ...num }}>
                       {formatCredits(c.cost_credits)}
                     </Typography>
                   </TableCell>

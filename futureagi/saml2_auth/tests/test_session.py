@@ -48,6 +48,22 @@ def test_saml_token_explicit_b_selector_denied(
     assert "saml_scope_conflict" in response.content.decode()
 
 
+@pytest.mark.parametrize(
+    "path,field",
+    [
+        ("/accounts/organizations/create/", "organization_name"),
+        ("/accounts/organizations/new/", "name"),
+    ],
+)
+def test_saml_session_cannot_create_organization(
+    idp_a, make_saml_token, saml_tenants, path, field
+):
+    _, token = make_saml_token(saml_tenants.a1, saml_tenants.org_a, idp_a)
+    response = _bearer_client(token).post(path, {field: "Sample"}, format="json")
+
+    assert response.status_code == 403
+
+
 def test_saml_session_cannot_rename_passkey(idp_a, make_saml_token, saml_tenants):
     _row, token = make_saml_token(saml_tenants.a1, saml_tenants.org_a, idp_a)
     passkey = WebAuthnCredential.objects.create(

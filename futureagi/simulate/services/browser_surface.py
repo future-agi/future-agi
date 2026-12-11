@@ -1,0 +1,1291 @@
+"""Authoritative validation and projection for Browser & Computer-Use (CUA) surfaces.
+
+Single source of truth shared by:
+- ``HarnessJobCreateSerializer.validate_metadata`` (rejects SSRF / invalid types with 400),
+- ``update_environment_surface_sites`` (service-layer atomic PATCH for allowed/simulated sites),
+- ``environment_detail`` (projects ``world.surface`` for World & tools + Settings),
+- ``build_call_execution_detail`` (projects ``visual_evidence`` for CallDrawer replay).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from collections.abc import Mapping
+from typing import Any, TypedDict
+from urllib.parse import urlsplit
+
+from django.core.exceptions import ObjectDoesNotExist
+
+
+class CuaCertificationCheckOutput(TypedDict):
+    name: str
+    status: str
+    passed: bool
+    duration_ms: int
+    detail: str
+
+
+class CuaCertificationOutput(TypedDict):
+    schema_version: str
+    certified: bool
+    passed_count: int
+    total_checks: int
+    checks: list[CuaCertificationCheckOutput]
+
+
+class ProceduralCoverageOutput(TypedDict):
+    schema_version: str
+    total_variants: int
+    kept_count: int
+    dropped_impossible_count: int
+    dropped_too_hard_count: int
+    dropped_trivial_count: int
+    dropped_ungraded_count: int
+    k: int
+    splits: dict[str, Any]
+
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_INTERNAL_SUFFIXES = (
+    ".internal",
+    ".local",
+    ".localhost",
+    ".home.arpa",
+    ".intranet",
+    ".corp",
+    ".lan",
+)
+_EXACT_HOST_RE = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$"
+)
+_WORKS_BY_CHOICES = frozenset({"page", "screen"})
+
+DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
+MIN_VIEWPORT_W, MAX_VIEWPORT_W = 320, 3840
+MIN_VIEWPORT_H, MAX_VIEWPORT_H = 240, 2160
+MAX_ACTION_LIMIT = 500
+MAX_PARALLEL_BROWSERS = 100
+MAX_SIMULATED_PAGES = 500
+MAX_RESET_SECONDS = 300.0
+
+
+class SurfaceValidationError(ValueError):
+    """Raised when browser/desktop surface metadata fails validation."""
+
+    def __init__(self, errors: dict[str, str]) -> None:
+        self.errors = dict(errors)
+        super().__init__(", ".join(f"{k}: {v}" for k, v in self.errors.items()))
+
+
+def is_ip_literal(host: str) -> bool:
+    stripped = host.strip("[]")
+    try:
+        ipaddress.ip_address(stripped)
+        return True
+    except ValueError:
+        return False
+
+
+def is_internal_or_single_label(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h or "." not in h:
+        return True
+    if h in _LOOPBACK_HOSTS:
+        return True
+    if is_ip_literal(h):
+        return True
+    return any(h.endswith(suffix) for suffix in _INTERNAL_SUFFIXES)
+
+
+# Backwards-compatible internal aliases.
+_is_ip_literal = is_ip_literal
+_is_internal_or_single_label = is_internal_or_single_label
+
+
+def _is_exact_host(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h or len(h) > 253:
+        return False
+    if _is_internal_or_single_label(h):
+        return False
+    return bool(_EXACT_HOST_RE.match(h))
+
+
+def _canonical_allowed_sites(raw_sites: Any) -> tuple[list[str] | None, str | None]:
+    """Validate and normalize allowed sites through the single strict ``browser_sites`` validator."""
+    from simulate.services.browser_sites import _in_one_form
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    try:
+        return _in_one_form(raw_sites), None
+    except HostedHarnessError as exc:
+        return None, exc.message
+
+
+def _site_matches_allowed(host: str, allowed_sites: list[str]) -> bool:
+    """Return True if normalized ``host`` matches an entry in ``allowed_sites``."""
+    h = host.strip().lower().rstrip(".")
+    for pattern in allowed_sites:
+        p = pattern.strip().lower().rstrip(".")
+        if p.startswith("*."):
+            base = p[2:]
+            if h.endswith(f".{base}") and h != base:
+                return True
+        elif h == p:
+            return True
+    return False
+
+
+def _validate_start_url(
+    raw_url: Any,
+    *,
+    simulated_hosts: set[str],
+    allowed_sites: list[str],
+) -> str | None:
+    """Validate ``browser_first_page`` start URL; return error message or ``None`` if valid."""
+    if not isinstance(raw_url, str):
+        return "must be an http:// or https:// URL"
+    text = raw_url.strip()
+    parsed = urlsplit(text)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return "must be a valid http:// or https:// URL"
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    ):
+        return "start URL must not include username or password credentials"
+    try:
+        port = parsed.port
+    except ValueError:
+        return "start URL has an invalid port"
+    if port is not None:
+        default_port = 80 if scheme == "http" else 443
+        if port != default_port:
+            return f"start URL must use the default port for {scheme}://"
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if not hostname:
+        return "must be a valid http:// or https:// URL"
+    if hostname not in simulated_hosts:
+        from simulate.services.browser_sites import _one_form
+
+        normalized_host = _one_form(hostname)
+        if normalized_host is None:
+            return (
+                f"first page host {hostname!r} must be a public domain or a declared "
+                "simulated website"
+            )
+        if allowed_sites and not _site_matches_allowed(normalized_host, allowed_sites):
+            return (
+                f"first page host {normalized_host!r} must match one of the configured "
+                "allowed sites"
+            )
+    return None
+
+
+def _is_safe_media_url(url: str) -> bool:
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    if raw.startswith("/") and not raw.startswith("//"):
+        return True
+    parsed = urlsplit(raw)
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _parse_loopback_target(raw: str) -> str | None:
+    """Validate ``host:port`` points strictly to loopback (blocks SSRF to 169.254/RFC1918)."""
+    text = raw.strip()
+    if not text or "://" in text or "/" in text or "@" in text:
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1 or end + 1 >= len(text) or text[end + 1] != ":":
+            return None
+        host = text[1:end].lower()
+        port_text = text[end + 2 :]
+    else:
+        if text.count(":") != 1:
+            return None
+        host, port_text = text.rsplit(":", 1)
+        host = host.lower()
+    if host not in _LOOPBACK_HOSTS:
+        return None
+    if not port_text.isdigit():
+        return None
+    port = int(port_text)
+    if port < 1 or port > 65535:
+        return None
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def _validate_viewport(raw: Any, field_name: str, errors: dict[str, str]) -> None:
+    if isinstance(raw, bool):
+        errors[field_name] = "must be an object with integer width and height"
+        return
+    if not isinstance(raw, Mapping):
+        errors[field_name] = "must be an object with integer width and height"
+        return
+    width = raw.get("width", DEFAULT_VIEWPORT["width"])
+    height = raw.get("height", DEFAULT_VIEWPORT["height"])
+    if (
+        isinstance(width, bool)
+        or not isinstance(width, int)
+        or not (MIN_VIEWPORT_W <= width <= MAX_VIEWPORT_W)
+    ):
+        errors[field_name] = (
+            f"width must be an integer between {MIN_VIEWPORT_W} and {MAX_VIEWPORT_W}"
+        )
+        return
+    if (
+        isinstance(height, bool)
+        or not isinstance(height, int)
+        or not (MIN_VIEWPORT_H <= height <= MAX_VIEWPORT_H)
+    ):
+        errors[field_name] = (
+            f"height must be an integer between {MIN_VIEWPORT_H} and {MAX_VIEWPORT_H}"
+        )
+
+
+def _safe_int(
+    value: Any, default: int, *, min_value: int = 1, max_value: int | None = None
+) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed < min_value:
+        return default
+    if max_value is not None and parsed > max_value:
+        return max_value
+    return parsed
+
+
+def _safe_float(
+    value: Any,
+    default: float,
+    *,
+    min_value: float = 0.1,
+    max_value: float = MAX_RESET_SECONDS,
+) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed < min_value or parsed > max_value:
+        return default
+    return parsed
+
+
+def validate_surface_metadata(
+    metadata: Mapping[str, Any] | None,
+    *,
+    allowed_sites: list[str] | None = None,
+) -> None:
+    """Validate Browser/CUA surface keys in job or environment metadata.
+
+    Enforces exact ALK security boundaries at the Platform API edge:
+    - ``browser_host_overrides``: exact public hostname -> loopback host:port only (SSRF-proof)
+    - ``browser_local_world`` / ``browser_read_only_writes``: strict booleans
+    - ``browser_allowed_sites``: validated strictly through ``browser_sites._in_one_form``
+    - ``browser_first_page``: http/https public URL (or declared simulated host), no userinfo,
+      default port only, and host must match allowed sites when configured
+    - ``browser_viewport`` / ``desktop_environment``: bounded integer dimensions (rejects booleans)
+    - ``surface_works_by``: ``"page"`` or ``"screen"``
+    - ``simulated_sites``: validated host, name, seed, pages, and reset_seconds
+    """
+    if not isinstance(metadata, Mapping):
+        return
+    errors: dict[str, str] = {}
+
+    for bool_key in ("browser_local_world", "browser_read_only_writes"):
+        if bool_key in metadata and metadata[bool_key] is not None:
+            if not isinstance(metadata[bool_key], bool):
+                errors[bool_key] = "must be a boolean"
+
+    normalized_allowed_sites: list[str] = list(allowed_sites or [])
+    if (
+        "browser_allowed_sites" in metadata
+        and metadata["browser_allowed_sites"] is not None
+    ):
+        sites, err = _canonical_allowed_sites(metadata["browser_allowed_sites"])
+        if err is not None:
+            errors["browser_allowed_sites"] = err
+        elif sites is not None:
+            normalized_allowed_sites = sites
+
+    simulated_hosts: set[str] = set()
+    if (
+        "browser_host_overrides" in metadata
+        and metadata["browser_host_overrides"] is not None
+    ):
+        overrides = metadata["browser_host_overrides"]
+        if not isinstance(overrides, Mapping):
+            errors["browser_host_overrides"] = (
+                "must be an object mapping hostname -> loopback host:port"
+            )
+        else:
+            for raw_host, raw_target in overrides.items():
+                if not isinstance(raw_host, str) or not isinstance(raw_target, str):
+                    errors["browser_host_overrides"] = (
+                        "keys and targets must be strings"
+                    )
+                    break
+                host = raw_host.strip().lower()
+                if host.startswith("*.") or not _is_exact_host(host):
+                    errors["browser_host_overrides"] = (
+                        f"invalid override hostname {raw_host!r}"
+                    )
+                    break
+                if _parse_loopback_target(raw_target) is None:
+                    errors["browser_host_overrides"] = (
+                        f"override target for {host!r} must be loopback host:port "
+                        f"(127.0.0.1, localhost, or ::1), got {raw_target!r}"
+                    )
+                    break
+                simulated_hosts.add(host)
+
+    if "simulated_sites" in metadata and metadata["simulated_sites"] is not None:
+        sim = metadata["simulated_sites"]
+        if not isinstance(sim, list):
+            errors["simulated_sites"] = "must be a list of simulated site objects"
+        else:
+            for idx, item in enumerate(sim):
+                if not isinstance(item, Mapping):
+                    errors["simulated_sites"] = (
+                        f"item {idx} must be an object with a valid host"
+                    )
+                    break
+                host = str(item.get("host") or "").strip().lower()
+                if not _is_exact_host(host):
+                    errors["simulated_sites"] = (
+                        f"item {idx} has invalid host {item.get('host')!r}"
+                    )
+                    break
+                if (
+                    "name" in item
+                    and item["name"] is not None
+                    and not isinstance(item["name"], str)
+                ):
+                    errors["simulated_sites"] = f"item {idx} name must be a string"
+                    break
+                if (
+                    "seed" in item
+                    and item["seed"] is not None
+                    and not isinstance(item["seed"], str)
+                ):
+                    errors["simulated_sites"] = f"item {idx} seed must be a string"
+                    break
+                if "pages" in item and item["pages"] is not None:
+                    pages = item["pages"]
+                    if (
+                        isinstance(pages, bool)
+                        or not isinstance(pages, int)
+                        or not (1 <= pages <= MAX_SIMULATED_PAGES)
+                    ):
+                        errors["simulated_sites"] = (
+                            f"item {idx} pages must be an integer between 1 and {MAX_SIMULATED_PAGES}"
+                        )
+                        break
+                if "reset_seconds" in item and item["reset_seconds"] is not None:
+                    rs = item["reset_seconds"]
+                    if (
+                        isinstance(rs, bool)
+                        or not isinstance(rs, (int, float))
+                        or not (0.1 <= float(rs) <= MAX_RESET_SECONDS)
+                    ):
+                        errors["simulated_sites"] = (
+                            f"item {idx} reset_seconds must be a number between 0.1 and {MAX_RESET_SECONDS}"
+                        )
+                        break
+                simulated_hosts.add(host)
+
+    if "browser_first_page" in metadata and metadata["browser_first_page"]:
+        url_error = _validate_start_url(
+            metadata["browser_first_page"],
+            simulated_hosts=simulated_hosts,
+            allowed_sites=normalized_allowed_sites,
+        )
+        if url_error is not None:
+            errors["browser_first_page"] = url_error
+
+    if "browser_viewport" in metadata and metadata["browser_viewport"] is not None:
+        _validate_viewport(metadata["browser_viewport"], "browser_viewport", errors)
+
+    if (
+        "desktop_environment" in metadata
+        and metadata["desktop_environment"] is not None
+    ):
+        raw_de = metadata["desktop_environment"]
+        if not isinstance(raw_de, bool):
+            _validate_viewport(raw_de, "desktop_environment", errors)
+
+    if "surface_works_by" in metadata and metadata["surface_works_by"] is not None:
+        wb = str(metadata["surface_works_by"]).strip().lower()
+        if wb not in _WORKS_BY_CHOICES:
+            errors["surface_works_by"] = "must be 'page' or 'screen'"
+
+    if "action_limit" in metadata and metadata["action_limit"] is not None:
+        lim = metadata["action_limit"]
+        if (
+            isinstance(lim, bool)
+            or not isinstance(lim, int)
+            or not (1 <= lim <= MAX_ACTION_LIMIT)
+        ):
+            errors["action_limit"] = (
+                f"must be an integer between 1 and {MAX_ACTION_LIMIT}"
+            )
+
+    if (
+        "max_parallel_browsers" in metadata
+        and metadata["max_parallel_browsers"] is not None
+    ):
+        mp = metadata["max_parallel_browsers"]
+        if (
+            isinstance(mp, bool)
+            or not isinstance(mp, int)
+            or not (1 <= mp <= MAX_PARALLEL_BROWSERS)
+        ):
+            errors["max_parallel_browsers"] = (
+                f"must be an integer between 1 and {MAX_PARALLEL_BROWSERS}"
+            )
+
+    for reserved_key in ("cua_certification", "procedural_coverage"):
+        if reserved_key in metadata and metadata[reserved_key] is not None:
+            errors[reserved_key] = (
+                "managed by harness certification; cannot be self-asserted"
+            )
+
+    if errors:
+        raise SurfaceValidationError(errors)
+
+
+def _safe_browser_sites_from_payload(payload: Mapping[str, Any]) -> list[str] | None:
+    """Read canonical allowed sites from a payload via ``browser_sites_at_pin`` without crashing reads."""
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    has_canonical_site_key = (
+        (
+            isinstance(payload.get("surface_overrides"), Mapping)
+            and "allowed_sites" in payload["surface_overrides"]
+        )
+        or (
+            isinstance(payload.get("browser"), Mapping)
+            and "allowed_sites" in payload["browser"]
+        )
+        or (
+            isinstance(payload.get("surface"), Mapping)
+            and "allowed_sites" in payload["surface"]
+        )
+    )
+    if not has_canonical_site_key:
+        return None
+    try:
+        return browser_sites_at_pin(payload)
+    except HostedHarnessError:
+        return None
+
+
+def effective_surface_metadata(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Merge creation metadata with editable surface overrides without mutating creation provenance."""
+    if not isinstance(payload, Mapping):
+        return {}
+    base_meta = payload.get("metadata")
+    overrides = payload.get("surface_overrides")
+    merged: dict[str, Any] = dict(base_meta) if isinstance(base_meta, Mapping) else {}
+    if isinstance(overrides, Mapping):
+        merged.update(overrides)
+        if "surface_works_by" in overrides and "desktop_environment" not in overrides:
+            wb = str(overrides.get("surface_works_by") or "").strip().lower()
+            if wb == "screen" and not merged.get("desktop_environment"):
+                merged["desktop_environment"] = merged.get("browser_viewport") or True
+            elif wb == "page":
+                merged["desktop_environment"] = False
+    canonical_sites = _safe_browser_sites_from_payload(payload)
+    if canonical_sites is not None:
+        merged["browser_allowed_sites"] = canonical_sites
+    return merged
+
+
+def _desktop_flag_state(raw_desktop: Any) -> tuple[bool, bool]:
+    """Return ``(explicit_true, explicit_false)`` for ``desktop_environment``."""
+    if raw_desktop is True:
+        return True, False
+    if raw_desktop is False:
+        return False, True
+    if isinstance(raw_desktop, Mapping):
+        if not raw_desktop:
+            return False, False
+        enabled = raw_desktop.get("enabled", True)
+        if enabled is False:
+            return False, True
+        return bool(enabled), False
+    return False, False
+
+
+def detect_surface_kind(
+    metadata_or_payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+    *,
+    is_payload: bool = False,
+) -> str | None:
+    """Single canonical rule for ``"desktop"``, ``"browser"``, or ``None``.
+
+    Handles ``desktop_environment={"enabled": False}`` and empty dicts consistently across
+    dispatch routing, environment detail projection, and list filtering.
+    """
+    from simulate.services.browser_sites import contract_environment_needs
+
+    if is_payload:
+        meta = effective_surface_metadata(metadata_or_payload)
+    else:
+        meta = (
+            dict(metadata_or_payload)
+            if isinstance(metadata_or_payload, Mapping)
+            else {}
+        )
+
+    raw_contract = meta.get("contract")
+    contract_map: Mapping[str, Any] = (
+        contract
+        if isinstance(contract, Mapping)
+        else (raw_contract if isinstance(raw_contract, Mapping) else {})
+    )
+    contract_needs = contract_environment_needs(contract_map)
+
+    works_by = str(meta.get("surface_works_by") or "").strip().lower()
+    desktop_true, desktop_false = _desktop_flag_state(meta.get("desktop_environment"))
+    desktop_enabled = bool(
+        desktop_true
+        or works_by == "screen"
+        or (
+            ("desktop" in contract_needs or "computer" in contract_needs)
+            and not desktop_false
+            and works_by != "page"
+        )
+    )
+    if desktop_enabled:
+        return "desktop"
+
+    browser_enabled = bool(
+        "browser" in contract_needs
+        or works_by == "page"
+        or meta.get("browser_allowed_sites")
+        or meta.get("browser_local_world")
+        or meta.get("browser_host_overrides")
+        or meta.get("browser_first_page")
+        or meta.get("simulated_sites")
+    )
+    if browser_enabled:
+        return "browser"
+    return None
+
+
+def environment_needs_for_job(
+    payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Derive E2B sandbox ``environment_needs`` (e.g. ``["desktop"]`` or ``["browser"]``) from job payload + contract."""
+    kind = detect_surface_kind(payload, contract=contract, is_payload=True)
+    return [kind] if kind else []
+
+
+def has_live_sites(
+    metadata_or_payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+    *,
+    is_payload: bool = False,
+) -> bool:
+    """Return True when the environment targets any live (non-simulated) site.
+
+    True if ``browser_allowed_sites`` contains any host not covered by ``simulated_sites``
+    (or ``browser_host_overrides`` / contract simulated sites), or if the authored contract
+    declares any surface site with ``mode == "live"``.
+    """
+    if is_payload:
+        meta = effective_surface_metadata(metadata_or_payload)
+    else:
+        meta = (
+            dict(metadata_or_payload)
+            if isinstance(metadata_or_payload, Mapping)
+            else {}
+        )
+
+    simulated_hosts: set[str] = set()
+    raw_explicit_sim = meta.get("simulated_sites")
+    if isinstance(raw_explicit_sim, list):
+        for item in raw_explicit_sim:
+            if isinstance(item, Mapping) and item.get("host"):
+                simulated_hosts.add(str(item["host"]).strip().lower().rstrip("."))
+    raw_overrides = meta.get("browser_host_overrides")
+    if isinstance(raw_overrides, Mapping):
+        for host in raw_overrides:
+            h = str(host).strip().lower().rstrip(".")
+            if h:
+                simulated_hosts.add(h)
+
+    raw_contract = meta.get("contract")
+    contract_map: Mapping[str, Any] = (
+        contract
+        if isinstance(contract, Mapping)
+        else (raw_contract if isinstance(raw_contract, Mapping) else {})
+    )
+    surface_block = contract_map.get("surface")
+    if isinstance(surface_block, Mapping):
+        sites = surface_block.get("sites")
+        if isinstance(sites, list):
+            for site in sites:
+                if not isinstance(site, Mapping):
+                    continue
+                mode = str(site.get("mode") or "simulated").strip().lower()
+                host = str(site.get("host") or "").strip().lower().rstrip(".")
+                if mode == "live":
+                    return True
+                if host:
+                    simulated_hosts.add(host)
+
+    raw_allowed = meta.get("browser_allowed_sites")
+    allowed_sites = (
+        [str(s).strip().lower().rstrip(".") for s in raw_allowed if str(s).strip()]
+        if isinstance(raw_allowed, list)
+        else []
+    )
+    if not allowed_sites:
+        return False
+    return any(site not in simulated_hosts for site in allowed_sites)
+
+
+def normalize_cua_certification(
+    raw: Mapping[str, Any] | None,
+) -> CuaCertificationOutput | None:
+    """Normalize raw ALK ``cua-certification.json`` into ``CuaCertificationOutput``.
+
+    ``certified`` is True iff ``raw["certified"] is True`` and every named check passed.
+    """
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("checks"), list):
+        return None
+    clean_checks: list[CuaCertificationCheckOutput] = []
+    for chk in raw["checks"]:
+        if not isinstance(chk, Mapping) or not chk.get("name"):
+            continue
+        raw_status = (
+            str(
+                chk.get("status")
+                or ("passed" if chk.get("passed") is True else "failed")
+            )
+            .strip()
+            .lower()
+        )
+        passed_flag = (
+            bool(chk["passed"])
+            if isinstance(chk.get("passed"), bool)
+            else raw_status == "passed"
+        )
+        clean_checks.append(
+            {
+                "name": str(chk["name"]),
+                "status": raw_status,
+                "passed": passed_flag,
+                "duration_ms": _safe_int(chk.get("duration_ms"), 0, min_value=0),
+                "detail": str(chk.get("detail") or ""),
+            }
+        )
+    if not clean_checks:
+        return None
+    passed_count = sum(1 for c in clean_checks if c["passed"])
+    return {
+        "schema_version": str(raw.get("schema_version") or "alk.cua-certification.v1"),
+        "certified": raw.get("certified") is True and passed_count == len(clean_checks),
+        "passed_count": passed_count,
+        "total_checks": len(clean_checks),
+        "checks": clean_checks,
+    }
+
+
+def is_cua_certification_passed(raw: Mapping[str, Any] | None) -> bool:
+    """Return True iff ``raw`` represents a passing CUA certification payload."""
+    if not isinstance(raw, Mapping):
+        return False
+    normalized = normalize_cua_certification(raw)
+    if normalized is not None:
+        return normalized["certified"]
+    return raw.get("certified") is True and not isinstance(raw.get("checks"), list)
+
+
+def surface_summary_from_metadata(
+    metadata: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+    *,
+    certification: Mapping[str, Any] | None = None,
+    coverage: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Project a UI-ready ``world.surface`` summary from job metadata + ALK contract."""
+    meta = dict(metadata) if isinstance(metadata, Mapping) else {}
+    kind = detect_surface_kind(meta, contract=contract, is_payload=False)
+    if kind is None:
+        return None
+    has_desktop = kind == "desktop"
+
+    works_by = "screen" if has_desktop else "page"
+    raw_vp = meta.get("browser_viewport") or (
+        meta.get("desktop_environment")
+        if isinstance(meta.get("desktop_environment"), Mapping)
+        else None
+    )
+    viewport = {
+        "width": _safe_int(
+            raw_vp.get("width") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["width"],
+            min_value=MIN_VIEWPORT_W,
+            max_value=MAX_VIEWPORT_W,
+        ),
+        "height": _safe_int(
+            raw_vp.get("height") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["height"],
+            min_value=MIN_VIEWPORT_H,
+            max_value=MAX_VIEWPORT_H,
+        ),
+    }
+
+    raw_overrides = meta.get("browser_host_overrides")
+    overrides: Mapping[str, Any] = (
+        raw_overrides if isinstance(raw_overrides, Mapping) else {}
+    )
+    raw_explicit_sim = meta.get("simulated_sites")
+    explicit_sim: list[Any] = (
+        raw_explicit_sim if isinstance(raw_explicit_sim, list) else []
+    )
+    simulated_sites: list[dict[str, Any]] = []
+    seen_hosts: set[str] = set()
+    for s in explicit_sim:
+        if isinstance(s, Mapping) and s.get("host"):
+            host = str(s["host"]).strip().lower()
+            seen_hosts.add(host)
+            raw_seed = s.get("seed")
+            seed_val = (
+                str(raw_seed).strip()
+                if isinstance(raw_seed, str) and raw_seed.strip()
+                else None
+            )
+            raw_reset = s.get("reset_seconds")
+            reset_val = (
+                _safe_float(raw_reset, -1.0)
+                if raw_reset is not None and not isinstance(raw_reset, bool)
+                else None
+            )
+            if reset_val is not None and reset_val < 0:
+                reset_val = None
+            simulated_sites.append(
+                {
+                    "name": str(s.get("name") or host),
+                    "host": host,
+                    "seed": seed_val,
+                    "pages": _safe_int(
+                        s.get("pages"), 1, min_value=1, max_value=MAX_SIMULATED_PAGES
+                    ),
+                    "reset_seconds": reset_val,
+                }
+            )
+    for host in overrides:
+        h = str(host).strip().lower()
+        if h and h not in seen_hosts:
+            simulated_sites.append(
+                {
+                    "name": h.split(".")[0].replace("-", " ").title(),
+                    "host": h,
+                    "seed": None,
+                    "pages": None,
+                    "reset_seconds": None,
+                }
+            )
+
+    raw_allowed = meta.get("browser_allowed_sites")
+    allowed_sites = (
+        [str(s).strip().lower() for s in raw_allowed if str(s).strip()]
+        if isinstance(raw_allowed, list)
+        else []
+    )
+
+    # Only mark readiness checks passed when backed by actual verification or configuration.
+    verified_readiness = meta.get("surface_readiness_verified")
+    verified_map = verified_readiness if isinstance(verified_readiness, Mapping) else {}
+
+    def _check_entry(
+        check_id: str, label: str, configured_passed: bool | None
+    ) -> dict[str, Any]:
+        if check_id in verified_map and isinstance(verified_map[check_id], bool):
+            return {
+                "id": check_id,
+                "label": label,
+                "passed": verified_map[check_id],
+                "status": "verified",
+            }
+        return {
+            "id": check_id,
+            "label": label,
+            "passed": configured_passed,
+            "status": "configured" if configured_passed is not None else "pending",
+        }
+
+    raw_max_parallel = meta.get("max_parallel_browsers")
+    max_parallel_browsers = (
+        _safe_int(
+            raw_max_parallel,
+            0,
+            min_value=1,
+            max_value=MAX_PARALLEL_BROWSERS,
+        )
+        if raw_max_parallel is not None and not isinstance(raw_max_parallel, bool)
+        else None
+    )
+    if max_parallel_browsers == 0:
+        max_parallel_browsers = None
+
+    cua_certification = normalize_cua_certification(certification)
+
+    raw_proc = coverage
+    procedural_coverage: ProceduralCoverageOutput | None = None
+    if isinstance(raw_proc, Mapping) and (
+        raw_proc.get("total_variants") is not None
+        or raw_proc.get("total_evaluated") is not None
+        or raw_proc.get("kept_count") is not None
+    ):
+        procedural_coverage = {
+            "schema_version": str(
+                raw_proc.get("schema_version") or "alk.pass-at-k-filter.v1"
+            ),
+            "total_variants": _safe_int(
+                raw_proc.get("total_variants")
+                if raw_proc.get("total_variants") is not None
+                else raw_proc.get("total_evaluated"),
+                0,
+                min_value=0,
+            ),
+            "kept_count": _safe_int(raw_proc.get("kept_count"), 0, min_value=0),
+            "dropped_impossible_count": _safe_int(
+                raw_proc.get("dropped_impossible_count"), 0, min_value=0
+            ),
+            "dropped_too_hard_count": _safe_int(
+                raw_proc.get("dropped_too_hard_count"), 0, min_value=0
+            ),
+            "dropped_trivial_count": _safe_int(
+                raw_proc.get("dropped_trivial_count"), 0, min_value=0
+            ),
+            "dropped_ungraded_count": _safe_int(
+                raw_proc.get("dropped_ungraded_count"), 0, min_value=0
+            ),
+            "k": _safe_int(raw_proc.get("k"), 4, min_value=1),
+            "splits": (
+                dict(raw_proc["splits"])
+                if isinstance(raw_proc.get("splits"), Mapping)
+                else {}
+            ),
+        }
+
+    live_sites = has_live_sites(meta, contract=contract, is_payload=False)
+    rl_blocked_reason: str | None = None
+    if live_sites:
+        rl_blocked_reason = "live_site"
+    elif cua_certification is not None and not cua_certification["certified"]:
+        rl_blocked_reason = "cua_certification_failed"
+
+    return {
+        "kind": kind,
+        "works_by": works_by,
+        "viewport": viewport,
+        "first_page": str(meta.get("browser_first_page") or ""),
+        "local_world": bool(meta.get("browser_local_world", bool(simulated_sites))),
+        "read_only_writes": bool(meta.get("browser_read_only_writes", False)),
+        "allowed_sites": allowed_sites,
+        "simulated_sites": simulated_sites,
+        "live_sites": live_sites,
+        "rl_blocked_reason": rl_blocked_reason,
+        "action_limit": _safe_int(
+            meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
+        ),
+        "max_parallel_browsers": max_parallel_browsers,
+        "cua_certification": cua_certification,
+        "procedural_coverage": procedural_coverage,
+        "readiness_checks": [
+            _check_entry("opens_page", "Opens a page", None),
+            _check_entry("isolated_browser", "One browser per task", None),
+            _check_entry(
+                "allowed_sites",
+                "Stays on allowed sites",
+                bool(
+                    allowed_sites or simulated_sites or meta.get("browser_local_world")
+                ),
+            ),
+        ],
+    }
+
+
+def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
+    """Resolve a safe browser-reachable URL for trial visual media.
+
+    When ``object_key`` sits under a private storage prefix (e.g. ``harness-trial-media/``),
+    mint a short-lived presigned URL on read via ``artifact_read_url``. Otherwise validate
+    ``raw_url`` against safe HTTP(S) schemes.
+    """
+    if isinstance(object_key, str) and object_key.strip():
+        from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+        if object_key.startswith(PRIVATE_PREFIXES):
+            from simulate.services.hosted_harness_ingestion import artifact_read_url
+
+            signed = artifact_read_url(object_key)
+            return signed if _is_safe_media_url(signed) else ""
+    return raw_url if _is_safe_media_url(raw_url) else ""
+
+
+def _non_empty_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
+
+
+def _humanize_scenario_key(value: Any) -> str | None:
+    text = _non_empty_text(value)
+    if not text:
+        return None
+    return re.sub(r"[-_]+", " ", text).strip() or None
+
+
+def _non_empty_persona(value: Any) -> Any:
+    if isinstance(value, Mapping) and value:
+        return value
+    if _non_empty_text(value):
+        return value
+    return None
+
+
+def resolve_source_scenario(call_execution: Any) -> Any | None:
+    """Resolve the per-scenario ``HostedHarnessScenario`` for a call, if any.
+
+    Checks, in order:
+    1. Direct ``source_scenario`` attribute (for callers/tests that attach it).
+    2. ``hosted_harness_execution.source_scenario`` (selected/child harness runs).
+    3. ``hosted_registration`` (direct hosted harness runs).
+
+    Avoids raising ``RelatedObjectDoesNotExist`` when reverse OneToOne rows are absent.
+    """
+    direct = getattr(call_execution, "source_scenario", None)
+    if direct is not None:
+        return direct
+    for relation, nested in (
+        ("hosted_harness_execution", "source_scenario"),
+        ("hosted_registration", None),
+    ):
+        try:
+            target = getattr(call_execution, relation, None)
+        except (ObjectDoesNotExist, AttributeError):
+            target = None
+        if target is None:
+            continue
+        if nested is not None:
+            try:
+                target = getattr(target, nested, None)
+            except (ObjectDoesNotExist, AttributeError):
+                target = None
+        if target is not None:
+            return target
+    return None
+
+
+def extract_source_scenario_task(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Extract the distinct per-scenario task text from a ``HostedHarnessScenario``.
+
+    Reads per-scenario fields before any shared legacy ``Scenarios.description``
+    (which holds the environment's ``one_liner`` for ALK runs).
+    """
+    if source_scenario is not None:
+        for attr in ("situation", "instruction"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        surface_task = getattr(source_scenario, "surface_task", None)
+        if isinstance(surface_task, Mapping):
+            for key in ("task", "situation", "instruction", "prompt", "goal"):
+                text = _non_empty_text(surface_task.get(key))
+                if text:
+                    return text
+        for attr in ("goal", "expected_outcome", "tests"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                for key in (
+                    "situation",
+                    "instruction",
+                    "task",
+                    "goal",
+                    "expected_outcome",
+                    "tests",
+                ):
+                    text = _non_empty_text(container.get(key))
+                    if text:
+                        return text
+
+    if isinstance(call_metadata, Mapping):
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            for key in ("situation", "instruction", "task", "goal", "outcome"):
+                text = _non_empty_text(row_data.get(key))
+                if text:
+                    return text
+
+    if source_scenario is not None:
+        name = _non_empty_text(getattr(source_scenario, "name", None))
+        if name:
+            return name
+        humanized = _humanize_scenario_key(
+            getattr(source_scenario, "scenario_key", None)
+        )
+        if humanized:
+            return humanized
+
+    return None
+
+
+def _extract_source_scenario_persona(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> Any:
+    if source_scenario is not None:
+        persona = _non_empty_persona(getattr(source_scenario, "persona", None))
+        if persona is not None:
+            return persona
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                c_persona = _non_empty_persona(container.get("persona"))
+                if c_persona is not None:
+                    return c_persona
+    if isinstance(call_metadata, Mapping):
+        meta_persona = _non_empty_persona(call_metadata.get("persona"))
+        if meta_persona is not None:
+            return meta_persona
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            row_persona = _non_empty_persona(row_data.get("persona"))
+            if row_persona is not None:
+                return row_persona
+    return None
+
+
+def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
+    """Project ALK visual artifacts (video, timeline, screenshots, CUA guards) onto call detail.
+
+    Returns ``None`` for standard voice/chat calls with no visual artifacts so existing
+    call drawers remain completely unaffected. Validates all emitted media URLs and
+    mints short-lived presigned URLs on read for objects under private storage prefixes.
+    """
+    meta = getattr(call_execution, "call_metadata", None)
+    if not isinstance(meta, Mapping):
+        return None
+
+    visual = meta.get("alk_visual_artifacts")
+    rec_artifacts = meta.get("alk_recording_artifacts")
+    visual_map = dict(visual) if isinstance(visual, Mapping) else {}
+    rec_map = dict(rec_artifacts) if isinstance(rec_artifacts, Mapping) else {}
+
+    video_entry = visual_map.get("recording_video") or rec_map.get("recording_video")
+    raw_video_url = ""
+    video_object_key: str | None = None
+    if isinstance(video_entry, Mapping):
+        raw_video_url = str(
+            video_entry.get("recording_url") or video_entry.get("url") or ""
+        )
+        raw_key = video_entry.get("object_key")
+        if isinstance(raw_key, str) and raw_key.strip():
+            video_object_key = raw_key.strip()
+    elif isinstance(visual_map.get("video_url"), str):
+        raw_video_url = visual_map["video_url"]
+    video_url = _resolve_media_url(raw_video_url, video_object_key)
+
+    timeline = visual_map.get("timeline")
+    raw_screenshots = visual_map.get("screenshots")
+    cua_guards = visual_map.get("cua_guards")
+    site_changes = visual_map.get("site_changes")
+    if site_changes is None and isinstance(timeline, Mapping):
+        site_changes = timeline.get("site_changes")
+    allowed_sites = visual_map.get("allowed_sites")
+    if allowed_sites is None and isinstance(timeline, Mapping):
+        allowed_sites = timeline.get("allowed_sites")
+    surface = visual_map.get("surface")
+
+    screenshots: list[dict[str, Any]] = []
+    if isinstance(raw_screenshots, list):
+        for shot in raw_screenshots:
+            if not isinstance(shot, Mapping):
+                continue
+            shot_key = shot.get("object_key")
+            raw_shot_url = str(shot.get("url") or "")
+            resolved_shot_url = _resolve_media_url(
+                raw_shot_url, shot_key if isinstance(shot_key, str) else None
+            )
+            if (raw_shot_url or shot_key) and not resolved_shot_url:
+                continue
+            shot_out = dict(shot)
+            if resolved_shot_url:
+                shot_out["url"] = resolved_shot_url
+            screenshots.append(shot_out)
+
+    if not any([video_url, timeline, screenshots, cua_guards, surface]):
+        return None
+
+    steps = (
+        list(timeline.get("steps") or [])
+        if isinstance(timeline, Mapping)
+        else (list(timeline) if isinstance(timeline, list) else [])
+    )
+    action_counts: dict[str, int] = {}
+    for step in steps:
+        if isinstance(step, Mapping):
+            act = str(step.get("action") or "other")
+            action_counts[act] = action_counts.get(act, 0) + 1
+
+    scenario_obj = getattr(call_execution, "scenario", None)
+    source_scenario = resolve_source_scenario(call_execution)
+    task_text = (
+        _non_empty_text(visual_map.get("task"))
+        or (
+            _non_empty_text(timeline.get("task"))
+            if isinstance(timeline, Mapping)
+            else None
+        )
+        or extract_source_scenario_task(source_scenario, meta)
+        or _non_empty_text(getattr(scenario_obj, "prompt", None))
+        or _non_empty_text(getattr(scenario_obj, "description", None))
+        or ""
+    )
+    persona_raw = (
+        _non_empty_persona(visual_map.get("persona"))
+        or _non_empty_persona(
+            timeline.get("persona") if isinstance(timeline, Mapping) else None
+        )
+        or _extract_source_scenario_persona(source_scenario, meta)
+        or None
+    )
+    persona_out: dict[str, Any] | None = None
+    if isinstance(persona_raw, Mapping):
+        p_name = str(persona_raw.get("name") or persona_raw.get("label") or "").strip()
+        p_role = str(
+            persona_raw.get("role")
+            or persona_raw.get("title")
+            or persona_raw.get("occupation")
+            or ""
+        ).strip()
+        p_desc = str(persona_raw.get("description") or "").strip()
+        if p_name or p_role:
+            persona_out = {"name": p_name or p_role}
+            if p_role:
+                persona_out["role"] = p_role
+            if p_desc:
+                persona_out["description"] = p_desc
+    elif isinstance(persona_raw, str) and persona_raw.strip():
+        persona_out = {"label": persona_raw.strip()}
+
+    raw_checks = visual_map.get("expected_checks") or (
+        timeline.get("expected_checks") if isinstance(timeline, Mapping) else []
+    )
+    normalized_checks: list[dict[str, Any]] = []
+    if isinstance(raw_checks, list):
+        for chk in raw_checks:
+            if isinstance(chk, Mapping):
+                chk_name = str(
+                    chk.get("name") or chk.get("label") or chk.get("check") or ""
+                ).strip()
+                if not chk_name:
+                    continue
+                entry: dict[str, Any] = {"name": chk_name}
+                if isinstance(chk.get("held"), bool):
+                    entry["held"] = chk["held"]
+                if isinstance(chk.get("judged"), bool):
+                    entry["judged"] = chk["judged"]
+                raw_reason = (
+                    chk.get("reason") or chk.get("detail") or chk.get("message")
+                )
+                if isinstance(raw_reason, str) and raw_reason.strip():
+                    entry["reason"] = raw_reason.strip()
+                normalized_checks.append(entry)
+            elif isinstance(chk, str) and chk.strip():
+                normalized_checks.append({"name": chk.strip()})
+
+    raw_vp = visual_map.get("viewport")
+    viewport = {
+        "width": _safe_int(
+            raw_vp.get("width") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["width"],
+            min_value=MIN_VIEWPORT_W,
+            max_value=MAX_VIEWPORT_W,
+        ),
+        "height": _safe_int(
+            raw_vp.get("height") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["height"],
+            min_value=MIN_VIEWPORT_H,
+            max_value=MAX_VIEWPORT_H,
+        ),
+    }
+
+    raw_rlds = visual_map.get("rlds_trajectory")
+    rlds_trajectory: dict[str, Any] | None = None
+    if isinstance(raw_rlds, Mapping):
+        rlds_key = raw_rlds.get("object_key")
+        rlds_url = _resolve_media_url(
+            str(raw_rlds.get("url") or ""),
+            rlds_key if isinstance(rlds_key, str) else None,
+        )
+        rlds_entry: dict[str, Any] = {
+            "schema_version": str(raw_rlds.get("schema_version") or "alk.rlds-verl.v1"),
+            "format": str(raw_rlds.get("format") or "jsonl"),
+        }
+        if raw_rlds.get("step_count") is not None and not isinstance(
+            raw_rlds.get("step_count"), bool
+        ):
+            rlds_entry["step_count"] = _safe_int(
+                raw_rlds.get("step_count"), 0, min_value=0
+            )
+        if raw_rlds.get("unique_frames") is not None and not isinstance(
+            raw_rlds.get("unique_frames"), bool
+        ):
+            rlds_entry["unique_frames"] = _safe_int(
+                raw_rlds.get("unique_frames"), 0, min_value=0
+            )
+        if rlds_url:
+            rlds_entry["url"] = rlds_url
+        rlds_trajectory = rlds_entry
+
+    return {
+        "surface": str(surface or "browser"),
+        "works_by": str(
+            visual_map.get("works_by") or ("screen" if surface == "desktop" else "page")
+        ),
+        "task": str(task_text).strip() or None,
+        "persona": persona_out,
+        "expected_checks": normalized_checks,
+        "viewport": viewport,
+        "video_url": video_url or None,
+        "steps": steps,
+        "step_count": len(steps),
+        "screenshots": screenshots,
+        "cua_guards": dict(cua_guards) if isinstance(cua_guards, Mapping) else None,
+        "rlds_trajectory": rlds_trajectory,
+        "site_changes": list(site_changes) if isinstance(site_changes, list) else [],
+        "allowed_sites": list(allowed_sites or []),
+        "action_counts": action_counts,
+    }

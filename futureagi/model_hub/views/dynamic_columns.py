@@ -2,8 +2,10 @@ import ast
 import json
 import re
 import traceback
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
+from typing import Any
 
 import numpy as np
 import structlog
@@ -39,6 +41,7 @@ from model_hub.models.develop_dataset import (
     Dataset,
     Row,
 )
+from model_hub.models.openai_tools import Tools
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
     AddApiColumnRequestSerializer,
@@ -86,6 +89,7 @@ from model_hub.views.run_prompt import populate_placeholders
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -126,7 +130,8 @@ def _request_workspace(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = _request_workspace(request)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -1533,6 +1538,66 @@ class ExecutePythonCodeView(APIView):
             )
 
 
+def _resolve_branch_tools(tools, dataset):
+    """Turn tool id references into OpenAI tool definitions.
+
+    Inline function definitions pass through. Every referenced tool must exist
+    in the dataset's organization and workspace scope, otherwise ValueError.
+    """
+    if not tools:
+        return []
+
+    error_message = "One or more tools are unavailable for this workspace."
+    # ("inline", definition) or ("id", UUID), in the order the tools were chosen.
+    entries: list[tuple[str, Any]] = []
+    for tool in tools:
+        if (
+            isinstance(tool, dict)
+            and tool.get("type") == "function"
+            and isinstance(tool.get("function"), dict)
+        ):
+            entries.append(("inline", tool))
+            continue
+        tool_id = tool.get("id") if isinstance(tool, dict) else tool
+        if not tool_id:
+            raise ValueError(error_message)
+        try:
+            entries.append(("id", uuid.UUID(str(tool_id))))
+        except ValueError:
+            raise ValueError(error_message) from None
+
+    requested_ids = {value for kind, value in entries if kind == "id"}
+    found = {}
+    if requested_ids:
+        workspace = dataset.workspace
+        queryset = Tools.objects.filter(
+            id__in=requested_ids,
+            organization=dataset.organization,
+            deleted=False,
+        )
+        # The same scope run prompt applies: tools with no workspace belong to
+        # the organization's default workspace, and so does a dataset with none.
+        default_scope = Q(
+            workspace__is_default=True,
+            workspace__organization_id=dataset.organization_id,
+        ) | Q(workspace__isnull=True)
+        if workspace is None:
+            scope = default_scope
+        elif getattr(workspace, "is_default", False):
+            scope = Q(workspace=workspace) | default_scope
+        else:
+            scope = Q(workspace=workspace)
+        queryset = queryset.filter(scope)
+        found = {tool.id: tool for tool in queryset}
+        if set(found) != requested_ids:
+            raise ValueError(error_message)
+
+    return [
+        value if kind == "inline" else found[value].as_openai_tool()
+        for kind, value in entries
+    ]
+
+
 class ConditionalColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1701,6 +1766,12 @@ class ConditionalColumnView(APIView):
                     ),
                 )
                 messages = remove_empty_text_from_messages(messages)
+                try:
+                    resolved_tools = _resolve_branch_tools(
+                        config.get("tools"), row.dataset
+                    )
+                except ValueError as e:
+                    return None, {"reason": str(e)}
                 executor = RunPrompt(
                     model=config.get("model"),
                     organization_id=org_id,
@@ -1720,7 +1791,7 @@ class ConditionalColumnView(APIView):
                         "response_format"
                     ),  # Default response format
                     tool_choice=config.get("tool_choice"),  # Default tool choice
-                    tools=config.get("tools"),  # Default tools
+                    tools=resolved_tools,
                     output_format=config.get("output_format"),  # Default output format
                     workspace_id=(
                         row.dataset.workspace.id if row.dataset.workspace else None

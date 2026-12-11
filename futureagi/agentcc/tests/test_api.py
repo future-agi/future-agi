@@ -2134,6 +2134,28 @@ class TestRequestLogExport:
         assert response.status_code == status.HTTP_200_OK
         assert response["Content-Type"] == "text/csv"
 
+    @pytest.mark.parametrize("export_format", ["csv", "json"])
+    def test_open_export_stops_once_the_member_is_removed(
+        self, auth_client, user, organization, sample_logs, settings, export_format
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.tests._asgi_stream import asgi_bodies
+
+        settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+        response = auth_client.get(
+            f"/agentcc/request-logs/export/?export_format={export_format}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        def remove_member():
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization
+            ).update(is_active=False)
+
+        # Sent through Django's ASGI handler, as production serves it. Of the
+        # four logs, nothing goes out after the first line.
+        assert len(asgi_bodies(response, remove_member)) == 1
+
 
 @pytest.fixture
 def tagged_logs(organization, workspace):

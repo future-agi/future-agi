@@ -92,6 +92,38 @@ def auth_client(user, workspace):
 
 
 @pytest.fixture
+def owner_membership(user, organization, workspace):
+    """The Owner membership and default-workspace seat the product gives the
+    user who creates an organization, as the root conftest ``user`` fixture
+    does. A view reads the request's workspace scope through them."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    return membership
+
+
+@pytest.fixture
 def dataset(db, organization, workspace):
     ds = Dataset.objects.create(
         name="Test Dataset",
@@ -490,6 +522,7 @@ class TestAddRunPromptColumnView:
 class TestEditRunPromptColumnView:
     """Tests for EditRunPromptColumnView - POST /develops/edit_run_prompt_column/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_success(
         self,
         auth_client,
@@ -521,6 +554,7 @@ class TestEditRunPromptColumnView:
 
         assert response.status_code == status.HTTP_200_OK
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_invalid_column_source(
         self,
         auth_client,
@@ -1513,6 +1547,7 @@ class TestPreviewRunPromptColumnView:
 class TestRetrieveRunPromptColumnConfigView:
     """Tests for RetrieveRunPromptColumnConfigView - GET /develops/retrieve_run_prompt_column_config/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_run_prompt_column_config_success(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1547,6 +1582,7 @@ class TestRetrieveRunPromptColumnConfigView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_null(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1566,6 +1602,7 @@ class TestRetrieveRunPromptColumnConfigView:
         config = response.data["result"]["config"]
         assert config["max_tokens"] is None
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_set(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -2180,6 +2217,7 @@ class TestRunPromptDatabaseState:
         dataset.refresh_from_db()
         assert str(column.id) in dataset.column_order
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_updates_database_entries(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -2702,6 +2740,7 @@ class TestRunPromptSerializerValidation:
 class TestRetrieveRunPromptColumnConfigExtended:
     """Extended tests for RetrieveRunPromptColumnConfigView."""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_non_run_prompt_column_rejected(
         self, auth_client, input_column
     ):
@@ -2724,6 +2763,7 @@ class TestRetrieveRunPromptColumnConfigExtended:
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):

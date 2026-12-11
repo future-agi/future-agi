@@ -89,6 +89,7 @@ def _sqlstate(error):
 def _locked_account_for_address(address, organization):
     """Resolve only an unambiguous account in this organization, under lock."""
     from accounts.models.user import User
+    from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
     matches = User.objects.filter(email__iexact=address)
@@ -108,7 +109,11 @@ def _locked_account_for_address(address, organization):
     if not candidates:
         return None
     account = candidates[0]
-    if account.organization_id != organization.pk:
+    # An account homed elsewhere is still a member here when it holds an active
+    # membership of this organization; one with none is refused.
+    if account.organization_id != organization.pk and not (
+        org_member_user_ids(organization).filter(id=account.pk).exists()
+    ):
         logger.info("invite_users: account not homed here (user_id=%s)", account.pk)
         raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
     return account

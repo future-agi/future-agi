@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Button, MenuItem, Select, Stack, Typography } from "@mui/material";
+import {
+  Button,
+  MenuItem,
+  Select,
+  Skeleton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
 import { LogViewer } from "src/sections/simulate/components/logs";
@@ -95,9 +102,18 @@ export default function RunLogsTab({
     return [...byId.values()];
   }, [tasks, log]);
 
+  // The picker filters log lines: shown while lines exist or may still come,
+  // and only with more than one scenario, like the worlds picker.
+  const hasLines = (log?.steps?.length || 0) > 0;
+  const showScenarios =
+    trials.length > 1 && (hasLines || isRunning || (isLoading && !log));
+
   const selectedTrial = useMemo(
-    () => (trial === "all" ? null : trials.find((t) => t.id === trial) || null),
-    [trial, trials],
+    () =>
+      !showScenarios || trial === "all"
+        ? null
+        : trials.find((t) => t.id === trial) || null,
+    [showScenarios, trial, trials],
   );
 
   const shown = useMemo(() => {
@@ -146,77 +162,100 @@ export default function RunLogsTab({
       : "This run hasn't started a sandbox yet.";
 
   const handleDownload = shown ? logQuery?.download : undefined;
+  // No host line and nothing to pick: no empty bar above the message.
+  const showBar =
+    (isLoading && !log) ||
+    Boolean(hostText) ||
+    showScenarios ||
+    worlds.length > 1;
 
   return (
-    <Stack spacing={1.5}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        flexWrap="wrap"
-        useFlexGap
-      >
-        <Typography
-          sx={{
-            typography: "s2",
-            color: "text.secondary",
-            flex: 1,
-            minWidth: 240,
-          }}
+    <Stack spacing={2} sx={{ flex: 1, minHeight: 0 }}>
+      {showBar && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
         >
-          {hostText}
-        </Typography>
-        {worlds.length > 1 && (
-          <Select
-            size="small"
-            value={world}
-            onChange={(e) => setWorld(e.target.value)}
-            inputProps={{ "aria-label": "Filter by world" }}
-            sx={{ typography: "s2", height: 32 }}
+          <Typography
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              flex: 1,
+              minWidth: 240,
+            }}
           >
-            <MenuItem value="all" sx={{ typography: "s2" }}>
-              All worlds
-            </MenuItem>
-            {worlds.map((w) => (
-              <MenuItem key={w} value={w} sx={{ typography: "s2" }}>
-                {`World ${w}`}
+            {isLoading && !log ? (
+              <Skeleton
+                variant="rounded"
+                width={320}
+                height={12}
+                sx={{ bgcolor: "divider" }}
+              />
+            ) : (
+              hostText
+            )}
+          </Typography>
+          {worlds.length > 1 && (
+            <Select
+              size="small"
+              value={world}
+              onChange={(e) => setWorld(e.target.value)}
+              inputProps={{ "aria-label": "Filter by world" }}
+              sx={{ typography: "s2", height: 32 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                All worlds
               </MenuItem>
-            ))}
-          </Select>
-        )}
-        <Select
-          size="small"
-          value={trial}
-          onChange={(e) => setTrial(e.target.value)}
-          inputProps={{ "aria-label": "Filter by scenario" }}
-          sx={{ typography: "s2", height: 32, maxWidth: 280 }}
-        >
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            All scenarios
-          </MenuItem>
-          {trials.map((t) => (
-            <MenuItem key={t.id} value={t.id} sx={{ typography: "s2" }}>
-              {t.title}
-            </MenuItem>
-          ))}
-        </Select>
-        {selectedTrial?.callExecutionId && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => onOpenTrial?.(selectedTrial.callExecutionId)}
-            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
-          >
-            Open scenario
-          </Button>
-        )}
-      </Stack>
+              {worlds.map((w) => (
+                <MenuItem key={w} value={w} sx={{ typography: "s2" }}>
+                  {`World ${w}`}
+                </MenuItem>
+              ))}
+            </Select>
+          )}
+          {showScenarios && (
+            <Select
+              size="small"
+              value={trial}
+              onChange={(e) => setTrial(e.target.value)}
+              inputProps={{ "aria-label": "Filter by scenario" }}
+              sx={{ typography: "s2", height: 32, maxWidth: 280 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                All scenarios
+              </MenuItem>
+              {trials.map((t) => (
+                <MenuItem key={t.id} value={t.id} sx={{ typography: "s2" }}>
+                  {t.title}
+                </MenuItem>
+              ))}
+            </Select>
+          )}
+          {selectedTrial?.callExecutionId && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => onOpenTrial?.(selectedTrial.callExecutionId)}
+              endIcon={
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              }
+            >
+              Open scenario
+            </Button>
+          )}
+        </Stack>
+      )}
       <LogViewer
         log={shown}
         loading={isLoading}
         error={error}
-        maxHeight="calc(100vh - 360px)"
+        onRetry={logQuery?.refetch}
+        retrying={Boolean(logQuery?.isFetching)}
+        fill
         emptyText={emptyText}
         onDownload={handleDownload}
         onLoadMore={logQuery?.hasMore ? logQuery.loadMore : undefined}

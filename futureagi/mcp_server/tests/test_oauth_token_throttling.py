@@ -1335,6 +1335,36 @@ def test_invalid_client_secret_returns_oauth_error_without_crashing(
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=5,
 )
+def test_non_ascii_client_secret_hash_returns_oauth_error_without_crashing(
+    api_client, oauth_client_app
+):
+    # A stored hash that is 64 characters but not a hex digest used to be
+    # routed to the legacy constant-time compare, which raises on non-ASCII
+    # input; the client must get 401 instead of a 500.
+    MCPOAuthClient.objects.filter(pk=oauth_client_app.pk).update(
+        client_secret_hash="\u00e9" * 64
+    )
+
+    response = _post_token(
+        api_client,
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": "malformed-token",
+            "client_id": oauth_client_app.client_id,
+            "client_secret": CLIENT_SECRET,
+        },
+        remote_addr="203.0.113.52",
+    )
+
+    assert response.status_code == 401
+    assert response.data["error"] == "invalid_client"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=5,
+)
 def test_invalid_refresh_token_returns_oauth_error_without_crashing(
     api_client, oauth_client_app
 ):

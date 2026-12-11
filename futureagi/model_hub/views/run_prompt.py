@@ -4,7 +4,9 @@ import os
 import re
 import traceback
 import uuid
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import update_wrapper
 from typing import Any
 
 import chevron
@@ -12,18 +14,34 @@ import litellm
 import structlog
 import yaml
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2 import Environment, nodes, pass_environment, pass_eval_context
+from jinja2.compiler import CodeGenerator, Frame, optimizeconst
+from jinja2.filters import (
+    do_center,
+    do_format,
+    do_indent,
+    do_join,
+    do_replace,
+    do_truncate,
+    do_wordwrap,
+    make_attrgetter,
+)
+from jinja2.nodes import EvalContext
+from jinja2.runtime import Context
+from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
+from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import Organization
 from accounts.utils import get_request_organization
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
@@ -118,7 +136,7 @@ from tfc.utils.error_codes import (
     get_specific_error_message,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import workspace_q  # noqa: E402
+from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
@@ -144,7 +162,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -400,19 +419,28 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             # workspace) that other workspaces fall back to.
             try:
                 lookup = {"provider": validated_data["provider"], **scope}
-                api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
-                if api_key is None:
-                    api_key = ApiKey(**lookup)
-                else:
-                    # A replaced key starts healthy.
-                    for field, value in cleared_auth_state().items():
-                        setattr(api_key, field, value)
-                api_key.config_json = validated_data.get("config_json") or None
-                api_key.key = None if api_key.config_json else validated_data.get("key")
-                api_key.user = request.user
-                if api_key.workspace_id is None:
-                    api_key.disable_auto_workspace_assignment = True
-                api_key.save()
+                with transaction.atomic():
+                    # Saves in one organization take turns on its row, so a
+                    # second save for the same provider and scope finds the
+                    # key the first one wrote and updates it.
+                    Organization.objects.select_for_update().get(
+                        pk=scope["organization"].pk
+                    )
+                    api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    if api_key is None:
+                        api_key = ApiKey(**lookup)
+                    else:
+                        # A replaced key starts healthy.
+                        for field, value in cleared_auth_state().items():
+                            setattr(api_key, field, value)
+                    api_key.config_json = validated_data.get("config_json") or None
+                    api_key.key = (
+                        None if api_key.config_json else validated_data.get("key")
+                    )
+                    api_key.user = request.user
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
+                    api_key.save()
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -562,8 +590,335 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-# Jinja2 environment (reusable, sandboxed for security)
-_jinja2_env = SandboxedEnvironment()
+_MAX_JINJA_RENDER_CHARS = 1_000_000
+
+# Values whose size grows with "+" and "*" in a template.
+_SIZED_VALUE_TYPES = (str, list, tuple)
+# The part of a printf-style conversion after "%" and any "(key)":
+# flags, width, precision, length modifier and conversion character.
+_PRINTF_CONVERSION = re.compile(
+    r"[-+ #0]*(\*|[0-9]+)?(?:\.(\*|[0-9]*))?[hlL]?(.?)", re.DOTALL
+)
+_FORMAT_SPEC_NUMBER = re.compile(r"\d+")
+
+
+class PromptRenderLimitError(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
+
+
+def _check_render_size(size: int) -> None:
+    if size > _MAX_JINJA_RENDER_CHARS:
+        raise PromptRenderLimitError()
+
+
+def _check_render_size_text(digits: str) -> None:
+    """Check a width or precision written as digits in a format string."""
+    digits = digits.lstrip("0")
+    if len(digits) > len(str(_MAX_JINJA_RENDER_CHARS)):
+        raise PromptRenderLimitError()
+    _check_render_size(int(digits or "0"))
+
+
+def _check_printf_widths(template: str, values: Any) -> None:
+    """Keep printf-style widths and precisions within the render limit."""
+    args = values if isinstance(values, tuple) else (values,)
+    arg_index = 0
+    start = template.find("%")
+    while start >= 0:
+        position = start + 1
+        if template.startswith("(", position):
+            # Mapping key: skip to its matching close parenthesis.
+            depth = 0
+            while position < len(template):
+                if template[position] == "(":
+                    depth += 1
+                elif template[position] == ")":
+                    depth -= 1
+                position += 1
+                if not depth:
+                    break
+        match = _PRINTF_CONVERSION.match(template, position)
+        if match is None:
+            return
+        width, precision, conversion = match.groups()
+        for size in (width, precision):
+            if size == "*":
+                star_value = args[arg_index] if arg_index < len(args) else None
+                if isinstance(star_value, int):
+                    _check_render_size(abs(star_value))
+                arg_index += 1
+            elif size:
+                _check_render_size_text(size)
+        if conversion != "%":
+            arg_index += 1
+        start = template.find("%", match.end())
+
+
+def _bounded_format_filter(value: Any, *args: Any, **kwargs: Any) -> str:
+    _check_printf_widths(soft_str(value), kwargs or args)
+    return do_format(value, *args, **kwargs)
+
+
+class _BoundedFormatter(SandboxedFormatter):
+    """Sandboxed str.format with widths and precisions within the limit."""
+
+    def format_field(self, value: Any, format_spec: str) -> Any:
+        for digits in _FORMAT_SPEC_NUMBER.findall(str(format_spec)):
+            _check_render_size_text(digits)
+        return super().format_field(value, format_spec)
+
+
+class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
+    pass
+
+
+def _text_size(value: Any) -> int:
+    return len(value) if isinstance(value, str) else len(soft_str(value))
+
+
+def _measured_size(value: Any) -> int:
+    """Text size of a value, counting the items of containers recursively.
+
+    A string counts its length. A number counts its digits. A JSON cell counts
+    the text it was stored with, which is what it prints. A container counts
+    its leaves, each at least one, so a container of empty containers still
+    grows with its element count. Measuring stops as soon as the total passes
+    the render limit, so the measure itself stays bounded. Any other object
+    counts one; its text form is not built.
+    """
+    limit = _MAX_JINJA_RENDER_CHARS
+    total = 0
+    steps = 0
+    stack: list[tuple[Any, bool]] = [(value, True)]
+    while stack:
+        item, top = stack.pop()
+        steps += 1
+        if total > limit or steps > 2 * limit + 2:
+            return limit + 1
+        if isinstance(item, str):
+            total += len(item) if top else max(1, len(item))
+        elif isinstance(item, int):
+            bits = item.bit_length()
+            # Exact text length for ordinary numbers; an upper bound for long ones.
+            total += len(str(item)) if bits <= 64 else bits * 30103 // 100000 + 2
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            if item:
+                stack.extend((child, False) for child in item)
+            elif not top:
+                total += 1
+        elif isinstance(item, JsonStr):
+            # A JSON cell is printed as the text it was stored with.
+            size = _text_size(item._raw)
+            total += size if top else max(1, size)
+        elif isinstance(item, dict):
+            if item:
+                for key, child in item.items():
+                    stack.append((key, False))
+                    stack.append((child, False))
+            elif not top:
+                total += 1
+        elif not top:
+            total += 1
+    return total
+
+
+def _check_width(width: Any) -> None:
+    if isinstance(width, int):
+        _check_render_size(width)
+
+
+@pass_eval_context
+def _bounded_replace(
+    eval_ctx: EvalContext, s: Any, old: Any, new: Any, count: Any = None
+) -> Any:
+    text, target, other = soft_str(s), soft_str(old), soft_str(new)
+    matches = text.count(target) if target else len(text) + 1
+    if isinstance(count, int) and count >= 0:
+        matches = min(matches, count)
+    # Escaping can lengthen each character up to six times.
+    scale = 6 if eval_ctx.autoescape or eval_ctx.volatile else 1
+    growth = matches * max(0, len(other) - len(target))
+    _check_render_size(scale * (len(text) + growth))
+    return do_replace(eval_ctx, s, old, new, count)
+
+
+def _bounded_center(value: Any, width: Any = 80) -> str:
+    _check_width(width)
+    return do_center(value, width)
+
+
+def _bounded_indent(s: Any, width: Any = 4, *args: Any, **kwargs: Any) -> Any:
+    text = soft_str(s)
+    pad = width if isinstance(width, int) else _text_size(width)
+    _check_render_size(len(text) + max(pad, 0) * (text.count("\n") + 1))
+    return do_indent(s, width, *args, **kwargs)
+
+
+@pass_environment
+def _bounded_wordwrap(
+    environment: Environment,
+    s: Any,
+    width: Any = 79,
+    break_long_words: bool = True,
+    wrapstring: Any = None,
+    break_on_hyphens: bool = True,
+) -> str:
+    _check_width(width)
+    text = soft_str(s)
+    separator = environment.newline_sequence if wrapstring is None else wrapstring
+    step = width if isinstance(width, int) and width > 0 else 1
+    lines = len(text) // step + text.count("\n") + 1
+    _check_render_size(len(text) + lines * _text_size(separator))
+    return do_wordwrap(
+        environment, s, width, break_long_words, wrapstring, break_on_hyphens
+    )
+
+
+@pass_environment
+def _bounded_truncate(
+    environment: Environment,
+    s: Any,
+    length: Any = 255,
+    killwords: bool = False,
+    end: Any = "...",
+    leeway: Any = None,
+) -> str:
+    _check_width(length)
+    _check_render_size(_text_size(end))
+    return do_truncate(environment, s, length, killwords, end, leeway)
+
+
+@pass_eval_context
+def _bounded_join(
+    eval_ctx: EvalContext, value: Any, d: Any = "", attribute: Any = None
+) -> Any:
+    getter: Callable[[Any], Any] = (
+        (lambda item: item)
+        if attribute is None
+        else make_attrgetter(eval_ctx.environment, attribute)
+    )
+    separator = _text_size(d)
+    items: list[Any] = []
+    total = 0
+    for item in value:
+        items.append(item)
+        total += _measured_size(getter(item)) + separator
+        _check_render_size(total)
+    return do_join(eval_ctx, items, d, attribute)
+
+
+class _BoundedCodeGenerator(CodeGenerator):
+    """Checks the size of "~" joins and of each printed value before it is built."""
+
+    def _output_child_pre(
+        self,
+        node: nodes.Expr,
+        frame: Frame,
+        finalize: CodeGenerator._FinalizeInfo,
+    ) -> None:
+        if frame.eval_ctx.volatile:
+            convert = "(escape if context.eval_ctx.autoescape else str)"
+        elif frame.eval_ctx.autoescape:
+            convert = "escape"
+        else:
+            convert = "str"
+        self.write(f"environment.bounded_text({convert}, ")
+        if finalize.src is not None:
+            self.write(finalize.src)
+
+    @optimizeconst
+    def visit_Concat(self, node: nodes.Concat, frame: Frame) -> None:
+        if frame.eval_ctx.volatile:
+            join = "(markup_join if context.eval_ctx.volatile else str_join)"
+        elif frame.eval_ctx.autoescape:
+            join = "markup_join"
+        else:
+            join = "str_join"
+        self.write(f"environment.bounded_join({join}, (")
+        for part in node.nodes:
+            self.visit(part, frame)
+            self.write(", ")
+        self.write("))")
+
+
+class _PromptSandbox(SandboxedEnvironment):
+    """Sandbox that keeps values built by a template within the render limit."""
+
+    intercepted_binops = frozenset({"*", "+", "%"})
+    code_generator_class = _BoundedCodeGenerator
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.filters["format"] = _bounded_format_filter
+        self.filters["replace"] = _bounded_replace
+        self.filters["center"] = _bounded_center
+        self.filters["indent"] = _bounded_indent
+        self.filters["wordwrap"] = _bounded_wordwrap
+        self.filters["truncate"] = _bounded_truncate
+        self.filters["join"] = _bounded_join
+        # Compiled templates join every captured body (set blocks, filter
+        # blocks, macro and caller bodies) with environment.concat.
+        self.concat = self._bounded_concat  # type: ignore[method-assign]
+
+    def _bounded_concat(self, parts: Iterable[str]) -> str:
+        collected: list[str] = []
+        total = 0
+        for part in parts:
+            collected.append(part)
+            total += len(part)
+            _check_render_size(total)
+        return "".join(collected)
+
+    def bounded_join(
+        self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
+    ) -> Any:
+        _check_render_size(sum(_measured_size(part) for part in parts))
+        return join(parts)
+
+    def bounded_text(self, convert: Callable[[Any], str], value: Any) -> str:
+        _check_render_size(_measured_size(value))
+        return convert(value)
+
+    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
+        if operator == "*":
+            value, count = left, right
+            if isinstance(right, _SIZED_VALUE_TYPES):
+                value, count = right, left
+            if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
+                _check_render_size(_measured_size(value) * count)
+        elif operator == "+":
+            if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
+                _check_render_size(_measured_size(left) + _measured_size(right))
+        elif operator == "%" and isinstance(left, str):
+            _check_printf_widths(left, right)
+        elif operator == "%" and isinstance(left, (bytes, bytearray)):
+            # latin-1 maps each byte to one character, so positions match.
+            _check_printf_widths(left.decode("latin-1"), right)
+        return super().call_binop(context, operator, left, right)
+
+    def wrap_str_format(self, value: Any) -> Callable[..., str] | None:
+        if super().wrap_str_format(value) is None:
+            return None
+        template: str = value.__self__
+        formatter = (
+            _BoundedEscapeFormatter(self, escape=template.escape)
+            if isinstance(template, Markup)
+            else _BoundedFormatter(self)
+        )
+        is_format_map = value.__name__ == "format_map"
+
+        def wrapper(*args: Any, **kwargs: Any) -> str:
+            if not is_format_map:
+                return type(template)(formatter.vformat(template, args, kwargs))
+            if kwargs or len(args) != 1:
+                raise TypeError("format_map() takes exactly one argument")
+            return type(template)(formatter.vformat(template, (), args[0]))
+
+        return update_wrapper(wrapper, value)
+
+
+_jinja2_env = _PromptSandbox()
 
 
 def render_template(
@@ -609,7 +964,15 @@ def render_template(
                 processed = processed.replace(
                     "{{ " + stripped + " }}", str(context.get(stripped, ""))
                 )
-        return _jinja2_env.from_string(processed).render(**safe_ctx)
+        remaining = _MAX_JINJA_RENDER_CHARS
+        chunks = []
+        for chunk in _jinja2_env.from_string(processed).generate(**safe_ctx):
+            if len(chunk) > remaining:
+                raise PromptRenderLimitError()
+            if chunk:
+                remaining -= len(chunk)
+                chunks.append(chunk)
+        return "".join(chunks)
 
     else:
         raise ValueError(
@@ -950,6 +1313,8 @@ def process_text_with_media(
             processed_text = render_template(
                 text, context, template_format=effective_format
             )
+        except PromptRenderLimitError:
+            raise
         except Exception as render_error:
             logger.exception(
                 f"Template rendering failed: {render_error}. Template: {text[:200]}..."
@@ -991,6 +1356,8 @@ def process_text_with_media(
                 )
 
             return response
+    except PromptRenderLimitError:
+        raise
     except ValueError as e:
         logger.exception(f"Error VALUEERROR text with media: {e}")
         raise e

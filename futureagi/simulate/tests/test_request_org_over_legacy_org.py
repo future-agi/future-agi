@@ -38,9 +38,9 @@ def orgs(db):
     return org_a, ws_a, org_b, ws_b
 
 
-def _checked_plans(client):
+def _call_both(client):
     """Call both endpoints with the plan check stood in for, refusing, and
-    return the organization each call was checked against."""
+    return both responses and the organization each plan check was for."""
     checked = []
 
     def gate(organization):
@@ -59,6 +59,12 @@ def _checked_plans(client):
         )
         listener = client.get(LISTENER_URL)
     clear_workspace_context()
+    return validate, listener, checked
+
+
+def _checked_plans(client):
+    """Return the organization each endpoint's plan check was for."""
+    validate, listener, checked = _call_both(client)
     assert validate.status_code == 402, validate.content
     assert listener.status_code == 402, listener.content
     return checked
@@ -77,11 +83,17 @@ class TestVoicePlanFollowsTheRequestOrganization:
         org_a, ws_a, org_b, ws_b = orgs
         u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
 
-        # Asking for A resolves to B.
-        checked = _checked_plans(signed_in(u, org_a, ws_a))
+        # Asking for A, which they were removed from, is refused before any
+        # plan check runs. The request is not moved to B either.
+        validate, listener, checked = _call_both(signed_in(u, org_a, ws_a))
 
-        assert checked == [org_b.id, org_b.id]
-        assert org_a.id not in checked
+        for response in (validate, listener):
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+            assert response.json()["code"] == "tenant_selection_unavailable"
+        assert checked == []
+
+        # Working in B, only B's plan is checked.
+        assert _checked_plans(signed_in(u, org_b, ws_b)) == [org_b.id, org_b.id]
 
     def test_without_a_request_organization_no_plan_is_checked(self, orgs):
         org_a, ws_a, _, _ = orgs

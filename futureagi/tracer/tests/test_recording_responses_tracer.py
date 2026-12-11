@@ -27,12 +27,15 @@ the organization is known and every link names a call of it: a URL that
 names no recording is left out with the recordings.
 
 Rows of a run that keeps its recordings are served as they are stored. The
-trace store reads are stood in for.
+trace store reads are stood in for except where the detail reads a mark
+and its run reference from the stored resource attributes, and where a span
+stored in two versions is read by the trace list and the trace detail.
 """
 
 import json
 import uuid
 from contextlib import nullcontext
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,12 +49,19 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     RECORDING_URL,
     STEREO_URL,
 )
+from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from simulate.utils import recording_visibility
 from tracer.services import simulation_recordings
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
 from tracer.services.simulation_recordings import span_call_links
-from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    SIMULATION_RUN_ID_KEY,
+)
+from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_simulation_call_recordings import (
     ALL_URLS,
     CALL_URL,
@@ -62,6 +72,7 @@ from tracer.tests.test_simulation_call_recordings import (
     linked_call,
     span_row,
 )
+from tracer.tests.test_simulation_call_recordings_lists import _Seeded
 
 pytestmark = pytest.mark.django_db
 
@@ -615,6 +626,116 @@ def test_trace_detail_withholds_the_scores_and_annotations_of_a_withheld_trace(
     assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
     assert kept_root["annotations"][0]["value"] == ANNOTATION_VALUE
     assert EXPLANATION in json.dumps(kept_root["eval_rollup"], default=str)
+
+
+@pytest.mark.integration
+def test_trace_detail_decides_recordings_from_resource_attributes(
+    auth_client, observe_project, organization, workspace
+):
+    from tracer.models.trace import Trace
+
+    seeded = _Seeded(observe_project)
+    attributes = _with_docs(linked_attributes(None))
+    for level in ("traces", "full"):
+        run_test, execution, _ = _voice_run(organization, workspace, calls=0)
+        _own(run_test, level, organization, workspace)
+        trace_id = seeded.add(
+            level,
+            attributes,
+            children=(CHILD_ATTRIBUTES,),
+            resource_attributes={
+                RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
+                SIMULATION_RUN_ID_KEY: str(execution.id),
+            },
+        )
+        Trace.objects.create(
+            id=trace_id, project=observe_project, name="call", **_docs_row()
+        )
+        response = auth_client.get(f"/tracer/trace/{trace_id}/")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert str(execution.id).encode() not in response.content
+        assert b'"resource_attributes"' not in response.content
+        body = response.json()
+        result = body["result"]
+        root = result["observation_spans"][0]
+        root_attributes = root["observation_span"]["span_attributes"]
+        assert root_attributes["call.status"] == "ended"
+        if level == "traces":
+            _assert_no_url(body)
+        else:
+            assert root_attributes == attributes
+            child = root["children"][0]["observation_span"]
+            assert child["span_attributes"] == CHILD_ATTRIBUTES
+            assert result["trace"]["metadata"] == _docs_row()["metadata"]
+
+
+def _earlier_version_holding(place, execution, call):
+    """The fields only the earlier stored version of a span holds: a call link
+    in its attributes, or a simulation mark and run reference in its metadata
+    or its resource attributes."""
+    mark = {
+        RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
+        SIMULATION_RUN_ID_KEY: str(execution.id),
+    }
+    fields: dict[str, Any] = {
+        "name": "earlier content",
+        "span_attributes": linked_attributes(call.id if place == "link" else None),
+        "metadata": mark if place == "metadata" else {},
+        # Distinct service names keep both physical rows in the fixture even if
+        # ClickHouse merges its parts between requests.
+        "resource_attributes": {
+            "service.name": "previous-service",
+            **(mark if place == "resource" else {}),
+        },
+    }
+    return fields
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("place", ["link", "metadata", "resource"])
+@pytest.mark.parametrize("level", ["traces", "full"])
+def test_trace_detail_and_list_decide_recordings_across_stored_span_versions(
+    auth_client, observe_project, organization, workspace, level, place
+):
+    from django.core.cache import cache
+
+    from tracer.models.trace import Trace
+
+    run_test, execution, (call,) = _voice_run(organization, workspace)
+    _own(run_test, level, organization, workspace)
+    trace_id = str(uuid.uuid4())
+    Trace.objects.create(
+        id=trace_id, project=observe_project, name="versioned", **_trace_row()
+    )
+    seeded = _Seeded(observe_project)
+    root = seeded._span(
+        trace_id, None, "conversation", linked_attributes(None), seeded.start
+    )
+    # Same logical identity: only the earlier version links the call or holds
+    # the mark; the later one drops it and is the one the detail serves.
+    earlier = {**root, **_earlier_version_holding(place, execution, call)}
+    latest = {
+        **root,
+        "name": "latest content",
+        "created_at": seeded.start + timedelta(seconds=1),
+        "resource_attributes": {},
+    }
+    seed_ch_spans([earlier, latest], version_from_created_at=True)
+    cache.clear()
+
+    listed = _trace_rows(auth_client, observe_project)["versioned"]
+    response = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    (entry,) = body["result"]["observation_spans"]
+    span = entry["observation_span"]
+    assert span["name"] == "latest content"
+    if level == "traces":
+        _assert_no_url(listed)
+        _assert_no_url(body)
+    else:
+        assert listed["metadata"]["recording_url"] == STEREO_URL
+        assert span["span_attributes"]["recording_url"] == RECORDING_URL
 
 
 def _row_linked_to(call):

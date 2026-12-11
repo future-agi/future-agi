@@ -11,6 +11,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
@@ -52,6 +53,8 @@ from saml2_auth.oauth_state import (
     OAuthStateRefused,
     begin_oauth_login,
     consume_oauth_login,
+    cookie_path,
+    cookie_secure,
 )
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
@@ -227,6 +230,9 @@ OAUTH_ACCOUNT_INACTIVE_MESSAGE = (
     "Your account is inactive. Please contact your administrator."
 )
 OAUTH_ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
+OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE = (
+    "We could not sign you in with this email. Please contact support."
+)
 OAUTH_MARKETPLACE_SIGNUP_EXPIRED = "marketplace_signup_expired"
 OAUTH_MARKETPLACE_SIGNUP_EXPIRED_MESSAGE = (
     "This Google Cloud Marketplace sign-up link has expired or was already used."
@@ -245,6 +251,36 @@ class OAuthDenied(Exception):
         super().__init__(reason)
         self.reason = reason
         self.message = message
+
+
+def match_sso_account(email):
+    """The stored account for a provider email, ignoring case, or None.
+
+    An empty or non-ASCII address is refused before the lookup, so case
+    folding never matches more than an ASCII case change. Only accounts that
+    are or once were active count: more than one is refused, never resolved by
+    picking one. A pending invitee row is not such an account, so it can neither
+    make the sign-in ambiguous nor hide the real account. With no live account
+    the first row at that address (a pending invitee) is returned, so it is
+    never given a second account.
+    """
+    if not email or not email.isascii():
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    # The database may fold non-ASCII letters onto ASCII ones, so keep only
+    # stored addresses that are ASCII and equal after an ASCII case change.
+    wanted = email.lower()
+    pks = [
+        pk
+        for pk, stored in User.objects.filter(email__iexact=email).values_list(
+            "pk", "email"
+        )
+        if stored.isascii() and stored.lower() == wanted
+    ]
+    rows = User.objects.filter(pk__in=pks).order_by("pk")
+    live = list(rows.filter(Q(is_active=True) | User.ever_activated_q())[:2])
+    if len(live) > 1:
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    return live[0] if live else rows.first()
 
 
 # Authorize-step error codes from RFC 6749 section 4.1.2.1, other than
@@ -495,7 +531,9 @@ class CompleteView(APIView):
                 record_failure(claimed_attempt_id, "response_invalid")
             response = _saml_denial_redirect("response_invalid")
         if cookie_name:
-            response.delete_cookie(cookie_name, path="/saml2_auth/")
+            # One cookie jar entry per name: a second delete would replace
+            # this one, so clear it at the path it was set with.
+            response.delete_cookie(cookie_name, path=cookie_path())
         return response
 
 
@@ -553,8 +591,8 @@ class IDPLoginView(APIView):
                 max_age=settings.SAML_ATTEMPT_TTL_SECONDS,
                 httponly=True,
                 samesite="Lax",
-                secure=settings.ENV_TYPE not in {"local", "test", "development"},
-                path="/saml2_auth/",
+                secure=cookie_secure(),
+                path=cookie_path(),
             )
         except SamlDenied as exc:
             security_logger.warning("saml_login_denied", reason=exc.reason)
@@ -570,7 +608,7 @@ class IDPLoginView(APIView):
             )
             response = self._gm.bad_request(msg)
         for name in stale_cookie_names:
-            response.delete_cookie(name, path="/saml2_auth/")
+            response.delete_cookie(name, path=cookie_path())
         return response
 
 
@@ -974,8 +1012,15 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
 
     Returns (user, next_url, new_org).
     """
-    try:
-        user_model = User.objects.get(email=user_email)
+    # Sign-up stores lower-case emails, so match without regard to case. Two
+    # live accounts that differ only by case are never resolved by picking one.
+    # The non-ASCII check runs on the un-lowercased value, because lower()
+    # maps some non-ASCII characters (KELVIN SIGN) to ASCII ones.
+    user_email = (user_email or "").strip()
+    user_model = match_sso_account(user_email)
+    user_email = user_email.lower()
+
+    if user_model is not None:
         if not user_model.is_active:
             raise OAuthDenied("account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE)
 
@@ -985,8 +1030,7 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         properties = get_mixpanel_properties(user=user_model, mode=mode)
         track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
         return user_model, default_next_url, "false"
-
-    except User.DoesNotExist:
+    else:
         if onboarding_token:
             user_model = marketplace_signup(onboarding_token, user_email, name)
             properties = get_mixpanel_properties(user=user_model, mode=mode)
@@ -1430,7 +1474,12 @@ def _microsoft_email(claims, profile, domains):
         seen.add(email.lower())
         if not _microsoft_domain_proven(claims, email, source, domains):
             continue
-        user = User.objects.filter(email__iexact=email).order_by("-is_active").first()
+        # Case folding is ASCII only: a non-ASCII candidate is never matched
+        # or used for sign-up, and the next candidate is tried.
+        if not email.isascii():
+            continue
+        # Live accounts differing only by case: never pick one.
+        user = match_sso_account(email)
         if user is not None and user.is_active:
             return email, user
         if user is not None:
@@ -1691,6 +1740,8 @@ class MicrosoftCallbackView(APIView):
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("microsoft", exc)
+        except OAuthDenied as exc:
+            return _oauth_denied_redirect("microsoft", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",

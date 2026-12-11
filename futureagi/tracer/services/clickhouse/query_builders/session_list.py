@@ -3774,6 +3774,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         *,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered session ids only — same grouped, remap-aware scan as build(),
         no pagination/order. Lets the eval resolver select the same sessions this
@@ -3795,6 +3796,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
             project_ids=self.project_ids,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(span_filters)
         self.params.update(extra_params)

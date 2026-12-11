@@ -19,7 +19,6 @@ import {
 } from "./fixRunView";
 import CheckLine from "./CheckLine";
 import { heldBackTally } from "./scenarioOutcomes";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 
 const num = { fontVariantNumeric: "tabular-nums" };
 const line = { typography: "s3", color: "text.subtitle" };
@@ -54,10 +53,10 @@ function Card({ card }) {
               typography: "s3",
               fontWeight: 600,
               ...num,
-              color: card.delta > 0 ? BUILD_TONES.green : BUILD_TONES.red,
+              color: card.delta > 0 ? "status.success.fg" : "status.danger.fg",
             }}
           >
-            {`${card.delta > 0 ? "▲" : "▼"} ${Math.abs(card.delta)} pts`}
+            {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
           </Typography>
         )}
       </Stack>
@@ -94,21 +93,21 @@ function Checks({ tiers }) {
           }
           width={14}
           sx={{
-            color: failed.length ? BUILD_TONES.red : "text.secondary",
+            color: failed.length ? "status.danger.fg" : "text.secondary",
             flexShrink: 0,
           }}
         />
         <Typography
           noWrap
-          sx={{ typography: "s2", fontWeight: 600, flexShrink: 0 }}
+          sx={{ typography: "s1", fontWeight: 600, flexShrink: 0 }}
         >
           {checksLine(tiers)}
         </Typography>
         <Typography
           noWrap
           sx={{
-            typography: "s2",
-            color: BUILD_TONES.red,
+            typography: "s1",
+            color: "status.danger.fg",
             flex: 1,
             minWidth: 0,
           }}
@@ -147,14 +146,14 @@ function Checks({ tiers }) {
         >
           {tiers.map((t) => (
             <Box key={t.name} sx={{ minWidth: 0 }}>
-              <CheckLine check={t} variant="s2" noWrap />
+              <CheckLine check={t} variant="s1" noWrap />
               {/* A tier that holds several checks, such as each ceiling,
                   shows what each one verified. */}
               {(t.parts || []).map((part) => (
                 <CheckLine
                   key={part.name}
                   check={part}
-                  variant="s2"
+                  variant="s1"
                   noWrap
                   sx={{ pl: 2.75 }}
                 />
@@ -183,12 +182,12 @@ function Caveats({ caveats }) {
             icon="solar:danger-triangle-linear"
             width={14}
             sx={{
-              color: BUILD_TONES.amber,
+              color: "status.warning.fg",
               flexShrink: 0,
               alignSelf: "center",
             }}
           />
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
             {caveat}
           </Typography>
         </Stack>
@@ -208,9 +207,9 @@ function EvalWarnings({ warnings }) {
         <Iconify
           icon="solar:danger-triangle-linear"
           width={14}
-          sx={{ color: BUILD_TONES.amber, flexShrink: 0 }}
+          sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {`Does worse on ${warnings.length} platform ${evals} than the current version. The verdict does not count them.`}
         </Typography>
       </Stack>
@@ -225,13 +224,13 @@ function EvalWarnings({ warnings }) {
         }}
       >
         {warnings.map((w, i) => [
-          <Typography key={`${i}-name`} noWrap sx={{ typography: "s2" }}>
+          <Typography key={`${i}-name`} noWrap sx={{ typography: "s1" }}>
             {w.name}
           </Typography>,
           <Typography
             key={`${i}-rate`}
             sx={{
-              typography: "s2",
+              typography: "s1",
               color: "text.secondary",
               fontVariantNumeric: "tabular-nums",
             }}
@@ -268,7 +267,7 @@ function HeldBackTally({ fix, winner }) {
         px: 2,
         mt: -0.75,
         pb: 1,
-        typography: "s2",
+        typography: "s1",
         color: "text.secondary",
       }}
     >
@@ -296,7 +295,7 @@ export default function FixVerdict({ fix }) {
   return (
     <Box
       sx={{
-        mb: 2,
+        mb: 3,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",
@@ -311,21 +310,7 @@ export default function FixVerdict({ fix }) {
         sx={{ px: 2, py: 1 }}
       >
         {limited && (
-          <Box
-            component="span"
-            sx={{
-              flexShrink: 0,
-              px: 0.75,
-              py: 0.25,
-              borderRadius: 0.5,
-              typography: "s3",
-              fontWeight: 600,
-              color: "status.warning.fg",
-              bgcolor: "status.warning.bg",
-            }}
-          >
-            Limited validation
-          </Box>
+          <StatusBadge role="warning" size="sm" label="Limited validation" />
         )}
         {!limited && verifiedLabel && (
           <StatusBadge
@@ -336,7 +321,7 @@ export default function FixVerdict({ fix }) {
           />
         )}
         <Typography
-          sx={{ typography: "s1", fontWeight: 600, lineHeight: 1.45 }}
+          sx={{ typography: "s1", fontWeight: 600 }}
         >
           {text}
         </Typography>
@@ -348,7 +333,7 @@ export default function FixVerdict({ fix }) {
             px: 2,
             mt: -0.75,
             pb: 1,
-            typography: "s2",
+            typography: "s1",
             color: "text.secondary",
           }}
         >

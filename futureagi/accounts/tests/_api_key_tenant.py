@@ -221,6 +221,12 @@ SYSTEM_KEY_CASES: dict[str, Callable[[Organization], tuple[User, User | None]]] 
     "refused_without_linked_user": _refused_without_linked_user,
 }
 
+# The cases whose key acts as a Member with no workspace seat in the key's
+# organization. Authentication marks such a request: it reaches only the
+# routes named in accounts.no_workspace_access, and every other route answers
+# the ``no_workspace_access`` refusal.
+SEATLESS_SYSTEM_KEY_CASES = frozenset({"ignores_owner_linked_elsewhere"})
+
 
 def system_key_tenant(case: str) -> tuple[OrgApiKey, User | None]:
     """A system key built for ``case`` and the user it should act as."""

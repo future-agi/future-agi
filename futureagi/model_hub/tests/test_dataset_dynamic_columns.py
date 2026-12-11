@@ -40,6 +40,7 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.openai_tools import Tools
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
@@ -63,6 +64,7 @@ from model_hub.views import develop_dataset as develop_dataset_views
 from model_hub.views.dynamic_columns import (
     AddApiColumnView,
     AddVectorDBColumnView,
+    ConditionalColumnView,
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
@@ -836,6 +838,190 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         assert response.status_code == status.HTTP_200_OK
         assert "new_column_id" in response.json()["result"]
         mock_task.assert_called_once()
+
+
+_USE_DEFAULT_WORKSPACE = object()
+
+
+@pytest.mark.django_db
+class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
+    """Tool references on a run_prompt branch are sent as full definitions."""
+
+    def _make_tool(self, name="lookup", organization=None, workspace=None, **extra):
+        return Tools.objects.create(
+            name=name,
+            description="Look something up",
+            config={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+            },
+            organization=organization or self.organization,
+            workspace=workspace or self.workspace,
+            **extra,
+        )
+
+    def _run_branch(self, tools, dataset_workspace=_USE_DEFAULT_WORKSPACE):
+        dataset, _, rows = self.create_test_dataset()
+        dataset.workspace = (
+            self.workspace
+            if dataset_workspace is _USE_DEFAULT_WORKSPACE
+            else dataset_workspace
+        )
+        dataset.save()
+        branch = {
+            "branch_type": "if",
+            "condition": "true",
+            "branch_node_config": {
+                "type": "run_prompt",
+                "config": {
+                    "model": "gpt-4o",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": tools,
+                    "configuration": {},
+                },
+            },
+        }
+        with (
+            patch(
+                "model_hub.views.dynamic_columns.populate_placeholders",
+                side_effect=lambda messages, **kwargs: messages,
+            ),
+            patch("model_hub.views.dynamic_columns.RunPrompt") as run_prompt,
+        ):
+            run_prompt.return_value.litellm_response.return_value = ("ok", {})
+            result = ConditionalColumnView()._process_branch(
+                rows[0], branch, org_id=self.organization.id
+            )
+        return run_prompt, result
+
+    def test_tool_id_string_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_called_once()
+        sent = run_prompt.call_args.kwargs["tools"]
+        assert sent == [tool.as_openai_tool()]
+        assert str(tool.id) not in sent
+        assert result == ("ok", {})
+
+    def test_tool_id_dict_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([{"id": str(tool.id)}])
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_tool_order_is_kept(self):
+        first = self._make_tool(name="first")
+        second = self._make_tool(name="second")
+
+        run_prompt, _ = self._run_branch([str(second.id), str(first.id)])
+
+        assert run_prompt.call_args.kwargs["tools"] == [
+            second.as_openai_tool(),
+            first.as_openai_tool(),
+        ]
+
+    def test_tool_from_other_organization_is_refused(self):
+        foreign = self._make_tool(
+            organization=self.other_organization, workspace=self.other_workspace
+        )
+
+        run_prompt, result = self._run_branch([str(foreign.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_tool_from_another_workspace_of_the_organization_is_refused(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_dataset_without_a_workspace_sees_default_workspace_tools(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_dataset_without_a_workspace_sees_no_other_workspace_tool(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_deleted_tool_is_refused(self):
+        tool = self._make_tool(deleted=True)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_unknown_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch([str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_malformed_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch(["not-a-uuid"])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_one_missing_tool_refuses_the_whole_selection(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id), str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+
+    def test_no_tools_sends_nothing(self):
+        for empty in (None, []):
+            run_prompt, _ = self._run_branch(empty)
+
+            run_prompt.assert_called_once()
+            assert not run_prompt.call_args.kwargs["tools"]
+
+    def test_inline_definition_passes_through(self):
+        inline = {
+            "type": "function",
+            "function": {
+                "name": "inline_tool",
+                "description": "Already formed",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+
+        run_prompt, _ = self._run_branch([inline])
+
+        assert run_prompt.call_args.kwargs["tools"] == [inline]
 
 
 # =============================================================================
@@ -2995,6 +3181,40 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         manager.get_embeddings.assert_not_called()
         resolve.assert_not_called()
         load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_result_for_new_cell(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+        hits = ["first match", "second match"]
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch.object(
+                AddVectorDBColumnView, "_query_vector_db", return_value=hits
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        assert query.call_count == len(rows)
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value == str(hits)
+            assert cell.status == CellStatus.PASS.value
+            assert json.loads(cell.value_infos) == {}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
 
     def test_conditional_preview_with_internal_retrieval_branch_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()

@@ -8,9 +8,13 @@ import {
  * copilot_1_0_98_otlp.json. Preserve its int64 usage values and five-span tree.
  * Routing IDs are deliberately removed; the sender's fresh actor keys own scope.
  * No real coding-agent homes, credentials or external providers are consulted. */
-const source = JSON.parse(readFileSync(new URL(
-  '../../fi-collector/exporter/clickhouse25exporter/testdata/copilot_1_0_98_otlp.json', import.meta.url),
-'utf8')) as OtlpExport;
+let cachedSource: OtlpExport | undefined;
+function loadSource(): OtlpExport {
+  cachedSource ??= JSON.parse(readFileSync(new URL(
+    '../../fi-collector/exporter/clickhouse25exporter/testdata/copilot_1_0_98_otlp.json', import.meta.url),
+  'utf8')) as OtlpExport;
+  return cachedSource;
+}
 
 export interface SyntheticCopilotOptions {
   projectName: string;
@@ -24,7 +28,7 @@ export interface SyntheticCopilotOptions {
 }
 
 export function syntheticCopilotFixture(options: SyntheticCopilotOptions): OtlpExport {
-  return createOtlpFixture({ resourceSpans: source.resourceSpans.map(resource => ({
+  return createOtlpFixture({ resourceSpans: loadSource().resourceSpans.map(resource => ({
     resource: { attributes: resource.resource.attributes
       .filter(a => !['fi.project_id', 'fi.org_id'].includes(a.key))
       .map(a => a.key === 'project_name' ? { key: a.key, value: { stringValue: options.projectName } } : a) },

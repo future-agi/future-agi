@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 from copy import deepcopy
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 import structlog
@@ -33,6 +34,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     SplitHistory,
+    candidate_display_number,
     carried_held_back_keys,
     default_max_minutes,
     environment_split_history,
@@ -55,6 +57,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     variations_blocker,
     was_the_retry,
+    with_spend,
     written_variations,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -93,6 +96,11 @@ from simulate.temporal.client import (
     cancel_agent_fix_workflow,
     cancel_hosted_harness_gateway_workflow,
     start_agent_fix_workflow,
+)
+from simulate.utils.websocket_notifications import (
+    acquire_epoch_queue_debounce,
+    notify_epoch_queue_changed,
+    schedule_epoch_update,
 )
 
 logger = structlog.get_logger(__name__)
@@ -579,6 +587,7 @@ def set_fix_run_disposition(
             .prefetch_related("candidates")
             .get(id=fix_run.id)
         )
+        previous_closed_as = locked.closed_as
         if locked.state in AgentFixRun.ACTIVE_STATES:
             raise HostedHarnessError(
                 "fix_run_active",
@@ -608,6 +617,8 @@ def set_fix_run_disposition(
             locked.closed_at = None
             locked.closed_by = None
         locked.save(update_fields=["closed_as", "closed_at", "closed_by", "updated_at"])
+        if locked.closed_as != previous_closed_as:
+            schedule_epoch_update(locked, event="disposition_changed")
     logger.info(
         "agent_fix_disposition_updated",
         fix_run=str(locked.id),
@@ -688,6 +699,7 @@ def create_fix_run(
                 engine_notes=engine_notes,
                 notify_user_ids=dedupe_notify_user_ids(notify_user_ids),
             )
+            schedule_epoch_update(fix_run, event="created")
             transaction.on_commit(lambda: _start_workflow(fix_run.id))
     except IntegrityError as exc:
         if "uniq_active_agent_fix_per_environment" not in str(exc):
@@ -733,6 +745,7 @@ def request_stop(fix_run: AgentFixRun) -> AgentFixRun:
             return locked
         locked.state = AgentFixRun.State.STOPPING
         locked.save(update_fields=["state", "updated_at"])
+        schedule_epoch_update(locked, event="state_changed")
         transaction.on_commit(lambda: _signal_stop(locked.id))
     return locked
 
@@ -744,6 +757,70 @@ def _signal_stop(fix_run_id: Any) -> None:
     except Exception:
         logger.exception("agent_fix_stop_signal_failed", fix_run=str(fix_run_id))
         close_fix_run(fix_run_id, AgentFixRun.State.STOPPED)
+
+
+def _publish_org_queue_changed(organization_id: Any) -> None:
+    if not acquire_epoch_queue_debounce(organization_id):
+        return
+    rows = list(
+        AgentFixRun.no_workspace_objects.filter(
+            organization_id=organization_id,
+            state=AgentFixRun.State.QUEUED,
+            deleted=False,
+        )
+        .order_by("created_at", "id")
+        .values_list("id", "workspace_id")[:200]
+    )
+    if not rows:
+        return
+    by_workspace: dict[str | None, list[str]] = {}
+    for run_id, workspace_id in rows:
+        key = str(workspace_id) if workspace_id is not None else None
+        by_workspace.setdefault(key, []).append(str(run_id))
+    for workspace_key, run_ids in by_workspace.items():
+        notify_epoch_queue_changed(
+            organization_id=organization_id,
+            workspace_id=workspace_key,
+            affected_fix_run_ids=run_ids,
+            debounce=False,
+        )
+
+
+def schedule_org_queue_changed(organization_id: Any) -> None:
+    """Schedule a debounced queue-position shift notice for an org's queued runs."""
+    transaction.on_commit(
+        partial(_publish_org_queue_changed, organization_id),
+        robust=True,
+    )
+
+
+def stop_if_budget_exhausted(fix_run: AgentFixRun) -> bool:
+    """Stop running work when recorded spend reaches the Epoch's limit.
+
+    Admission holds budget for work not billed yet. A full reservation is not
+    exhaustion: use the same actual model, simulation and eval spend as the UI.
+    The existing close path revokes the engine token and cancels its open runs.
+    """
+    current = with_spend(
+        AgentFixRun.no_workspace_objects.filter(
+            id=fix_run.id, state=AgentFixRun.State.RUNNING
+        ).only("id", "spent_usd")
+    ).first()
+    if current is None:
+        return False
+    spent = Decimal(getattr(current, "fix_spent_usd", 0))
+    budget = Decimal(str(fix_run.request["budget_usd"]))
+    if spent < budget:
+        return False
+    close_fix_run(
+        fix_run.id,
+        AgentFixRun.State.OUT_OF_BUDGET,
+        failure={
+            "code": "fix_budget_exhausted",
+            "message": "The epoch reached its budget. Raise the budget to continue.",
+        },
+    )
+    return True
 
 
 def close_fix_run(
@@ -758,7 +835,8 @@ def close_fix_run(
     so a close that failed halfway finishes on the next."""
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
-        if locked.state in AgentFixRun.ACTIVE_STATES:
+        was_active = locked.state in AgentFixRun.ACTIVE_STATES
+        if was_active:
             locked.state = state
             locked.failure = failure
             locked.finished_at = timezone.now()
@@ -773,6 +851,10 @@ def close_fix_run(
                 ]
             )
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
+            schedule_epoch_update(locked, event="state_changed")
+            schedule_org_queue_changed(locked.organization_id)
+            if not _is_verify_change(locked) and not is_recheck(locked):
+                transaction.on_commit(_promote_queued_after_close)
     _cancel_open_check_runs(locked)
     _set_aside_rejected(locked)
     drop_variation_rows(locked)
@@ -782,6 +864,16 @@ def close_fix_run(
     stop_writing(locked)
     notify_fix_run_completed(locked.id)
     return locked
+
+
+def _promote_queued_after_close() -> None:
+    # Imported here: agent_fix_sandbox imports close_fix_run.
+    from simulate.services.agent_fix_sandbox import promote_queued_fix_runs
+
+    try:
+        promote_queued_fix_runs()
+    except Exception:  # noqa: BLE001 - promotion failure must never break close cleanup
+        logger.exception("agent_fix_close_promote_failed")
 
 
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
@@ -1017,7 +1109,7 @@ def _not_outside_the_epoch(
 ) -> HostedHarnessError:
     """The refusal for a candidate that is not its Epoch's winner, in words that say where
     the candidate is: still being checked, passed but not picked, or refused."""
-    named = f"This version is Candidate {candidate.attempt} of Epoch {number}"
+    named = f"This version is Candidate {candidate_display_number(candidate)} of Epoch {number}"
     ships = ships_only_with_a_reason(candidate)
     # An Epoch that ended before checking relabels the pending candidates its report
     # never named REJECTED, with no verdict: unchecked as much as one still pending. In

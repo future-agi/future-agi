@@ -18,7 +18,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from accounts.models.user import User
-from accounts.services.token_service import issue_sos_tokens
+from accounts.services.token_service import CredentialStateChanged, issue_sos_tokens
 
 logger = structlog.get_logger(__name__)
 
@@ -73,7 +73,10 @@ def build_sos_handoff_url(
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
-    tokens = start_sos_session(target, source=source, operator=operator)
+    try:
+        tokens = start_sos_session(target, source=source, operator=operator)
+    except CredentialStateChanged:
+        return None, "This user's sign-in state just changed. Search again and retry."
 
     params = urlencode({"access": tokens["access"], "refresh": tokens["refresh"]})
     return f"{settings.APP_BASE_URL}/sos?{params}", None

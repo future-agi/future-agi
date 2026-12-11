@@ -41,7 +41,12 @@ vi.mock("../KnowledgeBasePicker", () => ({
   ),
 }));
 
-function mount(state, withDraft = false, inline = false) {
+function mount(
+  state,
+  withDraft = false,
+  inline = false,
+  env = { id: "env-1" },
+) {
   return render(
     <MemoryRouter
       initialEntries={[{ pathname: "/env", search: "?tab=world", state }]}
@@ -60,7 +65,7 @@ function mount(state, withDraft = false, inline = false) {
             env={{ id: "env-1", versioning: { enabled: true } }}
           />
         )}
-        <SourcesSection env={{ id: "env-1" }} />
+        <SourcesSection env={env} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -455,6 +460,15 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("R")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add source" })).toBeDisabled();
+  });
+
+  it("upload off after a failed build: says the build didn't finish, not the backend reason", async () => {
+    currentBasis = { ...basis, upload: { enabled: false, reason: "R" } };
+    mount(undefined, false, false, { id: "env-1", buildStatus: "failed" });
+    expect(
+      await screen.findByText(/The build didn't finish/),
+    ).toBeVisible();
+    expect(screen.queryByText("R")).toBeNull();
   });
 
   it("upload off: a Knowledge base selection from the KB page sends no review", async () => {
