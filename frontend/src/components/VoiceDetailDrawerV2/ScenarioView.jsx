@@ -12,19 +12,17 @@ import { isEmptyPersona, parsePersona } from "./persona.utils";
  * height card requiring a "View full details" toggle.
  *
  * Layout:
- *   ┌─ Scenario heading ────────────┐
- *   │ description text              │
- *   ├─ Persona (if present) ────────┤
+ *   ┌─ Persona (if present) ────────┐
  *   │ <PersonaComponent />          │
  *   ├─ All other fields ────────────┤
- *   │ LABEL    value                │
- *   │ LABEL    JSON pretty-printed   │
- *   │ LABEL    long text wraps      │
+ *   │ LABEL                         │
+ *   │ value, full width             │
  *   └───────────────────────────────┘
  *
- * Each row is a compact key/value pair — 120px label column + flexible
- * value column. Long values wrap, JSON values render in a mono block,
- * nothing gets truncated or requires horizontal scroll.
+ * The Scenario text block shows above Persona only when no Situation field
+ * says the same. Each field's label sits above its value so long text uses
+ * the panel's full width. JSON values render in a mono block; nothing gets
+ * truncated or requires horizontal scroll.
  */
 
 const isObjectLike = (v) =>
@@ -99,22 +97,15 @@ const KeyValueRow = ({ label, value }) => {
   const isJson = isJsonValue(value);
   return (
     <Stack
-      direction={{ xs: "column", sm: "row" }}
       sx={{
-        gap: { xs: 0.25, sm: 1.5 },
-        py: 0.75,
+        gap: 0.25,
+        py: 1,
         borderBottom: "1px solid",
         borderColor: "divider",
         "&:last-child": { borderBottom: "none" },
       }}
     >
-      <Box
-        sx={{
-          flex: "0 0 140px",
-          minWidth: 0,
-          pt: 0.25,
-        }}
-      >
+      <Box sx={{ minWidth: 0 }}>
         <Typography
           sx={{
             fontSize: 12,
