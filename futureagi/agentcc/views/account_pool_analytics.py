@@ -85,6 +85,7 @@ def _fetch_pool_meta(org_id, user_id, role):
             "label": str(a.get("label") or a.get("name") or a.get("id")),
             "provider": str(a.get("provider") or ""),
             "scope": str(a.get("scope") or "").lower(),
+            "owner_user_id": str(a.get("owner_user_id") or "").strip(),
         }
         for a in accounts
         if isinstance(a, dict) and str(a.get("id") or "").strip()
@@ -281,19 +282,50 @@ def _build_filtered_queryset(
     )
 
     qs = qs.exclude(_acc_id="")
+    personal_pool_ids = [
+        aid
+        for aid, meta in pool_meta.items()
+        if str(meta.get("scope") or "").strip().lower() == "personal"
+    ]
+    caller_uid = str(caller_user_id or "").strip()
+    other_personal_pool_ids = [
+        aid
+        for aid, meta in pool_meta.items()
+        if str(meta.get("scope") or "").strip().lower() == "personal"
+        and str(meta.get("owner_user_id") or "").strip() not in ("", caller_uid)
+    ]
+    own_personal_pool_ids = [
+        aid
+        for aid, meta in pool_meta.items()
+        if str(meta.get("scope") or "").strip().lower() == "personal"
+        and caller_uid
+        and str(meta.get("owner_user_id") or "").strip() == caller_uid
+    ]
+    is_personal_q = Q(_meta_scope="personal")
+    if personal_pool_ids:
+        is_personal_q |= Q(_meta_scope="", _acc_id__in=personal_pool_ids)
+
+    if role in ("admin", "owner"):
+        # Personal-scope Connected Accounts remain private to their owner: org
+        # admins and owners see workspace-scope usage plus only their own
+        # personal-account usage, never other users' personal-account rows.
+        if caller_uid:
+            own_personal_q = Q(user_id=caller_uid) | Q(_eff_user=caller_uid)
+            if own_personal_pool_ids:
+                own_personal_q |= Q(_eff_user="", _acc_id__in=own_personal_pool_ids)
+            if other_personal_pool_ids:
+                own_personal_q &= ~Q(_acc_id__in=other_personal_pool_ids)
+            qs = qs.filter(~is_personal_q | (is_personal_q & own_personal_q))
+        else:
+            qs = qs.filter(~is_personal_q)
+    elif other_personal_pool_ids:
+        qs = qs.exclude(_acc_id__in=other_personal_pool_ids)
+
     if filter_account_id:
         qs = qs.filter(_acc_id=filter_account_id)
     if scope_key != "all":
-        personal_pool_ids = [
-            aid
-            for aid, meta in pool_meta.items()
-            if str(meta.get("scope") or "").strip().lower() == "personal"
-        ]
         if scope_key == "personal":
-            scope_q = Q(_meta_scope="personal")
-            if personal_pool_ids:
-                scope_q |= Q(_meta_scope="", _acc_id__in=personal_pool_ids)
-            qs = qs.filter(scope_q)
+            qs = qs.filter(is_personal_q)
         else:
             scope_q = Q(_meta_scope="workspace")
             if personal_pool_ids:

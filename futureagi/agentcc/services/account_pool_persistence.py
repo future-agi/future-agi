@@ -148,16 +148,17 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
 
 
 def persisted_pool_meta(org_id):
-    """Return ``{gateway_account_id: {label, provider, scope}}`` from durable records."""
+    """Return ``{gateway_account_id: {label, provider, scope, owner_user_id}}`` from durable records."""
     return {
         r["gateway_account_id"]: {
             "label": r["label"] or r["gateway_account_id"],
             "provider": r["provider"],
             "scope": str(r["scope"] or "").lower(),
+            "owner_user_id": str(r.get("owner_user_id") or "").strip(),
         }
         for r in AgentccAccountPoolRecord.objects.filter(
             organization_id=org_id, deleted=False
-        ).values("gateway_account_id", "label", "provider", "scope")
+        ).values("gateway_account_id", "label", "provider", "scope", "owner_user_id")
     }
 
 

@@ -1012,3 +1012,64 @@ def test_resolve_users_org_scoped_uuid_only_in_8991():
     assert str(org_a_uid) not in resolved
     assert "victim@org-a.example" not in resolved
     assert resolved[str(org_b_uid)]["email"] == "b@org-b.example"
+
+
+def test_admin_analytics_hides_other_users_personal_account_usage():
+    """OME-1896: Admins/owners see workspace usage + own personal usage, never other users' personal accounts."""
+    from agentcc.views import account_pool_analytics as analytics
+
+    cutoff = timezone.now()
+    pool_meta = {
+        "pool_admin_personal": {
+            "scope": "personal",
+            "label": "Admin Personal",
+            "owner_user_id": "admin-1",
+        },
+        "pool_other_personal": {
+            "scope": "personal",
+            "label": "Bob Personal",
+            "owner_user_id": "bob-2",
+        },
+        "pool_team_ws": {
+            "scope": "workspace",
+            "label": "Team Workspace",
+            "owner_user_id": "admin-1",
+        },
+    }
+
+    for role in ("admin", "owner"):
+        for scope_key in ("all", "personal"):
+            qs = analytics._build_filtered_queryset(
+                org_id="00000000-0000-0000-0000-000000000001",
+                caller_user_id="admin-1",
+                role=role,
+                cutoff=cutoff,
+                scope_key=scope_key,
+                filter_account_id="",
+                filter_api_key_id="",
+                filter_user_id="",
+                pool_meta=pool_meta,
+            )
+            sql = str(qs.query)
+            # Admin/owner queryset must bind caller's own user_id on personal rows
+            # and exclude other users' personal pool IDs.
+            assert "admin-1" in sql
+            assert "pool_other_personal" in sql
+            assert "NOT" in sql
+
+        # Empty caller_user_id fails closed on personal rows even for admin/owner.
+        qs_no_caller = analytics._build_filtered_queryset(
+            org_id="00000000-0000-0000-0000-000000000001",
+            caller_user_id="",
+            role=role,
+            cutoff=cutoff,
+            scope_key="all",
+            filter_account_id="",
+            filter_api_key_id="",
+            filter_user_id="",
+            pool_meta=pool_meta,
+        )
+        sql_no_caller = str(qs_no_caller.query)
+        assert "personal" in sql_no_caller
+        assert "NOT" in sql_no_caller
+
