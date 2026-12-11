@@ -83,7 +83,5 @@ def is_always_refused_hostname(host: str) -> bool:
         except UnicodeError:
             return False
     return (
-        name in METADATA_HOSTNAMES
-        or name == "localhost"
-        or name.endswith(".localhost")
+        name in METADATA_HOSTNAMES or name == "localhost" or name.endswith(".localhost")
     )
