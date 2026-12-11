@@ -342,9 +342,9 @@ def test_recent_lists_nothing_without_a_workspace(
 ):
     """A Viewer with no workspace of their own signs in through the
     organization's identity provider, and the sign-in finds them no
-    workspace: Recent reads no project's runs, in the default workspace or
-    any other."""
-    _run(observe_project, eval_template, hours_ago=2)
+    workspace: sign-in refuses them before Recent runs, so no project's runs
+    are read, in the default workspace or any other."""
+    here = _run(observe_project, eval_template, hours_ago=2)
     elsewhere_space = Workspace.no_workspace_objects.create(
         name="Elsewhere",
         organization=organization,
@@ -353,12 +353,19 @@ def test_recent_lists_nothing_without_a_workspace(
         created_by=user,
     )
     elsewhere = _project(organization, elsewhere_space, "Elsewhere project")
-    _run(elsewhere, eval_template, hours_ago=1)
+    there = _run(elsewhere, eval_template, hours_ago=1)
     client = _signed_in_through_the_identity_provider(
         _org_viewer(organization), organization
     )
 
-    assert _listed(client.get(RECENT)) == []
+    response = client.get(RECENT)
+    # The no-workspace refusal of sign-in, with no run in it.
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "no_workspace_access", response.content
+    body = str(response.content)
+    assert "runs" not in body
+    for task in (here, there):
+        assert str(task.id) not in body
 
 
 # ─── What it lists ───────────────────────────────────────────────────────────
