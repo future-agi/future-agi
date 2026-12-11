@@ -25,6 +25,11 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
 import {
+  DEFAULT_PROBE_CIDRS,
+  isIpInCidrs,
+  resolveClientIp,
+} from "./client-ip.mjs";
+import {
   apiKeyCredential,
   checkPresentedAssertion,
   mintFromCredential,
@@ -77,18 +82,25 @@ const CREDENTIAL_QUERY_KEYS = new Set([
   "api_key",
   "api-key",
   "apikey",
+  "assertion",
   "authorization",
+  "bearer",
   "credential",
   "credentials",
+  "id_token",
+  "jwt",
   "key",
   "secret",
   "secret_key",
   "secret-key",
   "secretkey",
+  "session",
+  "sessionid",
   "token",
   "x-api-key",
   "x-secret-key",
 ]);
+const CREDENTIAL_QUERY_VALUE_PREFIXES = ["omega_delegate_", "cct_"];
 // A key with less than this left after its body was read is minted again before it goes to EE.
 const REMINT_BELOW_SECONDS = 20;
 // EE's workspace envelope version: a hidden feature's 404 is the body EE gives an app that is not offered.
@@ -188,15 +200,8 @@ function routePathOf(path, basePath) {
   return path.startsWith(`${basePath}/`) ? path.slice(basePath.length) : null;
 }
 
-function clientIp(request, hops) {
-  if (hops > 0) {
-    const chain = String(request.headers["x-forwarded-for"] || "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (chain.length >= hops) return chain[chain.length - hops];
-  }
-  return request.socket.remoteAddress || "unknown";
+function clientIp(request, config) {
+  return resolveClientIp(request, config);
 }
 
 /** The limiter a gateway gets unless a test injects one: Redis when configured, with its outage policy. */
@@ -320,12 +325,13 @@ export function createGateway({
           response.writeHead(502, {
             "content-type": "application/json; charset=utf-8",
             "cache-control": "no-store",
-            "x-request-id": context.traceId,
+            "x-content-type-options": "nosniff",
+            "x-request-id": context.requestId,
           });
           response.end(
             JSON.stringify({
               error: "omega_gateway_failure",
-              requestId: context.traceId,
+              requestId: context.requestId,
             }),
           );
           refusalLog({
@@ -419,15 +425,16 @@ async function handle(
   const cors = isConsole ? {} : corsHeaders(request, config);
   const base = () => ({
     ...cors,
+    "x-content-type-options": "nosniff",
     ...(isConsole ? securityHeaders(config.mode) : {}),
-    "x-request-id": context.traceId,
+    "x-request-id": context.requestId,
     "server-timing": serverTiming(context),
   });
   const respond = (status, body, extra = {}) => {
     context.status = status;
     if (body.reason) context.reason = body.reason;
     else if (status >= 400) context.reason = body.error;
-    // `reason` is a stable code (never token or request material); `requestId` is the trace id.
+    // `reason` is a stable code (never token or request material); `requestId` is server-generated.
     response.writeHead(status, {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
@@ -437,7 +444,7 @@ async function handle(
     response.end(
       JSON.stringify({
         ...body,
-        ...(status >= 400 ? { requestId: context.traceId } : {}),
+        ...(status >= 400 ? { requestId: context.requestId } : {}),
       }),
     );
     if (status >= 400 && body.error) {
@@ -471,7 +478,7 @@ async function handle(
         error: { code: "not_found", message },
         code: "not_found",
         message,
-        request_id: context.traceId,
+        request_id: context.requestId,
       }),
     );
     refusalLog({
@@ -578,12 +585,19 @@ async function handle(
       );
     }
   }
-  for (const key of queryParams.keys()) {
-    if (
-      CREDENTIAL_QUERY_KEYS.has(key.toLowerCase()) &&
-      !(channelTarget && key === CHANNEL_TOKEN_QUERY)
-    )
+  for (const [key, value] of queryParams.entries()) {
+    const allowedChannelToken = channelTarget && key === CHANNEL_TOKEN_QUERY;
+    if (CREDENTIAL_QUERY_KEYS.has(key.toLowerCase()) && !allowedChannelToken) {
       return respond(400, { error: "credential_in_query" });
+    }
+    if (
+      !allowedChannelToken &&
+      CREDENTIAL_QUERY_VALUE_PREFIXES.some((prefix) =>
+        value.startsWith(prefix),
+      )
+    ) {
+      return respond(400, { error: "credential_in_query" });
+    }
   }
   if (
     isConsole &&
@@ -608,13 +622,31 @@ async function handle(
       return respond(405, { error: "method_not_allowed" });
     if (probe === "/healthz") return respond(200, { live: true });
     const state = await lifecycle.readiness();
+    const manifestState = manifestSource.state?.();
     if (state.checks?.ee === "ok") {
-      const manifestStatus = manifestSource.state().status;
+      const manifestStatus = manifestState?.status;
       if (manifestStatus === "closed" || manifestStatus === "stale") {
-        void manifestSource.refresh();
+        // Cooldown-gated refresh so unauthenticated /readyz bursts cannot drive EE manifest traffic.
+        void manifestSource.refreshOnMiss?.();
       }
     }
-    return respond(state.ready ? 200 : 503, state);
+    const currentManifest = manifestSource.current?.();
+    const manifestLoaded =
+      Array.isArray(currentManifest?.routes) &&
+      currentManifest.routes.length > 0;
+    const manifestCheck = manifestLoaded
+      ? "ok"
+      : manifestState?.status || "closed";
+    const ready = Boolean(state.ready && manifestLoaded);
+    const probeCidrs = config.probeCidrs ?? DEFAULT_PROBE_CIDRS;
+    const showChecks = isIpInCidrs(
+      request.socket?.remoteAddress || "",
+      probeCidrs,
+    );
+    const body = showChecks
+      ? { ready, checks: { ...state.checks, manifest: manifestCheck } }
+      : { ready };
+    return respond(ready ? 200 : 503, body);
   }
   if (lifecycle.draining)
     return respond(
@@ -627,7 +659,7 @@ async function handle(
       isConsole &&
       serveStatic(request, response, target.path, config.consoleOrigin, {
         mode: config.mode,
-        extraHeaders: { "x-request-id": context.traceId },
+        extraHeaders: { "x-request-id": context.requestId },
       })
     ) {
       context.route = "static";
@@ -682,6 +714,7 @@ async function handle(
   ) {
     return respond(403, { error: "origin_not_allowed" });
   }
+  const derivedIp = clientIp(request, config);
   if (decision.route.credential === "channel") {
     if (decision.route.hiddenBy !== undefined) return respondHidden();
     return serveChannelRequest({
@@ -702,7 +735,7 @@ async function handle(
       verified,
       refuse,
       limiter,
-      ip: clientIp(request, config.trustedProxyHops),
+      ip: derivedIp,
       headers: base,
       trackStream: lifecycle.trackStream,
     });
@@ -711,12 +744,13 @@ async function handle(
     if (decision.route.hiddenBy !== undefined) return respondHidden();
     // No session exchange, bearer parsing or caller-claimed tenant. EE verifies the signature
     // and re-joins the stored owner's live membership, role and Console admission on every event.
-    // Pre-verification traffic pays only its source-IP bucket. EE charges the trigger's
-    // per-trigger and per-workspace budgets after signature verification.
+    // Pre-verification traffic pays its derived source-IP + trigger bucket so one noisy trigger
+    // cannot starve another workspace's triggers even behind a shared proxy.
     const ingressRateClass = "trigger-ingress";
     context.rateClass = ingressRateClass;
     const limit = await limiter.take(ingressRateClass, {
-      ip: clientIp(request, config.trustedProxyHops),
+      ip: derivedIp,
+      trigger: routePath,
     });
     context.rateStore = limit.store;
     if (limit.unavailable)
@@ -742,7 +776,7 @@ async function handle(
         decision.route.body === "none" ? "none" : "trigger";
       body = await readBody(request, triggerBodyClass, config, {
         budget: jsonBodyBudget ?? bodyBudget,
-        budgetKey: `trigger:${clientIp(request, config.trustedProxyHops)}`,
+        budgetKey: `trigger:${derivedIp}`,
         releaseRef,
       });
     } catch (error) {
@@ -805,7 +839,7 @@ async function handle(
       sub: claims.sub,
       orgId: claims.org_id,
       workspaceId: claims.workspace_id,
-      ip: clientIp(request, config.trustedProxyHops),
+      ip: derivedIp,
     });
     context.rateStore = limit.store;
     // The shared limit store is down and this class may not fall back.
@@ -865,10 +899,38 @@ async function handle(
   // X-Forwarded-For chain. Django believes it only from a proxy it is configured to trust.
   const exchangeHeaders = () => ({
     ...context.outboundHeaders(),
-    "x-forwarded-for": clientIp(request, config.trustedProxyHops),
+    "x-forwarded-for": derivedIp,
   });
-  const mint = () =>
-    context.time("mint", () =>
+  const mint = async () => {
+    const enforcePreExchange =
+      typeof limiter.hasClass === "function"
+        ? limiter.hasClass("exchange-attempt")
+        : false;
+    if (enforcePreExchange) {
+      const preLimit = await limiter.take("exchange-attempt", {
+        ip: derivedIp,
+      });
+      context.rateStore = preLimit.store;
+      if (preLimit.unavailable) {
+        return {
+          status: 503,
+          error: "omega_rate_limit_unavailable",
+          reason: "rate_store_unavailable",
+          rateClass: "exchange-attempt",
+          retryAfterSeconds: preLimit.retryAfterSeconds,
+        };
+      }
+      if (!preLimit.allowed) {
+        return {
+          status: 429,
+          error: "omega_rate_limited",
+          reason: "rate_limited",
+          rateClass: "exchange-attempt",
+          retryAfterSeconds: preLimit.retryAfterSeconds,
+        };
+      }
+    }
+    const minted = await context.time("mint", () =>
       mintFromCredential(
         presented,
         request,
@@ -877,6 +939,11 @@ async function handle(
         exchangeHeaders(),
       ),
     );
+    if (enforcePreExchange && minted?.token) {
+      await limiter.refund?.("exchange-attempt", { ip: derivedIp });
+    }
+    return minted;
+  };
   // The product wall: only claims this gateway verified count, so an edited
   // `products` claim never passes; a dark product answers 404, a paused one 503 for new work.
   const productWall = (claims) => {

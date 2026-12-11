@@ -46,7 +46,10 @@ export function startRequest(
   { listener = "app", now = () => performance.now() } = {},
 ) {
   const inbound = parseTraceparent(request.headers.traceparent);
-  const traceId = inbound?.traceId ?? crypto.randomBytes(16).toString("hex");
+  // Always generate a server-owned request ID from CSPRNG; never let a client-chosen
+  // traceparent dictate x-request-id or disable OTLP span export via flags=00.
+  const requestId = crypto.randomBytes(16).toString("hex");
+  const traceId = inbound?.traceId ?? requestId;
   const spanId = newSpanId();
   const tracestate =
     inbound &&
@@ -57,10 +60,11 @@ export function startRequest(
   const started = now();
   const timings = {};
   return {
+    requestId,
     traceId,
     spanId,
     parentSpanId: inbound?.parentSpanId,
-    sampled: inbound ? inbound.flags !== "00" : true,
+    sampled: true,
     tracestate,
     listener,
     startedAtUnixNano: BigInt(Date.now()) * 1_000_000n,
@@ -74,8 +78,8 @@ export function startRequest(
     /** The trace context to send to the next hop, as this span's child. */
     outboundHeaders() {
       const out = {
-        traceparent: `00-${traceId}-${spanId}-${this.sampled ? "01" : "00"}`,
-        "x-request-id": traceId,
+        traceparent: `00-${traceId}-${spanId}-01`,
+        "x-request-id": requestId,
       };
       if (tracestate) out.tracestate = tracestate;
       return out;
@@ -113,7 +117,7 @@ export function serverTiming(context) {
 export function accessRecord(context) {
   const record = {
     event: "omega-gateway.request",
-    requestId: context.traceId,
+    requestId: context.requestId ?? context.traceId,
     traceId: context.traceId,
     spanId: context.spanId,
     listener: context.listener,

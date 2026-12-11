@@ -56,13 +56,19 @@ export const RATE_CLASSES = Object.freeze({
     Object.freeze({ ...WRITE_USER, bucket: "write" }),
     { scope: "workspace", capacity: 30, perSecond: 30 / 60 },
   ]),
-  // Anonymous signed-event verification: never key this on an unverified trigger URL.
+  // Anonymous signed-event verification: keyed on derived client IP + trigger route path
+  // so one noisy trigger or sender behind a proxy cannot exhaust another trigger's budget.
   "trigger-ingress": Object.freeze([
     {
-      scope: "ip",
+      scope: "ip-trigger",
       capacity: TRIGGER_BUDGETS.sourceIpPerMinute,
       perSecond: TRIGGER_BUDGETS.sourceIpPerMinute / 60,
     },
+  ]),
+  // Pre-exchange per-client throttle (refunded on successful exchange) so failed credential
+  // attempts are bounded at the edge before hitting Django.
+  "exchange-attempt": Object.freeze([
+    { scope: "ip", capacity: 120, perSecond: 120 / 60 },
   ]),
   "public-share": Object.freeze([
     { scope: "ip", capacity: 60, perSecond: 60 / 60 },
@@ -104,6 +110,9 @@ export function bucketsFor(rateClass, identity, classes = RATE_CLASSES) {
     if (spec.scope === "ip") {
       tag = `ip:${digest(identity.ip)}`;
       subject = "-";
+    } else if (spec.scope === "ip-trigger") {
+      tag = `ip:${digest(identity.ip)}`;
+      subject = identity.trigger ? digest(identity.trigger) : "-";
     } else {
       tag = `ws:${digest(`${identity.orgId}\u0000${identity.workspaceId}`)}`;
       subject = spec.scope === "user" ? digest(identity.sub) : "-";
@@ -163,13 +172,32 @@ export function createMemoryStore({ maxBuckets = MAX_MEMORY_BUCKETS } = {}) {
       });
       return { allowed: true, retryAfterMs: 0 };
     },
+    async refund(requested, now = Date.now()) {
+      for (const bucket of requested) {
+        const state = buckets.get(bucket.key);
+        if (state === undefined) continue;
+        const refilled = Math.min(
+          bucket.capacity,
+          state.tokens + Math.max(0, now - state.ts) * state.perMs + 1,
+        );
+        if (refilled >= bucket.capacity) {
+          buckets.delete(bucket.key);
+        } else {
+          buckets.set(bucket.key, {
+            ...state,
+            tokens: refilled,
+            ts: now,
+          });
+        }
+      }
+    },
     close() {},
   };
 }
 
 /**
- * @param {{ store?: { kind: string, take(buckets: object[], now?: number): Promise<{allowed: boolean, retryAfterMs: number}>, close(): void, warm?(): void },
- *           fallback?: object, classes?: object, fallbackClasses?: readonly string[], log?: (event: object) => void }} [options]
+ * @param {{ store?: { kind: string, take(buckets: object[], now?: number): Promise<{allowed: boolean, retryAfterMs: number}>, refund?(buckets: object[], now?: number): Promise<void>, close(): void, warm?(): void },
+ *           fallback?: object, classes?: object, fallbackClasses?: readonly string[], log?: (event: object) => void, now?: () => number }} [options]
  */
 export function createRateLimiter({
   store = createMemoryStore(),
@@ -177,13 +205,14 @@ export function createRateLimiter({
   classes = RATE_CLASSES,
   fallbackClasses = FALLBACK_CLASSES,
   log = () => {},
+  now = () => Date.now(),
 } = {}) {
   const stats = { allowed: 0, refused: 0, fallbacks: 0, unavailable: 0 };
   const lastLog = { fallback: 0, refuse: 0 };
   const logOutage = (action, error) => {
-    const now = Date.now();
-    if (now - lastLog[action] <= 60_000) return;
-    lastLog[action] = now;
+    const ts = now();
+    if (ts - lastLog[action] <= 60_000) return;
+    lastLog[action] = ts;
     log({
       event:
         action === "fallback"
@@ -203,17 +232,21 @@ export function createRateLimiter({
   return {
     stats,
     storeKind: store.kind,
+    hasClass(rateClass) {
+      return Object.hasOwn(classes, rateClass);
+    },
     /**
      * @param {string} rateClass manifest rate class
-     * @param {{ sub?: string, orgId?: string, workspaceId?: string, ip?: string }} identity
+     * @param {{ sub?: string, orgId?: string, workspaceId?: string, ip?: string, trigger?: string }} identity
      * @returns {Promise<{ allowed: boolean, unavailable?: true, retryAfterSeconds: number, store: string }>}
      */
     async take(rateClass, identity) {
       const buckets = bucketsFor(rateClass, identity, classes);
+      const ts = now();
       let result;
       let used = store.kind;
       try {
-        result = await store.take(buckets);
+        result = await store.take(buckets, ts);
       } catch (error) {
         if (!fallbackClasses.includes(rateClass)) {
           // Writes and model starts fail closed; no token is spent anywhere.
@@ -229,7 +262,7 @@ export function createRateLimiter({
         stats.fallbacks += 1;
         used = `${fallback.kind}-fallback`;
         logOutage("fallback", error);
-        result = await fallback.take(buckets);
+        result = await fallback.take(buckets, ts);
       }
       if (result.allowed) stats.allowed += 1;
       else stats.refused += 1;
@@ -240,6 +273,14 @@ export function createRateLimiter({
           : Math.max(1, Math.ceil(result.retryAfterMs / 1000)),
         store: used,
       };
+    },
+    async refund(rateClass, identity) {
+      if (!Object.hasOwn(classes, rateClass)) return;
+      const buckets = bucketsFor(rateClass, identity, classes);
+      const ts = now();
+      try {
+        await store.refund?.(buckets, ts);
+      } catch {}
     },
     close() {
       store.close();

@@ -7,10 +7,10 @@
 // from an SDK or CI) gets 403 here and never reaches EE, so an agent holding a key cannot approve
 // its own egress request or rewrite its sandbox settings.
 //
-// Reading stays open to a key unless the policy lists the read. The decision is on the verified
-// claims, not on which credential the caller presented, so a pre-minted assertion that says
-// `api_key` is refused on the Console origin too. EE refusing the same verbs itself is still
-// owed; this is the edge's half.
+// Reading stays open to a key unless the policy or manifest marks the route human-only.
+// The decision is on the verified claims, not on which credential the caller presented, so
+// a pre-minted assertion that says `api_key` is refused on the Console origin too. EE also
+// enforces human-only routes itself; this module provides the gateway edge defence-in-depth layer.
 
 /** The one method that proves a person is present. */
 const HUMAN_SESSION = "session";
@@ -28,10 +28,13 @@ export function checkSessionOnlyRoutes(manifest, routes) {
 
 /**
  * null when the caller may use the matched route; else the refusal (fails closed on any other
- * method). `routes` is the route policy's `sessionOnly` set of "METHOD /template" ids.
+ * method). Enforces both the manifest's `humanOnly: true` flag and the route policy's
+ * `sessionOnly` set of "METHOD /template" ids.
  */
 export function decideSessionOnly(route, claims, routes = new Set()) {
-  if (!routes.has(`${route.method} ${route.path}`)) return null;
+  const isHumanOnly =
+    route?.humanOnly === true || routes.has(`${route.method} ${route.path}`);
+  if (!isHumanOnly) return null;
   if (claims?.auth_method === HUMAN_SESSION) return null;
   return {
     status: 403,

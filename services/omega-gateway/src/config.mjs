@@ -1,15 +1,21 @@
 // Gateway configuration.
 //
-// Cloud mode (the default) keeps Squad's rules from
-// services/omega-squad-gateway/src/policy.mjs: HTTPS-only remote
-// EE and issuer URLs that are not loopback, HTTPS browser origins, and no
-// static operator credential. Local mode (OMEGA_GATEWAY_MODE=local) is the
-// inverse fence for the loopback development stack: every URL and origin must
-// be loopback, and the listener binds 127.0.0.1 only.
+// Cloud mode (the default) enforces HTTPS-only remote EE and issuer URLs that
+// are not loopback, HTTPS browser origins, TLS Redis (`rediss://`), a pinned
+// assertion issuer, and no static operator credential.
+// Local mode (OMEGA_GATEWAY_MODE=local) is the inverse fence for a loopback
+// development stack: every URL and origin must be loopback, and the listener
+// binds 127.0.0.1 only.
+// Local-container mode (OMEGA_GATEWAY_MODE=local-container) is for self-hosted
+// Docker/Compose deployments: it binds HOST (default 0.0.0.0), admits HTTP to
+// loopback, host.docker.internal, or hosts explicitly listed in
+// OMEGA_GATEWAY_LOCAL_HOSTS, and still requires a JWKS file and route policy.
 import fs from "node:fs";
 import { parsePublicKeys } from "./assertion.mjs";
+import { DEFAULT_PROBE_CIDRS, parseTrustedProxies } from "./client-ip.mjs";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);
+const VALID_MODES = new Set(["cloud", "local", "local-container"]);
 
 function hostOf(url) {
   return url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -29,7 +35,27 @@ function isLoopback(hostname) {
   );
 }
 
-function checkServiceUrl(name, value, mode) {
+function parseLocalHosts(value) {
+  const hosts = new Set(["host.docker.internal"]);
+  if (typeof value !== "string" || value.trim() === "") return hosts;
+  for (const part of value.split(/[,\s]+/)) {
+    const trimmed = part.trim().toLowerCase();
+    if (!trimmed) continue;
+    if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(trimmed)) {
+      throw new Error(
+        `OMEGA_GATEWAY_LOCAL_HOSTS contains an invalid hostname: ${trimmed}`,
+      );
+    }
+    hosts.add(trimmed);
+  }
+  return hosts;
+}
+
+function isLocalContainerHost(hostname, localHosts) {
+  return isLoopback(hostname) || localHosts.has(hostname);
+}
+
+function checkServiceUrl(name, value, mode, localHosts = parseLocalHosts("")) {
   if (typeof value !== "string" || value.trim() === "")
     throw new Error(`${name} is required`);
   const url = new URL(value.trim());
@@ -46,20 +72,39 @@ function checkServiceUrl(name, value, mode) {
       throw new Error(`${name} must be a loopback address in local mode`);
     return url;
   }
+  if (mode === "local-container") {
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      throw new Error(`${name} must use http or https`);
+    if (!isLocalContainerHost(hostname, localHosts))
+      throw new Error(
+        `${name} must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode`,
+      );
+    return url;
+  }
   if (url.protocol !== "https:") throw new Error(`${name} must use https`);
   if (isLocalHost(hostname))
     throw new Error(`${name} must identify a remote cloud deployment`);
   return url;
 }
 
-export function normalizeRemoteBaseUrl(value, mode = "cloud") {
-  return checkServiceUrl("OMEGA_REMOTE_BASE_URL", value, mode).href.replace(
-    /\/+$/,
-    "",
-  );
+export function normalizeRemoteBaseUrl(
+  value,
+  mode = "cloud",
+  localHosts = parseLocalHosts(""),
+) {
+  return checkServiceUrl(
+    "OMEGA_REMOTE_BASE_URL",
+    value,
+    mode,
+    localHosts,
+  ).href.replace(/\/+$/, "");
 }
 
-export function parseAllowedOrigins(value, mode = "cloud") {
+export function parseAllowedOrigins(
+  value,
+  mode = "cloud",
+  localHosts = parseLocalHosts(""),
+) {
   if (!value || value.trim() === "") return [];
   return value
     .split(",")
@@ -76,6 +121,17 @@ export function parseAllowedOrigins(value, mode = "cloud") {
         if (!isLoopback(hostname))
           throw new Error(
             `OMEGA_ALLOWED_ORIGINS must be loopback in local mode: ${origin}`,
+          );
+        return url.origin;
+      }
+      if (mode === "local-container") {
+        if (url.protocol !== "http:" && url.protocol !== "https:")
+          throw new Error(
+            `OMEGA_ALLOWED_ORIGINS must use http or https: ${origin}`,
+          );
+        if (!isLocalContainerHost(hostname, localHosts))
+          throw new Error(
+            `OMEGA_ALLOWED_ORIGINS must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode: ${origin}`,
           );
         return url.origin;
       }
@@ -126,8 +182,8 @@ function flag(name, value, fallback) {
 }
 
 // Rate-limit buckets are shared between gateway replicas through Redis. Without a URL
-// each replica keeps its own buckets, which only local mode allows.
-function rateLimitStore(env, mode) {
+// each replica keeps its own buckets, which only local / local-container modes allow.
+function rateLimitStore(env, mode, localHosts) {
   const value = env.OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL?.trim();
   if (!value) {
     if (mode === "cloud")
@@ -145,31 +201,68 @@ function rateLimitStore(env, mode) {
     throw new Error(
       "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must not carry query parameters or fragments",
     );
+  const allowInsecureCloudRedis = flag(
+    "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD",
+    env.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD,
+    false,
+  );
+  if (
+    mode === "cloud" &&
+    url.protocol !== "rediss:" &&
+    !allowInsecureCloudRedis
+  ) {
+    throw new Error(
+      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must use rediss:// in cloud mode (or set OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on)",
+    );
+  }
   if (mode === "local" && !isLoopback(hostOf(url)))
     throw new Error(
       "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must be a loopback address in local mode",
+    );
+  if (
+    mode === "local-container" &&
+    !isLocalContainerHost(hostOf(url), localHosts)
+  )
+    throw new Error(
+      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode",
     );
   const db =
     url.pathname && url.pathname !== "/" ? Number(url.pathname.slice(1)) : 0;
   if (!Number.isInteger(db) || db < 0 || db > 15)
     throw new Error("OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL database must be 0-15");
+  let password = decodeURIComponent(url.password || "");
+  const passwordFile = env.OMEGA_GATEWAY_RATE_LIMIT_REDIS_PASSWORD_FILE?.trim();
+  if (passwordFile) {
+    const fileSecret = fs.readFileSync(passwordFile, "utf8").replace(/[\r\n]+$/, "");
+    if (!fileSecret) {
+      throw new Error(
+        "OMEGA_GATEWAY_RATE_LIMIT_REDIS_PASSWORD_FILE must not be empty",
+      );
+    }
+    password = fileSecret;
+  }
   return {
     kind: "redis",
     tls: url.protocol === "rediss:",
     host: hostOf(url),
     port: Number(url.port || 6379),
     username: decodeURIComponent(url.username || ""),
-    password: decodeURIComponent(url.password || ""),
+    password,
     db,
   };
 }
 
 // Gateway and request spans go to a Future AGI Observe project. The key pair
 // is read from a file, never from the environment or a command line.
-function otlpConfig(env, mode) {
+function otlpConfig(env, mode, localHosts) {
   const value = env.OMEGA_GATEWAY_OTLP_TRACES_URL?.trim();
   if (!value) return null;
-  const url = checkServiceUrl("OMEGA_GATEWAY_OTLP_TRACES_URL", value, mode);
+  const url = checkServiceUrl(
+    "OMEGA_GATEWAY_OTLP_TRACES_URL",
+    value,
+    mode,
+    localHosts,
+  );
   const file = env.OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE?.trim();
   let credentials = null;
   if (file) {
@@ -196,7 +289,14 @@ function otlpConfig(env, mode) {
 
 // The Console-origin listener: the Console's static build and its API on their
 // own origin, which accepts pre-minted assertions only.
-function consoleOriginConfig(env, mode, allowedOrigins, publicKeys, basePath) {
+function consoleOriginConfig(
+  env,
+  mode,
+  allowedOrigins,
+  publicKeys,
+  basePath,
+  localHosts,
+) {
   const origin = env.OMEGA_CONSOLE_ORIGIN?.trim();
   if (!origin) return null;
   // The API and the static build share the origin: the API lives under this base path,
@@ -206,10 +306,10 @@ function consoleOriginConfig(env, mode, allowedOrigins, publicKeys, basePath) {
     throw new Error(
       "OMEGA_CONSOLE_ORIGIN requires OMEGA_GATEWAY_BASE_PATH (for example /omega/api)",
     );
-  const [parsed] = parseAllowedOrigins(origin, mode);
+  const [parsed] = parseAllowedOrigins(origin, mode, localHosts);
   if (!parsed) throw new Error("OMEGA_CONSOLE_ORIGIN must be one origin");
   const ancestors = env.OMEGA_CONSOLE_FRAME_ANCESTORS?.trim()
-    ? parseAllowedOrigins(env.OMEGA_CONSOLE_FRAME_ANCESTORS, mode)
+    ? parseAllowedOrigins(env.OMEGA_CONSOLE_FRAME_ANCESTORS, mode, localHosts)
     : allowedOrigins;
   if (ancestors.length === 0)
     throw new Error(
@@ -243,9 +343,12 @@ function consoleOriginConfig(env, mode, allowedOrigins, publicKeys, basePath) {
 
 export function loadConfig(env = process.env) {
   const modeValue = (env.OMEGA_GATEWAY_MODE || "cloud").trim().toLowerCase();
-  if (modeValue !== "cloud" && modeValue !== "local")
-    throw new Error("OMEGA_GATEWAY_MODE must be cloud or local");
+  if (!VALID_MODES.has(modeValue))
+    throw new Error(
+      "OMEGA_GATEWAY_MODE must be cloud, local, or local-container",
+    );
   const mode = modeValue;
+  const localHosts = parseLocalHosts(env.OMEGA_GATEWAY_LOCAL_HOSTS);
   const exchangeUrl = env.OMEGA_SESSION_EXCHANGE_URL?.trim() || "";
   if (!exchangeUrl) {
     throw new Error(
@@ -257,15 +360,43 @@ export function loadConfig(env = process.env) {
       "OMEGA_UPSTREAM_TOKEN is not supported; use a tenant-bound session exchange",
     );
   }
-  checkServiceUrl("OMEGA_SESSION_EXCHANGE_URL", exchangeUrl, mode);
+  checkServiceUrl("OMEGA_SESSION_EXCHANGE_URL", exchangeUrl, mode, localHosts);
   const issuer = env.OMEGA_ASSERTION_ISSUER?.trim() || "";
   const assertionPublicKeys = readPublicKeys(env);
+  const routePolicyFile = env.OMEGA_GATEWAY_ROUTE_POLICY_FILE?.trim() || "";
   // Rate limits, role floors and the Console origin are keyed on assertion claims, so in
-  // cloud mode a forged claim must never reach them: the gateway checks signatures itself.
-  if (mode === "cloud" && !assertionPublicKeys)
-    throw new Error("OMEGA_ASSERTION_JWKS_FILE is required in cloud mode");
-  const allowedOrigins = parseAllowedOrigins(env.OMEGA_ALLOWED_ORIGINS, mode);
+  // cloud and local-container modes a forged claim must never reach them: the gateway checks
+  // signatures itself. Cloud mode also requires a pinned assertion issuer.
+  if ((mode === "cloud" || mode === "local-container") && !assertionPublicKeys)
+    throw new Error(`OMEGA_ASSERTION_JWKS_FILE is required in ${mode} mode`);
+  if (mode === "cloud" && !issuer)
+    throw new Error("OMEGA_ASSERTION_ISSUER is required in cloud mode");
+  if (mode === "local-container" && !routePolicyFile)
+    throw new Error(
+      "OMEGA_GATEWAY_ROUTE_POLICY_FILE is required in local-container mode",
+    );
+  const allowedOrigins = parseAllowedOrigins(
+    env.OMEGA_ALLOWED_ORIGINS,
+    mode,
+    localHosts,
+  );
   const basePath = normalizeBasePath(env.OMEGA_GATEWAY_BASE_PATH);
+  const trustedProxyRaw =
+    env.OMEGA_GATEWAY_TRUSTED_PROXIES?.trim() ||
+    env.TRUSTED_PROXY_CIDRS?.trim() ||
+    "";
+  const trustedProxies = parseTrustedProxies(
+    trustedProxyRaw,
+    env.OMEGA_GATEWAY_TRUSTED_PROXIES?.trim()
+      ? "OMEGA_GATEWAY_TRUSTED_PROXIES"
+      : "TRUSTED_PROXY_CIDRS",
+  );
+  const probeCidrs = env.OMEGA_GATEWAY_PROBE_CIDRS?.trim()
+    ? parseTrustedProxies(
+        env.OMEGA_GATEWAY_PROBE_CIDRS.trim(),
+        "OMEGA_GATEWAY_PROBE_CIDRS",
+      )
+    : DEFAULT_PROBE_CIDRS;
   const requestTimeoutMs = boundedNumber(
     env.OMEGA_REQUEST_TIMEOUT_MS,
     15_000,
@@ -324,11 +455,15 @@ export function loadConfig(env = process.env) {
   );
   return {
     mode,
-    remoteBaseUrl: normalizeRemoteBaseUrl(env.OMEGA_REMOTE_BASE_URL, mode),
+    remoteBaseUrl: normalizeRemoteBaseUrl(
+      env.OMEGA_REMOTE_BASE_URL,
+      mode,
+      localHosts,
+    ),
     exchangeUrl,
     allowedOrigins,
     basePath,
-    // Local mode never listens beyond loopback.
+    // Plain local mode never listens beyond loopback; local-container and cloud honor HOST.
     host: mode === "local" ? "127.0.0.1" : env.HOST?.trim() || "0.0.0.0",
     port: Number(env.PORT ?? 8080),
     maxBodyBytes,
@@ -393,15 +528,19 @@ export function loadConfig(env = process.env) {
     // Required in cloud mode (above); optional on loopback.
     assertionIssuer: issuer,
     assertionPublicKeys,
-    rateLimitStore: rateLimitStore(env, mode),
-    // Client IP for the public share class: the number of trusted proxies in front of the
-    // gateway whose X-Forwarded-For entries are believed (0 = the socket address).
+    rateLimitStore: rateLimitStore(env, mode, localHosts),
+    // Trusted proxy CIDRs (OMEGA_GATEWAY_TRUSTED_PROXIES / TRUSTED_PROXY_CIDRS). When set,
+    // X-Forwarded-For is consulted only from matching peers and walked right-to-left.
+    trustedProxies,
+    // Legacy hop fallback used only when trustedProxies is empty (0 = socket address).
     trustedProxyHops: boundedNumber(
       env.OMEGA_GATEWAY_TRUSTED_PROXY_HOPS,
       0,
       0,
       5,
     ),
+    // Networks allowed to see detailed dependency checks on /readyz.
+    probeCidrs,
     // The public share class stays closed unless this flag opens it.
     publicShare: flag(
       "OMEGA_GATEWAY_PUBLIC_SHARE",
@@ -447,14 +586,15 @@ export function loadConfig(env = process.env) {
         60_000,
       ),
     },
-    routePolicyFile: env.OMEGA_GATEWAY_ROUTE_POLICY_FILE?.trim() || "",
-    otlp: otlpConfig(env, mode),
+    routePolicyFile,
+    otlp: otlpConfig(env, mode, localHosts),
     consoleOrigin: consoleOriginConfig(
       env,
       mode,
       allowedOrigins,
       assertionPublicKeys,
       basePath,
+      localHosts,
     ),
   };
 }

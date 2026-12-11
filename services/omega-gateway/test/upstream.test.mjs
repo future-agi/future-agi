@@ -55,7 +55,7 @@ const startUploadGateway = (t, options) =>
     routePolicy: uploadPolicy,
   });
 
-test("a 200 MB download is piped: the gateway process stays under 150 MB RSS", async (t) => {
+test("a 200 MB download is piped: the gateway process stays within its RSS bound (150 MB on Node 22, 190 MB on Node 24+)", async (t) => {
   const TOTAL = 200 * 1024 * 1024;
   const CHUNK = Buffer.alloc(64 * 1024, 0x61);
   const ee = http.createServer((request, response) => {
@@ -124,7 +124,12 @@ test("a 200 MB download is piped: the gateway process stays under 150 MB RSS", a
   t.diagnostic(
     `gateway RSS idle ${(idleKb / 1024).toFixed(1)} MB, peak ${(peakKb / 1024).toFixed(1)} MB during a ${TOTAL / 1048576} MB download`,
   );
-  assert.ok(peakKb < 190 * 1024, `peak RSS ${(peakKb / 1024).toFixed(1)} MB`);
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  const maxRssMb = nodeMajor <= 22 ? 150 : 190;
+  assert.ok(
+    peakKb < maxRssMb * 1024,
+    `peak RSS ${(peakKb / 1024).toFixed(1)} MB exceeded ${maxRssMb} MB bound on Node ${process.versions.node}`,
+  );
 });
 
 test("timeout classes: a read waits for EE headers up to its class, then 504; a stream that started stays open", async (t) => {

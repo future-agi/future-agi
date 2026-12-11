@@ -80,7 +80,7 @@ test("local mode admits only loopback services and origins and binds loopback", 
   );
   assert.throws(
     () => loadConfig({ ...local, OMEGA_GATEWAY_MODE: "dev" }),
-    /cloud or local/,
+    /cloud, local, or local-container/,
   );
 });
 
@@ -90,6 +90,7 @@ test("cloud mode keeps refusing loopback and plain HTTP", (t) => {
     OMEGA_SESSION_EXCHANGE_URL:
       "https://futureagi.example.com/workspace/x-fixture/exchange",
     OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
+    OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
     OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: `rediss://user:${fakeCredential()}@redis.example.com:6380/2`,
   };
   assert.equal(loadConfig(cloud).mode, "cloud");
@@ -112,7 +113,8 @@ test("base path is normalised and validated", (t) => {
     OMEGA_SESSION_EXCHANGE_URL:
       "https://futureagi.example.com/workspace/x-fixture/exchange",
     OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
-    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "redis://redis.example.com:6379",
+    OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
+    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "rediss://redis.example.com:6380",
   };
   assert.equal(
     loadConfig({
@@ -154,18 +156,19 @@ test("the local config template is loopback-only and carries no credential", () 
   );
 });
 
-test("cloud mode needs signature checks and a shared rate-limit store; local mode does not", (t) => {
+test("cloud mode needs signature checks, pinned issuer, and a TLS shared rate-limit store; local mode does not", (t) => {
   const cloud = {
     OMEGA_REMOTE_BASE_URL: "https://omega.example.com",
     OMEGA_SESSION_EXCHANGE_URL:
       "https://futureagi.example.com/workspace/x-fixture/exchange",
+    OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
   };
   const jwks = writeJwks(t);
   assert.throws(
     () =>
       loadConfig({
         ...cloud,
-        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "redis://r.example.com",
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "rediss://r.example.com",
       }),
     /OMEGA_ASSERTION_JWKS_FILE is required/,
   );

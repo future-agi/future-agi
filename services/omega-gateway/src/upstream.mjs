@@ -21,7 +21,7 @@ const FORWARDED_REQUEST_HEADERS = [
   "if-none-match",
   "last-event-id",
 ];
-// Receipt headers a client may need to reconcile a mutation. Redirect Locations are
+// Receipt and security headers forwarded from EE. Redirect Locations are
 // validated and rewritten separately; EE's own request id is kept under another name.
 const FORWARDED_RESPONSE_HEADERS = [
   "etag",
@@ -31,7 +31,32 @@ const FORWARDED_RESPONSE_HEADERS = [
   "x-omega-receipt-id",
   "x-omega-idempotency-key",
   "content-disposition",
+  "content-security-policy",
+  "x-content-type-options",
 ];
+const STRIPPED_UPSTREAM_QUERY_KEYS = new Set([
+  "access_token",
+  "api_key",
+  "api-key",
+  "apikey",
+  "assertion",
+  "authorization",
+  "bearer",
+  "credential",
+  "credentials",
+  "id_token",
+  "jwt",
+  "key",
+  "secret",
+  "secret_key",
+  "secret-key",
+  "secretkey",
+  "session",
+  "sessionid",
+  "token",
+  "x-api-key",
+  "x-secret-key",
+]);
 const NONE_BODY_TOLERANCE = 1_024;
 const DEFAULT_MAX_TRIGGER_BYTES = 65_536;
 const DEFAULT_BODY_READ_TIMEOUT_MS = 30_000;
@@ -220,15 +245,51 @@ export async function readBody(request, bodyClass, config, options = {}) {
   return Buffer.concat(chunks);
 }
 
+function sanitizeUpstreamSearch(search, { allowChannelToken = false } = {}) {
+  if (!search || search === "?") return search;
+  const params = new URLSearchParams(search);
+  let dirty = false;
+  for (const key of params.keys()) {
+    const lower = key.toLowerCase();
+    if (
+      STRIPPED_UPSTREAM_QUERY_KEYS.has(lower) &&
+      !(allowChannelToken && lower === "token")
+    ) {
+      dirty = true;
+      break;
+    }
+  }
+  if (!dirty) return search;
+  const kept = new URLSearchParams();
+  for (const [key, value] of params.entries()) {
+    const lower = key.toLowerCase();
+    if (
+      STRIPPED_UPSTREAM_QUERY_KEYS.has(lower) &&
+      !(allowChannelToken && lower === "token")
+    ) {
+      continue;
+    }
+    kept.append(key, value);
+  }
+  const serialized = kept.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
 /**
  * The URL EE will be sent, or `null` when a URL parser would turn the matched path into a
  * different one (a `#`, a character fetch re-encodes, a dot segment): what the route wall matched
  * must be byte for byte what EE receives, or nothing is sent.
  */
-export function upstreamUrl(remoteBaseUrl, path, search) {
+export function upstreamUrl(
+  remoteBaseUrl,
+  path,
+  search,
+  { allowChannelToken = false } = {},
+) {
+  const cleanSearch = sanitizeUpstreamSearch(search, { allowChannelToken });
   let url;
   try {
-    url = new URL(`${remoteBaseUrl}${path}${search}`);
+    url = new URL(`${remoteBaseUrl}${path}${cleanSearch}`);
   } catch {
     return null;
   }
@@ -257,7 +318,9 @@ export async function forwardToEe({
   headers,
   trackStream,
 }) {
-  const target = upstreamUrl(config.remoteBaseUrl, path, search);
+  const target = upstreamUrl(config.remoteBaseUrl, path, search, {
+    allowChannelToken: route?.credential === "channel",
+  });
   if (target === null) return { status: 400, error: "bad_request_target" };
   // A channel route sends EE no assertion: its token travels in the query, alone.
   const upstreamHeaders = {
@@ -349,11 +412,13 @@ export async function forwardToEe({
     out["content-length"] = length;
   const isStream = contentType.includes("text/event-stream");
   context.status = upstream.status;
-  // Tenant-scoped responses must not be retained by a browser, CDN or mesh cache.
+  // Tenant-scoped responses must not be retained by a browser, CDN or mesh cache,
+  // and always enforce nosniff while preserving EE's Content-Security-Policy header.
   response.writeHead(upstream.status, {
     ...out,
     "content-type": contentType,
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     ...headers(),
   });
   if (!upstream.body || request.method === "HEAD") {

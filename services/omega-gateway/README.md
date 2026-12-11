@@ -7,14 +7,17 @@ key call `/omega/api/...` on the UI's origin, and the gateway checks the
 caller, forwards only the routes in its route manifest to Omega EE, and
 refuses the rest.
 
-**No Compose install starts it.** Standalone, Distributed and the production
-Compose overlay have no gateway container; on Kubernetes the Helm chart runs it
-only with `omega.enabled`. Without a gateway, the UI's nginx answers
-`GET /omega/api/healthz` with `{"live":false}` and the rest of `/omega/` with
-`404`. With `VITE_OMEGA_CONSOLE` unset, the UI shows its **Agent
-infrastructure** (Omega) group only when that probe answers `{"live":true}`;
-`1` or `true` shows it without asking, `0` or `false` hides it. Nothing else
-in Future AGI needs the gateway.
+**Optional self-host Compose stack.** The core Standalone, Distributed and
+production Compose files do not start this gateway automatically; an optional
+self-host Compose file lives at `services/omega-gateway/docker-compose.selfhost.yml`
+using `OMEGA_GATEWAY_MODE=local-container` (binds `0.0.0.0` inside the container
+with host ports published on `127.0.0.1`, bundles Redis, requires
+`OMEGA_ASSERTION_JWKS_FILE` and `OMEGA_GATEWAY_ROUTE_POLICY_FILE`, and configures
+`OMEGA_GATEWAY_TRUSTED_PROXIES` for reverse-proxy deployments alongside Django's
+`OMEGA_SESSION_TRUSTED_PROXIES`). On Kubernetes the Helm chart runs it only when
+enabled. Without a gateway, the UI answers `GET /omega/api/healthz` with
+`{"live":false}` and the rest of `/omega/` with `404`. Nothing else in Future AGI
+needs the gateway.
 
 **When you need it.** Only when you run Omega EE (a separate deployment, not
 in this repository) and want to use it through this install. The whole path is in

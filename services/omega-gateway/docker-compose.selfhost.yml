@@ -3,7 +3,7 @@
 # Run alongside Future AGI Standalone/Distributed and Omega EE:
 #   1. Generate the shared host-events secret:
 #        ./services/omega-gateway/scripts/init-selfhost.sh ~/omega-host-events-secrets.json
-#   2. Prepare your issuer JWKS file (INSTALLATION.md -> Omega gateway):
+#   2. Prepare your issuer JWKS file:
 #        ~/omega-issuer.jwks.json
 #   3. Start:
 #        OMEGA_ASSERTION_JWKS_FILE=~/omega-issuer.jwks.json \
@@ -11,23 +11,43 @@
 #        OMEGA_CONSOLE_STATIC_DIR=/path/to/omega-ee/packages/console/dist \
 #        docker compose -f services/omega-gateway/docker-compose.selfhost.yml up -d
 #
-# Set VITE_OMEGA_CONSOLE=1 (and optionally VITE_OMEGA_CONSOLE_URL) in Future AGI's .env.
+# Uses OMEGA_GATEWAY_MODE=local-container so the gateway binds 0.0.0.0 inside
+# the container (published on 127.0.0.1 only on the host) and can reach host
+# services via host.docker.internal plus the bundled Redis container.
 name: futureagi-omega-gateway
 
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   omega-gateway:
     build:
       context: .
       dockerfile: Dockerfile
     image: futureagi/omega-gateway:${OMEGA_GATEWAY_VERSION:-local}
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}:8088"
       - "127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}:8089"
     environment:
-      OMEGA_GATEWAY_MODE: ${OMEGA_GATEWAY_MODE:-local}
+      OMEGA_GATEWAY_MODE: ${OMEGA_GATEWAY_MODE:-local-container}
       HOST: ${OMEGA_GATEWAY_HOST:-0.0.0.0}
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
+      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,redis}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://host.docker.internal:8000/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:3080,http://localhost:3000}
@@ -36,7 +56,9 @@ services:
       OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-gateway/host-events-secrets.json
       OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: ${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}
       OMEGA_GATEWAY_ROUTE_POLICY_FILE: /etc/omega-gateway/route-policy.json
-      OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:8089}
+      OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: ${OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      OMEGA_GATEWAY_TRUSTED_PROXIES: ${OMEGA_GATEWAY_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.16.0.0/12}
+      OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:3089}
       OMEGA_CONSOLE_PORT: "8089"
       OMEGA_CONSOLE_STATIC_DIR: /srv/omega-console
     volumes:

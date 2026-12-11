@@ -170,13 +170,14 @@ export const EXCHANGE =
 export const REMOTE = "https://omega.example.test";
 export const DEPLOYMENT = "dep-0123456789abcdef";
 
-/** A valid cloud-mode environment: the JWKS and the shared rate-limit store are required there. */
+/** A valid cloud-mode environment: JWKS, pinned issuer, and TLS Redis are required there. */
 export function cloudEnv(t, extra = {}) {
   return {
     OMEGA_REMOTE_BASE_URL: REMOTE,
     OMEGA_SESSION_EXCHANGE_URL: EXCHANGE,
     OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
-    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "redis://redis.example.test:6379",
+    OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
+    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "rediss://redis.example.test:6380",
     ...extra,
   };
 }

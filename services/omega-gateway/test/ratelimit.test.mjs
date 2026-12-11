@@ -272,6 +272,7 @@ test("over the read limit the browser gets 429 with Retry-After, and EE never se
 });
 
 test("each class is limited by its own numbers, and recovers after its window", async (t) => {
+  let clock = 1_000_000;
   const small = {
     read: [{ scope: "user", capacity: 3, perSecond: 20 }],
     write: [{ scope: "user", capacity: 2, perSecond: 20 }],
@@ -283,7 +284,7 @@ test("each class is limited by its own numbers, and recovers after its window", 
   };
   const { base } = await startGateway(t, {
     config: configFor(t),
-    rateLimiter: createRateLimiter({ classes: small }),
+    rateLimiter: createRateLimiter({ classes: small, now: () => clock }),
   });
   const send = (method, path, claims = {}) =>
     fetch(`${base}${path}`, {
@@ -320,7 +321,8 @@ test("each class is limited by its own numbers, and recovers after its window", 
     (await send("POST", "/workspace/x-fixture/drafts", other)).status,
     429,
   );
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  // Deterministic clock advance avoids timing flakes under CPU load.
+  clock += 250;
   assert.equal((await send("GET", "/workspace/x-fixture/alpha")).status, 200);
   assert.equal((await send("POST", "/workspace/x-fixture/drafts")).status, 200);
 });

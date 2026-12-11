@@ -3,9 +3,7 @@
 // list; the tests use a synthetic fixture (test/fixtures/).
 //
 // The compiler mirrors EE's rule for rule: the same strict schema, the same parameter patterns
-// and the same "a literal segment beats a parameter" tie-break. The `%` rule here is stricter
-// than EE's `hostPathEncodingAllowed` by two refusals (`#`, and an encoded unreserved
-// character); EE adopting both is still owed, and this gateway refuses them meanwhile. Nothing
+// and the same "a literal segment beats a parameter" tie-break. Nothing
 // else decides admission: a method and path pair with no `routes` entry is refused (default
 // deny), and no hand-written route regex lives outside this compiler.
 //
@@ -176,8 +174,16 @@ export function compileConsoleRouteManifest(
       route,
       ["method", "path", "role", "body", "timeout", "rate"],
       "route",
-      ["credential", "emergency", "budgets"],
+      ["credential", "emergency", "budgets", "humanOnly"],
     );
+    if (
+      route.humanOnly !== undefined &&
+      typeof route.humanOnly !== "boolean"
+    ) {
+      throw new Error(
+        `Route ${String(route.path)} has a non-boolean humanOnly flag.`,
+      );
+    }
     if (
       route.emergency !== undefined &&
       !["workspace", "organization"].includes(route.emergency)

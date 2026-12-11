@@ -43,7 +43,7 @@ test("traceparent is parsed strictly", () => {
   }
 });
 
-test("an inbound trace is continued through the issuer and EE, and its id is the request id", async (t) => {
+test("an inbound trace is continued through the issuer and EE, while x-request-id stays server-generated", async (t) => {
   const { base, calls } = await startGateway(t, {
     config: loadConfig(cloudEnv(t)),
   });
@@ -55,9 +55,12 @@ test("an inbound trace is continued through the issuer and EE, and its id is the
     },
   });
   assert.equal(response.status, 200);
-  assert.equal(
-    response.headers.get("x-request-id"),
+  const requestId = response.headers.get("x-request-id");
+  assert.match(requestId, /^[0-9a-f]{32}$/);
+  assert.notEqual(
+    requestId,
     "0af7651916cd43dd8448eb211c80319c",
+    "client traceparent must not set x-request-id",
   );
   const toIssuer = calls.exchange[0].init.headers;
   const toEe = calls.upstream[0].init.headers;
@@ -69,7 +72,7 @@ test("an inbound trace is continued through the issuer and EE, and its id is the
       "b7ad6b7169203331",
       "the gateway's own span is the parent",
     );
-    assert.equal(headers["x-request-id"], "0af7651916cd43dd8448eb211c80319c");
+    assert.equal(headers["x-request-id"], requestId);
     assert.equal(headers.tracestate, "fi=1");
   }
   assert.match(
@@ -244,7 +247,8 @@ test("spans go to the collector as OTLP JSON with the Observe project and key pa
   assert.equal(error.traceId, "0af7651916cd43dd8448eb211c80319c");
   assert.equal(error.parentSpanId, "b7ad6b7169203331");
   assert.equal(error.status.code, 2);
-  assert.equal(error.traceId, failed.headers.get("x-request-id"));
+  assert.match(failed.headers.get("x-request-id"), /^[0-9a-f]{32}$/);
+  assert.notEqual(error.traceId, failed.headers.get("x-request-id"));
   assert.equal(
     spans.find((span) => span.name === "GET /workspace/x-fixture/platform")
       .status.code,

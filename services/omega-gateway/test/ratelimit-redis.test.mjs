@@ -91,7 +91,10 @@ test("an unreachable Redis fails a command fast, so the limiter falls back inste
 // 15 writes, 25 model starts and 5 reads per Redis state.
 async function od07Probe(t, redisUrl) {
   const config = loadConfig(
-    cloudEnv(t, { OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: redisUrl }),
+    cloudEnv(t, {
+      OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: redisUrl,
+      OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+    }),
   );
   const { base, calls, gateway } = await startGateway(t, {
     config,
@@ -245,7 +248,10 @@ test(
 
 test("live Redis: two gateway replicas share one limit", live, async (t) => {
   const config = loadConfig(
-    cloudEnv(t, { OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: `${REDIS_URL}/9` }),
+    cloudEnv(t, {
+      OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: `${REDIS_URL}/9`,
+      OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+    }),
   );
   assert.equal(config.rateLimitStore.kind, "redis");
   const one = await startGateway(t, {

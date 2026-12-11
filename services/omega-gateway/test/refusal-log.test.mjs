@@ -60,7 +60,8 @@ async function gateway(t, { jwks = JWKS, exchange, upstream } = {}) {
           OMEGA_REMOTE_BASE_URL: "https://omega.example.test",
           OMEGA_SESSION_EXCHANGE_URL: EXCHANGE,
           OMEGA_ASSERTION_JWKS_FILE: jwks,
-          OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "redis://redis.example.test:6379",
+          OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
+          OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "rediss://redis.example.test:6380",
         }
       : {
           OMEGA_GATEWAY_MODE: "local",

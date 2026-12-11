@@ -74,7 +74,8 @@ test("fails closed without a tenant-bound credential exchange", () => {
 test("bounds gateway dependency timeouts", (t) => {
   const required = {
     OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
-    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "redis://redis.example.test:6379",
+    OMEGA_ASSERTION_ISSUER: "https://host.example.test/omega",
+    OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: "rediss://redis.example.test:6380",
   };
   const defaults = loadConfig({
     OMEGA_REMOTE_BASE_URL: "https://omega.example.com",

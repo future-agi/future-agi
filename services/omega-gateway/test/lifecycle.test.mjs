@@ -162,7 +162,11 @@ test("/readyz is ready only when EE is ready and the exchange answers; results a
   });
   const ready = await fetch(`${base}/readyz`);
   assert.equal(ready.status, 200);
-  assert.deepEqual((await ready.json()).checks, { ee: "ok", exchange: "ok" });
+  assert.deepEqual((await ready.json()).checks, {
+    ee: "ok",
+    exchange: "ok",
+    manifest: "ok",
+  });
   assert.equal((await fetch(`${base}/readyz`)).status, 200);
   assert.equal(calls.probes.length, 2, "the second probe came from the cache");
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
@@ -173,6 +177,7 @@ test("/readyz is ready only when EE is ready and the exchange answers; results a
   assert.deepEqual((await eeDown.json()).checks, {
     ee: "fail",
     exchange: "ok",
+    manifest: "ok",
   });
   ee = 200;
   exchange = 502;
@@ -182,6 +187,7 @@ test("/readyz is ready only when EE is ready and the exchange answers; results a
   assert.deepEqual((await issuerDown.json()).checks, {
     ee: "ok",
     exchange: "fail",
+    manifest: "ok",
   });
   // Liveness never depends on upstreams.
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
