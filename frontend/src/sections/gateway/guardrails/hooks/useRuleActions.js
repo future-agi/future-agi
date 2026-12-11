@@ -210,13 +210,18 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     [gatewayId, run],
   );
 
-  const canRemoveRule = !Array.isArray(saved?.checks);
+  // Only a non-empty checks array represents policy-synced checks; an empty
+  // `checks: []` carrier alongside `rules: [...]` stores ordinary rules that
+  // can be removed via update-config (matching guardrailsForSave).
+  const isPolicyChecksList =
+    Array.isArray(saved?.checks) && saved.checks.length > 0;
+  const canRemoveRule = !isPolicyChecksList;
 
   const removeRule = useCallback(
     (row) =>
       run(
         () => {
-          if (Array.isArray(saved?.checks)) {
+          if (isPolicyChecksList) {
             throw new Error(
               "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
               { cause: "policy_managed_check_removal" },
@@ -232,7 +237,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [run, saved, saveSection],
+    [isPolicyChecksList, run, saveSection],
   );
 
   const saveTimeout = useCallback(
