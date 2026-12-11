@@ -1,5 +1,5 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/licensed-customer';
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { TestActor } from '../../lib/provisioning';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
@@ -7,9 +7,12 @@ import { POLL } from '../../lib/state-probe';
 import type { StateProbe } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// The E2E frontend runs with VITE_INSIGHTS_HUB=on (README "The Insights hub UI
-// flag"), and the licensed-customer org may use Instant eval, so the hub's Ask tab
-// opens the composer itself rather than its upgrade page (INSIGHTSHUB-E2E-001).
+// The E2E frontend runs with VITE_INSIGHTS_HUB=on (README "The Insights hub UI flag"), so the
+// hub and its sidebar item exist. lib/licensed-page-sign-in.ts: the browser starts signed out and
+// the actor, whose email starts with e2e-licensed-, signs in through the page; the test image
+// allows Instant eval for its org (e2e/stack/backend/settings_e2e.py E2E_LICENSED_FEATURES), so
+// the hub's Ask tab opens the composer itself rather than its upgrade page
+// (flows/insights-hub/hub.spec.ts).
 
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
@@ -17,6 +20,17 @@ const ui = expect.configure({ timeout: UI_READY });
 
 // frontend/src/routes/paths.js insightsHub and routes/sections/dashboard.jsx.
 const HUB = '/dashboard/insights';
+// layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path
+// insightsHub.root), shown with VITE_INSIGHTS_HUB on. Locator as flows/insights-hub/hub.spec.ts
+// openHubFromNav.
+const NAV_ITEM = /^Insights/;
+// insights-hub/PickProject.jsx: EmptyState's h2 on a pick page, shown only once the project
+// list has loaded with at least one project.
+const PICK_TITLE = 'Pick a project';
+// insights-hub/HubFrame.jsx ProjectPicker: the select's aria-label; each option is a project's
+// name (api/errorFeed/error-feed.js useObserveProjectList), and the select shows the open
+// project's name. Locator as hub.spec.ts pickProject.
+const PICKER = 'Project';
 // INSTANT_EVAL_CONFIRM_ROWS=3 on the test backend (e2e/stack/docker-compose.e2e.yml):
 // four traces are one past the confirm size. A fifth lands while the confirm is open,
 // so the server's count at the start is past what was confirmed.
@@ -101,7 +115,9 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     steps: [
       'send 4 traces to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
-      'open the project\'s Ask tab in the Insights hub and choose Ask about recent traces',
+      'sign in through the sign-in page',
+      'open Insights from the sidebar and pick the project in the header\'s project picker',
+      'open the Ask tab from the tab row and choose Ask about recent traces',
       'open the date menu, read each preset\'s count, and close the menu with Escape',
       'type a question and click Ask Jev',
       'send a fifth trace to the project while the confirm drawer is open',
@@ -116,7 +132,7 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
       'PG holds exactly one tracer_instant_eval_run for the project in the actor org, that task\'s, with rows_requested 3, sample_size 3 and population 5, and its tracer_eval_task has spans_limit 3',
     ],
     browserChecks: [
-      'the hub\'s tab row shows Ask, not marked Enterprise, and the composer opens at /dashboard/insights/:id/ask',
+      'the sidebar\'s Insights links to /dashboard/insights and opens the hub\'s "Pick a project" page; picking the project opens it at /dashboard/insights/:id/, and the tab row\'s Ask, not marked Enterprise, opens the composer at /dashboard/insights/:id/ask',
       'the date menu shows each of Past 7D to Past 12M with 4, Today and Yesterday each with a count, and Custom range with none',
       'Ask Jev opens a side drawer "Read all 4 traces?" offering a sample of 3, with Back, Read a sample and Read all 4, no inline Start, and no start request sent',
       'the server\'s count opens the drawer again as "Read all 5 traces?", with Read all 5 and the same sample of 3',
@@ -124,8 +140,10 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // Two SPAN_VISIBLE waits 30 + seven UI_READY browser stages 420 + API/PG and headroom 30.
-  test.setTimeout(480_000);
+  // Two SPAN_VISIBLE waits 30 + twelve UI_READY browser stages 720 (sign-in counted twice, the
+  // sidebar to the pick page, the project pick, the Ask tab, then the seven composer stages)
+  // + API/PG and headroom 30.
+  test.setTimeout(780_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-hub-ask-${suffix}`;
@@ -157,8 +175,39 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     if (pathname === START) starts.push(r.postDataJSON());
   });
 
+  await test.step('UI: sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor);
+    // Where sign-in lands, as harness/licensed-page-sign-in.spec.ts waits for it.
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('UI: the sidebar\'s Insights opens the hub\'s pick page', async () => {
+    // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot match.
+    const item = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
+    await ui(item).toHaveAttribute('href', HUB);
+    await item.click();
+    // The heading, not the landing URL: which tab's pick page the hub opens depends on its flags.
+    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
+    await page.getByRole('combobox', { name: PICKER }).click();
+    await page.getByRole('option', { name: projectName, exact: true }).click();
+    // Any tab: the project opens on the tab the pick page was for.
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/[a-z]+(\\?|$)`));
+    // The project's own frame (InsightsHubPage.jsx) is up before its tab row is clicked: only there
+    // does the picker show the project's name (HubFrame.jsx renderValue); the pick page's frame
+    // has no project (PickProject.jsx).
+    await ui(page.getByRole('combobox', { name: PICKER })).toHaveText(projectName);
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the tab row\'s Ask opens Ask for the project', async () => {
+    await page.getByRole('navigation', { name: TAB_ROW })
+      .getByRole('button', { name: ASK_TAB, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask$`));
+  }, { timeout: UI_READY });
+
   await test.step('UI + API: the hub\'s Ask tab opens a new question about the project\'s traces', async () => {
-    await page.goto(`${HUB}/${projectId}/ask`, { waitUntil: 'domcontentloaded' });
     await ui(page.getByRole('navigation', { name: TAB_ROW })
       .getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
     const estimated = page.waitForResponse(r => new URL(r.url()).pathname === ESTIMATE
@@ -227,6 +276,8 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     expect(starts).toEqual([]);
   });
 
+  // The fifth trace is sent by the customer's instrumented app through the collector, a separate
+  // sender, not the signed-in user: no page writes a trace, and it has to land while the drawer is open.
   const allIds = await test.step('seed: a fifth trace lands while the drawer is open', async () => {
     const added = await sendTraces(actor, projectName, tag, TRACES, 1);
     const allIds = [...traceIds, ...added];

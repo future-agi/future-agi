@@ -1,5 +1,5 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/licensed-customer';
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { TestActor } from '../../lib/provisioning';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
@@ -10,6 +10,9 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // config.js at container start), and the licensed customer's org may use Instant
 // eval, so the hub's Ask tab mounts the Ask page itself. A session question keeps
 // answering only there.
+// The browser starts signed out (lib/licensed-page-sign-in.ts): the actor signs in through the
+// sign-in page, and its e2e-licensed- email is what lets the test image allow Instant eval for
+// its org.
 
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
@@ -38,6 +41,30 @@ const SAVED = 'Task saved. Check its status on the task page.';
 const ALREADY_SAVED = 'A matching task is already saved. Check its status on the task page.';
 // page/AskRunView.jsx: sits in the same action row as Keep answering once a run is done.
 const RUN_AGAIN = 'Run again';
+// layouts/dashboard/config-navigation.jsx: the OBSERVE section's "Tracing" item (path
+// paths.dashboard.observe), a link in the sidebar's nav landmark (nav-section-vertical.jsx).
+const TRACING = 'Tracing';
+// components/observe-tabs/ObserveTabBar.jsx: the project tab bar's fixed tabs (data-fixed-section)
+// and its fixed Sessions tab; FixedTab.jsx names an allowed tab by its label alone. Scoped to the
+// fixed tabs rather than the whole bar, which also holds the toolbar slot the view's own buttons
+// portal into.
+const FIXED_TABS = '[data-fixed-section]';
+const SESSIONS_TAB = 'Sessions';
+// routes/paths.js insightsHub.root and .tab.
+const HUB = '/dashboard/insights';
+// layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path
+// insightsHub.root). Locator as flows/insights-hub/hub.spec.ts openHubFromNav.
+const NAV_ITEM = /^Insights/;
+// insights-hub/PickProject.jsx: the pick page's h2. Asserted instead of the landing URL, which is
+// the Reports pick page here and the Topics one where that tab is on.
+const PICK_TITLE = 'Pick a project';
+// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", one option per project,
+// labelled by its name.
+const PICKER = 'Project';
+// insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs") and the
+// Ask tab's label; FixedTab.jsx names an allowed tab by its label alone.
+const TAB_ROW = 'Insights tabs';
+const ASK_TAB = 'Ask';
 
 // Two sessions: one of two traces, one of a single trace.
 const SEED = [
@@ -75,12 +102,13 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     steps: [
       'send 3 traces in 2 sessions to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
-      'open the project\'s Sessions view, its Evaluate menu, and choose Ask a question',
+      'sign in through the sign-in page',
+      'open Tracing from the sidebar, click the project\'s row, open its Sessions tab and its Evaluate menu, and choose Ask a question',
       'type a question and click Ask Jev about 2 sessions',
       'watch the run finish on the Observe Ask page',
-      'open the same run in the Insights hub\'s Ask tab',
+      'open Insights from the sidebar, pick the project, and open its Ask tab, which opens the newest run: the one just asked',
       'click Keep answering new sessions, read the confirm, and click Start',
-      'reload the run, click Keep answering new sessions and Start again',
+      'reload the run and click Keep answering new sessions again',
       'wait for the live task to run and finish its first pass',
       'send 1 trace in a third session to the project',
     ],
@@ -95,12 +123,13 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     browserChecks: [
       'the Observe Ask page shows the run done, with Run again and no Keep answering button',
       'the hub shows Keep answering new sessions beside Run again, and its confirm says each session is answered once',
-      'the first Start says the task is saved; the second says a matching task is already saved and posts nothing',
+      'Start says the task is saved; after the reload, Keep answering says a matching task is already saved, shows no confirm and posts nothing',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // 3 SPAN_VISIBLE 45 + 3 EVAL_RESULT 270 + eight UI_READY browser waits 480 + headroom 30.
-  test.setTimeout(825_000);
+  // 3 SPAN_VISIBLE 45 + 3 EVAL_RESULT 270 + sign-in 2 UI_READY 120 + six navigation steps 360
+  // + eight UI_READY browser waits 480 + headroom 30 = 1,305 s.
+  test.setTimeout(1_305_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-hub11-${suffix}`;
@@ -153,8 +182,32 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
 
   await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
 
+  await test.step('UI: sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor);
+    // Where sign-in lands (config-global.js PATH_AFTER_LOGIN, under /dashboard/).
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('UI: the sidebar\'s Tracing opens the project list', async () => {
+    await page.getByRole('navigation').getByRole('link', { name: TRACING, exact: true }).click();
+    await ui(page).toHaveURL(/\/dashboard\/observe\/?(\?|$)/);
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the project\'s row opens the project', async () => {
+    // sections/project/ObserveListView.jsx: the row's name cell; a row click opens its llm-tracing
+    // page. The tags cell names the project only in an aria-label, so the text match is single.
+    await page.getByRole('row').filter({ hasText: projectName })
+      .getByText(projectName, { exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/llm-tracing`));
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the tab bar\'s Sessions opens the project\'s sessions', async () => {
+    await page.locator(FIXED_TABS).getByRole('button', { name: SESSIONS_TAB, exact: true }).click();
+    // sections/projects/ObservePage.jsx handleTabChange: sessions?tab=sessions.
+    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/sessions\\?(.*&)?tab=sessions(&|$)`));
+  }, { timeout: UI_READY });
+
   const { taskId, configId } = await test.step('UI: ask the question about the 2 sessions', async () => {
-    await page.goto(`/dashboard/observe/${projectId}/sessions?tab=sessions`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
     await page.getByRole('menu').getByRole('menuitem').filter({ hasText: ASK_A_QUESTION }).click();
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
@@ -192,8 +245,29 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await expect(page.getByRole('button', { name: KEEP_ANSWERING })).toHaveCount(0);
   });
 
+  await test.step('UI: the sidebar\'s Insights opens the hub\'s pick page', async () => {
+    await page.getByRole('navigation').getByRole('link', { name: NAV_ITEM }).click();
+    // Only the hub remembers a project (insights-hub/InsightsHubPage.jsx, hubContext.js), and this is
+    // the test's first hub visit, so the hub opens a pick page.
+    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
+    await page.getByRole('combobox', { name: PICKER, exact: true }).click();
+    await page.getByRole('option', { name: projectName, exact: true }).click();
+    // Only the project: the tab it opens on is Reports here and Topics where that tab is on.
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
+  }, { timeout: UI_READY });
+
+  await test.step('UI: the tab row\'s Ask opens the project\'s Ask tab', async () => {
+    await page.getByRole('navigation', { name: TAB_ROW, exact: true })
+      .getByRole('button', { name: ASK_TAB, exact: true }).click();
+    // With no run in the URL, AskPage.jsx opens the project's newest run, the one just asked:
+    // the next step reads run=<task id>.
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask(\\?|$)`));
+  }, { timeout: UI_READY });
+
   const liveTaskId = await test.step('UI + API: in the hub, Keep answering saves one live sessions task', async () => {
-    await page.goto(`/dashboard/insights/${projectId}/ask?run=${taskId}`, { waitUntil: 'domcontentloaded' });
     await ui(page.getByText(DONE_LINE)).toBeVisible();
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
@@ -219,9 +293,10 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   });
 
   await test.step('UI + API: asking again finds the saved task and saves none', async () => {
+    // A hard load of the hub's run URL: it still names the run after the reload.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
-    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?`));
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
     await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
     // The saved task is already answering, so the page says so at once: there
     // is nothing to save and so no confirm to accept (KeepAnswering.jsx start).
@@ -247,6 +322,9 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await testInfo.attach('live-task', { contentType: 'application/json', body: JSON.stringify(row) });
   });
 
+  // The third session is sent by the customer's instrumented app through the collector, a separate
+  // sender, not the signed-in user: no page writes a trace. It goes after the last browser action,
+  // and no browser step follows.
   await test.step('seed + API: the live task answers a session that starts after it was saved', async () => {
     const req = await request.newContext();
     try {

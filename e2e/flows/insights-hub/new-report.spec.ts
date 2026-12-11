@@ -1,20 +1,34 @@
 import { request } from '@playwright/test';
 import type { Request } from '@playwright/test';
-import { test, expect } from '../../lib/licensed-customer';
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// The licensed customer's org may use Insights (lib/licensed-customer.ts,
-// e2e/stack/backend/settings_e2e.py), so the hub's Reports tab mounts the
-// report pages instead of the upgrade page INSIGHTSHUB-E2E-001 pins. A run's
-// prepare stage needs a managed model token the stack doesn't have, so every
-// run ends failed there: this flow proves the report is started with the
-// sample size picked in the hub's form, not what the report says.
+// The licensed customer signs in through the page (lib/licensed-page-sign-in.ts): the browser starts
+// signed out, and the actor's org may use Insights (e2e/stack/backend/settings_e2e.py), so the hub's
+// Reports tab mounts the report pages instead of the upgrade page INSIGHTSHUB-E2E-001 pins. A run's
+// prepare stage needs a managed model token the stack doesn't have, so every run ends failed there:
+// this flow proves the report is started with the sample size picked in the hub's form, not what the
+// report says.
 
 // frontend/src/routes/paths.js insightsHub and routes/sections/dashboard.jsx.
 const HUB = '/dashboard/insights';
+// layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path
+// insightsHub.root). Locator as flows/insights-hub/hub.spec.ts openHubFromNav.
+const NAV_ITEM = /^Insights/;
+// insights-hub/PickProject.jsx: the hub's pick page, titled by an h2.
+const PICK_TITLE = 'Pick a project';
+// insights-hub/HubFrame.jsx ProjectPicker: the header's picker (aria-label "Project"), one option
+// per project, named by the project's name (api/errorFeed/error-feed.js useObserveProjectList).
+// Locator as flows/insights-hub/hub.spec.ts pickProject; insights-hub/__tests__/InsightsHubPage.test.jsx
+// drives the same select by these roles.
+const PICKER = 'Project';
+// insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
+// components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
+const TAB_ROW = 'Insights tabs';
+const REPORTS_TAB = 'Reports';
 // insightsApi.js fetchScopeCount (axios.js insightsEstimate) and startRun
 // (axios.js insightsRuns); tracer/views/insights.py answers runs/ with
 // {run_id, config_id}. Only estimate bodies with a unit are population counts;
@@ -57,7 +71,10 @@ test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picke
     userGoal: 'Open a project\'s Reports tab in the Insights hub, start a New report on Traces, pick a sample size other than the default and run it, so the report reads that many (the report is started, its contents are not claimed: a run cannot finish in the E2E stack)',
     steps: [
       'seed two traces in a minted project through the collector',
-      'open the project\'s Reports tab in the Insights hub',
+      'sign in through the sign-in page',
+      'open Insights from the sidebar',
+      'pick the project on the hub\'s pick page',
+      'choose Reports in the hub\'s tab row',
       'choose New report in the reports rail',
       'choose Traces under "Analyse each"',
       'open the sample picker and choose 50',
@@ -73,12 +90,15 @@ test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picke
       'the hub\'s Reports tab opens the report pages, not the upgrade page',
       'New report opens /dashboard/insights/:id/reports?new=1 with the New report form',
       'Run report waits for the count at the picked size, then the hub opens the started run',
+      'the sidebar\'s Insights links to /dashboard/insights and, with no remembered project, opens the hub\'s "Pick a project" page',
+      'picking the project opens the hub at /dashboard/insights/:id/, and after Reports in the tab row the page is /dashboard/insights/:id/reports',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 + five UI_READY browser waits (Reports tab, form,
-  // re-count, Run enabled, run start) 300 + navigation and PG headroom 45.
-  test.setTimeout(360_000);
+  // SPAN_VISIBLE 15 s + nine UI_READY browser waits 540 s (sign-in counted twice: the helper's own
+  // wait and the dashboard URL; sidebar to the pick page; the pick; Reports in the tab row and the
+  // rail; form; re-count; Run enabled; run start) + seeding, navigation and PG headroom 45 s = 600 s.
+  test.setTimeout(600_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-hub-report-${suffix}`;
@@ -109,7 +129,8 @@ test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picke
     const projectIds = [...new Set(facts.map(row => row.project_id))];
     expect(projectIds).toHaveLength(1);
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
-      projectId: projectIds[0], projectName, organizationId: actor.organizationId, spanIds,
+      projectId: projectIds[0], projectName, organizationId: actor.organizationId,
+      workspaceId: actor.workspaceId, spanIds,
     }) });
     return projectIds[0];
   });
@@ -120,8 +141,33 @@ test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picke
     && typeof (req.postDataJSON() as CountBody).unit === 'string';
   page.on('request', req => { if (isCount(req)) counts.push(req.postDataJSON() as CountBody); });
 
-  await test.step('UI: the hub\'s Reports tab opens, and the rail\'s New report opens the form', async () => {
-    await page.goto(`${HUB}/${projectId}/reports`, { waitUntil: 'domcontentloaded' });
+  await test.step('UI: sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor);
+    // Where sign-in lands (harness/licensed-page-sign-in.spec.ts).
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('UI: the sidebar\'s Insights opens the hub\'s pick page', async () => {
+    // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot match.
+    const item = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
+    await ui(item).toHaveAttribute('href', HUB);
+    await item.click();
+    // A new browser context remembers no project (insights-hub/hubContext.js), so the hub opens a pick page.
+    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
+  }, { timeout: UI_READY });
+
+  await test.step('UI: picking the project opens it in the hub', async () => {
+    await page.getByRole('combobox', { name: PICKER }).click();
+    await page.getByRole('option', { name: projectName, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
+  }, { timeout: UI_READY });
+
+  await test.step('UI: Reports in the tab row shows the reports rail, and the rail\'s New report opens the form', async () => {
+    // Where the pick already opened Reports, this click changes nothing (insights-hub/HubFrame.jsx
+    // handleTab returns on the open tab); where it opened another tab, it opens Reports.
+    await page.getByRole('navigation', { name: TAB_ROW, exact: true })
+      .getByRole('button', { name: REPORTS_TAB, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/reports(\\?|$)`));
     const rail = page.getByRole('navigation', { name: RAIL, exact: true });
     await ui(rail).toBeVisible();
     await rail.getByRole('button', { name: NEW_REPORT, exact: true }).click();
