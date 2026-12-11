@@ -164,10 +164,10 @@ const barValues = async (histogram: Locator) => (await histogram
   .evaluateAll(nodes => nodes.map(node => node.getAttribute('val'))))
   .map(val => (val === null ? null : Number(val)));
 
-test('DASH-E2E-019: a Distribution widget buckets one trace eval by score and counts an errored evaluation nowhere', {
+test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and counts an errored evaluation nowhere', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DASH-E2E-019', area: 'dashboards',
+    id: 'DASH-E2E-021', area: 'dashboards',
     userGoal: 'A user adds a Distribution widget for a numeric trace eval and sees how many evaluations fall in each of ten equal score ranges, in the editor preview and on the saved dashboard; an evaluation that errored is counted nowhere.',
     steps: [
       'Send five single-trace OTLP exports into one project. Each child span carries its own answer (`0.2`, `0.42`, `0.42`, `0.7`, `"not-a-number"`) and its own marker.',

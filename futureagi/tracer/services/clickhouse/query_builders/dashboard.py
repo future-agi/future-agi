@@ -2645,9 +2645,7 @@ class DashboardQueryBuilder:
 """
         # Shared verbatim by both modes so their populations cannot drift.
         body = (
-            f"FROM {eval_source} AS e\n"
-            f"{join_str}\n"
-            f"WHERE {' AND '.join(where_parts)}\n"
+            f"FROM {eval_source} AS e\n{join_str}\nWHERE {' AND '.join(where_parts)}\n"
         )
         if self.config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
             if (
