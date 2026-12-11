@@ -11,7 +11,7 @@ from model_hub.models.ai_model import AIModel
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
-from tracer.models.shared_link import SharedLink
+from tracer.models.shared_link import SharedLink, SharedLinkAccess
 
 
 @pytest.mark.django_db
@@ -1884,3 +1884,374 @@ def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
     span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
     assert span_ids == [observation_span.id]
     assert replay_span not in span_ids
+
+
+def _normalized_access_entry(entry):
+    return {
+        key: value
+        for key, value in entry.items()
+        if key not in {"id", "email", "created_at"}
+    }
+
+
+@pytest.mark.django_db
+def test_shared_link_access_grants_give_same_reply_outside_organization(
+    api_client,
+    auth_client,
+    organization,
+    observe_project,
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    other_org = Organization.objects.create(name="External Share Org")
+    outsider = User.objects.create_user(
+        email="outsider@external-org.example",
+        password="testpassword123",
+        name="External User",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=outsider,
+        organization=other_org,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+    colleague = User.objects.create_user(
+        email="colleague@same-org.example",
+        password="testpassword123",
+        name="Same Org Colleague",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=colleague,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    multi_org_colleague = User.objects.create_user(
+        email="multi-org@external-org.example",
+        password="testpassword123",
+        name="Multi Org Colleague",
+        organization=other_org,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=multi_org_colleague,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    former_member = User.objects.create_user(
+        email="former@same-org.example",
+        password="testpassword123",
+        name="Former Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=former_member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    unregistered_email = "unregistered@external.example"
+
+    created = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "project",
+            "resource_id": str(observe_project.id),
+            "access_type": "restricted",
+            "emails": [
+                unregistered_email,
+                outsider.email,
+                former_member.email,
+                colleague.email,
+                multi_org_colleague.email,
+            ],
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    link = created.json()["result"]
+    by_email = {row["email"]: row for row in link["access_list"]}
+
+    expected_shape = _normalized_access_entry(by_email[unregistered_email])
+    assert _normalized_access_entry(by_email[outsider.email]) == expected_shape
+    assert _normalized_access_entry(by_email[former_member.email]) == expected_shape
+    assert by_email[unregistered_email]["user"] is None
+    assert by_email[outsider.email]["user"] is None
+    assert by_email[former_member.email]["user"] is None
+    assert by_email[colleague.email]["user"] == str(colleague.id)
+    assert by_email[multi_org_colleague.email]["user"] == str(multi_org_colleague.id)
+    assert str(outsider.id) not in str(created.json())
+    assert str(former_member.id) not in str(created.json())
+    outsider_access = SharedLinkAccess.objects.get(
+        shared_link_id=link["id"],
+        email=outsider.email,
+    )
+    assert outsider_access.user_id is None
+
+    second_link = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "project",
+            "resource_id": str(observe_project.id),
+            "access_type": "restricted",
+        },
+        format="json",
+    )
+    assert second_link.status_code == status.HTTP_201_CREATED
+    link_id = second_link.json()["result"]["id"]
+    token = second_link.json()["result"]["token"]
+
+    unregistered_add = auth_client.post(
+        f"/tracer/shared-links/{link_id}/access/",
+        data={"emails": ["fresh-unregistered@external.example"]},
+        format="json",
+    )
+    outsider_add = auth_client.post(
+        f"/tracer/shared-links/{link_id}/access/",
+        data={"emails": [outsider.email]},
+        format="json",
+    )
+    assert unregistered_add.status_code == status.HTTP_201_CREATED
+    assert outsider_add.status_code == status.HTTP_201_CREATED
+    assert unregistered_add.json()["status"] == outsider_add.json()["status"]
+    unregistered_row = unregistered_add.json()["result"][0]
+    outsider_row = outsider_add.json()["result"][0]
+    expected_add = _normalized_access_entry(unregistered_row)
+    assert _normalized_access_entry(outsider_row) == expected_add
+    assert outsider_row["user"] is None
+    assert str(outsider.id) not in str(outsider_add.json())
+
+    # Removing and re-inviting an external email still keeps user as None,
+    # and the invited user can still open the restricted link by email.
+    removed = auth_client.delete(
+        f"/tracer/shared-links/{link_id}/access/{outsider_row['id']}/"
+    )
+    assert removed.status_code == status.HTTP_200_OK
+    readded = auth_client.post(
+        f"/tracer/shared-links/{link_id}/access/",
+        data={"emails": [outsider.email]},
+        format="json",
+    )
+    assert readded.status_code == status.HTTP_201_CREATED
+    assert readded.json()["result"][0]["user"] is None
+    assert str(outsider.id) not in str(readded.json())
+
+    colleague_add = auth_client.post(
+        f"/tracer/shared-links/{link_id}/access/",
+        data={"emails": [colleague.email.upper()]},
+        format="json",
+    )
+    assert colleague_add.status_code == status.HTTP_201_CREATED
+    assert colleague_add.json()["result"][0]["user"] == str(colleague.id)
+
+    api_client.force_authenticate(user=outsider)
+    resolved = api_client.get(f"/tracer/shared/{token}/")
+    assert resolved.status_code == status.HTTP_200_OK
+    assert resolved.json()["data"]["id"] == str(observe_project.id)
+
+
+@pytest.mark.django_db
+def test_shared_link_detail_omits_user_id_outside_the_organization(
+    auth_client,
+    organization,
+    observe_project,
+    user,
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    other_org = Organization.objects.create(name="Stored Row External Org")
+    outsider = User.objects.create_user(
+        email="stored-outsider@external-org.example",
+        password="testpassword123",
+        name="Stored Outsider",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    colleague = User.objects.create_user(
+        email="departing-member@same-org.example",
+        password="testpassword123",
+        name="Departing Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=colleague,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+
+    created = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "project",
+            "resource_id": str(observe_project.id),
+            "access_type": "restricted",
+            "emails": [colleague.email],
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    link_id = created.json()["result"]["id"]
+    link = SharedLink.no_workspace_objects.get(id=link_id)
+
+    # Simulate a pre-existing row storing a user from another organization.
+    SharedLinkAccess.objects.create(
+        shared_link=link,
+        email=outsider.email,
+        user=outsider,
+        granted_by=user,
+    )
+    # Deactivate the same-organization member's membership after the grant.
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+
+    detail = auth_client.get(f"/tracer/shared-links/{link_id}/")
+    assert detail.status_code == status.HTTP_200_OK
+    by_email = {row["email"]: row for row in detail.json()["result"]["access_list"]}
+    assert by_email[outsider.email]["user"] is None
+    assert by_email[colleague.email]["user"] is None
+    assert str(outsider.id) not in str(detail.json())
+    assert str(colleague.id) not in str(detail.json())
+
+
+@pytest.mark.django_db
+def test_shared_link_access_and_create_require_matching_workspace(
+    auth_client,
+    organization,
+    observe_project,
+    user,
+):
+    from rest_framework.test import APIClient
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from conftest import WorkspaceAwareAPIClient
+    from tfc.constants.levels import Level
+
+    created = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "project",
+            "resource_id": str(observe_project.id),
+            "access_type": "restricted",
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    link_id = created.json()["result"]["id"]
+
+    other_workspace = Workspace.no_workspace_objects.create(
+        name=f"Other Share Workspace {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    other_ws_member = User.objects.create_user(
+        email="other-ws-member@same-org.example",
+        password="testpassword123",
+        name="Other Workspace Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    other_org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=other_ws_member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=other_workspace,
+        user=other_ws_member,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=other_org_membership,
+        is_active=True,
+    )
+
+    other_ws_client = WorkspaceAwareAPIClient()
+    other_ws_client.force_authenticate(user=other_ws_member)
+    other_ws_client.set_workspace(other_workspace)
+    try:
+        other_ws_add = other_ws_client.post(
+            f"/tracer/shared-links/{link_id}/access/",
+            data={"emails": ["other-ws-invite@external.example"]},
+            format="json",
+        )
+        other_ws_detail = other_ws_client.get(f"/tracer/shared-links/{link_id}/")
+        other_ws_create = other_ws_client.post(
+            "/tracer/shared-links/",
+            data={
+                "resource_type": "project",
+                "resource_id": str(observe_project.id),
+                "access_type": "restricted",
+                "emails": ["other-ws-create@external.example"],
+            },
+            format="json",
+        )
+    finally:
+        other_ws_client.stop_workspace_injection()
+
+    assert other_ws_add.status_code == status.HTTP_404_NOT_FOUND
+    assert other_ws_detail.status_code == status.HTTP_404_NOT_FOUND
+    assert other_ws_create.status_code == status.HTTP_404_NOT_FOUND
+
+    seatless_member = User.objects.create_user(
+        email="seatless-member@same-org.example",
+        password="testpassword123",
+        name="Seatless Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=seatless_member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    no_ws_client = APIClient()
+    no_ws_client.force_authenticate(user=seatless_member)
+    no_ws_add = no_ws_client.post(
+        f"/tracer/shared-links/{link_id}/access/",
+        data={"emails": ["no-ws-invite@external.example"]},
+        format="json",
+    )
+    no_ws_detail = no_ws_client.get(f"/tracer/shared-links/{link_id}/")
+    no_ws_create = no_ws_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "project",
+            "resource_id": str(observe_project.id),
+            "access_type": "restricted",
+            "emails": ["no-ws-create@external.example"],
+        },
+        format="json",
+    )
+
+    assert no_ws_add.status_code == status.HTTP_404_NOT_FOUND
+    assert no_ws_detail.status_code == status.HTTP_404_NOT_FOUND
+    assert no_ws_create.status_code == status.HTTP_404_NOT_FOUND
+    assert SharedLinkAccess.objects.filter(shared_link_id=link_id).count() == 0
+    project_links = SharedLink.no_workspace_objects.filter(
+        resource_type="project",
+        resource_id=str(observe_project.id),
+    )
+    assert project_links.count() == 1
