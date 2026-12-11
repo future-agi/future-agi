@@ -65,16 +65,16 @@ const CONTRACTS = readFileSync(
 const APPROVED_MATCH = CONTRACTS.match(
   /APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset\(\s*\{([^}]*)\}/,
 );
-const SERVER_APPROVED = (
-  APPROVED_MATCH
-    ? [...APPROVED_MATCH[1].matchAll(/"([^"]+)"/g)].map((m) => m[1])
-    : [
-        "all-MiniLM-L6-v2",
-        "all-mpnet-base-v2",
-        "sentence-transformers/all-MiniLM-L6-v2",
-        "sentence-transformers/all-mpnet-base-v2",
-      ]
-).sort();
+if (!APPROVED_MATCH) {
+  throw new Error(
+    "APPROVED_HUGGINGFACE_EMBEDDING_MODELS is missing from futureagi/model_hub/serializers/contracts.py",
+  );
+}
+const SERVER_APPROVED = [
+  ...APPROVED_MATCH[1].matchAll(/"([^"]+)"/g),
+]
+  .map((m) => m[1])
+  .sort();
 const SERVER_MESSAGE = `Hugging Face embedding model is not approved. Approved models: ${SERVER_APPROVED.join(", ")}.`;
 const VECTOR_DB_REQUEST_FIELDS = [
   ...CONTRACTS.match(
