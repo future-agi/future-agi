@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.session_manager import STALE_SESSION_HOURS
-from mcp_server.usage_helpers import get_or_create_session
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY, get_or_create_session
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -247,7 +247,8 @@ class TestMCPToolCallSkillText:
                 "documents": [{"path": "SKILL.md", "content": self.marker}],
             },
         )
-        assert stored["documents"] == "[Filtered]"
+        assert "documents" not in stored
+        assert stored[FILTERED_NAMES_KEY] == 1
         assert stored["dry_run"] is True
         assert "content" not in stored["files"][0]
         assert self.marker not in json.dumps(stored)
@@ -256,7 +257,7 @@ class TestMCPToolCallSkillText:
         stored = self._call(
             auth_client, {"bundle": {"SKILL.md": self.marker}, "note": "n"}
         )
-        assert stored == {"bundle": "[Filtered]", "note": "n"}
+        assert stored == {FILTERED_NAMES_KEY: 1, "note": "n"}
 
 
 class TestMCPToolListView:

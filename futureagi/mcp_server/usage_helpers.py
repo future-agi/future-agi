@@ -321,7 +321,7 @@ def _file_summary(item: object) -> object:
     if not isinstance(item, dict):
         return REDACTED
     path = item.get("path")
-    if path_is_valid(path):
+    if isinstance(path, str) and path_is_valid(path):
         path = _without_secrets(path)
     else:
         path = REDACTED
