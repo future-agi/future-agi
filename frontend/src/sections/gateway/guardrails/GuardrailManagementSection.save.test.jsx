@@ -112,6 +112,25 @@ describe("GuardrailManagementSection Save & Activate", () => {
     }
     expect(calls[2][1]).toEqual({ guardrails: { timeout_ms: 3000 } });
   });
+
+  it("sends guardrails.timeout_ms: null when clearing a saved timeout (OME-1852)", async () => {
+    const { result } = renderHook(
+      () =>
+        useRuleActions({
+          gatewayId: "gateway-1",
+          saved: { ...SAVED_GUARDRAILS, timeout_ms: 3000 },
+        }),
+      { wrapper },
+    );
+
+    await act(() => result.current.saveTimeout(null));
+
+    expect(post).toHaveBeenCalledWith(
+      "/agentcc/gateways/gateway-1/update-config/",
+      { guardrails: { timeout_ms: null } },
+      expect.any(Object),
+    );
+  });
 });
 
 const RULES_PATH = "/dashboard/gateway/guardrails";
