@@ -59,16 +59,23 @@ logger = structlog.get_logger(__name__)
 # What a save that is kept but does not reach every running gateway reports:
 # the push failed, the organization's config could not be built or sent, or
 # the bulk sync leaves the organization out (over its size limit, or over
-# the response budget). The gateway keeps the last config it loaded for the
-# organization, provider keys included. Nothing here promises that a later
-# sync fixes it: one does only once the organization's config can be built
-# and sent again.
+# the response budget). Where only the push failed, running gateways keep
+# the last config they loaded for the organization, provider keys included,
+# until a sync sends them the new one. Where the config cannot be built or
+# sent, the bulk sync names the organization unbuilt: running gateways that
+# hold a config for it keep its other settings but drop its providers, so its
+# requests get a retryable error. A push that reaches one replica serves the
+# organization there only until that replica's next sync. Nothing here promises that a
+# later sync fixes it: one does only once the organization's config can be
+# built and sent again.
 GATEWAY_SYNC_WARNING = (
-    "Saved, but not every running gateway was updated. Running gateways "
-    "keep the previous config, previous provider keys included, until this "
-    "organization's config is sent to them. If this keeps happening, the "
-    "saved config may be one the gateway cannot load: make it smaller or "
-    "correct it, then save again."
+    "Saved, but not every running gateway was updated. Until this "
+    "organization's config reaches them, running gateways either keep the "
+    "previous config, previous provider keys included, or, if they cannot "
+    "load the saved config, stop using this organization's providers and "
+    "answer its requests with a retryable error. If this keeps happening, "
+    "the saved config may be one the gateway cannot load: make it smaller "
+    "or correct it, then save again."
 )
 
 # What a routing-policy save reports when the policy is kept but the org
@@ -100,7 +107,7 @@ ORG_PAYLOAD_MAX_BYTES = 1 << 20
 
 # What the configs in one bulk response may take together: the read limit
 # less 1 MiB for the envelope, the org ids that key the configs and the
-# unbuilt_org_ids list.
+# unbuilt_org_ids list. An org the budget has no room for is named unbuilt.
 BULK_RESULT_MAX_BYTES = GATEWAY_BULK_READ_LIMIT - (1 << 20)
 
 # Map org-config rule names → gateway registry names
@@ -1760,6 +1767,13 @@ def rendered_org_payload(body, max_bytes=ORG_PAYLOAD_MAX_BYTES):
     return data
 
 
+# The errors that say a config cannot be built: the contract's
+# ValidationError and the payload errors are among them. A database, network
+# or timeout error is not one: it is not a property of the config, so it never
+# marks an organization unbuilt.
+UNBUILDABLE_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
+
+
 def unbuilt_reason(exc):
     """The reason class logged for an org whose config could not be sent."""
     if isinstance(exc, OrgPayloadUnbuildable):
@@ -1823,7 +1837,8 @@ def validate_org_config(config):
     also rendered as the bulk sync renders it: one that holds a number that
     is not finite (text such as "NaN" included, which the contract reads as a
     number), or is over ``ORG_PAYLOAD_MAX_BYTES``, is refused, since the
-    gateway would keep the previous config for the org instead.
+    bulk sync would leave it out and running gateways would drop the org's
+    providers instead.
     """
     try:
         body = _build_payload(
@@ -1912,17 +1927,17 @@ def _built_for_push(org_id, config):
     """``(payload, rendered size)`` to push for ``config``, or ``None``.
 
     One the contract refuses or the gateway cannot decode is logged as
-    unbuilt: the gateway keeps the org's previous config. Size does not stop
-    the push: the per-org endpoint has no size limit, and sending keeps the
-    replica it reaches current. The caller reports an org over the limit as
-    not synced, since the bulk sync leaves it out.
+    unbuilt: nothing is pushed, and the bulk sync, which cannot build it
+    either, has running gateways drop the org's providers. Size does not
+    stop the push: the per-org endpoint has no size limit, and sending keeps
+    the replica it reaches current until that replica's next sync. The
+    caller reports an org over the limit as not synced, since the bulk sync
+    leaves it out and running gateways drop its providers.
     """
     try:
         payload = _build_payload(org_id, config)
         size = len(rendered_org_payload(payload, max_bytes=None))
-    except (TypeError, ValueError, OverflowError, RecursionError) as e:
-        # The contract's ValidationError and the payload errors are among
-        # these. A database error is not: it is not a property of the config.
+    except UNBUILDABLE_ERRORS as e:
         log_org_config_unbuilt(org_id, unbuilt_reason(e))
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return None

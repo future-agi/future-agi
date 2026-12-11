@@ -108,6 +108,17 @@ export const pollWhileChecking = (query) =>
 
 export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
 
+const initialCheckStepOf = (versions) => {
+  const mapped = Array.isArray(versions) ? versions.map(toVersion) : [];
+  const newest = mapped.find((v) => v.check !== "discarded") ?? null;
+  const hasReady = mapped.some(
+    (v) => !["pending", "failed", "discarded"].includes(v.check),
+  );
+  return !hasReady && newest?.check === "pending"
+    ? newest.checkStep || "checking"
+    : null;
+};
+
 export const mapAgentDetail = (raw) => ({
   id: raw.id,
   name: raw.agent_name,
@@ -160,6 +171,7 @@ export const mapAgentDetail = (raw) => ({
     required: !!raw.found_check?.required,
     doneAt: raw.found_check?.done_at ?? null,
   },
+  initialCheckStep: initialCheckStepOf(raw.versions),
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
@@ -716,6 +728,13 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
     enabled: !!agentId && enabled,
     staleTime: 0,
     refetchOnMount: "always",
+    // A version still being checked turns ready or failed on its own.
+    refetchInterval: (query) =>
+      (query?.state?.data?.checks ?? []).some(
+        (check) => check.status === "in_progress",
+      )
+        ? CHECK_POLL_MS
+        : false,
   });
 }
 

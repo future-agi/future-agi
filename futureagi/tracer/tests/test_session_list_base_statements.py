@@ -28,6 +28,7 @@ from tracer.tests._base_list_parity import (
     FixtureAuthority,
     FixtureCurrentFactsRead,
     assert_sql_and_parameters_equal,
+    assert_sql_equal_without_session_resource_mark,
     baseline_fixture,
     baseline_statements,
     filters,
@@ -126,7 +127,14 @@ def test_vendored_baseline_runs_without_git_history(monkeypatch, tmp_path):
     # intentionally added coverage/null-cost/remap semantics before this seam.
     actual = baseline_statements(SessionListQueryBuilderV2)
     for name, statement in baseline_statements(native_session_builder()).items():
-        assert_sql_and_parameters_equal(
+        # Only the page hydration carries the session resource-mark flag; the
+        # three candidate statements stay exactly equal to the baseline.
+        compare = (
+            assert_sql_equal_without_session_resource_mark
+            if name == "build_page_hydration_query"
+            else assert_sql_and_parameters_equal
+        )
+        compare(
             (actual[name]["sql"], actual[name]["params"]),
             (statement["sql"], statement["params"]),
         )
@@ -399,8 +407,9 @@ def test_native_hydration_source_seam_preserves_baseline_sql_and_parameters():
     old_sql, old_params = builder(native_session_builder()).build_page_hydration_query(
         ids
     )
-    # CTE extraction changes only lexer whitespace relative to pinned native dev.
-    assert_sql_and_parameters_equal((sql, params), (old_sql, old_params))
+    # CTE extraction changes only lexer whitespace relative to pinned native dev,
+    # apart from the session resource-mark flag the pinned baseline predates.
+    assert_sql_equal_without_session_resource_mark((sql, params), (old_sql, old_params))
 
 
 def test_current_hydration_uses_members_and_loses_access_after_pin_release(

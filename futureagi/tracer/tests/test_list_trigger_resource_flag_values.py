@@ -33,29 +33,32 @@ _AT = datetime(2026, 9, 1, tzinfo=UTC)
 _PATH_SQL = simulation_recordings.recording_resource_path_sql()
 
 
-class _WithholdingGate:
-    """A gate that withholds every trace it is asked about."""
+class _EvidenceGate:
+    """A gate that withholds every trace it is handed an evidence read for.
+
+    Without evidence the real gate serves a row that names no call, as the
+    rows here do, so this one serves every trace then.
+    """
 
     def __init__(self, *args, **kwargs):
-        self.kwargs = kwargs
+        self.evidence = kwargs.get("evidence")
 
     def withholds_trace(self, key):
-        return True
+        return self.evidence is not None
 
 
 @pytest.fixture
 def no_calls(monkeypatch):
     """An organization with no simulation run and no call, an evidence read
-    that is only counted, and a gate that withholds."""
+    that is only counted (it returns some evidence), and a gate that withholds
+    only with evidence."""
     monkeypatch.setattr(
         "simulate.utils.recording_visibility.organization_has_calls",
         lambda organization, memo=None: False,
     )
-    read = Mock(return_value=None)
+    read = Mock(return_value=object())
     monkeypatch.setattr(simulation_recordings, "read_trace_evidence", read)
-    monkeypatch.setattr(
-        simulation_recordings, "TracePageRecordingGate", _WithholdingGate
-    )
+    monkeypatch.setattr(simulation_recordings, "TracePageRecordingGate", _EvidenceGate)
     return read
 
 
@@ -67,6 +70,11 @@ def _selector():
     selector._deadline = 10.0
     selector._gates_values = True
     selector._values_unverified = False
+    # No caller wall, no reserve and no collecting sink: the check reads in the
+    # selector's own wall, as a value read with no caller does.
+    selector._recording_check_deadline = None
+    selector._recording_check_reserve_ms = 0
+    selector._recording_keys_sink = None
     return selector
 
 
@@ -188,8 +196,12 @@ def test_catalog_source_flag_starts_the_evidence_read_in_an_org_without_calls(
     page = reader.read_page(scope=SCOPE, query=VALUE_QUERY, page_size=10)
 
     assert no_calls.call_count == reads
-    # The evidence decides (here: withheld); with no mark the value is served.
+    # The catalog always builds its gate. With the mark it is handed the
+    # evidence read, which decides (here: withheld). With no mark no evidence
+    # is read, and the gate serves the value by its own links.
     assert [value.value for value in page.values] == ([] if reads else [_URL])
+    # Only the source statement is sent; the evidence statements go through the
+    # counted read.
     assert len(sent) == 1
     assert f"max({_PATH_SQL}) AS sv_resource_mark" in sent[0]
     assert "toJSONString(resource_attrs)" not in sent[0]

@@ -11,6 +11,8 @@ import LinkProjectModal from "src/sections/simulate/environments/evidence/LinkPr
 import RetryButton from "src/sections/simulate/environments/workspace/improvements/RetryButton";
 import ShipButton from "src/sections/simulate/environments/workspace/improvements/ShipButton";
 
+import IssueContinueButton from "./IssueContinueButton";
+
 import { epochHref, primaryAction } from "./issueEpochView";
 
 // The issue header's one main action for its epoch: Link agent when the project
@@ -32,6 +34,8 @@ export default function IssueEpochAction({
   const action = primaryAction(status);
   const fix = status?.epoch;
   if (action.kind === "ship") return <ShipButton fix={fix} />;
+  if (action.kind === "continue")
+    return <IssueContinueButton fix={fix} label={action.label} />;
   if (action.kind === "retry") return <RetryButton fix={fix} />;
   if (action.kind === "view") {
     return (
