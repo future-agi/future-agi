@@ -8284,6 +8284,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "reviewer requests changes."
             )
 
+        # A delegated import writes scores as the target annotator, so targeted
+        # rework still applies to that annotator without a reviewer override.
+        if delegated and _targeted_rework_denies_user(item, annotator):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+
         reason = _manual_assignment_denial_reason(queue, item, annotator)
         if reason and delegated and not _queue_item_has_assignments(item):
             # The importing manager can claim an unassigned item for the annotator.
