@@ -200,9 +200,7 @@ def _locked_account_for_address(address, organization):
             )
     folded_address = address.casefold()
     candidates = [
-        user
-        for user in locked_users
-        if (user.email or "").casefold() == folded_address
+        user for user in locked_users if (user.email or "").casefold() == folded_address
     ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
