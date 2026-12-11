@@ -421,6 +421,11 @@ describe("useSimulationSocket", () => {
   });
 
   it("stops the old socket's refresh when its request fails after a test switch", async () => {
+    // Each storage write in beforeEach queues a storage event task on the
+    // clock. Run them first, so the counts below are the hook's timers only.
+    await advance(0);
+    expect(vi.getTimerCount()).toBe(0);
+
     const refresh = pendingRefresh();
     const view = renderSocket("test-1");
     await act(async () => lastSocket().acceptThenReject());
@@ -440,12 +445,35 @@ describe("useSimulationSocket", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(vi.getTimerCount()).toBe(1);
+    expect(sockets()).toHaveLength(2);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
 
     // Unmounting cancels the reconnect; no timer is left and nothing opens.
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
     await advance(60000);
     expect(sockets()).toHaveLength(2);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconnects the new test on its back-off when the old socket's request fails after a test switch", async () => {
+    const refresh = pendingRefresh();
+    const view = renderSocket("test-1");
+    await act(async () => lastSocket().acceptThenReject());
+
+    view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    lastSocket().closeWith(1006);
+    await act(async () => {
+      refresh.fail();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // One socket opens for the current test, on the back-off of its drop, and
+    // the old refresh sends no request of its own.
+    await expectReconnectAfter(1000);
+    expect(testIdOf(lastSocket())).toBe("test-2");
+    await advance(60000);
+    expect(sockets()).toHaveLength(3);
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
