@@ -71,10 +71,9 @@ const ExperimentListView = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (newSelection) => {
         setRowSelection(newSelection);
-        const ids = Object.keys(newSelection)
-          .filter((k) => newSelection[k])
-          .map((k) => items[parseInt(k, 10)]?.id)
-          .filter(Boolean);
+        const ids = items
+          .filter((item) => Boolean(newSelection[item.id]))
+          .map((item) => item.id);
         setSelectedRowsData(ids);
       },
       [items, setSelectedRowsData],

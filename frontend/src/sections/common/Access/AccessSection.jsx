@@ -20,7 +20,7 @@ import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import { useOrganization } from "src/contexts/OrganizationContext";
-import { useOrgMembers } from "src/api/annotation-queues/annotation-queues";
+import { useOrgMembersInfinite } from "src/api/annotation-queues/annotation-queues";
 import { addablePeople } from "./accessModel";
 import {
   useDatasetAccessQuery,
@@ -87,15 +87,7 @@ LevelSelect.propTypes = {
 function PersonRow({ person, children }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1.25} sx={{ py: 0.5 }}>
-      <Avatar
-        sx={{
-          width: 26,
-          height: 26,
-          fontSize: 11,
-          bgcolor: "action.selected",
-          color: "text.primary",
-        }}
-      >
+      <Avatar sx={{ width: 26, height: 26 }}>
         {initials(person?.name)}
       </Avatar>
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -123,10 +115,17 @@ export default function AccessSection({ datasetId }) {
   const ask = useRequestDatasetAccess(datasetId);
   const { currentOrganizationId } = useOrganization() ?? {};
   const [adding, setAdding] = useState(false);
+  const [memberSearch, setMemberSearch] = useState("");
   const [auditOpen, setAuditOpen] = useState(false);
   const [status, say] = useStatusLine();
   const canManage = Boolean(view?.can_manage);
-  const { data: members = [] } = useOrgMembers(currentOrganizationId, {
+  const {
+    data: members = [],
+    isLoading: isLoadingMembers,
+    hasNextPage: hasMoreMembers,
+    fetchNextPage: fetchMoreMembers,
+    isFetchingNextPage: isFetchingMoreMembers,
+  } = useOrgMembersInfinite(currentOrganizationId, memberSearch.trim(), {
     enabled: Boolean(currentOrganizationId) && canManage && adding,
   });
   const levels = view?.levels ?? [];
@@ -247,25 +246,66 @@ export default function AccessSection({ datasetId }) {
       {canManage && (
         <Box sx={{ mt: 1 }}>
           {adding ? (
-            <Autocomplete
-              size="small"
-              openOnFocus
-              options={addable}
-              getOptionLabel={(o) => `${o.name} · ${o.email}`}
-              onChange={(_, person) => {
-                if (person && viewLevel) setGrant(person, viewLevel.key);
-                setAdding(false);
-              }}
-              onBlur={() => setAdding(false)}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  autoFocus
-                  placeholder="Search people in this organization"
-                />
+            <Stack spacing={0.75}>
+              <Autocomplete
+                size="small"
+                openOnFocus
+                loading={isLoadingMembers || isFetchingMoreMembers}
+                options={addable}
+                inputValue={memberSearch}
+                onInputChange={(_, value, reason) => {
+                  if (reason === "input" || reason === "clear") {
+                    setMemberSearch(value);
+                  }
+                }}
+                getOptionLabel={(o) => `${o.name} · ${o.email}`}
+                isOptionEqualToValue={(a, b) => a?.id === b?.id}
+                onChange={(_, person) => {
+                  if (person && viewLevel) setGrant(person, viewLevel.key);
+                  setMemberSearch("");
+                  setAdding(false);
+                }}
+                ListboxProps={{
+                  onScroll: (event) => {
+                    const el = event.currentTarget;
+                    if (
+                      hasMoreMembers &&
+                      !isFetchingMoreMembers &&
+                      el.scrollTop + el.clientHeight >= el.scrollHeight - 24
+                    ) {
+                      fetchMoreMembers?.();
+                    }
+                  },
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    autoFocus
+                    placeholder="Search people in this organization"
+                  />
+                )}
+                noOptionsText={
+                  isLoadingMembers
+                    ? "Loading people..."
+                    : memberSearch.trim()
+                      ? "No matching people found"
+                      : hasMoreMembers
+                        ? "No addable people on this page — load more or search by name"
+                        : "Everyone here already has access listed"
+                }
+              />
+              {hasMoreMembers && (
+                <Box>
+                  <Button
+                    size="small"
+                    disabled={isFetchingMoreMembers}
+                    onClick={() => fetchMoreMembers?.()}
+                  >
+                    {isFetchingMoreMembers ? "Loading more..." : "Load more people"}
+                  </Button>
+                </Box>
               )}
-              noOptionsText="Everyone here already has access listed"
-            />
+            </Stack>
           ) : (
             <Button
               size="small"

@@ -1583,7 +1583,7 @@ describe("Annotation Queues API", () => {
           {
             user_id: "user-1",
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
           },
         ],
       });
@@ -1604,7 +1604,7 @@ describe("Annotation Queues API", () => {
           {
             id: "user-1",
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
           },
         ]);
       });

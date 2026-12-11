@@ -1,7 +1,14 @@
 import React from "react";
+import { Helmet } from "react-helmet-async";
 import FallbacksSection from "src/sections/gateway/fallbacks/FallbacksSection";
 
-// The page frame sets the browser-tab title.
-const GatewayFallbacks = () => <FallbacksSection />;
+const GatewayFallbacks = () => (
+  <>
+    <Helmet>
+      <title>Gateway Fallbacks | Future AGI</title>
+    </Helmet>
+    <FallbacksSection />
+  </>
+);
 
 export default GatewayFallbacks;

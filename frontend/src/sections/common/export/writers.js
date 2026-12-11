@@ -27,7 +27,7 @@ const asColumns = (columns) =>
 
 const isBlank = (v) => v === null || v === undefined;
 
-/** A cell as text: objects as JSON, null as empty. */
+/** A cell as text: objects as JSON, null/undefined as empty. */
 export function cellText(value) {
   if (isBlank(value)) return "";
   if (typeof value === "string") return value;
@@ -40,11 +40,11 @@ export function cellText(value) {
   }
 }
 
-// OWASP CSV formula-injection guard (DSX P1-1): neutralize cells beginning with
+// OWASP CSV formula-injection guard: neutralize cells beginning with
 // formula triggers (=, +, -, @, \t, \r, including after leading whitespace).
 const FORMULA_TRIGGER_RE = /^[\t\r]|^\s*[=+\-@]/;
 
-const sanitizeCsvFormula = (value, text) => {
+export function sanitizeCsvFormula(value, text = cellText(value)) {
   if (!text) return text;
   // Pure numeric primitives (e.g. -42, -0.5) are safe numeric literals; string
   // cells starting with formula triggers or leading whitespace + trigger must
@@ -52,7 +52,7 @@ const sanitizeCsvFormula = (value, text) => {
   if (typeof value === "number" && Number.isFinite(value)) return text;
   if (FORMULA_TRIGGER_RE.test(text)) return `'${text}`;
   return text;
-};
+}
 
 const csvField = (value) => {
   const s = sanitizeCsvFormula(value, cellText(value));

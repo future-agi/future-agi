@@ -34,7 +34,7 @@ export const useDatasetAccessQuery = (datasetId, options = {}) => {
     staleTime: 15_000,
     meta: { errorHandled: true },
     ...options,
-    enabled: Boolean(url) && (options.enabled ?? Boolean(datasetId)),
+    enabled: Boolean(url && datasetId) && (options.enabled ?? true),
   });
 };
 
@@ -42,8 +42,16 @@ export const useDatasetAccessQuery = (datasetId, options = {}) => {
 export const useUpdateDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body) =>
-      axios.put(endpoints.develop?.datasetAccess?.(datasetId), body),
+    mutationFn: (body) => {
+      const url = datasetId
+        ? endpoints.develop?.datasetAccess?.(datasetId)
+        : null;
+      if (!url)
+        return Promise.reject(
+          new Error("Dataset access endpoint is not configured."),
+        );
+      return axios.put(url, body);
+    },
     meta: { errorHandled: true },
     onSuccess: (res) => {
       qc.setQueryData(datasetAccessKey(datasetId), res);
@@ -56,10 +64,16 @@ export const useUpdateDatasetAccess = (datasetId) => {
 export const useRequestDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (perm) =>
-      axios.post(endpoints.develop?.datasetAccess?.(datasetId), {
-        request: perm,
-      }),
+    mutationFn: (perm) => {
+      const url = datasetId
+        ? endpoints.develop?.datasetAccess?.(datasetId)
+        : null;
+      if (!url)
+        return Promise.reject(
+          new Error("Dataset access endpoint is not configured."),
+        );
+      return axios.post(url, { request: perm });
+    },
     meta: { errorHandled: true },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: datasetAccessKey(datasetId) });
@@ -75,9 +89,9 @@ export const useAuditQuery = (params, options = {}) => {
     queryKey: auditKey(params),
     queryFn: () => axios.get(url, { params }),
     select: (res) => res.data,
-    enabled: Boolean(url && params?.scope),
     meta: { errorHandled: true },
     ...options,
+    enabled: Boolean(url && params?.scope) && (options.enabled ?? true),
   });
 };
 
@@ -90,9 +104,9 @@ export const useSharingPolicyQuery = (workspaceId, options = {}) => {
     queryKey: sharingPolicyKey(workspaceId),
     queryFn: () => axios.get(url),
     select: (res) => res.data,
-    enabled: Boolean(url),
     meta: { errorHandled: true },
     ...options,
+    enabled: Boolean(url && workspaceId) && (options.enabled ?? true),
   });
 };
 
@@ -100,8 +114,16 @@ export const useSharingPolicyQuery = (workspaceId, options = {}) => {
 export const useUpdateSharingPolicy = (workspaceId) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body) =>
-      axios.put(endpoints.develop?.workspaceSharingPolicy?.(workspaceId), body),
+    mutationFn: (body) => {
+      const url = workspaceId
+        ? endpoints.develop?.workspaceSharingPolicy?.(workspaceId)
+        : null;
+      if (!url)
+        return Promise.reject(
+          new Error("Workspace sharing policy endpoint is not configured."),
+        );
+      return axios.put(url, body);
+    },
     meta: { errorHandled: true },
     onSuccess: (res) => {
       qc.setQueryData(sharingPolicyKey(workspaceId), res);
@@ -123,9 +145,9 @@ export const useAuditInfinite = (params, options = {}) => {
       }),
     initialPageParam: null,
     getNextPageParam: (last) => last?.data?.next_cursor ?? undefined,
-    enabled: Boolean(url && params?.scope),
     meta: { errorHandled: true },
     ...options,
+    enabled: Boolean(url && params?.scope) && (options.enabled ?? true),
   });
 };
 

@@ -153,6 +153,12 @@ describe("accessModel", () => {
     expect(grantToast("Asha Rao", null, LEVELS)).toBe(
       "Asha Rao no longer has their own access",
     );
+    // Setting grant to "none" confirms only the explicit grant change and
+    // must not claim an owner or workspace admin lost access (OME-1855).
+    expect(grantToast("Asha Rao", "none", LEVELS)).toBe(
+      "Asha Rao's explicit dataset grant was set to no access",
+    );
+    expect(grantToast("Asha Rao", "none", LEVELS)).not.toContain("can't open");
     expect(workspaceToast("Support Agents", "view", LEVELS)).toBe(
       "Everyone in Support Agents can now view",
     );
