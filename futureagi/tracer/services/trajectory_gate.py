@@ -18,8 +18,9 @@ deploy. Rows already written keep hydrating.
   contract version 2 and a reuse age within ``MAX_REUSE_AGE_CAP``;
 - no collector on the legacy seen-store layout is running (a legacy key
   would mean an unbounded reuse age);
-- every running collector names, in ``traj:store:location``, the seen store
-  whose contract was read (``check_seen_store_location``).
+- the collectors name the seen store whose contract was read: every running
+  one in ``traj:store:location``, else the last one named in
+  ``traj:store:last`` (``check_seen_store_location``).
 
 When the seen store has a Redis of its own, the contract is read there and
 the legacy keys on both Redis; the key itself is always on the collectors'

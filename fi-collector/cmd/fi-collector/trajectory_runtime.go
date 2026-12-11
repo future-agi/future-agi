@@ -111,6 +111,10 @@ func newSeenStore(cfg trajectory.Config, rdb, seenRdb *redis.Client) *trajectory
 	return seen
 }
 
+// buildSeenStore is the constructor trajectoryOptions uses, a variable so a
+// test can see the store it builds.
+var buildSeenStore = newSeenStore
+
 // trajectoryOptions wires trajectory dedup only when it can run for some
 // project. With dedup off nothing is built: no seen store, no gate, no
 // metadata queries and no reads of the gate key, so the collector behaves
@@ -128,7 +132,7 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 		log.Info("trajectory seen store uses its own Redis (FI_TRAJECTORY_SEEN_REDIS_ADDR); the dedup gate key stays on FI_AUTH_REDIS_ADDR",
 			"event", "trajectory_seen_redis_separate")
 	}
-	seen := newSeenStore(cfg, rdb, seenRdb)
+	seen := buildSeenStore(cfg, rdb, seenRdb)
 	if err := seen.CheckRedisBudgetAtStartup(ctx, log); err != nil {
 		log.Warn("trajectory Redis memory budget prevents dedup from starting",
 			"event", "trajectory_dedup_gate_closed", "reason", err.Error())

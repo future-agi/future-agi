@@ -501,6 +501,45 @@ func TestNewSeenStoreNamesItsRedisNextToTheGateKey(t *testing.T) {
 	}
 }
 
+// TestTrajectoryOptionsBuildsAStoreThatNamesItsRedis: the store
+// trajectoryOptions wires keeps its id on its own Redis and names it on the
+// collector's.
+func TestTrajectoryOptionsBuildsAStoreThatNamesItsRedis(t *testing.T) {
+	var built *trajectory.SeenStore
+	orig := buildSeenStore
+	buildSeenStore = func(cfg trajectory.Config, rdb, seenRdb *redis.Client) *trajectory.SeenStore {
+		built = orig(cfg, rdb, seenRdb)
+		return built
+	}
+	t.Cleanup(func() { buildSeenStore = orig })
+	collector, own := miniredis.RunT(t), miniredis.RunT(t)
+	if err := own.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, _ []string) {
+		peer.WriteStrings([]string{"maxmemory", strconv.Itoa(128 << 20), "maxmemory-policy", "noeviction"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: collector.Addr()})
+	defer rdb.Close()
+	seenRdb := redis.NewClient(&redis.Options{Addr: own.Addr()})
+	defer seenRdb.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	if opts := trajectoryOptions(ctx, log, dedupOn(t, nil), nil, rdb, seenRdb, nil); len(opts) != 2 || built == nil {
+		t.Fatalf("dedup must be wired through buildSeenStore: %d options", len(opts))
+	}
+	if err := built.WriteLocation(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id, err := own.Get(trajectory.SeenStoreIDKey)
+	if err != nil || id == "" {
+		t.Fatalf("the store's own Redis must hold its id: %v", err)
+	}
+	if last, _ := collector.Get(trajectory.SeenStoreLastKey); last != id {
+		t.Fatalf("the collector's Redis must name the store id: %q, want %q", last, id)
+	}
+}
+
 // TestTrajectoryOptionsSeenStoreChecksItsOwnRedis: with a separate seen
 // Redis, the startup memory check reads that Redis and not the collector's,
 // and the gate still reads its key on the collector's Redis.

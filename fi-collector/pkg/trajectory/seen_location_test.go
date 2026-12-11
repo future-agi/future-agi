@@ -3,6 +3,7 @@ package trajectory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -92,6 +93,61 @@ func TestWriteLocationNamesTheStoreRedisOnTheCollectorRedis(t *testing.T) {
 	}
 	if ttl := sharedMr.TTL(SeenStoreLocationKey); ttl != SeenContractTTL {
 		t.Fatalf("location key TTL = %v, want %v", ttl, SeenContractTTL)
+	}
+}
+
+// The field is stamped with the collector Redis's TIME, the clock the backend
+// reads too, not this pod's.
+func TestWriteLocationStampsTheCollectorRedisClock(t *testing.T) {
+	_, store := locationRedis(t)
+	sharedMr, shared := locationRedis(t)
+	at := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
+	sharedMr.SetTime(at)
+	pod := locationPod(store, "pod-a")
+	pod.PublishLocationTo(shared)
+	if err := pod.WriteLocation(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := readLocation(t, sharedMr, "pod-a"); l.WrittenAt != at.Unix() {
+		t.Fatalf("written_at = %d, want the collector Redis clock %d", l.WrittenAt, at.Unix())
+	}
+}
+
+// failSetNX refuses every SETNX, as a store at its memory limit may.
+type failSetNX struct{}
+
+func (failSetNX) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (failSetNX) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if cmd.Name() == "setnx" {
+			cmd.SetErr(errors.New("OOM command not allowed when used memory > 'maxmemory'"))
+			return cmd.Err()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (failSetNX) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// An id the store already holds is read, not written, so a store that
+// refuses writes still names it.
+func TestWriteLocationReadsAnExistingIDWithoutWriting(t *testing.T) {
+	storeMr, store := locationRedis(t)
+	sharedMr, shared := locationRedis(t)
+	if err := storeMr.Set(SeenStoreIDKey, "existing-id"); err != nil {
+		t.Fatal(err)
+	}
+	store.AddHook(failSetNX{})
+	pod := locationPod(store, "pod-a")
+	pod.PublishLocationTo(shared)
+	if err := pod.WriteLocation(context.Background()); err != nil {
+		t.Fatalf("an existing id must be read without a write: %v", err)
+	}
+	if l, _ := readLocation(t, sharedMr, "pod-a"); l.Store != "existing-id" {
+		t.Fatalf("the field must name the existing id: %+v", l)
 	}
 }
 

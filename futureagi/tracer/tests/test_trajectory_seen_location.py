@@ -25,6 +25,8 @@ SEEN_GO = REPO_ROOT / "fi-collector" / "pkg" / "trajectory" / "seen.go"
 NOW = 1_800_000_000
 MISMATCH = "seen_store_location_mismatch"
 SPLIT = "seen_store_location_split"
+NO_ID = "seen_store_has_no_id"
+UNREAD = "seen_store_id_unreadable"
 
 
 @pytest.mark.parametrize(
@@ -40,7 +42,10 @@ SPLIT = "seen_store_location_split"
             "fresh",
         ),
         ([("a", "store-b", 0)], "store-b", "store-a", MISMATCH, "fresh"),
-        ([("a", "store-b", 0)], "store-b", None, MISMATCH, "fresh"),
+        # A Redis with no id (or an empty one) is not their store, or emptied.
+        ([("a", "store-b", 0)], "store-b", None, NO_ID, "fresh"),
+        ([("a", "store-b", 0)], "store-b", "", NO_ID, "fresh"),
+        ([], "store-a", None, NO_ID, "last"),
         (
             [("a", "store-a", 0), ("b", "store-b", 0)],
             "store-b",
@@ -48,8 +53,10 @@ SPLIT = "seen_store_location_split"
             SPLIT,
             "fresh",
         ),
-        # A collector that could not read its store's id names none.
-        ([("a", "", 0)], "store-a", "store-a", MISMATCH, "fresh"),
+        # A collector that could not read its store's id names none: said as
+        # such, alone or beside collectors that did.
+        ([("a", "", 0)], "store-a", "store-a", UNREAD, "fresh"),
+        ([("a", "", 0), ("b", "store-a", 0)], "store-a", "store-a", UNREAD, "fresh"),
         # Collectors stopped (their fields removed or stale): the last store
         # one named decides.
         ([], "store-a", "store-a", "", "last"),
@@ -74,14 +81,16 @@ def test_check_seen_store_location(fields, last, target, problem, basis):
 
 def test_freshness_is_read_on_the_collectors_redis_clock():
     """Without ``now_s`` the window is measured with that Redis's TIME, the
-    clock the collectors stamp their fields with."""
+    clock the collectors stamp their fields with, not this process's: here
+    the two are years apart, and the field is fresh only by the Redis clock."""
     shared, store = FakeRedis(), FakeRedis()
-    seconds, _micro = shared.time()
-    body = {"store": "store-b", "written_at": seconds - 60}
+    shared.clock = 1_700_000_000.0
+    body = {"store": "store-b", "written_at": 1_700_000_000 - 60}
     shared.hset(STORE_LOCATION_KEY, "a", json.dumps(body))
     store.set(STORE_ID_KEY, "store-a")
     problem, detail = check_seen_store_location(shared, store)
     assert (problem, detail["location_basis"]) == (MISMATCH, "fresh")
+    assert detail["fresh_location_writers"] == 1
 
 
 def test_unreadable_fields_are_skipped_and_redis_errors_refuse():

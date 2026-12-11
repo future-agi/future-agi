@@ -180,15 +180,17 @@ def check_seen_store_location(
 
     Returns ``(problem, detail)``; ``detail["location_basis"]`` says what
     was compared: ``"fresh"`` (the running collectors' fields), ``"last"``
-    (no collector runs: the last store one named) or ``"none"`` (no
-    collector of this release ever named a store, so nothing could be
+    (no collector runs: the one store the last writer named, so a fleet
+    stopped part way through a repoint is not seen as split) or ``"none"``
+    (no collector of this release ever named a store, so nothing could be
     compared: unverified). ``problem`` is "" when they name the id ``store``
-    holds, or for ``"none"``; else ``seen_store_location_unreadable``,
-    ``seen_store_location_split`` (running collectors name different
-    stores, as during a repoint) or ``seen_store_location_mismatch`` (a
-    field naming no store, written when a collector could not read its
-    store's id, never matches). ``detail`` holds counts only, never an id or
-    an address.
+    holds, or for ``"none"``; else ``seen_store_location_unreadable`` (this
+    check could not read Redis), ``seen_store_id_unreadable`` (a running
+    collector could not read its own store's id), ``seen_store_location_split``
+    (running collectors name different stores, as during a repoint),
+    ``seen_store_has_no_id`` (``store`` holds no id: not the collectors'
+    store, or emptied) or ``seen_store_location_mismatch``. ``detail`` holds
+    counts only, never an id or an address.
     """
     from redis.exceptions import RedisError
 
@@ -215,6 +217,8 @@ def check_seen_store_location(
             named.add(store_id)
     if named:
         detail["location_basis"] = "fresh"
+        if "" in named:
+            return "seen_store_id_unreadable", detail
         if len(named) > 1:
             return "seen_store_location_split", detail
     elif last:
@@ -222,7 +226,9 @@ def check_seen_store_location(
         named = {str(last)}
     else:
         return "", detail
-    if target is None or str(target) not in named:
+    if not target:
+        return "seen_store_has_no_id", detail
+    if str(target) not in named:
         return "seen_store_location_mismatch", detail
     return "", detail
 

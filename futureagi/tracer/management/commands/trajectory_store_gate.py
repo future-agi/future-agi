@@ -31,8 +31,9 @@ When the seen store has a Redis of its own (``FI_TRAJECTORY_SEEN_REDIS_URL``,
 the collectors' ``FI_TRAJECTORY_SEEN_REDIS_ADDR``), ``--open`` and
 ``--status`` read the reuse contract there and the legacy keys on both, and
 the gate key stays where it is above; ``seen_redis_target`` names that Redis.
-``--close`` never opens it. ``--open`` also refuses when the running
-collectors name a different seen store (``traj:store:location``).
+``--close`` never opens it. ``--open`` also refuses when the collectors name
+a different seen store: running ones in ``traj:store:location``, else the
+last one named (``traj:store:last``).
 
 Prints one JSON report. Exits non-zero when --open is refused.
 """
