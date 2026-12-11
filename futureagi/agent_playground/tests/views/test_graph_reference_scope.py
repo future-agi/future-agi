@@ -2160,6 +2160,110 @@ class TestMaskedPortsAcrossRoutes:
         nodes = {n["name"]: n for n in detail.data["result"]["nodes"]}
         assert nodes["Parent Node"]["sub_graph"] is None
 
+    @pytest.mark.parametrize("with_live_replacement", [False, True])
+    def test_deleted_top_level_execution_still_redacts_copied_values(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node_template,
+        other_org,
+        with_live_replacement,
+    ):
+        """Soft-deleting a top-level NodeExecution never un-redacts copied outputs
+        or downstream node payloads, whether or not a live replacement execution
+        exists for the same node."""
+        usable = _scope_version(graph, user, "Usable Wrapper")
+        unusable_graph = _scope_version(
+            graph, user, "Restricted Inner", organization=other_org
+        )
+        masked, masked_ports = _custom_node(
+            unusable_graph,
+            dynamic_node_template,
+            "Restricted Step",
+            [(PortDirection.OUTPUT, "secret_out")],
+        )
+        sub = _parent_pointing_at(graph_version, usable)
+        sub_output = Port.no_workspace_objects.create(
+            node=sub,
+            key="custom",
+            display_name="sub_answer",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        fed, fed_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Fed Node",
+            [(PortDirection.INPUT, "fed_in"), (PortDirection.OUTPUT, "fed_out")],
+        )
+        apart, apart_ports = _custom_node(
+            graph_version,
+            dynamic_node_template,
+            "Apart Node",
+            [(PortDirection.OUTPUT, "apart_out")],
+        )
+        _connect(graph_version, sub_output, fed_ports["fed_in"])
+
+        secret = "secret-from-deleted-top-level"
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+            output_payload={"fed_out": secret, "apart_out": "apart value"},
+        )
+        deleted_sub_run = _record_run(execution, sub, [sub_output], secret)
+        inner_restricted = GraphExecution.no_workspace_objects.create(
+            graph_version=unusable_graph,
+            parent_node_execution=deleted_sub_run,
+            status=GraphExecutionStatus.SUCCESS,
+        )
+        _record_run(inner_restricted, masked, masked_ports.values(), secret)
+        NodeExecution.no_workspace_objects.filter(pk=deleted_sub_run.pk).update(
+            deleted=True
+        )
+
+        live_sub_run = None
+        if with_live_replacement:
+            live_sub_run = _record_run(execution, sub, [sub_output], "benign retry")
+            inner_usable = GraphExecution.no_workspace_objects.create(
+                graph_version=usable,
+                parent_node_execution=live_sub_run,
+                status=GraphExecutionStatus.SUCCESS,
+            )
+            own_step, own_ports = _custom_node(
+                usable,
+                dynamic_node_template,
+                "Own Step",
+                [(PortDirection.OUTPUT, "own_out")],
+            )
+            _record_run(inner_usable, own_step, own_ports.values(), "benign retry")
+
+        fed_run = _record_run(execution, fed, fed_ports.values(), secret)
+        _record_run(execution, apart, apart_ports.values(), "apart value")
+
+        fed_payloads, fed_resp = _node_payloads(
+            authenticated_client, execution, fed_run
+        )
+        assert fed_payloads == [None, None]
+        assert secret not in fed_resp.content.decode()
+
+        detail = _execution_detail(authenticated_client, graph, execution)
+        result = detail.data["result"]
+        assert result["output_payload"] == {"apart_out": "apart value"}
+        assert secret not in detail.content.decode()
+        nodes = {n["name"]: n for n in result["nodes"]}
+        assert nodes["Parent Node"]["sub_graph"] is None
+        if with_live_replacement:
+            assert nodes["Parent Node"]["node_execution"] is not None
+            assert (
+                nodes["Parent Node"]["node_execution"]["status"]
+                == NodeExecutionStatus.PENDING
+            )
+        else:
+            assert nodes["Parent Node"]["node_execution"] is None
+
     @pytest.mark.parametrize("case", MASKED_CASES)
     def test_runs_near_hidden_values_show_as_never_started(
         self,

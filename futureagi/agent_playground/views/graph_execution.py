@@ -166,7 +166,9 @@ def _hidden_nodes_and_ports(
     with their inner runs (see ``_run_node_executions``). Both execution
     views call this, so they hide the same values.
     """
-    runs_by_node = {run.node_id: run for run in runs}
+    runs_by_node: dict = {}
+    for run in runs:
+        runs_by_node.setdefault(run.node_id, []).append(run)
     nodes = Node.all_objects.filter(graph_version_id=version_id)
     nodes = nodes.select_related("graph_version__graph", "ref_graph_version__graph")
     hidden_nodes: set = set()
@@ -174,7 +176,10 @@ def _hidden_nodes_and_ports(
     for node in nodes:
         if node_reference_unusable(node, checks):
             hidden_nodes.add(node.id)
-        elif _child_run_hidden(owner_graph, runs_by_node.get(node.id), checks, seen):
+        elif any(
+            _child_run_hidden(owner_graph, ne, checks, seen)
+            for ne in runs_by_node.get(node.id, ())
+        ):
             hidden_nodes.add(node.id)
     hidden_ports = _ports_with_hidden_values(version_id, checks, hidden_nodes)
     return hidden_nodes, hidden_ports
@@ -309,10 +314,14 @@ class GraphExecutionViewSet(GenericViewSet):
             version, context={"reference_checks": checks}
         ).data
 
-        runs = _run_node_executions(graph_execution).select_related("node")
-        exec_map = {str(ne.node_id): ne for ne in runs}
+        all_runs = list(
+            _run_node_executions(graph_execution, with_deleted=True).select_related(
+                "node"
+            )
+        )
+        exec_map = {str(ne.node_id): ne for ne in all_runs if not ne.deleted}
         hidden_nodes, hidden_ports = _hidden_nodes_and_ports(
-            version.graph, version.id, exec_map.values(), checks
+            version.graph, version.id, all_runs, checks
         )
 
         ports = [port for node in version.nodes.all() for port in node.ports.all()]
@@ -444,7 +453,7 @@ class GraphExecutionViewSet(GenericViewSet):
 
             checks: ReferenceChecks = {}
             owner_graph = graph_execution.graph_version.graph
-            runs = _run_node_executions(graph_execution)
+            runs = _run_node_executions(graph_execution, with_deleted=True)
             hidden_nodes, hidden_ports = _hidden_nodes_and_ports(
                 owner_graph, node.graph_version_id, runs, checks
             )
