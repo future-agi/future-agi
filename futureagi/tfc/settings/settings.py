@@ -1739,6 +1739,18 @@ HARNESS_READINESS_FIX_ENABLED = os.getenv(
 HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
     "HARNESS_SOURCE_SUBFOLDER_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Fast static source inspection in build preflight and scan start (subfolder,
+# language, committed secrets, env reads, entrypoints); short-circuits preflight
+# before live credential probes when a static blocker is found.
+HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = os.getenv(
+    "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Guarding connected-agent reuse when the caller submits credential_values:
+# compares submitted values against stored values via PlatformSecretResolver +
+# hmac.compare_digest and forks a non-activated child version if any differ.
+HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = os.getenv(
+    "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # Reading every new code version of an Agents-page agent in the sandbox before its
 # check; only once the sandbox's agent-learning-kit has the read-only mode. Off, a
 # version keeps today's check and its document arrives with its first build.

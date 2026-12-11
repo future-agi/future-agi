@@ -40892,7 +40892,26 @@ export const HarnessPreflightCheckApiStatus = {
   passed: "passed",
   failed: "failed",
   skipped: "skipped",
+  pass: "pass",
+  warn: "warn",
+  block: "block",
 } as const;
+
+export type HarnessPreflightCheckApiAttribution =
+  (typeof HarnessPreflightCheckApiAttribution)[keyof typeof HarnessPreflightCheckApiAttribution];
+
+export const HarnessPreflightCheckApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPreflightEvidenceApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
 
 export interface HarnessPreflightCheckApi {
   /** @minLength 1 */
@@ -40904,6 +40923,9 @@ export interface HarnessPreflightCheckApi {
   missing: string[];
   /** @minLength 1 */
   fix: string;
+  reason_code?: string;
+  attribution?: HarnessPreflightCheckApiAttribution;
+  evidence?: HarnessPreflightEvidenceApi[];
 }
 
 export type HarnessPreflightCredentialsApiRequirementsItem = {
@@ -40926,6 +40948,13 @@ export interface HarnessPreflightCredentialsApi {
   probe: HarnessPreflightCredentialsApiProbeItem[];
 }
 
+export interface HarnessPreflightSourceApi {
+  languages?: string[];
+  candidates?: string[];
+  entrypoint_candidates?: string[];
+  python_extras?: string[];
+}
+
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
@@ -40939,6 +40968,9 @@ export interface HarnessPreflightResponseApi {
   credential_files: string[];
   /** @minLength 1 */
   agent_definition_id?: string;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+  source?: HarnessPreflightSourceApi;
 }
 
 export interface HarnessSecretFileUploadResponseApi {

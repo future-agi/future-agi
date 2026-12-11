@@ -24,6 +24,7 @@ import tokenize
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -2247,29 +2248,79 @@ def _in_agent_reach(member_name: str, subfolder: str | None) -> bool:
     return parent in {"/".join(parts[:depth]) for depth in range(len(parts))}
 
 
-def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, str]]:
+def _relative_source_path(member_name: str) -> str:
+    """Normalize a tar member name to a repo-relative POSIX path without leading
+    ``/``, ``./``, or the acquirer's ``source/`` prefix. Returns ``""`` for
+    unsafe traversal paths containing ``..``."""
+    raw = member_name.replace("\\", "/").lstrip("/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    if raw == "source":
+        return ""
+    if raw.startswith("source/"):
+        raw = raw[len("source/") :]
+    parts = [part for part in raw.split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
+        return ""
+    return "/".join(parts)
+
+
+def _source_texts(
+    archive: bytes,
+    subfolder: str | None,
+    *,
+    relative: bool = False,
+    extra_suffixes: tuple[str, ...] = (),
+    extra_names: AbstractSet[str] = frozenset(),
+    member_observer: Callable[[str, int], None] | None = None,
+    max_elapsed_seconds: float | None = None,
+    truncated_out: list[bool] | None = None,
+) -> Iterator[tuple[str, str]]:
+    suffixes = (
+        (*_SOURCE_SCAN_SUFFIXES, *extra_suffixes)
+        if extra_suffixes
+        else _SOURCE_SCAN_SUFFIXES
+    )
+    names = _SOURCE_SCAN_NAMES | extra_names if extra_names else _SOURCE_SCAN_NAMES
+    deadline = (
+        time.monotonic() + max_elapsed_seconds
+        if max_elapsed_seconds is not None
+        else None
+    )
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
         for member in tar:
-            if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
-                continue
-            if not _in_agent_reach(member.name, subfolder):
+            if deadline is not None and time.monotonic() >= deadline:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            if not member.isfile():
                 continue
             path = "/" + member.name.lower()
             if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
                 continue
-            name = path.rsplit("/", 1)[-1]
-            if name not in _SOURCE_SCAN_NAMES and not name.endswith(
-                _SOURCE_SCAN_SUFFIXES
-            ):
+            rel_path = _relative_source_path(member.name)
+            if not rel_path:
                 continue
+            if member_observer is not None:
+                member_observer(rel_path, member.size)
+            if member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if not _in_agent_reach(member.name, subfolder):
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if name not in names and not name.endswith(suffixes):
+                continue
+            if scanned >= _SOURCE_SCAN_MAX_FILES:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
             handle = tar.extractfile(member)
             if handle is None:
                 continue
             scanned += 1
-            yield name, handle.read().decode("utf-8", "ignore")
-            if scanned >= _SOURCE_SCAN_MAX_FILES:
-                return
+            label = rel_path if relative else name
+            yield label, handle.read().decode("utf-8", "ignore")
 
 
 def detect_source_credentials(
@@ -2397,7 +2448,9 @@ def _script_code_only(text: str) -> str:
             continue
         if text.startswith("/*", index):
             close = text.find("*/", index + 2)
-            kept.append(" ")
+            block = text[index:] if close == -1 else text[index : close + 2]
+            newlines = block.count("\n")
+            kept.append(" " + ("\n" * newlines) if newlines else " ")
             index = len(text) if close == -1 else close + 2
             continue
         if char in "'\"`":

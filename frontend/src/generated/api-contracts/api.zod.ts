@@ -98050,6 +98050,8 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     ),
 });
 
+export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
+
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
@@ -98057,10 +98059,29 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
     zod.object({
       id: zod.string().min(1),
       label: zod.string().min(1),
-      status: zod.enum(["passed", "failed", "skipped"]),
+      status: zod.enum([
+        "passed",
+        "failed",
+        "skipped",
+        "pass",
+        "warn",
+        "block",
+      ]),
       detail: zod.string(),
       missing: zod.array(zod.string().min(1)),
       fix: zod.string().min(1),
+      reason_code: zod.string().optional(),
+      attribution: zod
+        .enum(["outside_scope", "user_actionable", "platform_internal"])
+        .optional(),
+      evidence: zod
+        .array(
+          zod.object({
+            path: zod.string().min(1),
+            line: zod.number().min(1),
+          }),
+        )
+        .optional(),
     }),
   ),
   credentials: zod.object({
@@ -98077,6 +98098,18 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   rejected: zod.array(zod.string().min(1)),
   credential_files: zod.array(zod.string().min(1)),
   agent_definition_id: zod.string().min(1).optional(),
+  elapsed_ms: zod
+    .number()
+    .min(simulateApiHarnessJobsPreflightResponseElapsedMsMin)
+    .optional(),
+  source: zod
+    .object({
+      languages: zod.array(zod.string().min(1)).optional(),
+      candidates: zod.array(zod.string().min(1)).optional(),
+      entrypoint_candidates: zod.array(zod.string().min(1)).optional(),
+      python_extras: zod.array(zod.string().min(1)).optional(),
+    })
+    .optional(),
 });
 
 /**

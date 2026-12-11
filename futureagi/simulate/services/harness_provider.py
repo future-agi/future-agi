@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
@@ -1394,6 +1395,14 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
 _CODE_READ_KEY_PURPOSE = "API key the agent's code reads"
 
 
+def _source_inspection_enabled() -> bool:
+    return bool(getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False))
+
+
+def _credential_reuse_guard_enabled() -> bool:
+    return bool(getattr(settings, "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", False))
+
+
 def _key_requirement(name, *, required, status):
     from simulate.services.harness_credential_probes import CREDENTIAL_PURPOSES
 
@@ -1511,6 +1520,17 @@ def _connector_credential_readiness(
         if remote
         else sorted(required_api_keys | (conditional_keys - required_files))
     )
+    unverifiable_api_keys = (
+        []
+        if remote or not _source_inspection_enabled()
+        else sorted(
+            safe_source_keys
+            - verifiable
+            - family_aliases
+            - required_files
+            - set(api_keys)
+        )
+    )
     # Only conditionally read keys can form an OR model-provider choice; hard reads like
     # Python ``os.environ["X"]`` stay strictly required because the agent raises KeyError
     # without them.
@@ -1582,6 +1602,16 @@ def _connector_credential_readiness(
         )
         for name in api_keys
     )
+    requirements.extend(
+        {
+            "environment_name": name,
+            "purpose": _CODE_READ_KEY_PURPOSE,
+            "required": False,
+            "status": "warn",
+            "reason_code": "credential_unverifiable",
+        }
+        for name in unverifiable_api_keys
+    )
     choices = []
     if connector == "auto" and len(required) > 1:
         choices.append(
@@ -1605,7 +1635,7 @@ def _connector_credential_readiness(
                 "options": [[name] for name in llm_options],
             }
         )
-    return {
+    result = {
         "missing": [*missing, *api_missing],
         "required_files": sorted(required_files),
         "report": {
@@ -1615,26 +1645,31 @@ def _connector_credential_readiness(
             "credential_choices": choices,
         },
     }
+    if unverifiable_api_keys:
+        result["unverifiable"] = unverifiable_api_keys
+    return result
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
-    """Scan the submitted source the same way authoring will, so preflight asks for the
-    credential family the agent actually uses instead of every family."""
-    from simulate.services.hosted_harness_gateway import (
-        HostedSourceAcquirer,
-        detect_source_api_key_reads,
-        detect_source_credentials,
-    )
+def _acquire_preflight_source_archive(
+    organization, payload, workspace_id=None
+) -> bytes:
+    from simulate.services.hosted_harness_gateway import HostedSourceAcquirer
 
-    # Remote/provider/website targets have no source tree to acquire. Provider metadata
-    # is checked through its authenticated target lookup below, not by invoking
-    # the repository source scanner with a synthetic source.
-    if payload["source"]["kind"] in {"remote", "provider", "website"}:
-        return [], [], 0, [], [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
     )
     archive, _commit = HostedSourceAcquirer().acquire(probe)
+    return archive
+
+
+def _analyze_source_archive(
+    archive: bytes, payload: Mapping[str, Any]
+) -> tuple[list[str], list[str], int, list[str], list[str], list[str]]:
+    from simulate.services.hosted_harness_gateway import (
+        detect_source_api_key_reads,
+        detect_source_credentials,
+    )
+
     subfolder = payload["source"].get("subfolder")
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
@@ -1652,6 +1687,18 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         optional_api_keys,
         nullable_api_keys,
     )
+
+
+def _preflight_source_connectors(organization, payload, workspace_id=None):
+    """Scan the submitted source the same way authoring will, so preflight asks for the
+    credential family the agent actually uses instead of every family."""
+    # Remote/provider/website targets have no source tree to acquire. Provider metadata
+    # is checked through its authenticated target lookup below, not by invoking
+    # the repository source scanner with a synthetic source.
+    if payload["source"]["kind"] in {"remote", "provider", "website"}:
+        return [], [], 0, [], [], []
+    archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    return _analyze_source_archive(archive, payload)
 
 
 def scan_parts(
@@ -1984,7 +2031,18 @@ _SOURCE_FIX_HINTS = {
 }
 
 
-def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code=""):
+def _check(
+    check_id,
+    label,
+    status,
+    detail,
+    *,
+    missing=(),
+    fix=None,
+    reason_code="",
+    attribution=None,
+    evidence=None,
+):
     item = {
         "id": check_id,
         "label": label,
@@ -1995,6 +2053,10 @@ def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code
     }
     if reason_code:
         item["reason_code"] = reason_code
+    if attribution is not None:
+        item["attribution"] = attribution
+    if evidence:
+        item["evidence"] = [{"path": path, "line": line} for path, line in evidence]
     return item
 
 
@@ -2084,6 +2146,7 @@ def _preflight_checks(
     probe,
     connector="",
     credential_choices=(),
+    unverifiable_keys=(),
 ):
     from simulate.services.agent_version_steps import format_missing_credentials
 
@@ -2224,6 +2287,18 @@ def _preflight_checks(
                 "Fix the number, trunk or dispatch rule named above on your LiveKit project",
             )
         )
+    if unverifiable_keys:
+        checks.append(
+            _check(
+                "credentials_unverifiable",
+                "Unverifiable credentials",
+                "warn",
+                "Cannot verify "
+                + ", ".join(unverifiable_keys)
+                + " against a provider before building.",
+                reason_code="credential_unverifiable",
+            )
+        )
     checks.append(_dialer_check(connector))
     return checks
 
@@ -2235,11 +2310,17 @@ def is_key_probe(item: Mapping[str, Any]) -> bool:
 
 
 def _check_connected_agent_keys(
-    runtime: HarnessAgentVersionRuntime | None, checks: list[dict[str, Any]]
+    runtime: HarnessAgentVersionRuntime | None,
+    checks: list[dict[str, Any]],
+    *,
+    overridden_names: Iterable[str] = (),
 ) -> list[str]:
     from simulate.services.harness_agent_versions import stored_rejections
 
-    rejected = stored_rejections(runtime)
+    overridden = {str(name).upper() for name in overridden_names}
+    rejected = [
+        name for name in stored_rejections(runtime) if name.upper() not in overridden
+    ]
     if rejected:
         checks.append(
             _check(
@@ -2413,6 +2494,54 @@ def run_preflight_checks(
     from simulate.services.hosted_harness import HostedHarnessError
 
     source_error = None
+    source_inspection = None
+    source_checks: list[dict[str, Any]] = []
+    source_kind = secret_payload["source"]["kind"]
+    if (
+        analysis is None
+        and _source_inspection_enabled()
+        and source_kind not in {"remote", "provider", "website"}
+    ):
+        from simulate.services.harness_source_inspection import (
+            finding_to_preflight_check,
+            inspect_source,
+        )
+
+        try:
+            archive = _acquire_preflight_source_archive(
+                organization, secret_payload, workspace_id
+            )
+        except HostedHarnessError as exc:
+            source_error = exc
+            analysis = ([], [], 0, [], [], [])
+        else:
+            subfolder = secret_payload["source"].get("subfolder")
+            source_inspection = inspect_source(archive, subfolder=subfolder)
+            source_checks = [
+                finding_to_preflight_check(finding)
+                for finding in source_inspection.findings
+            ]
+            if source_inspection.has_blocker:
+                empty_readiness = {
+                    "missing": [],
+                    "required_files": [],
+                    "source_inspection": source_inspection,
+                    "report": {
+                        "scanned_files": 0,
+                        "detected_connectors": [],
+                        "requirements": [],
+                        "credential_choices": [],
+                        "probe": [],
+                    },
+                }
+                return (
+                    source_checks,
+                    empty_readiness,
+                    [],
+                    None,
+                    ([], [], 0, [], [], []),
+                )
+            analysis = _analyze_source_archive(archive, secret_payload)
     if analysis is None:
         try:
             analysis = _preflight_source_connectors(
@@ -2444,6 +2573,8 @@ def run_preflight_checks(
         stored_secrets=stored_secrets,
         scan_required_envs=scan_required_envs,
     )
+    if source_inspection is not None:
+        secret_readiness["source_inspection"] = source_inspection
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
     secret_checks = _preflight_checks(
@@ -2455,7 +2586,10 @@ def run_preflight_checks(
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
+        unverifiable_keys=secret_readiness.get("unverifiable") or (),
     )
+    if source_checks:
+        secret_checks = [*source_checks, *secret_checks]
     return (
         secret_checks,
         secret_readiness,
@@ -2880,6 +3014,38 @@ def _environment_agent_maker(
     secret_submitted = submitted_credentials(
         organization, secret_refs, secret_values, workspace
     )
+    if (
+        _credential_reuse_guard_enabled()
+        and agent_reused
+        and admitted is not None
+        and admitted.version_id is not None
+    ):
+        from simulate.services.harness_agent_versions import (
+            fork_reused_version_with_credentials,
+            reused_credentials_differ,
+        )
+
+        submitted_values = {
+            **secret_submitted.secret_set.env,
+            **secret_submitted.provider_secrets,
+        }
+        submitted_files = tuple(secret_submitted.secret_set.files.values())
+        if (submitted_values or submitted_files) and reused_credentials_differ(
+            organization,
+            workspace,
+            payload,
+            admitted.version_id,
+            submitted_values,
+            submitted_files=submitted_files,
+        ):
+            child = fork_reused_version_with_credentials(
+                organization,
+                parent_version_id=admitted.version_id,
+                secret_values=submitted_values,
+                secret_files=submitted_files,
+                user=user,
+            )
+            admitted = replace(admitted, version_id=child.id)
     bound = version_bound or _builds_connected_agent(organization, workspace, payload)
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
@@ -4013,13 +4179,17 @@ class HostedHarnessProvider:
                     **(payload.get("metadata") or {}),
                     **bundle.job_metadata(),
                 }
+            reuse_override_pending: tuple[dict[str, str], tuple[Any, ...]] | None = None
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     _require_ready,
                     browser_gate,
                     refuse_rejected_values,
+                    reused_credentials_differ,
+                    submitted_credentials,
                     values_gate,
                 )
+                from simulate.services.harness_credentials import is_names_only_ref
 
                 if configured_runtime(connected_runtime):
                     # A LiveKit or phone version whose check has not passed is
@@ -4028,7 +4198,43 @@ class HostedHarnessProvider:
                 # Before anything is spent; a replay answers with its job.
                 browser_gate(connected_runtime)
                 values_gate(connected_runtime)
-                refuse_rejected_values(connected_runtime)
+                if (
+                    _credential_reuse_guard_enabled()
+                    and agent_reused
+                    and admitted is not None
+                    and admitted.version_id is not None
+                ):
+                    non_names_refs = {
+                        alias: ref
+                        for alias, ref in (
+                            payload["agent"].get("secret_refs") or {}
+                        ).items()
+                        if not is_names_only_ref(ref)
+                    }
+                    if secret_values or non_names_refs:
+                        submitted_for_guard = submitted_credentials(
+                            organization, non_names_refs, secret_values, workspace
+                        )
+                        submitted_vals = {
+                            **submitted_for_guard.secret_set.env,
+                            **submitted_for_guard.provider_secrets,
+                        }
+                        submitted_files = tuple(
+                            submitted_for_guard.secret_set.files.values()
+                        )
+                        if (
+                            submitted_vals or submitted_files
+                        ) and reused_credentials_differ(
+                            organization,
+                            workspace,
+                            payload,
+                            admitted.version_id,
+                            submitted_vals,
+                            submitted_files=submitted_files,
+                        ):
+                            reuse_override_pending = (submitted_vals, submitted_files)
+                if reuse_override_pending is None:
+                    refuse_rejected_values(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -4080,6 +4286,35 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+        if reuse_override_pending is not None and admitted is not None:
+            from simulate.services.harness_agent_versions import (
+                ADMITTED_VERSION_KEY,
+                _side_row,
+                fork_reused_version_with_credentials,
+            )
+
+            submitted_vals, submitted_files = reuse_override_pending
+            try:
+                # Fork and preflight after usage/file gates and outside the job's
+                # atomic block so over-quota calls never fork, and a failed
+                # non-activated child version stays recorded while parent stays untouched.
+                child = fork_reused_version_with_credentials(
+                    organization,
+                    parent_version_id=admitted.version_id,
+                    secret_values=submitted_vals,
+                    secret_files=submitted_files,
+                    user=request.user,
+                )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
+            admitted = replace(admitted, version_id=child.id)
+            connected_runtime = _side_row(child.id)
+            metadata = payload.get("metadata") or {}
+            if not metadata.get("agent_version_id"):
+                payload["metadata"] = {
+                    **metadata,
+                    ADMITTED_VERSION_KEY: str(child.id),
+                }
         from simulate.services.hosted_harness_gateway import resolve_detected_connector
 
         # Settled once, here, before the job and its agent version are stored: an
@@ -4322,6 +4557,7 @@ class HostedHarnessProvider:
         return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
 
     def preflight(self, request) -> Response:
+        preflight_started = time.monotonic()
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_gateway import (
             HOSTED_ENGINE_CATALOG,
@@ -4410,8 +4646,54 @@ class HostedHarnessProvider:
             workspace_id=getattr(request_workspace(request), "id", None),
             stored_secrets=_stored_secrets_for(built_runtime),
         )
+        source_inspection = credentials.get("source_inspection")
+        short_circuited = bool(
+            source_inspection is not None and source_inspection.has_blocker
+        )
+        overridden_names: set[str] = set()
+        if (
+            not short_circuited
+            and _credential_reuse_guard_enabled()
+            and connected_runtime is not None
+            and payload.get("credential_values")
+        ):
+            from simulate.services.harness_agent_versions import (
+                reused_credentials_differ,
+            )
+
+            submitted_preflight_vals = {
+                str(alias): str(secret_value)
+                for alias, secret_value in (
+                    payload.get("credential_values") or {}
+                ).items()
+                if secret_value
+            }
+            if submitted_preflight_vals and reused_credentials_differ(
+                request_organization(request),
+                workspace,
+                payload,
+                connected_runtime.agent_version_id,
+                submitted_preflight_vals,
+            ):
+                overridden_names = set(submitted_preflight_vals)
+                checks.append(
+                    _check(
+                        "connected_agent_values",
+                        "Connected agent's credentials",
+                        "warn",
+                        "Submitted credentials differ from the connected agent's "
+                        "stored values; building will create a non-activated "
+                        "agent version with these values.",
+                        reason_code="credential_values_differ",
+                    )
+                )
         rejected = _rejected_names(
-            probe, _check_connected_agent_keys(connected_runtime, checks)
+            probe,
+            []
+            if short_circuited
+            else _check_connected_agent_keys(
+                connected_runtime, checks, overridden_names=overridden_names
+            ),
         )
         if not_ready is not None:
             checks.append(
@@ -4440,7 +4722,7 @@ class HostedHarnessProvider:
             if connected_runtime is not None
             else None
         )
-        failed = any(check["status"] == "failed" for check in checks)
+        failed = any(check["status"] in ("failed", "block") for check in checks)
         runtime_name, runtime_digest = sandbox_runtime_reference()
         # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``
         # reflects the same flag-AND-digest state the register_attempt guard
@@ -4517,6 +4799,37 @@ class HostedHarnessProvider:
                 "engines": HOSTED_ENGINE_CATALOG,
                 "runtimes": HOSTED_RUNTIME_CATALOG,
             },
+            **(
+                {
+                    "elapsed_ms": max(
+                        0, int((time.monotonic() - preflight_started) * 1000)
+                    ),
+                    **(
+                        {
+                            "source": {
+                                "languages": sorted(source_inspection.languages),
+                                "candidates": (
+                                    list(source_inspection.subfolder_candidates)
+                                    if getattr(
+                                        settings,
+                                        "HARNESS_SOURCE_SUBFOLDER_ENABLED",
+                                        False,
+                                    )
+                                    else []
+                                ),
+                                "entrypoint_candidates": list(
+                                    source_inspection.entrypoint_candidates
+                                ),
+                                "python_extras": list(source_inspection.python_extras),
+                            }
+                        }
+                        if source_inspection is not None
+                        else {}
+                    ),
+                }
+                if _source_inspection_enabled()
+                else {}
+            ),
         }
         # A source that cannot be read keeps its error status: callers that key on
         # the HTTP status still see the message, and the checks ride along for

@@ -1732,13 +1732,40 @@ class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     )
 
 
+class HarnessPreflightEvidenceSerializer(serializers.Serializer):
+    path = serializers.CharField()
+    line = serializers.IntegerField(min_value=1)
+
+
+class HarnessPreflightSourceSerializer(serializers.Serializer):
+    languages = serializers.ListField(child=serializers.CharField(), required=False)
+    candidates = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    entrypoint_candidates = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    python_extras = serializers.ListField(child=serializers.CharField(), required=False)
+
+
 class HarnessPreflightCheckSerializer(serializers.Serializer):
     id = serializers.CharField()
     label = serializers.CharField()
-    status = serializers.ChoiceField(choices=("passed", "failed", "skipped"))
+    status = serializers.ChoiceField(
+        choices=("passed", "failed", "skipped", "pass", "warn", "block")
+    )
     detail = serializers.CharField(allow_blank=True)
     missing = serializers.ListField(child=serializers.CharField())
     fix = serializers.CharField(allow_null=True)
+    reason_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal"),
+        required=False,
+        allow_null=True,
+    )
+    evidence = HarnessPreflightEvidenceSerializer(many=True, required=False)
 
 
 class HarnessPreflightCredentialsSerializer(serializers.Serializer):
@@ -1761,6 +1788,8 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     rejected = serializers.ListField(child=serializers.CharField())
     credential_files = serializers.ListField(child=serializers.CharField())
     agent_definition_id = serializers.CharField(required=False)
+    elapsed_ms = serializers.IntegerField(required=False, min_value=0)
+    source = HarnessPreflightSourceSerializer(required=False, allow_null=True)
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
