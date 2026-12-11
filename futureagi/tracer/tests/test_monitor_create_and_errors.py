@@ -40,7 +40,7 @@ def test_create_derived_metric_monitor_and_generic_500_on_unexpected_error(
         "name": f"LLM Latency Alert {uuid.uuid4().hex[:6]}",
         "project": str(project.id),
         "metric_type": MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value,
-        "alert_frequency": "hourly",
+        "alert_frequency": 60,
         "threshold_type": "static",
         "threshold_operator": "greater_than",
         "warning_threshold_value": 1.5,

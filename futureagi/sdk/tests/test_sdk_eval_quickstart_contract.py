@@ -45,7 +45,7 @@ def test_sdk_quickstart_sync_is_json_and_rouge_score(
             "eval_type_id": "IsJson",
             "function_eval": True,
             "required_keys": ["text"],
-            "output": "boolean",
+            "output": "Pass/Fail",
         },
     )
     rouge_tpl = EvalTemplate.objects.create(
@@ -75,7 +75,7 @@ def test_sdk_quickstart_sync_is_json_and_rouge_score(
     assert resp_json.status_code == 200, resp_json.content
     entry_json = resp_json.json()["result"][0]["evaluations"][0]
     assert entry_json["name"] == is_json_tpl.name
-    assert str(entry_json["output"]).lower() in {"true", "pass", "1", "1.0"}
+    assert str(entry_json["output"]).lower() in {"true", "pass", "passed", "1", "1.0"}
 
     resp_rouge = api_client.post(
         NEW_EVAL_URL,
@@ -107,7 +107,7 @@ def test_sdk_quickstart_async_submit_and_poll(
             "eval_type_id": "IsJson",
             "function_eval": True,
             "required_keys": ["text"],
-            "output": "boolean",
+            "output": "Pass/Fail",
         },
     )
     headers = _auth_headers(organization, workspace)
@@ -150,4 +150,10 @@ def test_sdk_quickstart_async_submit_and_poll(
     poll_body = poll.json()["result"]
     assert poll_body["eval_status"] == StatusChoices.COMPLETED
     assert poll_body["result"]["name"] == tpl.name
-    assert str(poll_body["result"]["value"]).lower() in {"true", "pass", "1", "1.0"}
+    assert str(poll_body["result"]["value"]).lower() in {
+        "true",
+        "pass",
+        "passed",
+        "1",
+        "1.0",
+    }
