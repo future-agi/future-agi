@@ -284,10 +284,13 @@ _RUN4_RECEIPT = {
 }
 
 
-def _proofs_on_the_run_s_versions(monkeypatch, proofs):
+def _proofs_on_the_run_s_versions(monkeypatch, proofs, *, calls_seen=True):
     from types import SimpleNamespace
 
     from simulate.services import hosted_harness_ingestion as ingestion
+
+    # Whether the pair's readiness says a run sees the agent's tool calls (read from the database otherwise).
+    monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: calls_seen)
 
     rows = SimpleNamespace(
         values_list=lambda *a, **k: SimpleNamespace(first=lambda: proofs)
@@ -490,7 +493,7 @@ def test_an_excused_check_is_graded_from_the_run_only_when_it_reads_the_agent_s_
     assert receipt_outcome_status(graded_receipt(_RUN4_RECEIPT, found)) == failed
 
 
-def test_epoch_still_reads_every_excused_check_whatever_it_reads(monkeypatch):
+def test_epoch_reads_the_same_unverified_checks_as_the_run(monkeypatch):
     from simulate.services.hosted_harness_ingestion import (
         unverified_checks,
         unverified_checks_for_run,
@@ -501,12 +504,25 @@ def test_epoch_still_reads_every_excused_check_whatever_it_reads(monkeypatch):
     proof = {**_RUN4_PROOF, "evidence": {"crm_deal_lookup": ["tool_calls"]}}
     job = _proofs_on_the_run_s_versions(monkeypatch, {key: proof})
 
-    # A run grades the calls-only check; Epoch's readers keep the proof's whole list, as its stored results have it.
+    # The run grades the calls-only check, and Epoch's readers agree with it.
     assert unverified_checks(job, key) == ["crm_discount_applied"]
-    assert unverified_checks_for_run(job, [key]) == {key: _RUN4_PROOF["excused"]}
+    assert unverified_checks_for_run(job, [key]) == {key: ["crm_discount_applied"]}
     assert unverified_checks_for_versions(
         job.suite_version_id, job.environment_version_id, [key]
-    ) == {key: _RUN4_PROOF["excused"]}
+    ) == {key: ["crm_discount_applied"]}
+
+
+def test_a_calls_only_check_stays_unverified_when_the_run_cannot_see_the_calls(
+    monkeypatch,
+):
+    from simulate.services.hosted_harness_ingestion import unverified_checks
+
+    key = _RUN4_RECEIPT["scenario_key"]
+    proof = {**_RUN4_PROOF, "evidence": {"crm_deal_lookup": ["tool_calls"]}}
+    # The pair's readiness says the agent does not give the harness its tool calls.
+    job = _proofs_on_the_run_s_versions(monkeypatch, {key: proof}, calls_seen=False)
+
+    assert unverified_checks(job, key) == _RUN4_PROOF["excused"]
 
 
 def test_an_unverified_check_that_held_never_passes_the_trial(monkeypatch):
