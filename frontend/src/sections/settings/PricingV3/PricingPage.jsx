@@ -52,7 +52,6 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { canonicalEntries } from "src/utils/utils";
-import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -1214,42 +1213,24 @@ export default function PricingPage() {
       >
         <DialogContent sx={{ px: 0 }}>
           {addonDialog.action === "add" && (
-            <>
-              <AddonSpendLimitWarning
-                hardCapUsd={
-                  data?.hard_cap_usd ?? data?.billing_settings?.hard_cap_usd
-                }
-                currentFixedFeesUsd={
-                  Number(data?.plan_minimum_usd || 0) +
-                  Number(data?.addon_fee_usd || currentAddon?.platform_fee_monthly || 0)
-                }
-                addonMonthlyUsd={Number(dialogAddon?.platform_fee_monthly || 0)}
-                onRaiseLimit={(suggestedLimit) => {
-                  closeDialog();
-                  window.location.assign(
-                    `/dashboard/settings/billing?suggested_hard_cap=${suggestedLimit}`,
-                  );
-                }}
-              />
-              <Box
-                sx={{
-                  borderRadius: "4px",
-                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                  border: (theme) =>
-                    `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                  p: 1,
-                  my: 2,
-                }}
+            <Box
+              sx={{
+                borderRadius: "4px",
+                bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                border: (theme) =>
+                  `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
+                p: 1,
+                my: 2,
+              }}
+            >
+              <Typography
+                typography="s2_1"
+                color="text.secondary"
+                fontWeight={"500"}
               >
-                <Typography
-                  typography="s2_1"
-                  color="text.secondary"
-                  fontWeight={"500"}
-                >
-                  The balance amount will be adjusted in your next billing cycle
-                </Typography>
-              </Box>
-            </>
+                The balance amount will be adjusted in your next billing cycle
+              </Typography>
+            </Box>
           )}
           {addonDialog.action === "remove" && (
             <Box

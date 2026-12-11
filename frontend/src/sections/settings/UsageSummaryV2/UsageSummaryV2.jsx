@@ -783,6 +783,18 @@ export default function UsageSummaryV2() {
     );
   }
 
+  const addonFeesUsd =
+    typeof overview?.addon_fees_usd === "number"
+      ? overview.addon_fees_usd
+      : typeof overview?.addon_fee_usd === "number"
+        ? overview.addon_fee_usd
+        : 0;
+  const planAndAddonFeeTotal = Number(
+    overview?.platform_fee ?? addonFeesUsd ?? 0,
+  );
+  const showPlanAndAddonFeesRow =
+    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+
   return (
     <Box>
       {/* Pending add-on cancellation notice */}
@@ -888,18 +900,17 @@ export default function UsageSummaryV2() {
               Includes {fCurrency(overview.platform_fee)} platform fee
             </Typography>
           )}
-          {typeof overview?.addon_fee_usd === "number" &&
-            overview.addon_fee_usd > 0 && (
-              <Typography
-                variant="caption"
-                color="text.disabled"
-                display="block"
-                mt={0.25}
-                data-testid="usage-addon-fee"
-              >
-                Includes {fCurrency(overview.addon_fee_usd)} add-on fees
-              </Typography>
-            )}
+          {addonFeesUsd > 0 && (
+            <Typography
+              variant="caption"
+              color="text.disabled"
+              display="block"
+              mt={0.25}
+              data-testid="usage-addon-fee"
+            >
+              Includes {fCurrency(addonFeesUsd)} add-on fees
+            </Typography>
+          )}
         </Box>
       </Stack>
 
@@ -1007,6 +1018,62 @@ export default function UsageSummaryV2() {
             periodMonthCount={periodMonthCount}
           />
         ))}
+        {showPlanAndAddonFeesRow && (
+          <Section
+            variant="panel"
+            sx={{ p: 2.5 }}
+            data-testid="usage-plan-and-addon-fees-row"
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={2}
+            >
+              <Box>
+                <Typography variant="subtitle1" fontWeight={600}>
+                  Plan &amp; add-on fees
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {[
+                    overview?.plan_minimum_usd > 0
+                      ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
+                          overview?.plan_minimum_prorated ? " (prorated)" : ""
+                        }`
+                      : null,
+                    addonFeesUsd > 0
+                      ? Array.isArray(overview?.addons) &&
+                        overview.addons.length > 0
+                        ? overview.addons
+                            .map(
+                              (a) =>
+                                `${a.display_name || a.key} (${fCurrency(
+                                  a.monthly_usd,
+                                )})`,
+                            )
+                            .join(" · ")
+                        : `Add-ons ${fCurrency(addonFeesUsd)}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Recurring plan and add-on charges"}
+                </Typography>
+              </Box>
+              <Stack alignItems="flex-end" sx={{ textAlign: "right" }}>
+                <Typography
+                  variant="h6"
+                  fontWeight={600}
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {fCurrency(planAndAddonFeeTotal)}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {getPeriodCaption(timeRange)}
+                </Typography>
+              </Stack>
+            </Stack>
+          </Section>
+        )}
       </Stack>
 
       {/* Empty state */}

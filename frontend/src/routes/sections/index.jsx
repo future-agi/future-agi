@@ -70,6 +70,10 @@ export default function Router() {
         path: "/sos",
         element: <SOSLoginPage />,
       },
+      {
+        path: "/setup-org",
+        element: <Navigate to={paths.auth.jwt.setup_org} replace />,
+      },
 
       // MCP OAuth consent (standalone, no dashboard layout, requires auth)
       {
