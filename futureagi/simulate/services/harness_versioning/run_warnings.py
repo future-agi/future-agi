@@ -154,9 +154,11 @@ def _reached(proof: object) -> bool:
 def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:
     """What the pinned agent version's credentials lack, by name; no value is read
     except to learn whether its set can be decrypted at all."""
+    from simulate.credential_validation import choice_label
     from simulate.serializers.harness_job import CONNECTOR_ALIASES
     from simulate.services.harness_agent_versions import (
         credential_set_readable,
+        missing_required_choices,
         own_credential_set,
         version_credential_names,
     )
@@ -174,6 +176,14 @@ def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, 
                     "agent",
                 )
             )
+    for choice in missing_required_choices(runtime):
+        warnings.append(
+            _warning(
+                "variable_missing",
+                f"This agent version has no value for {choice_label(choice)}",
+                "agent",
+            )
+        )
     if not own_credential_set(runtime):
         return warnings
     agent_payload = runtime.agent_payload or {}

@@ -4,6 +4,7 @@
 // stop hardcoding these literals.
 export const HARNESS_STAGE = {
   QUEUED: "queued",
+  AWAITING_USER_INPUT: "awaiting_user_input",
   RUNNING: "running",
   FINALIZING: "finalizing",
   CLEANING_UP: "cleaning_up",

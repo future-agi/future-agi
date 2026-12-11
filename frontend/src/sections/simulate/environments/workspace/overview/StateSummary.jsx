@@ -10,11 +10,12 @@ export default function StateSummary({ env, envState, counts, onGo }) {
   const runCount = counts?.runs ?? (envState?.runs || []).length;
   const ruleCount = counts?.hardRules ?? (env?.rules?.length || 0);
 
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const items = [
     {
       id: "scenarios",
       value: scenarioCount,
-      word: "scenario",
+      word: isBenchmark ? "task" : "scenario",
       to: "scenarios",
       note: unsavedNote(counts?.unsavedScenarios),
     },

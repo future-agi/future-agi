@@ -147,6 +147,7 @@ export default function WorkspacePanels({
     env?.versioning?.enabled || env?.upstreamUpdate?.available,
   );
   // Alignment exists only on a composition: a released environment bound to the agent.
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const tabs = WORKSPACE_TABS.filter(
     (t) =>
       (t.id !== "runs" || showRuns) &&
@@ -156,6 +157,8 @@ export default function WorkspacePanels({
       (t.id !== "composition" || Boolean(env?.composition)) &&
       // Settings opens in a drawer from the gear, never as the page body.
       t.id !== "settings",
+  ).map((t) =>
+    isBenchmark && t.id === "scenarios" ? { ...t, label: "Tasks" } : t,
   );
 
   // Default landing is the Overview, which is also the first tab in the rail.
@@ -173,6 +176,7 @@ export default function WorkspacePanels({
   // The rail's groups, each with the views it can show right now.
   const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
     ...g,
+    label: isBenchmark && g.id === "scenarios" ? "Tasks" : g.label,
     kids: g.children.map((id) => tabs.find((t) => t.id === id)).filter(Boolean),
   })).filter((g) => g.kids.length);
   const activeGroup =
@@ -221,7 +225,8 @@ export default function WorkspacePanels({
   const buildLock =
     env?.buildStatus === BUILD_STATUS.BUILDING
       ? WORKSPACE_COPY.buildLock.building
-      : env?.buildStatus === BUILD_STATUS.FAILED
+      : env?.buildStatus === BUILD_STATUS.FAILED ||
+          env?.buildStatus === BUILD_STATUS.NEEDS_INPUT
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 
@@ -569,6 +574,7 @@ WorkspacePanels.propTypes = {
     upstreamUpdate: PropTypes.shape({ available: PropTypes.bool }),
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
+    benchmarkRelease: PropTypes.object,
   }).isRequired,
   envState: PropTypes.shape({
     agent: PropTypes.shape({ name: PropTypes.string }),
