@@ -507,7 +507,10 @@ def _ensure_workflows_registered() -> None:
     # This workflow dispatches the released SDK to the simulation-runner worker
     # (plan §9); it runs on `simulation_runner`, not the native call queues.
     try:
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_POLL,
+        )
         from simulate.temporal.workflows.agent_fix_issue_workflow import (
             AgentFixIssueWorkflow,
         )
@@ -524,6 +527,9 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
             HostedHarnessGatewayWorkflow,
         )
+        from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
+            SweepOrphanRemoteBrowserSessionsWorkflow,
+        )
         from simulate.temporal.workflows.simulation_runner_workflow import (
             SimulationRunnerWorkflow,
         )
@@ -538,7 +544,16 @@ def _ensure_workflows_registered() -> None:
                 AgentFixIssueWorkflow,
                 AgentVersionWorkflow,
                 EvidenceReproduceWorkflow,
+                SweepOrphanRemoteBrowserSessionsWorkflow,
             ],
+        )
+        register_for_queues(
+            queues=["default"],
+            workflows=[SweepOrphanRemoteBrowserSessionsWorkflow],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            workflows=[HostedHarnessGatewayWorkflow],
         )
     except ImportError as e:
         from tfc.logging.temporal import get_logger
@@ -871,35 +886,62 @@ def _ensure_activities_registered() -> None:
             finalize_hosted_execution,
             run_hosted_sdk_job,
         )
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.activities.remote_browser_sweeper import (
+            sweep_orphan_remote_browser_sessions,
+        )
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_LAUNCH,
+            QUEUE_RUNNER_POLL,
+        )
 
+        hosted_runner_activities: list[Callable] = [
+            build_runner_job,
+            run_hosted_sdk_job,
+            finalize_hosted_execution,
+            launch_hosted_harness_job,
+            record_hosted_harness_launch_failure,
+            poll_hosted_harness_attempt,
+            cancel_hosted_harness_attempt,
+            advance_agent_fix_variations,
+            advance_agent_fix_issue,
+            advance_agent_fix_verify,
+            prepare_agent_fix_recheck,
+            launch_agent_fix_sandbox,
+            watch_agent_fix_engine,
+            release_agent_fix_sandbox,
+            close_agent_fix_run,
+            supersede_agent_versions,
+            snapshot_agent_version,
+            read_agent_version,
+            check_agent_version,
+            fail_agent_version,
+            advance_evidence_reproduce,
+            sweep_orphan_remote_browser_sessions,
+        ]
         register_for_queues(
             queues=[QUEUE_RUNNER],
+            activities=hosted_runner_activities,
+        )
+        register_for_queues(
+            queues=["default"],
+            activities=[sweep_orphan_remote_browser_sessions],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_LAUNCH],
+            activities=[launch_hosted_harness_job],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
             activities=[
-                build_runner_job,
-                run_hosted_sdk_job,
-                finalize_hosted_execution,
-                launch_hosted_harness_job,
-                record_hosted_harness_launch_failure,
                 poll_hosted_harness_attempt,
                 cancel_hosted_harness_attempt,
-                advance_agent_fix_variations,
-                advance_agent_fix_issue,
-                advance_agent_fix_verify,
-                prepare_agent_fix_recheck,
-                launch_agent_fix_sandbox,
-                watch_agent_fix_engine,
-                release_agent_fix_sandbox,
-                close_agent_fix_run,
-                supersede_agent_versions,
-                snapshot_agent_version,
-                read_agent_version,
-                check_agent_version,
-                fail_agent_version,
-                advance_evidence_reproduce,
+                record_hosted_harness_launch_failure,
             ],
         )
-        log.info("registered_hosted_runner_activities", count=19)
+        log.info(
+            "registered_hosted_runner_activities", count=len(hosted_runner_activities)
+        )
     except ImportError as e:
         log.warning("could_not_load_hosted_runner_activities", error=str(e))
 
