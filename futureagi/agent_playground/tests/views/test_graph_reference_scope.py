@@ -2176,9 +2176,7 @@ class TestMaskedPortsAcrossRoutes:
         or downstream node payloads, whether or not a live replacement execution
         exists for the same node."""
         usable = _scope_version(graph, user, "Usable Wrapper")
-        unusable_graph = _scope_version(
-            graph, user, "Restricted Inner", organization=other_org
-        )
+        unusable_graph = other_org["draft"]
         masked, masked_ports = _custom_node(
             unusable_graph,
             dynamic_node_template,
