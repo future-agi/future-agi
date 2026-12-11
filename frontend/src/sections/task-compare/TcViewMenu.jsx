@@ -120,14 +120,14 @@ export default function TcViewMenu({
         id: "tc.view.options",
         label: "View options…",
         keywords: ["view", "display", "level", "align", "wrap", "prompts"],
-        icon: "mdi:tune-variant",
+        icon: "solar:tuning-2-linear",
         run: () => setOpen(true),
       },
       {
         id: "tc.view.reset",
         label: "Reset view",
         keywords: ["default", "restore", "view"],
-        icon: "mdi:restore",
+        icon: "solar:restart-linear",
         run: onReset,
         when: () => modified,
       },
@@ -135,7 +135,7 @@ export default function TcViewMenu({
         id: `tc.view.level.${v}`,
         label: `Level: ${text}`,
         keywords: ["level", "detail", "steps", "calls"],
-        icon: "mdi:format-list-bulleted",
+        icon: "solar:list-linear",
         run: () => onChange({ level: v }),
         when: () => view.level !== v,
       })),
@@ -237,7 +237,7 @@ export default function TcViewMenu({
               flexShrink: 0,
             }}
           >
-            <Iconify icon="mdi:tune-variant" width={18} />
+            <Iconify icon="solar:tuning-2-linear" width={18} />
             {modified ? (
               <Box sx={{ position: "absolute", top: 3, right: 3 }}>{dot}</Box>
             ) : null}
@@ -251,8 +251,8 @@ export default function TcViewMenu({
             aria-haspopup="dialog"
             aria-expanded={open}
             onClick={() => setOpen(true)}
-            startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
-            endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+            startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             sx={{
               typography: "s2",
               color: "text.secondary",
@@ -338,7 +338,7 @@ export default function TcViewMenu({
               size="small"
               disabled={!modified}
               onClick={() => onReset()}
-              startIcon={<Iconify icon="mdi:restore" width={16} />}
+              startIcon={<Iconify icon="solar:restart-linear" width={16} />}
               sx={{ typography: "s2" }}
             >
               Reset view

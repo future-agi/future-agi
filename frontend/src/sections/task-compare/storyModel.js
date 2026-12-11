@@ -343,26 +343,32 @@ export function storyRows({ rows = [], lanes = [], firstWrong = null } = {}) {
 }
 
 /**
- * Checks as sentences: `✓ Refund issued once` · `✕ Order found — lookup_order
- * returned 404 for "8830"` · `– Refund amount: not checked`.
+ * Checks as structured status rows with DS Solar icon names and plain labels.
  */
 export function checkSentences(checks, rowChecks = []) {
   const nameOf = (k) => rowChecks.find((c) => c.key === k)?.name ?? k;
   return (checks ?? []).map((c) => {
     const name = nameOf(c.key);
     if (c.passed === true)
-      return { key: c.key, tone: "pass", text: `✓ ${name}` };
+      return {
+        key: c.key,
+        tone: "pass",
+        icon: "solar:check-circle-bold",
+        text: name,
+      };
     if (c.passed === false)
       return {
         key: c.key,
         tone: "fail",
-        text: `✕ ${name}${c.evidence ? ` — ${c.evidence}` : ""}`,
+        icon: "solar:close-circle-bold",
+        text: `${name}${c.evidence ? ` — ${c.evidence}` : ""}`,
         stepN: c.cause_step_n ?? null,
       };
     return {
       key: c.key,
       tone: "none",
-      text: `– ${name}: not checked`,
+      icon: "solar:minus-circle-linear",
+      text: `${name}: not checked`,
       tooltip: "Not reached: an earlier check failed.",
     };
   });

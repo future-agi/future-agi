@@ -103,7 +103,7 @@ export default function VerdictBar({
           aria-haspopup="menu"
           aria-expanded={Boolean(rateAnchor)}
           data-testid="tc-rate"
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{
             minWidth: 0,
             px: 1,
@@ -174,8 +174,8 @@ export default function VerdictBar({
                 <Iconify
                   icon={
                     current.reason
-                      ? "mdi:comment-check-outline"
-                      : "mdi:comment-question-outline"
+                      ? "solar:chat-round-check-linear"
+                      : "solar:chat-line-linear"
                   }
                   width={14}
                 />
@@ -250,7 +250,7 @@ export default function VerdictBar({
           <Button
             size="small"
             onClick={onReveal}
-            startIcon={<Iconify icon="mdi:eye-outline" width={14} />}
+            startIcon={<Iconify icon="solar:eye-linear" width={14} />}
             sx={{ flexShrink: 0 }}
           >
             Reveal

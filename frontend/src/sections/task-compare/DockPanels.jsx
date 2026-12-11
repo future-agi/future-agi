@@ -445,7 +445,7 @@ export function NotesPanel({
                       aria-label="Delete note"
                       sx={{ p: 0.25 }}
                     >
-                      <Iconify icon="mdi:trash-can-outline" width={15} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={15} />
                     </IconButton>
                   </CustomTooltip>
                 ) : null}

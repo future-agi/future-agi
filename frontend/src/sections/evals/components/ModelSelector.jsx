@@ -1743,7 +1743,7 @@ const ModelSelector = ({
                   onClick={() => {
                     setPlusAnchor(null);
                     setPlusSubmenu(null);
-                    navigate(paths.dashboard.settings.falconAIConnectors);
+                    navigate(paths.dashboard.gateway.connectors);
                   }}
                   sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
                 >

@@ -78,7 +78,11 @@ export default function BottomDock({
             onClick={onViewed}
             startIcon={
               <Iconify
-                icon={viewed ? "mdi:check-circle" : "mdi:check-circle-outline"}
+                icon={
+                  viewed
+                    ? "solar:check-circle-bold"
+                    : "solar:check-circle-linear"
+                }
                 width={16}
               />
             }
@@ -98,7 +102,7 @@ export default function BottomDock({
             onClick={() => onNotes(!notesOpen)}
             aria-haspopup="dialog"
             aria-expanded={notesOpen}
-            startIcon={<Iconify icon="mdi:comment-text-outline" width={16} />}
+            startIcon={<Iconify icon="solar:chat-line-linear" width={16} />}
             sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 1 }}
           >
             {`Notes${notesCount ? ` (${notesCount})` : ""}`}

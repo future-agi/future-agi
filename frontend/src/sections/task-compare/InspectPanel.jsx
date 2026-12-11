@@ -75,7 +75,7 @@ export function InspectStrip({ tabs, tab, onTab, onOpen, aside }) {
             }}
           >
             Inspect
-            <Iconify icon="mdi:chevron-up" width={16} />
+            <Iconify icon="solar:alt-arrow-up-linear" width={16} />
           </Box>
         </KeyHintTooltip>
         <Typography
@@ -179,7 +179,7 @@ export function InspectStrip({ tabs, tab, onTab, onOpen, aside }) {
             onClick={() => onTab(null)}
             sx={{ p: 0.25, flexShrink: 0 }}
           >
-            <Iconify icon="mdi:chevron-down" width={18} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={18} />
           </IconButton>
         </KeyHintTooltip>
       ) : null}

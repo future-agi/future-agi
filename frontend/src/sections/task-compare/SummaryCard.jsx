@@ -8,10 +8,10 @@ import KeyHintTooltip from "src/sections/common/ux/KeyHintTooltip";
 const STORY_TARGET = { minHeight: 44, minWidth: 44 };
 
 const TONE_ICON = {
-  pass: ["mdi:check-circle", "success.main"],
-  fail: ["mdi:close-circle", "error.main"],
-  mixed: ["mdi:circle-half-full", "warning.main"],
-  none: ["mdi:minus-circle-outline", "text.secondary"],
+  pass: ["solar:check-circle-bold", "success.main"],
+  fail: ["solar:close-circle-bold", "error.main"],
+  mixed: ["solar:danger-circle-linear", "warning.main"],
+  none: ["solar:minus-circle-linear", "text.secondary"],
 };
 /**
  * The 10-second answer (IT-R2 G4 P8): ONE sentence above the steps — who
@@ -70,7 +70,7 @@ export default function SummaryCard({
     );
   const [icon, color] = allPass
     ? TONE_ICON.pass
-    : ["mdi:flag-checkered", "text.secondary"];
+    : ["solar:flag-linear", "text.secondary"];
   if (phone) {
     const fullText = { minWidth: 0, overflowWrap: "anywhere" };
     return (
@@ -257,7 +257,7 @@ export default function SummaryCard({
               aria-label="Rewrite with Falcon"
               sx={{ flexShrink: 0, color: "text.secondary", p: 0.25 }}
             >
-              <Iconify icon="mdi:creation" width={16} />
+              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
             </IconButton>
           </CustomTooltip>
         ) : null}
