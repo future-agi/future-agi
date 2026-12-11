@@ -877,6 +877,63 @@ describe("one-time values and personal text in error-report URLs", () => {
     expect(scrubSamlSpan(other)).toEqual(other);
   });
 
+  // Web vital and interaction spans name their page in `transaction`, in
+  // data or in attributes.
+  const transactionRows = ["data", "attributes"].flatMap((field) =>
+    ["ui.interaction.click", "ui.webvital.lcp"].flatMap((op) => [
+      [field, op, `/shared/${code}`, "/shared/:token"],
+      [
+        field,
+        op,
+        `/auth/jwt/verify/${uid}/${code}`,
+        "/auth/jwt/verify/:uid/:token",
+      ],
+    ]),
+  );
+
+  it.each(transactionRows)(
+    "cleans %s.transaction of a %s span: %s",
+    (field, op, page, clean) => {
+      const span = { op, [field]: { transaction: page } };
+      expect(scrubSamlSpan(span)).toEqual({
+        op,
+        [field]: { transaction: clean },
+      });
+      const event = scrubSamlTelemetryEvent({ spans: [span] });
+      expect(JSON.stringify(event)).not.toContain(code);
+    },
+  );
+
+  // A capability or one-time name in a URL encoded twice inside another
+  // URL's parameter, or deeper, is removed there.
+  it.each([
+    [
+      `/x?next=%252Fdashboard%253Fsso_token%253D${code}`,
+      "/x?next=%252Fdashboard",
+    ],
+    [
+      `/x?next=%252Fdashboard%253Fkeep%253D1%2526X-Amz-Signature%253D${code}`,
+      "/x?next=%252Fdashboard%253Fkeep%253D1",
+    ],
+    [
+      `https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsaml_code%253D${code}`,
+      "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+    ],
+    // A returnTo inside a returnTo.
+    [
+      `/x?next=%2Fauth%2Fjwt%2Flogin%3FreturnTo%3D%25252Fdashboard%25253Fid_token%25253D${code}`,
+      "/x?next=%2Fauth%2Fjwt%2Flogin%3FreturnTo%3D%25252Fdashboard",
+    ],
+    // Error text with one is replaced whole.
+    [
+      `Cannot navigate to /x?next=%252Fdashboard%253Fsso_token%253D${code}`,
+      FILTERED,
+    ],
+  ])("removes a twice-encoded nested name: %s", (input, expected) => {
+    expectScrubbed(input, expected);
+    expect(scrubProtocolUrl(input)).not.toContain(code);
+  });
+
   it.each([
     [
       `/auth/jwt/invitation/accept/${uid}/${code}`,
@@ -1168,13 +1225,41 @@ describe("one-time values and personal text in error-report URLs", () => {
       contexts: {
         trace: { "url.full": `https://app.invalid/shared/${code}` },
       },
+      request: {
+        url: `https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsso_token%253D${code}`,
+      },
+      spans: [
+        {
+          op: "ui.interaction.click",
+          data: { transaction: `/shared/${code}` },
+        },
+        {
+          op: "ui.webvital.lcp",
+          attributes: { transaction: `/auth/jwt/verify/${uid}/${code}` },
+        },
+        {
+          op: "http.client",
+          data: {
+            url: `https://api.invalid/v1/export/?next=%252Fdownload%253FX-Amz-Signature%253D${code}`,
+          },
+        },
+      ],
     };
-    const text = JSON.stringify(scrubSamlTelemetryEvent(event));
+    const safe = scrubSamlTelemetryEvent(event);
+    const text = JSON.stringify(safe);
     for (const value of [code, uid, "Jane", "name:pw"]) {
       expect(text).not.toContain(value);
     }
     expect(text).toContain("/shared/:token");
     expect(text).toContain("/auth/jwt/verify/:uid/:token");
+    expect(safe.request.url).toBe(
+      "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+    );
+    expect(safe.spans.map((span) => span.data ?? span.attributes)).toEqual([
+      { transaction: "/shared/:token" },
+      { transaction: "/auth/jwt/verify/:uid/:token" },
+      { url: "https://api.invalid/v1/export/?next=%252Fdownload" },
+    ]);
   });
 
   it("reads long inputs in one pass", () => {

@@ -225,11 +225,13 @@ const pageKeys = (pathname, callback) =>
     ...(callback ? SSO_CALLBACK_PARAMS : []),
   ]);
 
-// `url` (a URL or path) without its page's own names (pageKeys) in the
+// `url` (a URL or path) without its page's own names (pageKeys) and the
+// names removed on every page (CAPABILITY_KEYS and isOneTimeKey) in the
 // query, without a fragment that holds one, and with each URL in a
-// parameter value (nestedUrl, such as a sign-in returnTo) cleaned the same
-// way, down to MAX_DEPTH levels as analytics-url.js cleans them; a URL
-// value deeper than that is removed. `url` itself when nothing changes.
+// parameter value (nestedUrl, such as a sign-in returnTo, also when encoded
+// twice) cleaned the same way, down to MAX_DEPTH levels as analytics-url.js
+// cleans them; a URL value deeper than that is removed. `url` itself when
+// nothing changes.
 function withoutPageParams(url, depth) {
   let parsed;
   try {
@@ -245,12 +247,15 @@ function withoutPageParams(url, depth) {
     callback = true;
   }
   const names = pageKeys(parsed.pathname, callback);
-  const isPageKey = (name) => names.has(name.toLowerCase());
+  const isRemoved = (name) =>
+    names.has(name.toLowerCase()) ||
+    CAPABILITY_KEYS.has(name.toLowerCase()) ||
+    isOneTimeKey(name);
   const kept = new URLSearchParams();
   let changed = false;
   for (const [name, value] of parsed.searchParams) {
     const nested = nestedUrl(value);
-    if (isPageKey(name) || (nested && depth >= MAX_DEPTH)) {
+    if (isRemoved(name) || (nested && depth >= MAX_DEPTH)) {
       changed = true;
       continue;
     }
@@ -266,7 +271,7 @@ function withoutPageParams(url, depth) {
     );
   }
   const fragment = new URLSearchParams(parsed.hash.slice(1));
-  if (Array.from(fragment.keys()).some(isPageKey)) {
+  if (Array.from(fragment.keys()).some(isRemoved)) {
     parsed.hash = "";
     changed = true;
   }
@@ -277,8 +282,8 @@ function withoutPageParams(url, depth) {
     : parsed.pathname + parsed.search + parsed.hash;
 }
 
-// A URL field without its page's own names (withoutPageParams). In error
-// text, a URL with one replaces the whole text, as callback names do.
+// A URL field without the names withoutPageParams removes. In error text, a
+// URL with one replaces the whole text, as callback names do.
 function scrubPageParams(value) {
   const match = value.match(URL_VALUE);
   if (!match) {
@@ -545,6 +550,14 @@ export function scrubSamlBreadcrumb(breadcrumb) {
   return { ...breadcrumb, data: urlsIn(breadcrumb.data) };
 }
 
+// A span's data or attributes: its URL fields, and `transaction`, where web
+// vital and interaction spans name their page.
+function spanFields(fields) {
+  const result = urlsIn(fields);
+  if (typeof result?.transaction !== "string") return result;
+  return { ...result, transaction: scrubProtocolUrl(result.transaction) };
+}
+
 export function scrubSamlSpan(span) {
   if (!span || typeof span !== "object") return span;
   return {
@@ -552,8 +565,8 @@ export function scrubSamlSpan(span) {
     ...(typeof span.description === "string"
       ? { description: scrubProtocolUrl(span.description) }
       : {}),
-    ...(span.data ? { data: urlsIn(span.data) } : {}),
-    ...(span.attributes ? { attributes: urlsIn(span.attributes) } : {}),
+    ...(span.data ? { data: spanFields(span.data) } : {}),
+    ...(span.attributes ? { attributes: spanFields(span.attributes) } : {}),
   };
 }
 

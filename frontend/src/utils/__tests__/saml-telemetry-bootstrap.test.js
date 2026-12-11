@@ -141,6 +141,61 @@ describe("Sentry callback URL configuration", () => {
     });
   });
 
+  it("leaves span page codes and twice-encoded names out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSendSpan({
+        op: "ui.interaction.click",
+        data: { transaction: "/shared/example" },
+      }),
+    ).toEqual({
+      op: "ui.interaction.click",
+      data: { transaction: "/shared/:token" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "ui.webvital.lcp",
+        attributes: { transaction: "/auth/jwt/verify/id/example" },
+      }),
+    ).toEqual({
+      op: "ui.webvital.lcp",
+      attributes: { transaction: "/auth/jwt/verify/:uid/:token" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "http.client",
+        data: {
+          url: "https://api.invalid/v1/?next=%252Fdownload%253FX-Amz-Signature%253Dexample",
+        },
+      }),
+    ).toEqual({
+      op: "http.client",
+      data: { url: "https://api.invalid/v1/?next=%252Fdownload" },
+    });
+    expect(
+      options.beforeSend({
+        request: {
+          url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsso_token%253Dexample",
+        },
+      }),
+    ).toEqual({
+      request: {
+        url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+      },
+    });
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard",
+      spans: [
+        {
+          op: "ui.interaction.click",
+          data: { transaction: "/shared/example" },
+        },
+      ],
+    });
+    expect(transaction.spans[0].data.transaction).toBe("/shared/:token");
+  });
+
   it("leaves Replay registration to the post-paint effect", () => {
     expect(
       sentryOptions().integrations.find(
