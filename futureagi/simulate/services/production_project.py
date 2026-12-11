@@ -798,6 +798,30 @@ def apply_production_project_selection(
     return None
 
 
+def selection_writes_existing_agent(
+    agent_definition: AgentDefinition,
+    selection: ProductionProjectSelection,
+) -> bool:
+    """Whether ``apply_production_project_selection(existing_agent=True)`` would link
+    or reserve a project for this agent instead of keeping the one it has.
+
+    Follows that function's re-connect branches: on a live project, the same
+    ``production_project_id``, an explicit null or a bare ``reserve_project`` write
+    nothing.
+    """
+    if not selection.has_any:
+        return False
+    if _has_live_production_project(agent_definition):
+        if selection.project_id is not None:
+            return selection.project_id != agent_definition.production_project_id
+        return selection.project_name is not None
+    return (
+        selection.project_id is not None
+        or selection.project_name is not None
+        or selection.reserve_project
+    )
+
+
 def project_has_traces(project_id: uuid.UUID | str) -> bool | None:
     """Whether an Observe project has at least one trace in ClickHouse.
 

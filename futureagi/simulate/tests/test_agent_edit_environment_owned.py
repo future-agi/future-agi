@@ -1,17 +1,24 @@
 """An agent an environment made is changed only from that environment. The edit
-route, the operations update and the older version routes all refuse it, so none
-rewrites its provider row in place or moves its versions."""
+route, the operations update, the older version routes and a create that would
+change its production project all refuse it, so none rewrites its provider row in
+place, moves its versions or moves its production project. A re-connect that keeps
+its project still answers as connected."""
 
 import pytest
 from rest_framework import status
 
+from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.voice_binding import MARKER
+from simulate.views import agent_definition as agent_definition_views
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
+from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
 
 AGENTS = "/simulate/agent-definitions/"
+CREATE = f"{AGENTS}create/"
 OPERATIONS = "/simulate/api/agent-definition-operations/"
 KEY = "first-example-value"
 ROTATED = "rotated-example-key"
@@ -208,3 +215,139 @@ def test_an_agent_no_environment_made_is_still_edited_here(
     after_row, after_revision, key = _binding(version)
     assert (after_row, key) == (row, ROTATED)
     assert after_revision != revision
+
+
+def _observe_project(agent, name):
+    return Project.no_workspace_objects.create(
+        name=name,
+        organization=agent.organization,
+        workspace=agent.workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+def _linked_to(agent, project):
+    """Make ``project`` the agent's production project, with its poller on it."""
+    poller = ObservabilityProvider.objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=agent.organization,
+        workspace=agent.workspace,
+    )
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+        production_project=project, observability_provider=poller
+    )
+    return poller
+
+
+def _create_with(**project_fields):
+    """The Agents page create for the agent's assistant, with the given project
+    fields. No key, so the provider is not read."""
+    return {
+        "agent_name": "support",
+        "agent_type": "voice",
+        "provider": "vapi",
+        "assistant_id": "assistant-a",
+        "contact_number": "+12025550123",
+        "commit_message": "Connected again",
+        **project_fields,
+    }
+
+
+def _found_only_when_locked(monkeypatch):
+    # Only the locked lookup finds the agent, as when it is made between the two.
+    real = agent_definition_views.provider_agent
+
+    def locked_only(*args, lock=True, **kwargs):
+        return real(*args, lock=lock, **kwargs) if lock else None
+
+    monkeypatch.setattr(agent_definition_views, "provider_agent", locked_only)
+
+
+@pytest.mark.parametrize("found_late", [False, True])
+@pytest.mark.parametrize(
+    ("linked", "fields"),
+    [
+        (True, lambda first, second: {"production_project_id": str(second.id)}),
+        (True, lambda first, second: {"production_project_name": "renamed-project"}),
+        # With no live project, the default Agents page create would reserve one.
+        (False, lambda first, second: {"reserve_project": True}),
+        (False, lambda first, second: {"production_project_id": str(second.id)}),
+    ],
+    ids=["other-project", "new-name", "reserve-none-live", "link-none-live"],
+)
+def test_a_project_change_on_create_for_an_agent_an_environment_made_is_refused(
+    auth_client, agent, checked, monkeypatch, found_late, linked, fields
+):
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first) if linked else None
+    second = _observe_project(agent, "second-project")
+    if found_late:
+        _found_only_when_locked(monkeypatch)
+    before = _stored(agent, checked)
+    projects = Project.no_workspace_objects.count()
+
+    response = auth_client.post(
+        CREATE, _create_with(**fields(first, second)), format="json"
+    )
+
+    _assert_refused(response)
+    assert _stored(agent, checked) == before
+    assert Project.no_workspace_objects.count() == projects
+    if poller is not None:
+        poller.refresh_from_db()
+        assert poller.project_id == first.id
+
+
+@pytest.mark.parametrize("found_late", [False, True])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        lambda first: {"production_project_id": str(first.id)},
+        # What the Agents page connect form sends by default.
+        lambda first: {"reserve_project": True},
+        lambda first: {"production_project_id": None},
+    ],
+    ids=["same-project", "reserve-on-live", "explicit-null"],
+)
+def test_a_reconnect_keeping_the_project_still_connects_an_environment_agent(
+    auth_client, agent, checked, monkeypatch, found_late, fields
+):
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first)
+    if found_late:
+        _found_only_when_locked(monkeypatch)
+    before = _stored(agent, checked)
+    projects = Project.no_workspace_objects.count()
+
+    response = auth_client.post(CREATE, _create_with(**fields(first)), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert (body["exists"], body["agent"]["id"]) == (True, str(agent.id))
+    assert _stored(agent, checked) == before
+    assert Project.no_workspace_objects.count() == projects
+    poller.refresh_from_db()
+    assert poller.project_id == first.id
+
+
+def test_naming_a_project_on_create_still_links_an_agent_no_environment_made(
+    auth_client, agent, version
+):
+    _owned_by(version, "connected")
+    first = _observe_project(agent, "first-project")
+    poller = _linked_to(agent, first)
+    second = _observe_project(agent, "second-project")
+
+    response = auth_client.post(
+        CREATE, _create_with(production_project_id=str(second.id)), format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert (body["exists"], body["agent"]["id"]) == (True, str(agent.id))
+    agent.refresh_from_db()
+    poller.refresh_from_db()
+    assert (agent.production_project_id, poller.project_id) == (second.id, second.id)

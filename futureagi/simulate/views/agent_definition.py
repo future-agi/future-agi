@@ -95,6 +95,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
     lock_project_row,
+    selection_writes_existing_agent,
 )
 from simulate.services.provider_profile import (
     CONNECTOR_PROVIDERS,
@@ -159,6 +160,20 @@ def _conflict(exc: HostedHarnessError) -> Response:
         build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
         status=exc.status_code,
     )
+
+
+def _refuse_environment_owned(agent, selection) -> None:
+    # The environment that made this agent decides its production project; linking or
+    # reserving one here would also move its poller's project. A re-connect that keeps
+    # the project it has writes nothing, so it still answers as connected.
+    if selection_writes_existing_agent(agent, selection) and environment_owned(
+        agent.pk
+    ):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
 
 
 def _text(value) -> str:
@@ -560,6 +575,7 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
                         apply_production_project_selection(
                             agent_definition=found,
@@ -600,6 +616,7 @@ class CreateAgentDefinitionView(APIView):
                 if found is None:
                     agent, version = create(document)
                 elif project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     apply_production_project_selection(
                         agent_definition=found,
                         selection=project_selection,

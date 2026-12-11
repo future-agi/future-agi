@@ -492,6 +492,40 @@ def test_generate_scenario_refuses_an_agent_an_environment_made(
 
 
 @pytest.mark.django_db
+def test_generate_scenario_refuses_an_agent_an_environment_made_with_its_own_values(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    # Nothing would change, and it is still refused: the refusal does not wait for
+    # a change.
+    agent = _linked_agent(observe_project, workspace, owner="environment")
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    before = _stored(agent)
+    unchanged = {
+        **RENAMED,
+        "agent_name": agent.agent_name,
+        "agent_description": agent.description,
+        "agent_type": agent.agent_type,
+    }
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=unchanged,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(agent) == before
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.agent_definition_id is None
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("owner", [None, "connected"])
 def test_generate_scenario_still_updates_an_agent_no_environment_made(
     auth_client, observe_project, trace_session, workspace, monkeypatch, owner
