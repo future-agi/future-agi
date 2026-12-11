@@ -95,11 +95,10 @@ WRITERS = {
         "sets each chosen eval's slot pending to grade it again, under the "
         "calls' lock: run-new-evals and editing an eval with run set",
     ),
-    f"{_VIEWS}::CallExecutionRerunView.post": Filed(
-        KEEPS, "eval-only rerun of chosen calls: empties each call's slots"
-    ),
-    f"{_VIEWS}::TestExecutionRerunView._prepare_call_executions_for_rerun_bulk": Filed(
-        KEEPS, "eval-only rerun of whole runs: empties each call's slots"
+    "simulate/services/call_rerun.py::stage_eval_only_calls_locked": Filed(
+        KEEPS,
+        "eval-only rerun of chosen calls or whole runs: locks calls and empties "
+        "each call's platform slots while keeping replaced verdicts",
     ),
     # --- putting back ---------------------------------------------------------
     "simulate/services/call_rerun.py::restore_eval_only_rerun_state": Filed(

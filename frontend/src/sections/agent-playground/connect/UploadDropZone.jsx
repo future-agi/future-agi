@@ -4,7 +4,7 @@ import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useDropzone } from "react-dropzone";
 import { useAuthContext } from "src/auth/hooks";
-import { useStartScan } from "src/api/agents/agentConnect";
+import { useStartScan, useStopScan } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   prepareSourceFolder,
@@ -41,6 +41,7 @@ export default function UploadDropZone({
   const pickerRef = useRef(null);
   const zipRef = useRef(null);
   const startScan = useStartScan();
+  const stopScan = useStopScan();
   const [folder, setFolder] = useState(null);
   const [stage, setStage] = useState("idle");
   const [progress, setProgress] = useState(0);
@@ -81,6 +82,7 @@ export default function UploadDropZone({
       bytes: prepared.totalBytes,
     };
     movedOn.current = false;
+    stopScan(ready?.scanId);
     setReady(null);
     setFolder(summary);
     setProgress(0);
@@ -104,7 +106,10 @@ export default function UploadDropZone({
       { kind: "archive", archive_artifact_id: uploaded.source_id },
       {
         onSuccess: (data) => {
-          if (!mounted.current) return;
+          if (!mounted.current) {
+            stopScan(data.id);
+            return;
+          }
           setStage("idle");
           setFolder(null);
           const result = {
@@ -166,6 +171,7 @@ export default function UploadDropZone({
   };
   const dismissReady = (event) => {
     event.stopPropagation();
+    stopScan(ready?.scanId);
     setReady(null);
   };
 
