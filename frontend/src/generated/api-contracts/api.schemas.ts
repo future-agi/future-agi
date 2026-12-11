@@ -27301,6 +27301,11 @@ export interface AgentConnectRequestApi {
    */
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
+  /**
+   * Credential files staged through secret-files/, by their refs.
+   * @maxItems 10
+   */
+  files?: SecretReferenceApi[];
 }
 
 export interface AgentConnectResponseApi {
@@ -27414,6 +27419,7 @@ export interface FoundAgentApi {
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
+  readonly required_env_names?: readonly string[];
   estimates?: FoundAgentEstimatesApi;
   readonly connected_agent_id?: string;
 }
