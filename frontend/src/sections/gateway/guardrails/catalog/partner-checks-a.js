@@ -6,6 +6,8 @@
 // `fields` are the check's own settings, stored under the rule's `config`.
 // A `password` field is write-only: the console never shows a stored value.
 
+import { HOST_API } from "src/config-global";
+
 export const PARTNER_CHECKS_A = [
   {
     name: "futureagi-eval",
@@ -28,11 +30,16 @@ export const PARTNER_CHECKS_A = [
         type: "password",
         required: true,
       },
+      // No defaultValue: an empty Base URL means "this platform", which is
+      // what gets the org's keys injected. A filled-in api.futureagi.com
+      // would be saved and point self-hosted installs at the cloud.
       {
         key: "base_url",
         label: "Base URL",
         type: "text",
-        defaultValue: "https://api.futureagi.com",
+        placeholder: HOST_API || "Leave empty to use this platform",
+        helperText:
+          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
     ],
   },

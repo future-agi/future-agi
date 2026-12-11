@@ -17,7 +17,7 @@ import { accessChip } from "../accessChip";
 import { useCatalogRows } from "../hooks/useCatalogRows";
 import { MODEL_TABS, modelIdFromParams, modelTabFrom } from "../modelLinks";
 import { orgServedRow } from "../orgServed";
-import { requestBaseUrl } from "../../utils/gatewayEndpoint";
+import { gatewayEndpoint } from "../../utils/gatewayEndpoint";
 import ModelApi from "./ModelApi";
 import ModelOverview, { OrgServedOverview } from "./ModelOverview";
 import ModelTryIt, { createTryState } from "./ModelTryIt";
@@ -169,7 +169,7 @@ function ModelDetailContent({ id, data }) {
 
   const note = notPushedNote(row);
   const routesUnknown = (unverified || providersPending) && row.access === ACCESS.NONE;
-  const resolvedSnippetBase = requestBaseUrl(data.baseUrl, {
+  const resolvedSnippetBase = gatewayEndpoint(data.baseUrl, {
     hosted: data.hosted,
     deploymentModeConfirmed: data.deploymentModeConfirmed,
   }).url;

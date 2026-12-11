@@ -351,6 +351,28 @@ function QuickstartCodeCard({ row, baseUrl }) {
       >
         {current.code}
       </Box>
+      <Box
+        data-testid="quickstart-key-hint"
+        sx={{
+          px: 2,
+          py: 1,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.paper",
+        }}
+      >
+        <Typography typography="s3" color="text.secondary">
+          Set{" "}
+          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+            AGENTCC_API_KEY
+          </Box>{" "}
+          to a gateway key (starts with{" "}
+          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+            sk-agentcc-
+          </Box>
+          ) from Gateway keys.
+        </Typography>
+      </Box>
     </Box>
   );
 }

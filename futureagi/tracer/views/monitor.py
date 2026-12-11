@@ -18,7 +18,11 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.develop_annotations import AnnotationsLabels
-from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_contracts import (
+    ExplicitQueryAutoSchema,
+    ManagementAPIAutoSchema,
+    validated_request,
+)
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
@@ -29,7 +33,6 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.tenant_scope import caller_organization
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.permissions.metrics import MonitorWritePermission
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdRuleChoices,
@@ -37,9 +40,8 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.models.project import Project
-from tfc.utils.api_contracts import ManagementAPIAutoSchema
+from tracer.permissions.metrics import MonitorWritePermission
 from tracer.serializers.monitor import (
-    UserAlertMonitorReadSerializer,
     UserAlertMonitorBulkMuteRequestSerializer,
     UserAlertMonitorBulkSelectionFilterSerializer,
     UserAlertMonitorCreateResponseSerializer,
@@ -59,6 +61,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorLogWriteSerializer,
     UserAlertMonitorMetricOptionsResponseSerializer,
     UserAlertMonitorPreviewGraphSerializer,
+    UserAlertMonitorReadSerializer,
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
@@ -69,7 +72,6 @@ from tracer.utils.monitor import (
     categorical_label_options,
     uses_choice_threshold,
 )
-from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -77,6 +79,7 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.utils.monitor_preview import get_threshold_preview
 
 
 def _apply_monitor_list_filters(
@@ -379,13 +382,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria"
                 )
 
-            deleted_count = user_alert_objects.update(
-                deleted=True, deleted_at=timezone.now()
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            deleted_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(deleted=True, deleted_at=timezone.now())
             )
 
             return self._gm.success_response(
@@ -510,12 +519,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria."
                 )
 
-            updated_count = user_alert_objects.update(is_mute=is_mute)
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            updated_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(is_mute=is_mute)
+            )
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(

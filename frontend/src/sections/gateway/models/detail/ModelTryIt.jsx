@@ -664,6 +664,22 @@ function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, tempera
         >
           {current.code}
         </Box>
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="view-api-key-hint"
+          sx={{ mt: 1.25 }}
+        >
+          Set{" "}
+          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+            AGENTCC_API_KEY
+          </Box>{" "}
+          to a gateway key (starts with{" "}
+          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+            sk-agentcc-
+          </Box>
+          ) from Gateway keys.
+        </Typography>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         {onUseRequest && (

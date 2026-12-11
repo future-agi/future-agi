@@ -21,6 +21,7 @@ import {
   localTimeAxis,
   localTimeTooltip,
 } from "../utils/timeZone";
+import { monoSeriesColors } from "src/theme/data-colors";
 import { TOP_SERIES, colorsForNames } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
 import { categoryLabel } from "../logs/enforcement";
@@ -223,7 +224,7 @@ function buildBreakdownBarOptions(theme, categories) {
       toolbar: { show: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: colorsForNames(theme, categories),
+    colors: colorsForNames(theme, categories, monoSeriesColors(theme)),
     plotOptions: {
       bar: {
         horizontal: true,

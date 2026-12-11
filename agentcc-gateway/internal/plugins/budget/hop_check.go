@@ -106,9 +106,11 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 			}
 		}
 	}
-	if id.keyName != "" && budgets.Keys != nil {
-		if err := level("key", id.keyName, budgets.Keys[id.keyName]); err != nil {
-			return err
+	if budgets.Keys != nil {
+		for _, keyKey := range id.keyKeys() {
+			if err := level("key", keyKey, budgets.Keys[keyKey]); err != nil {
+				return err
+			}
 		}
 	}
 	if budgets.Tags != nil {

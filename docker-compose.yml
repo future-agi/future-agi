@@ -418,6 +418,8 @@ services:
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
       # The npm package the Studio tab's install step names.
       VITE_OMEGA_CLI_PACKAGE: ${VITE_OMEGA_CLI_PACKAGE:-}
+      # Published gateway host port written into config.js for self-hosted snippets.
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
       # The API: loopback unless BACKEND_BIND widens it (deploy/env-reference.toml).

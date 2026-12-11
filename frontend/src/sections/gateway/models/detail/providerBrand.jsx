@@ -122,18 +122,21 @@ export function buildModelQuickstartSnippets({
     },
   };
 
+  const pyHint = "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const tsHint = "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+
   return {
     python: {
       label: "OpenAI SDK Python",
-      code: pythonSnippet(baseUrl, modelId, options),
+      code: `${pyHint}\n${pythonSnippet(baseUrl, modelId, options)}`,
     },
     typescript: {
       label: "TypeScript",
-      code: typescriptSnippet(baseUrl, modelId, options),
+      code: `${tsHint}\n${typescriptSnippet(baseUrl, modelId, options)}`,
     },
     curl: {
       label: "cURL",
-      code: curlSnippet(baseUrl, modelId, options),
+      code: `${pyHint}\n${curlSnippet(baseUrl, modelId, options)}`,
     },
     cli: {
       label: "Omega CLI",

@@ -41,6 +41,8 @@ type Plugin struct {
 	capStore     *redisstate.CapHoldStore
 	capStates    sync.Map
 	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
+	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
+	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
 	pricing      *PricingLookup
 	enabled      bool
@@ -268,6 +270,9 @@ type orgBudgetCounter struct {
 	mu          sync.Mutex
 	totalSpend  float64
 	modelSpend  map[string]float64
+	heldSpend   float64
+	modelHeld   map[string]float64
+	observedMax float64
 	periodStart time.Time
 
 	// The level's throttle (K9): the wall-clock minute and the requests
@@ -279,6 +284,7 @@ type orgBudgetCounter struct {
 // orgHierarchyCounters holds per-level counters for a single org.
 type orgHierarchyCounters struct {
 	mu         sync.Mutex // protects map creation only
+	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org
 	throttleMu sync.Mutex // guards every counter's throttle window
 	org        *orgBudgetCounter
 	teams      map[string]*orgBudgetCounter
@@ -499,10 +505,14 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 
 	lowestRemaining := -1.0
 	var throttled []levelThrottle
+	var pendingHolds []orgPendingHold
+
+	hc.reserveMu.Lock()
+	defer hc.reserveMu.Unlock()
 
 	// Check org-level budget (backward compat: use OrgLimit if set).
 	if budgets.OrgLimit > 0 {
-		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, now, orgLevelCheck{
+		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &pendingHolds, now, orgLevelCheck{
 			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
 			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
 			admit: budgets.AdmissionEstimate, estimate: estimate,
@@ -519,7 +529,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 		if period == "" {
 			period = defaultPeriod
 		}
-		return p.checkLevel(hc, rc, &lowestRemaining, &throttled, now, orgLevelCheck{
+		return p.checkLevel(hc, rc, &lowestRemaining, &throttled, &pendingHolds, now, orgLevelCheck{
 			orgID: orgID, level: name, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
 			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
@@ -543,10 +553,12 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 		}
 	}
 
-	// Check key budget.
-	if id.keyName != "" && budgets.Keys != nil {
-		if err := level("key", id.keyName, budgets.Keys[id.keyName]); err != nil {
-			return err
+	// Check key budgets (key name, gateway key ID, and key prefix).
+	if budgets.Keys != nil {
+		for _, keyKey := range id.keyKeys() {
+			if err := level("key", keyKey, budgets.Keys[keyKey]); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -566,6 +578,12 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 		}
 	}
 
+	// Atomically place in-flight holds on all blocking levels before releasing
+	// reserveMu so concurrent bursts cannot overshoot a hard budget.
+	if err := p.placeOrgHolds(rc, pendingHolds, now); err != nil {
+		return err
+	}
+
 	if lowestRemaining >= 0 {
 		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", lowestRemaining)
 	}
@@ -576,7 +594,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 // checkLevel checks one budget level, including its per-model sub-budgets:
 // past the limit a block level refuses now, a throttle level is listed for a
 // throttle slot, a warn level only warns.
-func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext, lowestRemaining *float64, throttled *[]levelThrottle, now time.Time, c orgLevelCheck) *models.APIError {
+func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext, lowestRemaining *float64, throttled *[]levelThrottle, pendingHolds *[]orgPendingHold, now time.Time, c orgLevelCheck) *models.APIError {
 	if err := p.unseededBudget(c); err != nil {
 		return err
 	}
@@ -584,6 +602,12 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
 	if c.admit && !ledgerOK && c.action == tenant.BudgetActionBlock {
 		return ledgerUnreadableRefusal(c.level, c.key)
+	}
+	held, modelHeld, observedMax := bc.currentHeld(c.period, now)
+	effectiveSpend := spend + held
+	holdAmt := 0.0
+	if c.action == tenant.BudgetActionBlock {
+		holdAmt = p.concurrencyHoldEstimate(rc, observedMax, c.limit, c.estimate)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -617,23 +641,27 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		return nil
 	}
 
-	note(c.limit - spend)
+	note(c.limit - effectiveSpend)
 	if c.level == "org" {
-		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-spend, 0))
+		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-effectiveSpend, 0))
 	}
-	if spend >= c.limit*c.warn {
+	if effectiveSpend >= c.limit*c.warn {
 		rc.Metadata["org_budget_warning"] = "true"
 	}
-	if spend >= c.limit {
-		msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
+	if effectiveSpend >= c.limit {
+		msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
 		if c.level != "org" {
-			msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
+			msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
 		}
 		if err := past(msg); err != nil {
 			return err
 		}
-	} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && spend+c.estimate > c.limit {
-		if err := past(worstCaseMessage(c.level, c.key, c.estimate, c.limit-spend)); err != nil {
+	} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effectiveSpend+c.estimate > c.limit {
+		if err := past(worstCaseMessage(c.level, c.key, c.estimate, c.limit-effectiveSpend)); err != nil {
+			return err
+		}
+	} else if c.action == tenant.BudgetActionBlock && held > 0 && holdAmt > 0 && effectiveSpend+holdAmt > c.limit {
+		if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-effectiveSpend)); err != nil {
 			return err
 		}
 	}
@@ -641,38 +669,68 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	// Check per-model limits: the model named and, through an alias, the
 	// model it is routed to (OME-1005), whose limit its spend is booked
 	// against (SpendModel). Both must pass.
+	var matchedModelLimit float64
+	bookedModel := ""
 	if rc.Model != "" && c.perModel != nil {
+		bookedModel = budgetpkg.BookingModel(c.perModel, rc.Model, rc.RoutedModel)
 		for _, model := range rc.PolicyModels() {
 			modelLimit, ok := c.perModel[model]
 			if !ok || modelLimit <= 0 {
 				continue
 			}
+			if model == bookedModel {
+				matchedModelLimit = modelLimit
+			}
 			ms := modelSpend[model]
-			note(modelLimit - ms)
-			if ms >= modelLimit*c.warn {
+			mh := modelHeld[model]
+			effMS := ms + mh
+			note(modelLimit - effMS)
+			if effMS >= modelLimit*c.warn {
 				rc.Metadata["org_budget_warning"] = "true"
 			}
-			if ms >= modelLimit {
+			if effMS >= modelLimit {
 				// A refusal on the routed model names the requested one, as
 				// routed, never the routed target (OME-1057).
 				named := "model '" + rc.Model + "'"
 				if model != rc.Model {
 					named += " as routed"
 				}
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
+				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(effMS), usdAmount(modelLimit), c.period)
 				if err := past(msg); err != nil {
 					return err
 				}
-			} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && ms+c.estimate > modelLimit {
+			} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effMS+c.estimate > modelLimit {
 				named := "model '" + rc.Model + "'"
 				if model != rc.Model {
 					named += " as routed"
 				}
-				if err := past(worstCaseMessage(c.level, c.key, c.estimate, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
+				if err := past(worstCaseMessage(c.level, c.key, c.estimate, modelLimit-effMS) + " (" + named + " per-model budget)"); err != nil {
+					return err
+				}
+			} else if c.action == tenant.BudgetActionBlock && mh > 0 && holdAmt > 0 && effMS+holdAmt > modelLimit {
+				named := "model '" + rc.Model + "'"
+				if model != rc.Model {
+					named += " as routed"
+				}
+				if err := past(worstCaseMessage(c.level, c.key, holdAmt, modelLimit-effMS) + " (" + named + " per-model budget)"); err != nil {
 					return err
 				}
 			}
 		}
+	}
+
+	if c.action == tenant.BudgetActionBlock && holdAmt > 0 {
+		*pendingHolds = append(*pendingHolds, orgPendingHold{
+			counter:    bc,
+			orgID:      c.orgID,
+			level:      c.level,
+			key:        c.key,
+			period:     c.period,
+			model:      bookedModel,
+			amount:     holdAmt,
+			limit:      c.limit,
+			modelLimit: matchedModelLimit,
+		})
 	}
 
 	return nil
@@ -782,6 +840,7 @@ func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	defer p.releaseTrackerHolds(rc)
+	defer p.releaseOrgHolds(rc)
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
 	// A platform-funded key's spend is logged with its cost and counted by
 	// its own USD cap, never in the org, key-name, user or global counters.
@@ -904,8 +963,10 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 			record("user", user, budgets.Users[user])
 		}
 	}
-	if id.keyName != "" && budgets.Keys != nil {
-		record("key", id.keyName, budgets.Keys[id.keyName])
+	if budgets.Keys != nil {
+		for _, keyKey := range id.keyKeys() {
+			record("key", keyKey, budgets.Keys[keyKey])
+		}
 	}
 	if budgets.Tags != nil {
 		for _, tagKey := range id.tagKeys() {
@@ -932,6 +993,9 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	// Recorded as the shared ledger records it, so the ledgers agree.
 	cost = models.SpendUSD(cost)
 	bc.totalSpend += cost
+	if cost > bc.observedMax {
+		bc.observedMax = cost
+	}
 	if model != "" {
 		bc.modelSpend[model] += cost
 	}
@@ -1099,11 +1163,23 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 
 // identity is who a request's budgets are for.
 type identity struct {
-	team, keyName, model string
+	team, keyName, keyID, keyPrefix, model string
 	// users: the request's user (contract K4), then the key's owner when it
 	// is another user: both users' budgets apply.
 	users []string
 	tags  map[string]string
+}
+
+// keyKeys returns the distinct non-empty key identifiers (name, gateway key ID,
+// and key prefix) so key budgets keyed by any of them are enforced and counted.
+func (id identity) keyKeys() []string {
+	var out []string
+	for _, cand := range []string{id.keyName, id.keyID, id.keyPrefix} {
+		if cand != "" && !slices.Contains(out, cand) {
+			out = append(out, cand)
+		}
+	}
+	return out
 }
 
 // requestUserID is the request's user (contract K4): the agent context's
@@ -1121,8 +1197,10 @@ func requestUserID(rc *models.RequestContext) string {
 
 func extractIdentity(rc *models.RequestContext) identity {
 	id := identity{
-		team:    rc.Metadata["key_team"],
-		keyName: rc.Metadata["auth_key_name"],
+		team:      rc.Metadata["key_team"],
+		keyName:   rc.Metadata["auth_key_name"],
+		keyID:     rc.Metadata["auth_key_id"],
+		keyPrefix: rc.Metadata["auth_key_prefix"],
 		// Per-model spend is booked, and checked, under the model sent: a
 		// routing override's model when it renamed the request (OME-1005).
 		model: rc.SpendModel(),
