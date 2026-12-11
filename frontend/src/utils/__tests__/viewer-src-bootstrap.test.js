@@ -443,7 +443,9 @@ describe("a value the address filter cannot read in full", () => {
   const address = "https://files.example.test/doc/unread.pdf?version=x1";
   // An object holding the address beside a field that throws when read. The
   // earlier scrubbers copy only the levels above it, so the throw happens in
-  // the address filter.
+  // the address filter. For an error event it sits one level inside a
+  // context: the error report URL step copies each context's first level
+  // only, while it walks every level of extra data and would read it first.
   const unreadable = () => ({
     note: address,
     get broken() {
@@ -481,12 +483,12 @@ describe("a value the address filter cannot read in full", () => {
 
     const event = options.beforeSend({
       message: `Preview failed: ${address}`,
-      extra: { preview: unreadable() },
+      contexts: { preview: { meta: unreadable() } },
     });
     expect(event.message).toBe(`Preview failed: ${marker}`);
     expect(event).toEqual({
       message: `Preview failed: ${marker}`,
-      extra: { preview: { note: marker } },
+      contexts: { preview: { meta: { note: marker } } },
     });
     close();
   });
