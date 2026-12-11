@@ -8,6 +8,7 @@ signal, the run never reached its totals and kept ticking until cancelled.
 """
 
 import asyncio
+import json
 import uuid
 
 import pytest
@@ -47,8 +48,11 @@ def _patch_ids(history) -> set[str]:
         attrs = event.marker_recorded_event_attributes
         if attrs.marker_name != "core_patch":
             continue
-        for payload in attrs.details["patch-id"].payloads:
-            ids.add(payload.data.decode().strip('"'))
+        # A missing map key reads as an empty entry instead of raising, so a
+        # wrong key would silently find no patches.
+        assert "patch-data" in attrs.details, sorted(attrs.details)
+        for payload in attrs.details["patch-data"].payloads:
+            ids.add(json.loads(payload.data)["id"])
     return ids
 
 
@@ -207,10 +211,19 @@ async def test_a_run_recorded_before_the_patch_replays_unchanged(
     replay = await replayer.replay_workflow(history, raise_on_replay_failure=False)
     assert replay.replay_failure is None
 
-    # Control: with the patch forced on the same history must not replay, so
-    # the check above can fail.
+    # Control: with only the new patch forced on, the same history must not
+    # replay, so the check above can fail. The other patches go through the SDK
+    # so their recorded markers still match.
     with monkeypatch.context() as m:
-        m.setattr(tew.workflow, "patched", lambda patch_id: True)
+        m.setattr(
+            tew.workflow,
+            "patched",
+            lambda patch_id: (
+                True
+                if patch_id == tew.ADD_CHECKPOINT_COUNTS_PATCH
+                else real_patched(patch_id)
+            ),
+        )
         forced = await replayer.replay_workflow(history, raise_on_replay_failure=False)
     assert forced.replay_failure is not None
 
