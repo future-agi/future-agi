@@ -62396,6 +62396,37 @@ export interface PricingCardDetailsResponseApi {
   result: PricingCardDetailsResultApi;
 }
 
+export type RetentionPolicyUpdateRequestApiRetentionDays = {
+  [key: string]: unknown;
+};
+
+export interface RetentionPolicyUpdateRequestApi {
+  /** @minLength 1 */
+  data_type?: string;
+  /** @minLength 1 */
+  stream?: string;
+  /** @minLength 1 */
+  category?: string;
+  /** @minimum 1 */
+  days?: number;
+  retention_days?: RetentionPolicyUpdateRequestApiRetentionDays;
+  /** @minimum 1 */
+  traces?: number;
+  /** @minimum 1 */
+  gateway_logs?: number;
+  /** @minimum 1 */
+  eval_results?: number;
+  /** @minimum 1 */
+  simulation_recordings?: number;
+  /** @minimum 1 */
+  sim_recordings?: number;
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  /** @minLength 1 */
+  log_storage_mode?: string;
+  confirm_shortening?: boolean;
+}
+
 export type SubscriptionPlansResultApiStatus =
   (typeof SubscriptionPlansResultApiStatus)[keyof typeof SubscriptionPlansResultApiStatus];
 

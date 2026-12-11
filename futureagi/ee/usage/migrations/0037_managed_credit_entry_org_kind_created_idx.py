@@ -1,4 +1,4 @@
-import django.contrib.postgres.operations
+from django.contrib.postgres.operations import AddIndexConcurrently
 from django.db import migrations, models
 
 
@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
     dependencies = [("usage", "0036_managed_reservations")]
 
     operations = [
-        django.contrib.postgres.operations.AddIndexConcurrently(
+        AddIndexConcurrently(
             model_name="managedcreditentry",
             index=models.Index(
                 fields=["organization", "kind", "created_at", "id"],

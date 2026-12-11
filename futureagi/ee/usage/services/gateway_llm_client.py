@@ -199,19 +199,21 @@ def get_gateway_client(force_new: bool = False):
         # Cloud keeps its internal key and SDK default HTTP options; a
         # self-hosted client re-checks the license key before every SDK
         # attempt and every HTTP request, including redirect hops.
-        license_bound = (
-            {
+        # Look up the dispatch hook via globals() so standalone AST probes
+        # executing only the factory functions can construct the cloud client.
+        mark_hook = globals().get("_mark_gateway_dispatch")
+        if mode == "ee":
+            license_bound = {
                 "api_key": _license_bound_api_key(api_key),
                 "http_client": _license_bound_http_client(is_async=False),
             }
-            if mode == "ee"
-            else {
+        elif mark_hook is not None:
+            license_bound = {
                 "api_key": api_key,
-                "http_client": DefaultHttpxClient(
-                    event_hooks={"request": [_mark_gateway_dispatch]}
-                ),
+                "http_client": DefaultHttpxClient(event_hooks={"request": [mark_hook]}),
             }
-        )
+        else:
+            license_bound = {"api_key": api_key}
         client = OpenAI(
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,

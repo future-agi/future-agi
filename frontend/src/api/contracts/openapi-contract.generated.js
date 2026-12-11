@@ -66504,9 +66504,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         operationId: "usage_retention-policy_partial_update",
         runtimeRequestValidation: false,
         runtimeResponseValidation: false,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -112217,6 +112222,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Row id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    RetentionPolicyUpdateRequest: {
+      type: "object",
+      properties: {
+        data_type: {
+          title: "Data type",
+          type: "string",
+          minLength: 1,
+        },
+        stream: {
+          title: "Stream",
+          type: "string",
+          minLength: 1,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+          minLength: 1,
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          minimum: 1,
+        },
+        retention_days: {
+          title: "Retention days",
+          type: "object",
+        },
+        traces: {
+          title: "Traces",
+          type: "integer",
+          minimum: 1,
+        },
+        gateway_logs: {
+          title: "Gateway logs",
+          type: "integer",
+          minimum: 1,
+        },
+        eval_results: {
+          title: "Eval results",
+          type: "integer",
+          minimum: 1,
+        },
+        simulation_recordings: {
+          title: "Simulation recordings",
+          type: "integer",
+          minimum: 1,
+        },
+        sim_recordings: {
+          title: "Sim recordings",
+          type: "integer",
+          minimum: 1,
+        },
+        gateway_log_storage_mode: {
+          title: "Gateway log storage mode",
+          type: "string",
+          minLength: 1,
+        },
+        log_storage_mode: {
+          title: "Log storage mode",
+          type: "string",
+          minLength: 1,
+        },
+        confirm_shortening: {
+          title: "Confirm shortening",
+          type: "boolean",
         },
       },
     },

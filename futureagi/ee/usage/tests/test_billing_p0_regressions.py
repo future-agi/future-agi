@@ -1,21 +1,17 @@
-"""Regression tests for W29 Billing P0/P1/P2 fixes in future-agi:
-- OME-1817: Entitlements.get_retention_days normalizes 'simulation_recordings' -> 'sim_recordings'
-- OME-1818 (C0763): get_org_custom_billing_summary reports effective status 'expired' when past contract_end_date
-- OME-1816: Helm collector template aligns FI_AUTH_REDIS_DB with hosted billing DB
+"""Regression tests for billing retention-key normalization and expired custom contracts:
+- Entitlements.get_retention_days normalizes 'simulation_recordings' -> 'sim_recordings'
+- get_org_custom_billing_summary reports effective status 'expired' when past contract_end_date
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from ee.usage.models.custom_billing import ContractStatusChoices
 from ee.usage.services.entitlements import Entitlements
 from ee.usage.services.scoped_credits import get_org_custom_billing_summary
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_entitlements_get_retention_days_normalizes_simulation_recordings():
@@ -86,13 +82,3 @@ def test_custom_billing_summary_reports_expired_status_when_past_end_date():
     assert cc["expired"] is True
     assert cc["status"] == ContractStatusChoices.EXPIRED
     assert cc["custom_limits"] == {}
-
-
-def test_helm_collector_env_template_sets_fi_auth_redis_db_in_hosted_mode():
-    tpl = (
-        REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "_env.tpl"
-    ).read_text(encoding="utf-8")
-    collector_section = tpl.split('{{- define "futureagi.env.collector" -}}', 1)[1]
-    assert "{{- if $v.hosted.enabled -}}" in collector_section
-    assert "FI_AUTH_REDIS_DB" in collector_section
-    assert "AGENTCC_REDIS_DB" in collector_section

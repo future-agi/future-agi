@@ -118049,10 +118049,22 @@
                 "operationId": "usage_retention-policy_partial_update",
                 "summary": "GET / PATCH organization data retention policy & gateway log storage mode.",
                 "description": "Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).\nOn Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``\n``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every\nretention write goes through the billed ``/usage/v2/retention/update/`` path.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -281870,6 +281882,74 @@
                 },
                 "result": {
                     "$ref": "#/definitions/PricingCardDetailsResult"
+                }
+            }
+        },
+        "RetentionPolicyUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stream": {
+                    "title": "Stream",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "retention_days": {
+                    "title": "Retention days",
+                    "type": "object"
+                },
+                "traces": {
+                    "title": "Traces",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "gateway_logs": {
+                    "title": "Gateway logs",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "eval_results": {
+                    "title": "Eval results",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "simulation_recordings": {
+                    "title": "Simulation recordings",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "sim_recordings": {
+                    "title": "Sim recordings",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "gateway_log_storage_mode": {
+                    "title": "Gateway log storage mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "log_storage_mode": {
+                    "title": "Log storage mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "confirm_shortening": {
+                    "title": "Confirm shortening",
+                    "type": "boolean"
                 }
             }
         },

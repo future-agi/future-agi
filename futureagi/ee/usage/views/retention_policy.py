@@ -16,6 +16,8 @@ Security invariants:
 from __future__ import annotations
 
 from django.apps import apps
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -70,6 +72,24 @@ def _is_org_billing_admin(membership) -> bool:
     return bool(membership.level_or_legacy >= Level.ADMIN)
 
 
+class RetentionPolicyUpdateRequestSerializer(serializers.Serializer):
+    """Request payload for previewing or updating org retention & gateway log storage."""
+
+    data_type = serializers.CharField(required=False)
+    stream = serializers.CharField(required=False)
+    category = serializers.CharField(required=False)
+    days = serializers.IntegerField(required=False, min_value=1)
+    retention_days = serializers.JSONField(required=False)
+    traces = serializers.IntegerField(required=False, min_value=1)
+    gateway_logs = serializers.IntegerField(required=False, min_value=1)
+    eval_results = serializers.IntegerField(required=False, min_value=1)
+    simulation_recordings = serializers.IntegerField(required=False, min_value=1)
+    sim_recordings = serializers.IntegerField(required=False, min_value=1)
+    gateway_log_storage_mode = serializers.CharField(required=False)
+    log_storage_mode = serializers.CharField(required=False)
+    confirm_shortening = serializers.BooleanField(required=False)
+
+
 class IsOrgBillingAdmin(BasePermission):
     """Requires caller to be an Organization Admin or Owner (billing admin RBAC)."""
 
@@ -120,6 +140,7 @@ class RetentionPolicyView(APIView):
         )
         return Response({"status": True, "result": summary}, status=200)
 
+    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
     def patch(self, request):
         if _cloud_retention_active():
             return Response(
@@ -166,6 +187,7 @@ class RetentionPolicyPreviewView(APIView):
             )
         return super().dispatch(request, *args, **kwargs)
 
+    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
     def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
@@ -199,6 +221,7 @@ class RetentionPolicyUpdateView(APIView):
             )
         return super().dispatch(request, *args, **kwargs)
 
+    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
     def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:

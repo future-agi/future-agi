@@ -1371,6 +1371,7 @@ import type {
   ResendInviteResponseApi,
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
+  RetentionPolicyUpdateRequestApi,
   ReviewItemRequestApi,
   RlEvaluationApi,
   RlEvaluationRequestApi,
@@ -127333,7 +127334,7 @@ export const usageRetentionPolicyList = async (
 };
 
 export type usageRetentionPolicyPartialUpdateResponse200 = {
-  data: void;
+  data: RetentionPolicyUpdateRequestApi;
   status: 200;
 };
 
@@ -127367,6 +127368,7 @@ retention write goes through the billed ``/usage/v2/retention/update/`` path.
  * @summary GET / PATCH organization data retention policy & gateway log storage mode.
  */
 export const usageRetentionPolicyPartialUpdate = async (
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
   options?: RequestInit,
 ): Promise<usageRetentionPolicyPartialUpdateResponse> => {
   return apiMutator<usageRetentionPolicyPartialUpdateResponse>(
@@ -127374,6 +127376,8 @@ export const usageRetentionPolicyPartialUpdate = async (
     {
       ...options,
       method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
     },
   );
 };
