@@ -532,6 +532,26 @@ _ID_RESOLVED_NAMES = frozenset(
 
 _USER_DIMENSION_NAMES = frozenset({"user_count", "user", "user_id_type"})
 _SESSION_DIMENSION_NAMES = frozenset({"session_count", "session"})
+_NON_EMPTY_END_USER_PREDICATE = (
+    f"(isNotNull(end_user_id) AND end_user_id != toUUID('{NIL_UUID}'))"
+)
+
+
+def _is_missing_user_breakdown(
+    raw_value: object,
+    user_indices: tuple[int, ...],
+    breakdown_count: int,
+) -> bool:
+    """Return True when a user breakdown value represents an unset user."""
+    if raw_value is None:
+        return True
+    rendered = str(raw_value)
+    if breakdown_count == 1:
+        return rendered in ("", NIL_UUID)
+    parts = rendered.split(" / ")
+    return len(parts) == breakdown_count and any(
+        parts[idx] in ("", NIL_UUID) for idx in user_indices
+    )
 
 
 # ClickHouse omits materialized columns from sp.*. The current dashboard
@@ -2299,6 +2319,20 @@ class DashboardQueryBuilder:
                     + _eval_source_bucket_expr(exclude="project")
                     + ")"
                 )
+            elif bd_type == "system_metric" and bd_name == "user":
+                need_spans_join = True
+                if "ifNull(s.span_matched, 0) = 1" not in where_parts:
+                    where_parts.append("ifNull(s.span_matched, 0) = 1")
+                user_predicate = _prefix_spans_columns(_NON_EMPTY_END_USER_PREDICATE)
+                if user_predicate not in where_parts:
+                    where_parts.append(user_predicate)
+                raw_user_expr = (
+                    self._breakdown_column_expression("user")
+                    or SYSTEM_METRICS["user"][1]
+                )
+                span_expr = self._qualify_span_expression(raw_user_expr, "s")
+                bd_expr = f"toString({span_expr})"
+
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
                 span_expr = self._system_metric_expression(bd_name, alias="s")
@@ -3257,6 +3291,17 @@ class DashboardQueryBuilder:
         has_project_breakdown = any(
             bd.get("name") == "project" for bd in self.breakdowns
         )
+        trace_breakdowns = [
+            bd
+            for bd in self.breakdowns
+            if bd.get("source", "traces") not in ("datasets", "simulation")
+        ]
+        user_breakdown_indices = tuple(
+            idx
+            for idx, bd in enumerate(trace_breakdowns)
+            if bd.get("type", "system_metric") == "system_metric"
+            and (bd.get("name") or bd.get("id") or "").lower() == "user"
+        )
 
         skill_dimension = next(
             (
@@ -3286,7 +3331,14 @@ class DashboardQueryBuilder:
             # Use a dict of {iso_timestamp: value} for easy merging
             series_data: dict[str, dict[str, Any]] = {}
             for row in rows:
-                breakdown_key = str(row.get("breakdown_value", "total"))
+                raw_breakdown = row.get("breakdown_value", "total")
+                if user_breakdown_indices and _is_missing_user_breakdown(
+                    raw_breakdown,
+                    user_breakdown_indices,
+                    len(trace_breakdowns),
+                ):
+                    continue
+                breakdown_key = str(raw_breakdown)
                 if skill_dimension in {"skill", "skill_version"}:
                     breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
                 elif skill_dimension == "skill_agent":
@@ -3382,7 +3434,11 @@ class DashboardQueryBuilder:
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
-        "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
+        "user": (
+            "dictGetOrDefault('end_users_dict', 'user_id', "
+            "assumeNotNull(end_user_id), "
+            "toString(assumeNotNull(end_user_id)))"
+        ),
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
@@ -3575,18 +3631,19 @@ class DashboardQueryBuilder:
                 )
                 continue
             if bd_type == "system_metric":
-                breakdown_expr = self._breakdown_column_expression(bd_name)
+                system_bd_name = (bd_name or bd.get("id") or "").lower()
+                breakdown_expr = self._breakdown_column_expression(system_bd_name)
+                if breakdown_expr is None and system_bd_name in SYSTEM_METRICS:
+                    breakdown_expr = self._system_metric_expression(system_bd_name)
                 if breakdown_expr is not None:
-                    result.append(
-                        {
-                            "type": "column",
-                            "expr": breakdown_expr,
-                            "join": None,
-                        }
-                    )
-                elif bd_name in SYSTEM_METRICS:
-                    col_expr = self._system_metric_expression(bd_name)
-                    result.append({"type": "column", "expr": col_expr, "join": None})
+                    bd_info: dict[str, str | None] = {
+                        "type": "column",
+                        "expr": breakdown_expr,
+                        "join": None,
+                    }
+                    if system_bd_name == "user":
+                        bd_info["presence_predicate"] = _NON_EMPTY_END_USER_PREDICATE
+                    result.append(bd_info)
                 else:
                     self._reject_unknown_cataloged_system_dimension(
                         bd,
