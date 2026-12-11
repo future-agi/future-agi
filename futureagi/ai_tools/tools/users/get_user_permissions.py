@@ -37,9 +37,54 @@ class GetUserPermissionsTool(BaseTool):
 
         from accounts.models.user import User
         from accounts.models.workspace import Workspace
-        from ai_tools.tools.users._membership import org_member_user_ids
+        from accounts.services.organization_access import is_organization_admin
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+            workspace_roster_denied,
+        )
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import get_effective_workspace_level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
+        actor = context.user
+        if actor is None or org is None:
+            return workspace_roster_denied()
+
+        is_org_admin = is_organization_admin(actor, org)
+
+        # Determine target workspace
+        if params.workspace_id:
+            workspace = Workspace.objects.filter(
+                id=params.workspace_id,
+                organization=org,
+                is_active=True,
+            ).first()
+            if workspace is None:
+                if is_org_admin:
+                    return ToolResult.not_found("Workspace", str(params.workspace_id))
+                return workspace_roster_denied()
+        else:
+            workspace = context.workspace
+            if workspace is None:
+                return workspace_roster_denied()
+
+        if not is_org_admin:
+            effective_level = get_effective_workspace_level(
+                actor, workspace.id, organization=org
+            )
+            if effective_level is None:
+                return workspace_roster_denied()
+            if (
+                params.user_id is not None
+                and params.user_id != actor.id
+                and effective_level < Level.WORKSPACE_ADMIN
+            ):
+                return workspace_roster_denied()
 
         # Determine target user: a current member of the organization, as
         # User.get_membership_level
@@ -50,20 +95,7 @@ class GetUserPermissionsTool(BaseTool):
             except User.DoesNotExist:
                 return ToolResult.not_found("User", str(params.user_id))
         else:
-            target_user = context.user
-
-        # Determine target workspace
-        if params.workspace_id:
-            try:
-                workspace = Workspace.objects.get(
-                    id=params.workspace_id,
-                    organization=org,
-                    is_active=True,
-                )
-            except Workspace.DoesNotExist:
-                return ToolResult.not_found("Workspace", str(params.workspace_id))
-        else:
-            workspace = context.workspace
+            target_user = actor
 
         # Check permissions
         can_access = target_user.can_access_workspace(workspace)

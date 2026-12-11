@@ -1147,8 +1147,13 @@ class TestRemovedMemberInvite:
             ).exists()
         result = run_tool(
             "list_users",
-            {},
-            ToolContext(user=ws_admin, organization=organization, workspace=workspace),
+            {"workspace_id": str(workspace.id)},
+            ToolContext(
+                user=ws_admin,
+                organization=organization,
+                workspace=workspace,
+                support_session=False,
+            ),
         )
         listed_by_tool = {row["email"] for row in result.data["users"]}
         for address in addresses:

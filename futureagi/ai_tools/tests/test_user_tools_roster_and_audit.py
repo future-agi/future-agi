@@ -44,6 +44,7 @@ def test_a_workspace_admin_can_list_their_workspace_roster(tool_context):
         user=seat_admin,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
 
     result = run_tool("list_workspace_members", {}, actor)
@@ -58,6 +59,7 @@ def test_a_workspace_admin_cannot_list_another_workspace_roster(tool_context):
         user=seat_admin,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
     other = _other_workspace(tool_context)
 

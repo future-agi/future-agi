@@ -33,7 +33,14 @@ class GetUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
-        from ai_tools.tools.users._membership import org_member_user_ids
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            require_org_roster_access,
+        )
+
+        refused = require_org_roster_access(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         org_member_ids = org_member_user_ids(org)

@@ -1,5 +1,7 @@
 """Who the user tools count as a member of an organization."""
 
+from uuid import UUID
+
 from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
@@ -11,19 +13,90 @@ SUPPORT_SESSION_MESSAGE = (
     "Sign in to the web app yourself to do this; a session started by support cannot"
 )
 
+WORKSPACE_ROSTER_DENIED_MESSAGE = (
+    "You do not have permission to list this workspace's members. "
+    "Only Organization Admins and Workspace Admins of the workspace "
+    "can list its members."
+)
+
+ORG_ROSTER_DENIED_MESSAGE = (
+    "You do not have permission to view the organization's members. "
+    "Only Owner or Admin roles can view organization members."
+)
+
 
 def refuse_support_session(context: ToolContext) -> ToolResult | None:
     """The refusal for a session support started for the user, else None.
 
-    Every tool that changes members, roles, invites, seats or API keys calls
-    this first in ``execute``, before any read or write. Of the REST routes,
-    those that invite, change a role, or mint, switch or delete a key turn
-    such a session away too; the others are not guarded here. A context that
-    does not say whether it is one (``support_session`` left unset) is
+    Every tool that reads or changes members, roles, invites, seats or API
+    keys calls this first in ``execute``, before any read or write. A context
+    that does not say whether it is one (``support_session`` left unset) is
     refused as well: only an explicit ``False`` is let through.
     """
     if context.support_session is not False:
         return ToolResult.error(SUPPORT_SESSION_MESSAGE, error_code="PERMISSION_DENIED")
+    return None
+
+
+def workspace_roster_denied() -> ToolResult:
+    return ToolResult.error(
+        WORKSPACE_ROSTER_DENIED_MESSAGE, error_code="PERMISSION_DENIED"
+    )
+
+
+def _has_org_admin_access(context: ToolContext) -> bool:
+    if context.user is None or context.organization is None:
+        return False
+    from accounts.services.organization_access import is_organization_admin
+
+    return is_organization_admin(context.user, context.organization)
+
+
+def require_org_roster_access(context: ToolContext) -> ToolResult | None:
+    """Refuse support sessions and callers below organization Admin/Owner."""
+    refused = refuse_support_session(context)
+    if refused is not None:
+        return refused
+    if not _has_org_admin_access(context):
+        return ToolResult.error(
+            ORG_ROSTER_DENIED_MESSAGE, error_code="PERMISSION_DENIED"
+        )
+    return None
+
+
+def require_workspace_roster_access(
+    context: ToolContext, workspace_id: UUID | None
+) -> ToolResult | None:
+    """Refuse support sessions and callers without Workspace Admin on ``workspace_id``.
+
+    Organization Admins and Owners pass regardless of ``workspace_id`` so callers
+    filtering ``list_users`` by a workspace outside the organization still get an
+    empty result rather than an error.
+    """
+    refused = refuse_support_session(context)
+    if refused is not None:
+        return refused
+    if _has_org_admin_access(context):
+        return None
+    if context.user is None or context.organization is None or workspace_id is None:
+        return workspace_roster_denied()
+
+    from accounts.models.workspace import Workspace
+    from tfc.constants.levels import Level
+    from tfc.permissions.utils import get_effective_workspace_level
+
+    workspace = Workspace.objects.filter(
+        id=workspace_id,
+        organization=context.organization,
+        is_active=True,
+    ).first()
+    if workspace is None:
+        return workspace_roster_denied()
+    effective_level = get_effective_workspace_level(
+        context.user, workspace.id, organization=context.organization
+    )
+    if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
+        return workspace_roster_denied()
     return None
 
 
