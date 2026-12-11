@@ -1,9 +1,10 @@
-"""Organization scoping for linking a knowledge base on agent definitions.
+"""Organization and workspace scoping for agent definition knowledge bases.
 
-Creating, editing, or updating an agent definition accepts a knowledge_base
-only from the caller's organization (both with and without an active
-workspace), and rejects a foreign, soft-deleted, or unknown id with the same
-validation error without exposing internal exception details.
+Creating, editing, updating, versioning, or restoring an agent definition
+accepts a knowledge_base only from the agent's own organization and workspace
+(never widened by a request without a workspace or a fallback workspace), and
+returns the same 400 validation envelope for foreign, other-workspace,
+soft-deleted, or unknown ids while keeping server error responses sanitized.
 """
 
 import json
@@ -14,27 +15,37 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
+from structlog.testing import capture_logs
 
 from accounts.models import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.develop_dataset import KnowledgeBaseFile
-from simulate.models import AgentDefinition
+from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.agent_definition import AgentDefinitionUpdateSerializer
+from simulate.services.agent_definition import KNOWLEDGE_BASE_NOT_FOUND
 from simulate.views.agent_definition import (
     AgentDefinitionOperationsViewSet,
     CreateAgentDefinitionView,
     EditAgentDefinitionView,
 )
+from simulate.views.agent_version import (
+    CreateAgentVersionView,
+    RestoreAgentVersionView,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tracer.services.observability_switch import ObservabilityProjectError
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
 
 CREATE_URL = "/simulate/agent-definitions/create/"
 EDIT_URL = "/simulate/agent-definitions/{}/edit/"
+VERSION_CREATE_URL = "/simulate/agent-definitions/{}/versions/create/"
+VERSION_RESTORE_URL = "/simulate/agent-definitions/{}/versions/{}/restore/"
 OPERATIONS_URL = "/simulate/api/agent-definition-operations/"
-KB_NOT_FOUND = "Knowledge base not found in your organization."
+OBS_PROJECT_ERROR = "observability project could not be created"
 
 
 def _call(
@@ -70,6 +81,18 @@ def _call(
 
 def _json(response):
     return json.loads(response.content.decode("utf-8"))
+
+
+def _assert_kb_refused(body):
+    assert body["code"] == "does_not_exist"
+    details = body.get("details", body)
+    assert details["knowledge_base"] == [KNOWLEDGE_BASE_NOT_FOUND]
+
+
+def _assert_error_logged(records, event):
+    matching = [record for record in records if record.get("event") == event]
+    assert len(matching) == 1
+    assert matching[0]["log_level"] == "error"
 
 
 def _create_payload(name, *, knowledge_base=None):
@@ -113,14 +136,41 @@ def _agent(organization, workspace, *, knowledge_base=None):
     )
 
 
+def _version_with_snapshot_kb(agent, kb_id):
+    clear_workspace_context()
+    version = agent.create_version(
+        description="Snapshot version",
+        commit_message="Snapshot",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    snapshot = version.create_snapshot(commit_message="Snapshot")
+    snapshot["knowledge_base"] = str(kb_id) if kb_id is not None else None
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(
+        configuration_snapshot=snapshot,
+    )
+    return AgentVersion.no_workspace_objects.get(pk=version.pk)
+
+
 @pytest.fixture
 def kb_scope(organization, user, workspace):
     clear_workspace_context()
     other_org = Organization.objects.create(name="Other KB Organization")
+    other_workspace = Workspace.no_workspace_objects.create(
+        name="Other KB Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
     own_kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Own KB",
         organization=organization,
         workspace=workspace,
+    )
+    other_ws_kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Other Workspace KB",
+        organization=organization,
+        workspace=other_workspace,
     )
     foreign_kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Foreign KB",
@@ -137,7 +187,9 @@ def kb_scope(organization, user, workspace):
         org=organization,
         user=user,
         workspace=workspace,
+        other_workspace=other_workspace,
         own_kb=own_kb,
+        other_ws_kb=other_ws_kb,
         foreign_kb=foreign_kb,
         deleted_kb=deleted_kb,
     )
@@ -163,12 +215,13 @@ def test_create_accepts_own_org_knowledge_base(kb_scope, with_workspace):
 
 
 @pytest.mark.parametrize("with_workspace", [True, False])
-def test_create_rejects_foreign_and_unknown_knowledge_base_with_same_error(
+def test_create_rejects_foreign_other_workspace_and_unknown_kb_with_same_error(
     kb_scope, with_workspace
 ):
     ws = kb_scope.workspace if with_workspace else None
     view = CreateAgentDefinitionView.as_view()
     foreign_name = f"Foreign Create {uuid.uuid4().hex[:8]}"
+    other_ws_name = f"Other WS Create {uuid.uuid4().hex[:8]}"
     unknown_name = f"Unknown Create {uuid.uuid4().hex[:8]}"
 
     foreign_resp = _call(
@@ -176,6 +229,18 @@ def test_create_rejects_foreign_and_unknown_knowledge_base_with_same_error(
         view,
         CREATE_URL,
         _create_payload(foreign_name, knowledge_base=str(kb_scope.foreign_kb.id)),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+    )
+    other_ws_resp = _call(
+        "post",
+        view,
+        CREATE_URL,
+        _create_payload(
+            other_ws_name,
+            knowledge_base=str(kb_scope.other_ws_kb.id),
+        ),
         user=kb_scope.user,
         organization=kb_scope.org,
         workspace=ws,
@@ -191,22 +256,96 @@ def test_create_rejects_foreign_and_unknown_knowledge_base_with_same_error(
     )
 
     assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert other_ws_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
     foreign_body = _json(foreign_resp)
+    other_ws_body = _json(other_ws_resp)
     unknown_body = _json(unknown_resp)
     assert foreign_body == unknown_body
-    assert foreign_body["details"]["knowledge_base"] == [KB_NOT_FOUND]
+    assert other_ws_body == unknown_body
+    _assert_kb_refused(foreign_body)
     assert not AgentDefinition.no_workspace_objects.filter(
-        agent_name__in=[foreign_name, unknown_name]
+        agent_name__in=[foreign_name, other_ws_name, unknown_name]
     ).exists()
+
+
+def test_create_user_workspace_fallback_scopes_knowledge_base(kb_scope):
+    kb_scope.user.workspace = kb_scope.other_workspace
+    try:
+        for view, path, build_payload, id_key in (
+            (
+                CreateAgentDefinitionView.as_view(),
+                CREATE_URL,
+                _create_payload,
+                "agent",
+            ),
+            (
+                AgentDefinitionOperationsViewSet.as_view({"post": "create"}),
+                OPERATIONS_URL,
+                _operations_payload,
+                None,
+            ),
+        ):
+            ok_name = f"Fallback OK {uuid.uuid4().hex[:8]}"
+            ok_resp = _call(
+                "post",
+                view,
+                path,
+                build_payload(
+                    ok_name,
+                    knowledge_base=str(kb_scope.other_ws_kb.id),
+                ),
+                user=kb_scope.user,
+                organization=kb_scope.org,
+                workspace=None,
+            )
+            assert ok_resp.status_code == status.HTTP_201_CREATED, ok_resp.content
+            body = _json(ok_resp)
+            agent_id = body[id_key]["id"] if id_key else body["id"]
+            stored = AgentDefinition.no_workspace_objects.get(pk=agent_id)
+            assert stored.workspace_id == kb_scope.other_workspace.id
+            assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+            bad_name = f"Fallback Default KB {uuid.uuid4().hex[:8]}"
+            bad_resp = _call(
+                "post",
+                view,
+                path,
+                build_payload(bad_name, knowledge_base=str(kb_scope.own_kb.id)),
+                user=kb_scope.user,
+                organization=kb_scope.org,
+                workspace=None,
+            )
+            unknown_resp = _call(
+                "post",
+                view,
+                path,
+                build_payload(bad_name, knowledge_base=str(uuid.uuid4())),
+                user=kb_scope.user,
+                organization=kb_scope.org,
+                workspace=None,
+            )
+            assert bad_resp.status_code == status.HTTP_400_BAD_REQUEST
+            assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+            bad_body = _json(bad_resp)
+            assert bad_body == _json(unknown_resp)
+            _assert_kb_refused(bad_body)
+            assert not AgentDefinition.no_workspace_objects.filter(
+                agent_name=bad_name
+            ).exists()
+    finally:
+        delattr(kb_scope.user, "workspace")
 
 
 def test_create_returns_generic_server_error_message(kb_scope):
     sentinel = "secret-constraint-detail-create"
-    with patch.object(
-        CreateAgentDefinitionView,
-        "_create_agent",
-        side_effect=RuntimeError(sentinel),
+    with (
+        patch.object(
+            CreateAgentDefinitionView,
+            "_create_agent",
+            side_effect=RuntimeError(sentinel),
+        ),
+        capture_logs() as records,
     ):
         response = _call(
             "post",
@@ -221,6 +360,29 @@ def test_create_returns_generic_server_error_message(kb_scope):
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert sentinel not in response.content.decode("utf-8")
     assert _json(response)["detail"] == "Failed to create agent definition"
+    _assert_error_logged(records, "create_agent_definition_failed")
+
+    with (
+        patch.object(
+            CreateAgentDefinitionView,
+            "_create_agent",
+            side_effect=ObservabilityProjectError(OBS_PROJECT_ERROR),
+        ),
+        capture_logs() as project_records,
+    ):
+        project_resp = _call(
+            "post",
+            CreateAgentDefinitionView.as_view(),
+            CREATE_URL,
+            _create_payload("Observability Project Create Error"),
+            user=kb_scope.user,
+            organization=kb_scope.org,
+            workspace=kb_scope.workspace,
+        )
+
+    assert project_resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert OBS_PROJECT_ERROR in _json(project_resp)["detail"]
+    _assert_error_logged(project_records, "create_agent_definition_failed")
 
 
 @pytest.mark.parametrize("with_workspace", [True, False])
@@ -260,7 +422,7 @@ def test_edit_accepts_own_org_and_clearing_knowledge_base(kb_scope, with_workspa
 
 
 @pytest.mark.parametrize("with_workspace", [True, False])
-def test_edit_rejects_foreign_and_unknown_knowledge_base_with_same_error(
+def test_edit_rejects_foreign_other_workspace_and_unknown_kb_with_same_error(
     kb_scope, with_workspace
 ):
     ws = kb_scope.workspace if with_workspace else None
@@ -282,6 +444,19 @@ def test_edit_rejects_foreign_and_unknown_knowledge_base_with_same_error(
         workspace=ws,
         agent_id=agent.id,
     )
+    other_ws_resp = _call(
+        "put",
+        view,
+        path,
+        {
+            "agent_name": "Should Not Persist",
+            "knowledge_base": str(kb_scope.other_ws_kb.id),
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        agent_id=agent.id,
+    )
     unknown_resp = _call(
         "put",
         view,
@@ -297,22 +472,76 @@ def test_edit_rejects_foreign_and_unknown_knowledge_base_with_same_error(
     )
 
     assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert other_ws_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
     foreign_body = _json(foreign_resp)
+    other_ws_body = _json(other_ws_resp)
     unknown_body = _json(unknown_resp)
     assert foreign_body == unknown_body
-    assert foreign_body["details"]["knowledge_base"] == [KB_NOT_FOUND]
+    assert other_ws_body == unknown_body
+    _assert_kb_refused(foreign_body)
     stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
     assert stored.knowledge_base_id == kb_scope.own_kb.id
     assert stored.agent_name == original_name
 
 
+def test_edit_in_other_workspace_rejects_default_workspace_kb(kb_scope):
+    agent = _agent(kb_scope.org, kb_scope.other_workspace)
+    view = EditAgentDefinitionView.as_view()
+    path = EDIT_URL.format(agent.id)
+
+    own_ws_resp = _call(
+        "put",
+        view,
+        path,
+        {"knowledge_base": str(kb_scope.other_ws_kb.id)},
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    assert own_ws_resp.status_code == status.HTTP_200_OK, own_ws_resp.content
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+    default_kb_resp = _call(
+        "put",
+        view,
+        path,
+        {"knowledge_base": str(kb_scope.own_kb.id)},
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    unknown_resp = _call(
+        "put",
+        view,
+        path,
+        {"knowledge_base": str(uuid.uuid4())},
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    assert default_kb_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+    default_body = _json(default_kb_resp)
+    assert default_body == _json(unknown_resp)
+    _assert_kb_refused(default_body)
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+
 def test_edit_returns_generic_server_error_message(kb_scope):
     agent = _agent(kb_scope.org, kb_scope.workspace)
     sentinel = "secret-constraint-detail-edit"
-    with patch(
-        "simulate.views.agent_definition.validate_agent_edit_changes",
-        side_effect=RuntimeError(sentinel),
+    with (
+        patch(
+            "simulate.views.agent_definition.validate_agent_edit_changes",
+            side_effect=RuntimeError(sentinel),
+        ),
+        capture_logs() as records,
     ):
         response = _call(
             "put",
@@ -328,10 +557,35 @@ def test_edit_returns_generic_server_error_message(kb_scope):
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert sentinel not in response.content.decode("utf-8")
     assert _json(response)["detail"] == "Failed to update agent definition"
+    _assert_error_logged(records, "update_agent_definition_failed")
+
+    with (
+        patch(
+            "simulate.views.agent_definition.validate_agent_edit_changes",
+            side_effect=ObservabilityProjectError(OBS_PROJECT_ERROR),
+        ),
+        capture_logs() as project_records,
+    ):
+        project_resp = _call(
+            "put",
+            EditAgentDefinitionView.as_view(),
+            EDIT_URL.format(agent.id),
+            {"agent_name": "Observability Project Edit Error"},
+            user=kb_scope.user,
+            organization=kb_scope.org,
+            workspace=kb_scope.workspace,
+            agent_id=agent.id,
+        )
+
+    assert project_resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert OBS_PROJECT_ERROR in _json(project_resp)["detail"]
+    _assert_error_logged(project_records, "update_agent_definition_failed")
 
 
 @pytest.mark.parametrize("with_workspace", [True, False])
-def test_operations_create_scopes_knowledge_base_to_org(kb_scope, with_workspace):
+def test_operations_create_scopes_knowledge_base_to_agent_workspace(
+    kb_scope, with_workspace
+):
     ws = kb_scope.workspace if with_workspace else None
     view = AgentDefinitionOperationsViewSet.as_view({"post": "create"})
 
@@ -350,6 +604,7 @@ def test_operations_create_scopes_knowledge_base_to_org(kb_scope, with_workspace
     assert stored.knowledge_base_id == kb_scope.own_kb.id
 
     foreign_name = f"Foreign Ops {uuid.uuid4().hex[:8]}"
+    other_ws_name = f"Other WS Ops {uuid.uuid4().hex[:8]}"
     unknown_name = f"Unknown Ops {uuid.uuid4().hex[:8]}"
     foreign_resp = _call(
         "post",
@@ -358,6 +613,18 @@ def test_operations_create_scopes_knowledge_base_to_org(kb_scope, with_workspace
         _operations_payload(
             foreign_name,
             knowledge_base=str(kb_scope.foreign_kb.id),
+        ),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+    )
+    other_ws_resp = _call(
+        "post",
+        view,
+        OPERATIONS_URL,
+        _operations_payload(
+            other_ws_name,
+            knowledge_base=str(kb_scope.other_ws_kb.id),
         ),
         user=kb_scope.user,
         organization=kb_scope.org,
@@ -374,20 +641,22 @@ def test_operations_create_scopes_knowledge_base_to_org(kb_scope, with_workspace
     )
 
     assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert other_ws_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
     foreign_body = _json(foreign_resp)
+    other_ws_body = _json(other_ws_resp)
     unknown_body = _json(unknown_resp)
     assert foreign_body == unknown_body
-    details = foreign_body.get("details", foreign_body)
-    assert details["knowledge_base"] == [KB_NOT_FOUND]
+    assert other_ws_body == unknown_body
+    _assert_kb_refused(foreign_body)
     assert not AgentDefinition.no_workspace_objects.filter(
-        agent_name__in=[foreign_name, unknown_name]
+        agent_name__in=[foreign_name, other_ws_name, unknown_name]
     ).exists()
 
 
 @pytest.mark.parametrize("with_workspace", [True, False])
 @pytest.mark.parametrize("method", ["put", "patch"])
-def test_operations_update_and_patch_scope_knowledge_base_to_org(
+def test_operations_update_and_patch_scope_knowledge_base_to_agent_workspace(
     kb_scope, with_workspace, method
 ):
     ws = kb_scope.workspace if with_workspace else None
@@ -425,6 +694,16 @@ def test_operations_update_and_patch_scope_knowledge_base_to_org(
         workspace=ws,
         pk=agent.id,
     )
+    other_ws_resp = _call(
+        method,
+        view,
+        path,
+        _payload(str(kb_scope.other_ws_kb.id)),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        pk=agent.id,
+    )
     unknown_resp = _call(
         method,
         view,
@@ -437,14 +716,292 @@ def test_operations_update_and_patch_scope_knowledge_base_to_org(
     )
 
     assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert other_ws_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
     foreign_body = _json(foreign_resp)
+    other_ws_body = _json(other_ws_resp)
     unknown_body = _json(unknown_resp)
     assert foreign_body == unknown_body
-    details = foreign_body.get("details", foreign_body)
-    assert details["knowledge_base"] == [KB_NOT_FOUND]
+    assert other_ws_body == unknown_body
+    _assert_kb_refused(foreign_body)
     stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
     assert stored.knowledge_base_id == kb_scope.own_kb.id
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_operations_owner_without_workspace_scopes_update_to_agent_workspace(
+    kb_scope, method
+):
+    agent = _agent(kb_scope.org, kb_scope.other_workspace)
+    action = "update" if method == "put" else "partial_update"
+    view = AgentDefinitionOperationsViewSet.as_view({method: action})
+    path = f"{OPERATIONS_URL}{agent.id}/"
+
+    def _payload(kb_id):
+        if method == "put":
+            return _operations_payload("Owner No WS Update", knowledge_base=kb_id)
+        return {"knowledge_base": kb_id}
+
+    own_ws_resp = _call(
+        method,
+        view,
+        path,
+        _payload(str(kb_scope.other_ws_kb.id)),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=None,
+        pk=agent.id,
+    )
+    assert own_ws_resp.status_code == status.HTTP_200_OK, own_ws_resp.content
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+    default_kb_resp = _call(
+        method,
+        view,
+        path,
+        _payload(str(kb_scope.own_kb.id)),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=None,
+        pk=agent.id,
+    )
+    foreign_resp = _call(
+        method,
+        view,
+        path,
+        _payload(str(kb_scope.foreign_kb.id)),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=None,
+        pk=agent.id,
+    )
+    unknown_resp = _call(
+        method,
+        view,
+        path,
+        _payload(str(uuid.uuid4())),
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=None,
+        pk=agent.id,
+    )
+
+    assert default_kb_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+    default_body = _json(default_kb_resp)
+    unknown_body = _json(unknown_resp)
+    assert default_body == unknown_body
+    assert _json(foreign_resp) == unknown_body
+    _assert_kb_refused(default_body)
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+
+@pytest.mark.parametrize("with_workspace", [True, False])
+def test_create_version_scopes_knowledge_base_to_agent_workspace(
+    kb_scope, with_workspace
+):
+    ws = kb_scope.workspace if with_workspace else None
+    agent = _agent(kb_scope.org, ws)
+    view = CreateAgentVersionView.as_view()
+    path = VERSION_CREATE_URL.format(agent.id)
+
+    own_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(kb_scope.own_kb.id),
+            "commit_message": "Link own KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        agent_id=agent.id,
+    )
+    assert own_resp.status_code == status.HTTP_201_CREATED, own_resp.content
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.own_kb.id
+    version_count = AgentVersion.no_workspace_objects.filter(
+        agent_definition=agent
+    ).count()
+
+    other_ws_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(kb_scope.other_ws_kb.id),
+            "commit_message": "Other workspace KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        agent_id=agent.id,
+    )
+    foreign_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(kb_scope.foreign_kb.id),
+            "commit_message": "Foreign org KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        agent_id=agent.id,
+    )
+    unknown_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(uuid.uuid4()),
+            "commit_message": "Unknown KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=ws,
+        agent_id=agent.id,
+    )
+
+    assert other_ws_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+    other_ws_body = _json(other_ws_resp)
+    unknown_body = _json(unknown_resp)
+    assert other_ws_body == unknown_body
+    assert _json(foreign_resp) == unknown_body
+    _assert_kb_refused(other_ws_body)
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.own_kb.id
+    assert (
+        AgentVersion.no_workspace_objects.filter(agent_definition=agent).count()
+        == version_count
+    )
+
+
+def test_create_version_in_other_workspace_rejects_default_workspace_kb(kb_scope):
+    agent = _agent(kb_scope.org, kb_scope.other_workspace)
+    view = CreateAgentVersionView.as_view()
+    path = VERSION_CREATE_URL.format(agent.id)
+
+    own_ws_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(kb_scope.other_ws_kb.id),
+            "commit_message": "Own non-default KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    assert own_ws_resp.status_code == status.HTTP_201_CREATED, own_ws_resp.content
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+    default_kb_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(kb_scope.own_kb.id),
+            "commit_message": "Default workspace KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    unknown_resp = _call(
+        "post",
+        view,
+        path,
+        {
+            "knowledge_base": str(uuid.uuid4()),
+            "commit_message": "Unknown KB",
+        },
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=agent.id,
+    )
+    assert default_kb_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+    default_body = _json(default_kb_resp)
+    assert default_body == _json(unknown_resp)
+    _assert_kb_refused(default_body)
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.other_ws_kb.id
+
+
+def test_restore_from_snapshot_clears_out_of_scope_knowledge_base(kb_scope):
+    agent = _agent(kb_scope.org, kb_scope.workspace, knowledge_base=kb_scope.own_kb)
+    for bad_kb in (kb_scope.foreign_kb, kb_scope.other_ws_kb, kb_scope.deleted_kb):
+        AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+            knowledge_base=kb_scope.own_kb,
+        )
+        version = _version_with_snapshot_kb(agent, bad_kb.id)
+        restored = version.restore_from_snapshot(
+            organization_id=kb_scope.org.id,
+            workspace=kb_scope.workspace,
+        )
+        assert restored.knowledge_base_id is None
+        stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+        assert stored.knowledge_base_id is None
+
+    valid_version = _version_with_snapshot_kb(agent, kb_scope.own_kb.id)
+    restored_valid = valid_version.restore_from_snapshot(
+        organization_id=kb_scope.org.id,
+        workspace=kb_scope.workspace,
+    )
+    assert restored_valid.knowledge_base_id == kb_scope.own_kb.id
+    stored = AgentDefinition.no_workspace_objects.get(pk=agent.pk)
+    assert stored.knowledge_base_id == kb_scope.own_kb.id
+
+    other_agent = _agent(
+        kb_scope.org,
+        kb_scope.other_workspace,
+        knowledge_base=kb_scope.other_ws_kb,
+    )
+    default_kb_version = _version_with_snapshot_kb(other_agent, kb_scope.own_kb.id)
+    restore_view = RestoreAgentVersionView.as_view()
+    restore_resp = _call(
+        "post",
+        restore_view,
+        VERSION_RESTORE_URL.format(other_agent.id, default_kb_version.id),
+        {},
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=other_agent.id,
+        version_id=default_kb_version.id,
+    )
+    assert restore_resp.status_code == status.HTTP_200_OK, restore_resp.content
+    stored_other = AgentDefinition.no_workspace_objects.get(pk=other_agent.pk)
+    assert stored_other.knowledge_base_id is None
+
+    own_ws_version = _version_with_snapshot_kb(other_agent, kb_scope.other_ws_kb.id)
+    ok_restore = _call(
+        "post",
+        restore_view,
+        VERSION_RESTORE_URL.format(other_agent.id, own_ws_version.id),
+        {},
+        user=kb_scope.user,
+        organization=kb_scope.org,
+        workspace=kb_scope.other_workspace,
+        agent_id=other_agent.id,
+        version_id=own_ws_version.id,
+    )
+    assert ok_restore.status_code == status.HTTP_200_OK, ok_restore.content
+    stored_other = AgentDefinition.no_workspace_objects.get(pk=other_agent.pk)
+    assert stored_other.knowledge_base_id == kb_scope.other_ws_kb.id
 
 
 def test_deleted_own_org_knowledge_base_is_rejected_like_unknown(kb_scope):
@@ -471,6 +1028,16 @@ def test_deleted_own_org_knowledge_base_is_rejected_like_unknown(kb_scope):
             lambda kb_id: _operations_payload("Deleted Ops", knowledge_base=kb_id),
             {},
         ),
+        (
+            "post",
+            CreateAgentVersionView.as_view(),
+            VERSION_CREATE_URL.format(agent.id),
+            lambda kb_id: {
+                "knowledge_base": kb_id,
+                "commit_message": "Deleted KB",
+            },
+            {"agent_id": agent.id},
+        ),
     ]
 
     for method, view, path, build_payload, view_kwargs in cases:
@@ -496,11 +1063,14 @@ def test_deleted_own_org_knowledge_base_is_rejected_like_unknown(kb_scope):
         )
         assert deleted_resp.status_code == status.HTTP_400_BAD_REQUEST
         assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert _json(deleted_resp) == _json(unknown_resp)
+        deleted_body = _json(deleted_resp)
+        assert deleted_body == _json(unknown_resp)
+        _assert_kb_refused(deleted_body)
 
 
-def test_update_serializer_scopes_knowledge_base_without_workspace(kb_scope):
-    agent = _agent(kb_scope.org, None)
+def test_update_serializer_scopes_knowledge_base_to_agent_workspace(kb_scope):
+    legacy_agent = _agent(kb_scope.org, None)
+    other_ws_agent = _agent(kb_scope.org, kb_scope.other_workspace)
     request = APIRequestFactory().put("/")
     request.organization = kb_scope.org
     request.workspace = None
@@ -513,28 +1083,49 @@ def test_update_serializer_scopes_knowledge_base_without_workspace(kb_scope):
     )
     try:
         own = AgentDefinitionUpdateSerializer(
-            agent,
+            legacy_agent,
             data={"knowledge_base": str(kb_scope.own_kb.id)},
             partial=True,
             context={"request": request},
         )
         assert own.is_valid(), own.errors
 
-        foreign = AgentDefinitionUpdateSerializer(
-            agent,
-            data={"knowledge_base": str(kb_scope.foreign_kb.id)},
+        for bad_kb_id in (
+            str(kb_scope.other_ws_kb.id),
+            str(kb_scope.foreign_kb.id),
+        ):
+            bad = AgentDefinitionUpdateSerializer(
+                legacy_agent,
+                data={"knowledge_base": bad_kb_id},
+                partial=True,
+                context={"request": request},
+            )
+            unknown = AgentDefinitionUpdateSerializer(
+                legacy_agent,
+                data={"knowledge_base": str(uuid.uuid4())},
+                partial=True,
+                context={"request": request},
+            )
+            assert not bad.is_valid()
+            assert not unknown.is_valid()
+            assert bad.errors == unknown.errors
+            assert bad.errors["knowledge_base"] == [KNOWLEDGE_BASE_NOT_FOUND]
+
+        other_ok = AgentDefinitionUpdateSerializer(
+            other_ws_agent,
+            data={"knowledge_base": str(kb_scope.other_ws_kb.id)},
             partial=True,
             context={"request": request},
         )
-        unknown = AgentDefinitionUpdateSerializer(
-            agent,
-            data={"knowledge_base": str(uuid.uuid4())},
+        assert other_ok.is_valid(), other_ok.errors
+
+        other_bad = AgentDefinitionUpdateSerializer(
+            other_ws_agent,
+            data={"knowledge_base": str(kb_scope.own_kb.id)},
             partial=True,
             context={"request": request},
         )
-        assert not foreign.is_valid()
-        assert not unknown.is_valid()
-        assert foreign.errors == unknown.errors
-        assert foreign.errors["knowledge_base"] == [KB_NOT_FOUND]
+        assert not other_bad.is_valid()
+        assert other_bad.errors["knowledge_base"] == [KNOWLEDGE_BASE_NOT_FOUND]
     finally:
         clear_workspace_context()

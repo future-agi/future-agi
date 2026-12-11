@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from typing import Any
 
 from django.conf import settings
 from django.db import transaction
@@ -18,10 +17,12 @@ from simulate.serializers.websocket_fields import (
     WebsocketUrlField,
 )
 from simulate.services.agent_definition import (
+    KNOWLEDGE_BASE_NOT_FOUND,
     CredentialsNeedReentry,
     WebsocketFields,
     is_masked,
     merge_websocket_secrets,
+    scoped_knowledge_base_queryset,
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -39,25 +40,31 @@ def _validate_legacy_livekit_url(value):
 
 
 _LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
-_KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in your organization."
 
 
 def _scope_knowledge_base_field(serializer: serializers.Serializer) -> None:
-    organization: Any = None
+    kb_field = serializer.fields.get("knowledge_base")
+    if not isinstance(kb_field, serializers.PrimaryKeyRelatedField):
+        return
+    if isinstance(serializer.instance, AgentDefinition):
+        kb_field.queryset = scoped_knowledge_base_queryset(
+            agent=serializer.instance,
+        )
+        return
     request = serializer.context.get("request")
-    if request is not None:
-        user = getattr(request, "user", None)
-        organization = getattr(request, "organization", None)
-        if organization is None:
-            organization = getattr(user, "organization", None)
-    elif isinstance(serializer.instance, AgentDefinition):
-        organization = getattr(serializer.instance, "organization", None)
-    if organization is not None:
-        kb_field = serializer.fields.get("knowledge_base")
-        if isinstance(kb_field, serializers.PrimaryKeyRelatedField):
-            kb_field.queryset = KnowledgeBaseFile.objects.filter(
-                organization=organization
-            )
+    if request is None:
+        return
+    user = getattr(request, "user", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(user, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        workspace = getattr(user, "workspace", None)
+    kb_field.queryset = scoped_knowledge_base_queryset(
+        organization=organization,
+        workspace=workspace,
+    )
 
 
 def _extract_credentials_input(
@@ -185,7 +192,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         queryset=KnowledgeBaseFile.objects.none(),
         required=False,
         allow_null=True,
-        error_messages={"does_not_exist": _KNOWLEDGE_BASE_NOT_FOUND},
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
     )
 
     class Meta:
@@ -612,7 +619,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         allow_null=True,
         default=None,
         many=False,
-        error_messages={"does_not_exist": _KNOWLEDGE_BASE_NOT_FOUND},
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
     )
 
     # LiveKit fields are write-only (see AgentDefinitionSerializer for the
