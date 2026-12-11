@@ -27700,27 +27700,9 @@ export interface AgentFixCheckRunCreatedApi {
   run_id: string;
 }
 
-export type AgentFixEngineReportApiStep =
-  (typeof AgentFixEngineReportApiStep)[keyof typeof AgentFixEngineReportApiStep];
-
-export const AgentFixEngineReportApiStep = {
-  variations: "variations",
-  reproduce: "reproduce",
-  search: "search",
-  verify: "verify",
-  done: "done",
-} as const;
-
-export type AgentFixEngineReportApiEnding =
-  (typeof AgentFixEngineReportApiEnding)[keyof typeof AgentFixEngineReportApiEnding];
-
-export const AgentFixEngineReportApiEnding = {
-  ready: "ready",
-  no_improvement: "no_improvement",
-  not_reproduced: "not_reproduced",
-  out_of_budget: "out_of_budget",
-  failed: "failed",
-} as const;
+export type AgentFixEngineReportApiCheckpoint = {
+  [key: string]: unknown;
+} | null;
 
 export interface AgentFixPlanApi {
   /** @minimum 0 */
@@ -27860,19 +27842,27 @@ export interface AgentFixEngineReportApi {
    * @maxLength 32
    */
   stage: string;
-  step?: AgentFixEngineReportApiStep;
-  plan?: AgentFixPlanApi;
-  diagnosis?: AgentFixDiagnosisApi;
+  step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
+  plan?: AgentFixPlanApi | null;
+  diagnosis?: AgentFixDiagnosisApi | null;
   candidates?: AgentFixCandidateUpdateApi[];
-  ending?: AgentFixEngineReportApiEnding;
+  ending?:
+    | "ready"
+    | "no_improvement"
+    | "not_reproduced"
+    | "out_of_budget"
+    | "out_of_time"
+    | "failed"
+    | null;
   summary?: string;
-  failure?: AgentFixEngineFailureApi;
-  winner_candidate_id?: string;
+  failure?: AgentFixEngineFailureApi | null;
+  winner_candidate_id?: string | null;
   flaky_protected?: AgentFixFlakyProtectedApi[];
   /** @maxItems 50 */
   lost_models?: string[];
-  last_error?: string;
-  stopped_at_budget?: AgentFixStoppedAtBudgetApi;
+  last_error?: string | null;
+  stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
+  checkpoint?: AgentFixEngineReportApiCheckpoint;
 }
 
 export interface AgentFixEngineStateApi {
@@ -27959,6 +27949,7 @@ export interface AgentFixIssueEpochApi {
   step: "variations" | "reproduce" | "search" | "verify" | "done" | null;
   failure_code: string | null;
   retryable: boolean;
+  continuable: boolean;
   limited_validation: boolean;
   pull_request_url: string | null;
 }
@@ -28551,6 +28542,7 @@ export const AgentFixRunApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29150,6 +29142,7 @@ export const AgentFixRunDetailApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29304,11 +29297,8 @@ export interface AgentFixPullRequestApi {
 }
 
 export interface AgentFixContinueApi {
-  /**
-   * @minimum 1
-   * @maximum 50000
-   */
-  budget_credits: number;
+  budget_credits?: number | null;
+  extra_minutes?: number | null;
   notify_me?: boolean;
 }
 
@@ -29339,6 +29329,7 @@ export const AgentFixAttemptVerdictApiState = {
   no_improvement: "no_improvement",
   not_reproduced: "not_reproduced",
   out_of_budget: "out_of_budget",
+  out_of_time: "out_of_time",
   stopped: "stopped",
   failed: "failed",
   too_few_cases: "too_few_cases",
@@ -29371,6 +29362,7 @@ export interface AgentFixAttemptVerdictApi {
     | "no_improvement"
     | "not_reproduced"
     | "out_of_budget"
+    | "out_of_time"
     | "failed"
     | null;
   failure: AgentFixFailureApi | null;
@@ -68387,7 +68379,7 @@ export type SimulateApiAgentFixRunsListParams = {
    */
   limit?: number;
   /**
-   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
+   * Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.
    * @minLength 1
    */
   state?: string;

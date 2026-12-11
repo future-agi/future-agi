@@ -258,6 +258,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixContinue: [],
+  AgentFixEngineReport: ["plan", "diagnosis", "failure", "stopped_at_budget"],
   AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,

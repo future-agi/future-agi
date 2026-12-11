@@ -797,11 +797,19 @@ async def _start_agent_fix_issue_workflow_async(job_id: str) -> str:
     return workflow_id
 
 
-def start_agent_fix_workflow(fix_run_id: str) -> str:
-    return async_to_sync(_start_agent_fix_workflow_async)(fix_run_id)
+def agent_fix_workflow_id(fix_run_id: str, segment: int = 0) -> str:
+    return (
+        f"agent-fix-{fix_run_id}-s{segment}"
+        if segment > 0
+        else f"agent-fix-{fix_run_id}"
+    )
 
 
-async def _start_agent_fix_workflow_async(fix_run_id: str) -> str:
+def start_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> str:
+    return async_to_sync(_start_agent_fix_workflow_async)(fix_run_id, segment=segment)
+
+
+async def _start_agent_fix_workflow_async(fix_run_id: str, *, segment: int = 0) -> str:
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
     from simulate.temporal.types.agent_fix import AgentFixInput
@@ -809,10 +817,10 @@ async def _start_agent_fix_workflow_async(fix_run_id: str) -> str:
     from tfc.temporal.common.client import get_client
 
     client = await get_client()
-    workflow_id = f"agent-fix-{fix_run_id}"
+    workflow_id = agent_fix_workflow_id(fix_run_id, segment)
     await client.start_workflow(
         AgentFixWorkflow.run,
-        AgentFixInput(fix_run_id=fix_run_id),
+        AgentFixInput(fix_run_id=fix_run_id, segment=segment),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
@@ -921,30 +929,43 @@ async def _cancel_agent_version_workflow_async(version_id: str) -> None:
     await handle.signal("cancel")
 
 
-def cancel_agent_fix_workflow(fix_run_id: str) -> None:
-    async_to_sync(_cancel_agent_fix_workflow_async)(fix_run_id)
+def cancel_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> None:
+    async_to_sync(_cancel_agent_fix_workflow_async)(fix_run_id, segment=segment)
 
 
-async def _cancel_agent_fix_workflow_async(fix_run_id: str) -> None:
-    from tfc.temporal.common.client import get_client
-
-    client = await get_client()
-    handle = client.get_workflow_handle(f"agent-fix-{fix_run_id}")
-    await handle.signal("cancel")
-
-
-def signal_agent_fix_admitted(fix_run_id: str) -> None:
-    """Wake a queued AgentFixWorkflow immediately after slot admission."""
-    async_to_sync(_signal_agent_fix_admitted_async)(fix_run_id)
-
-
-async def _signal_agent_fix_admitted_async(fix_run_id: str) -> None:
+async def _cancel_agent_fix_workflow_async(
+    fix_run_id: str, *, segment: int = 0
+) -> None:
     from temporalio.service import RPCError, RPCStatusCode
 
     from tfc.temporal.common.client import get_client
 
     client = await get_client()
-    handle = client.get_workflow_handle(f"agent-fix-{fix_run_id}")
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        await handle.signal("cancel")
+    except RPCError as exc:
+        if segment > 0 and exc.status == RPCStatusCode.NOT_FOUND:
+            fallback = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, 0))
+            await fallback.signal("cancel")
+            return
+        raise
+
+
+def signal_agent_fix_admitted(fix_run_id: str, *, segment: int = 0) -> None:
+    """Wake a queued AgentFixWorkflow immediately after slot admission."""
+    async_to_sync(_signal_agent_fix_admitted_async)(fix_run_id, segment=segment)
+
+
+async def _signal_agent_fix_admitted_async(
+    fix_run_id: str, *, segment: int = 0
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
     try:
         await handle.signal("admit")
     except RPCError as exc:
@@ -954,18 +975,20 @@ async def _signal_agent_fix_admitted_async(fix_run_id: str) -> None:
         raise
 
 
-def agent_fix_workflow_running(fix_run_id: str) -> bool:
-    return async_to_sync(_agent_fix_workflow_running_async)(fix_run_id)
+def agent_fix_workflow_running(fix_run_id: str, *, segment: int = 0) -> bool:
+    return async_to_sync(_agent_fix_workflow_running_async)(fix_run_id, segment=segment)
 
 
-async def _agent_fix_workflow_running_async(fix_run_id: str) -> bool:
+async def _agent_fix_workflow_running_async(
+    fix_run_id: str, *, segment: int = 0
+) -> bool:
     from temporalio.client import WorkflowExecutionStatus
     from temporalio.service import RPCError, RPCStatusCode
 
     from tfc.temporal.common.client import get_client
 
     client = await get_client()
-    handle = client.get_workflow_handle(f"agent-fix-{fix_run_id}")
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
     try:
         description = await handle.describe()
     except RPCError as exc:
