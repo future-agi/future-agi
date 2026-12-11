@@ -82,10 +82,17 @@ test("readBody enforces per-request body read timeout", async () => {
   const req = new Readable({ read() {} });
   req.method = "POST";
   req.headers = {};
-  await assert.rejects(
-    () => readBody(req, "json", { maxBodyBytes: 4096 }, { timeoutMs: 50 }),
-    BodyReadTimeout,
-  );
+  // readBody's timeout timer is .unref()'d so it never blocks shutdown; keep a
+  // ref'd guard handle alive for Node 22's test runner when req is synthetic.
+  const keepAlive = setTimeout(() => {}, 1_000);
+  try {
+    await assert.rejects(
+      () => readBody(req, "json", { maxBodyBytes: 4096 }, { timeoutMs: 50 }),
+      BodyReadTimeout,
+    );
+  } finally {
+    clearTimeout(keepAlive);
+  }
 });
 
 test("readCspReport truncates oversized parseable blocked-uri origin to 64 chars", async () => {
@@ -132,16 +139,21 @@ test("readBody aborts trickled bundle uploads below minimum upload rate well bef
   // Push a tiny 100-byte chunk, then stall (well below 64 KiB/s)
   req.push(Buffer.alloc(100, 0x61));
   const startedAt = Date.now();
-  await assert.rejects(
-    () =>
-      readBody(
-        req,
-        "bundle",
-        { maxBundleBytes: 10_485_760 },
-        { timeoutMs: 120_000, minBytesPerSec: 65_536, rateWindowMs: 120 },
-      ),
-    BodyReadTimeout,
-  );
+  const keepAlive = setTimeout(() => {}, 2_000);
+  try {
+    await assert.rejects(
+      () =>
+        readBody(
+          req,
+          "bundle",
+          { maxBundleBytes: 10_485_760 },
+          { timeoutMs: 120_000, minBytesPerSec: 65_536, rateWindowMs: 120 },
+        ),
+      BodyReadTimeout,
+    );
+  } finally {
+    clearTimeout(keepAlive);
+  }
   const elapsedMs = Date.now() - startedAt;
   assert.ok(elapsedMs < 2_000, `expected fast rate abort, took ${elapsedMs}ms`);
 });
