@@ -972,6 +972,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )
@@ -986,6 +987,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )

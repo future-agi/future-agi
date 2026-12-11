@@ -80428,6 +80428,11 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsVersionsRestoreCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -80435,7 +80440,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseSuccess =
@@ -80446,6 +80451,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponseError = (
   | simulateAgentDefinitionsVersionsRestoreCreateResponse400
   | simulateAgentDefinitionsVersionsRestoreCreateResponse403
   | simulateAgentDefinitionsVersionsRestoreCreateResponse404
+  | simulateAgentDefinitionsVersionsRestoreCreateResponse409
   | simulateAgentDefinitionsVersionsRestoreCreateResponse500
   | simulateAgentDefinitionsVersionsRestoreCreateResponseDefault
 ) & {
@@ -81255,6 +81261,11 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -81262,7 +81273,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
@@ -81272,6 +81283,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsUpdateResponse400
   | simulateApiAgentDefinitionOperationsUpdateResponse404
+  | simulateApiAgentDefinitionOperationsUpdateResponse409
   | simulateApiAgentDefinitionOperationsUpdateResponse500
   | simulateApiAgentDefinitionOperationsUpdateResponseDefault
 ) & {
@@ -81319,6 +81331,11 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsPartialUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -81326,7 +81343,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
@@ -81336,6 +81353,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse400
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse404
+  | simulateApiAgentDefinitionOperationsPartialUpdateResponse409
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse500
   | simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault
 ) & {

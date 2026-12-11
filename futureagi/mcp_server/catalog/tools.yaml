@@ -448,7 +448,7 @@ tools:
     access: write
   - name: update_agent
     group: simulation
-    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.
+    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version. An agent an environment manages is refused with managed_by_environment.
     operation: {method: PUT, path: "/simulate/agent-definitions/{agent_id}/edit/"}
     access: write
   - name: archive_agent
