@@ -652,6 +652,110 @@ func TestResponsesStreamFailureMapping(t *testing.T) {
 	}
 }
 
+// An error that an MCP call or a finished item reports about itself is an
+// outcome of that item, so the stream stays open and the event is relayed.
+// Any other item error, a failed item, and an event that cannot be read end
+// the stream with the one mapped error, as the Responses route does elsewhere.
+func TestResponsesStreamItemOutcome(t *testing.T) {
+	const keepAlive = ": keep-alive\n\n"
+	const malformed = `{"delta":unfinished`
+	const bom = "\xef\xbb\xbf"
+	completion := upstreamStreams["/responses"].tail
+	item := func(fields string) string {
+		return "data: " + `{"type":"response.output_item.done","item":` + fields + "}\n\n"
+	}
+	for _, tc := range []struct {
+		name, frame string
+		endsStream  bool
+	}{
+		{"byte-order mark after a comment is part of the field name", keepAlive + bom + "data: ignored\n\n", false},
+		{"named heartbeat", "event: heartbeat\n\n", false},
+		{"named error without data", "event: error\n\n", true},
+		{"completed MCP call", item(`{"type":"mcp_call","status":"completed","error":"tool unavailable"}`), false},
+		{"failed MCP call", item(`{"type":"mcp_call","status":"failed","error":"tool unavailable"}`), false},
+		{"failed MCP call with the error first", item(`{"error":"tool unavailable","status":"failed","type":"mcp_call"}`), false},
+		{"failed MCP tool listing", item(`{"type":"mcp_list_tools","status":"failed","error":{"message":"tool unavailable"}}`), false},
+		{"completed message after byte-order mark", bom + item(`{"type":"message","status":"completed","error":{"message":"item detail"}}`), false},
+		{"in-progress message with an error", item(`{"type":"message","status":"in_progress","error":{"message":"item detail"}}`), false},
+		{"searching web call with an error", item(`{"type":"web_search_call","status":"searching","error":{"message":"item detail"}}`), false},
+		{"message with an error status and an error", item(`{"type":"message","status":"error","error":{"message":"item unavailable"}}`), true},
+		{"message with an unknown status and an error", item(`{"type":"message","status":"Completed","error":{"message":"item unavailable"}}`), true},
+		{"failed message", item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), true},
+		{"failed message after byte-order mark", bom + item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), true},
+		{"failed item without detail", item(`{"type":"function_call","status":"failed"}`), true},
+		{"malformed delta", "event: response.output_text.delta\ndata: " + malformed + "\n\n", true},
+		{"malformed completion", "event: response.completed\ndata: " + malformed + "\n\n", true},
+		{"completion without data", bom + "event: response.completed\n\n", true},
+		{"invalid UTF-8 delta", "event: response.output_text.delta\ndata: {\"delta\":\"\xff\"}\n\n", true},
+		{"empty data", "data:\n\n", true},
+		{"bare data field", "data\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := tc.frame + completion
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/responses") {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, wire)
+			}))
+			t.Cleanup(upstream.Close)
+			capture := &capturePlugin{}
+			resp, body := postStream(t, streamingGateway(t, upstream.URL, capture), responsesRoute, nil)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("HTTP status = %d, want 200", resp.StatusCode)
+			}
+			if !tc.endsStream {
+				// The stream-initial byte-order mark is not relayed.
+				relayed := strings.TrimPrefix(wire, bom)
+				if body != relayed || capture.status.Load() != http.StatusOK {
+					t.Errorf("recorded %d, stream %q; want 200 and %q", capture.status.Load(), body, relayed)
+				}
+				return
+			}
+			want := models.UpstreamRejection(http.StatusOK)
+			if body != string(responsesStreamErrorEvent(want)) || strings.Contains(body, "unavailable") || strings.Contains(body, "item detail") {
+				t.Fatalf("stream = %q, want only the mapped error", body)
+			}
+			if code, message := streamError(t, body); code != want.Code || message != want.Message {
+				t.Errorf("stream error = %s %q, want %s %q", code, message, want.Code, want.Message)
+			}
+			if got := capture.status.Load(); got != http.StatusBadGateway {
+				t.Errorf("request recorded as %d, want 502", got)
+			}
+		})
+	}
+}
+
+// A failed MCP item that the terminal response repeats in its output still
+// ends the response normally.
+func TestResponsesStreamKeepsAFailedMCPItemThroughTheTerminalEvent(t *testing.T) {
+	const mcp = `{"type":"mcp_call","status":"failed","error":"tool unavailable"}`
+	const stream = `data: {"type":"response.output_item.done","item":` + mcp + `}` + "\n\n" +
+		`data: {"type":"response.completed","response":{"output":[` + mcp + `],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n"
+	capture := &capturePlugin{}
+	_, body := postStream(t, gatewayForEventStream(t, stream, capture), responsesRoute, nil)
+	if body != stream || capture.status.Load() != http.StatusOK {
+		t.Errorf("recorded %d, stream %q; want 200 and %q", capture.status.Load(), body, stream)
+	}
+	if usage := capture.usage.Load(); usage == nil || usage.TotalTokens != 6 {
+		t.Errorf("recorded usage = %+v, want the provider's 6 tokens", usage)
+	}
+}
+
+// Only an MCP item is exempt inside the terminal response's output: another
+// item that carries an error ends the stream whatever its status.
+func TestResponsesStreamTerminalOutputItemErrorEndsTheStream(t *testing.T) {
+	const stream = `data: {"type":"response.completed","response":{"output":[{"type":"function_call","status":"completed","error":{"message":"item unavailable"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n"
+	capture := &capturePlugin{}
+	_, body := postStream(t, gatewayForEventStream(t, stream, capture), responsesRoute, nil)
+	assertMappedStreamError(t, body, "", "error", "provider_502", "item unavailable")
+	if got := capture.status.Load(); got != http.StatusBadGateway {
+		t.Errorf("request recorded as %d, want 502", got)
+	}
+}
+
 func TestResponsesFailureRequestLogCarriesAccounting(t *testing.T) {
 	const alias, target = "responses-alias", "gpt-4o"
 	const failed = "data: " + responsesFailedEnvelope + "\n\n"

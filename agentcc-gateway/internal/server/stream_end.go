@@ -141,6 +141,74 @@ const (
 type streamContainer struct {
 	object bool
 	scope  streamScope
+	item   *streamItemOutcome // set on an output item's object
+}
+
+// streamItemOutcome is what one output item says about itself. An item reports
+// its type, status and error in the upstream's order, so it is judged when its
+// object closes.
+//
+// An MCP call or tool listing reports its errors as the outcome of that item,
+// wherever it appears: the response goes on and the event is relayed. On the
+// item an event carries, so does an item whose status is one of
+// streamProgressStatuses. Every other item that carries an error ends the
+// stream, whatever its status, including one in response.output. An event's
+// item with a failed status ends it too, with or without an error.
+type streamItemOutcome struct {
+	// event is the item an event carries, not one in response.output.
+	event bool
+
+	itemType, status     string
+	typeSeen, statusSeen bool
+	// ambiguous is a repeated type or status: no exemption applies.
+	ambiguous bool
+	hasError  bool
+}
+
+func (o *streamItemOutcome) read(key string, raw json.RawMessage) {
+	switch key {
+	case "type", "status":
+		var value string
+		_ = json.Unmarshal(raw, &value)
+		seen, field := &o.typeSeen, &o.itemType
+		if key == "status" {
+			seen, field = &o.statusSeen, &o.status
+		}
+		if *seen {
+			o.ambiguous = true
+		}
+		*seen, *field = true, value
+	default:
+		if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			o.hasError = true
+		}
+	}
+}
+
+// streamProgressStatuses are the statuses the Responses API gives an item that
+// has not failed: the lifecycle of any item, then the progress of a web or file
+// search ("searching"), an image ("generating") and code ("interpreting").
+// "calling" is left out because only an MCP call reports it, and that type is
+// exempt already.
+var streamProgressStatuses = map[string]bool{
+	"completed":    true,
+	"in_progress":  true,
+	"incomplete":   true,
+	"searching":    true,
+	"generating":   true,
+	"interpreting": true,
+}
+
+func (o *streamItemOutcome) fatal() bool {
+	if !o.ambiguous {
+		if o.itemType == "mcp_call" || o.itemType == "mcp_list_tools" {
+			return false
+		}
+		if o.event && streamProgressStatuses[o.status] {
+			return false
+		}
+	}
+	return o.hasError || (o.event && o.status == "failed")
 }
 
 // child distinguishes provider envelopes from values owned by a model or tool.
@@ -207,6 +275,9 @@ func streamEnvelopeHasError(data []byte, root streamScope) bool {
 			if _, err := dec.Token(); err != nil {
 				return false
 			}
+			if item := stack[len(stack)-1].item; item != nil && item.fatal() {
+				return true
+			}
 			stack = stack[:len(stack)-1]
 			continue
 		}
@@ -219,6 +290,17 @@ func streamEnvelopeHasError(data []byte, root streamScope) bool {
 				return false
 			}
 			key = strings.ToLower(name)
+		}
+		if parent.item != nil {
+			switch key {
+			case "type", "status", "error", "last_error":
+				var raw json.RawMessage
+				if dec.Decode(&raw) != nil {
+					return key == "error" || key == "last_error"
+				}
+				parent.item.read(key, raw)
+				continue
+			}
 		}
 		scope := parent.child(key)
 		if scope == streamOpaque {
@@ -244,7 +326,11 @@ func streamEnvelopeHasError(data []byte, root streamScope) bool {
 			if len(stack) >= 10000 {
 				return true
 			}
-			stack = append(stack, streamContainer{object: value == json.Delim('{'), scope: scope})
+			next := streamContainer{object: value == json.Delim('{'), scope: scope}
+			if next.object && scope == streamItem {
+				next.item = &streamItemOutcome{event: parent.scope == streamResponsesEvent}
+			}
+			stack = append(stack, next)
 		}
 	}
 	return false
