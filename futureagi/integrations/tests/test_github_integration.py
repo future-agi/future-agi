@@ -1316,11 +1316,11 @@ class TestInstallationEvents:
 REQUESTER_ID = 2002
 
 
-def _approved(client, requester_id=REQUESTER_ID):
+def _approved(client, requester_id=REQUESTER_ID, delivery=None):
     body = {"action": "created", "installation": {"id": 42}}
     if requester_id is not None:
         body["requester"] = {"id": requester_id, "login": "member"}
-    return _webhook(client, "installation", body)
+    return _webhook(client, "installation", body, delivery=delivery)
 
 
 @pytest.mark.django_db
@@ -1414,31 +1414,99 @@ class TestRequestedInstall:
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert cache.get(github_app._request_key(REQUESTER_ID)) is None
 
-    def test_an_unreadable_installation_keeps_the_request_for_a_redelivery(
-        self, client, requested
-    ):
+    def test_a_redelivery_of_an_unreadable_approval_connects(self, client, requested):
+        delivery = str(uuid.uuid4())
         with patch(
             "integrations.services.github_app._installation_account",
             side_effect=GitHubAppError("github_unreachable", "GitHub down"),
         ):
-            _approved(client)
+            failed = _approved(client, delivery=delivery)
         assert not IntegrationConnection.no_workspace_objects.exists()
 
-        _approved(client)
+        redelivered = _approved(client, delivery=delivery)
 
+        assert failed.status_code == 503
+        assert redelivered.status_code == 204
         assert IntegrationConnection.no_workspace_objects.filter(
             external_project_name="42"
         ).exists()
 
-    def test_a_request_without_a_code_is_not_kept(
+    def test_a_request_without_a_code_is_an_error_and_not_kept(
         self, api_client, signed_in_client, organization, workspace, user, github
     ):
         state = _state(organization, workspace, user)
 
-        _callback(api_client, state, client=signed_in_client, setup_action="request")
+        outcome = _callback(
+            api_client, state, client=signed_in_client, setup_action="request"
+        )
 
+        assert outcome == "error"
         assert cache.get(github_app._request_key(github.viewer_id)) is None
+        assert github_app.pending_install_request(organization) is None
         assert github.calls == []
+
+    def test_a_github_user_that_cannot_be_read_is_an_error_and_not_kept(
+        self, api_client, signed_in_client, organization, workspace, user, github
+    ):
+        github.viewer_id = None
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client,
+            state,
+            client=signed_in_client,
+            setup_action="request",
+            code="code",
+        )
+
+        assert outcome == "error"
+        assert github_app.pending_install_request(organization) is None
+        assert github.count("/applications/") == 1
+
+    def test_a_cancel_clears_every_requester_of_the_organization(
+        self,
+        api_client,
+        client,
+        signed_in_client,
+        organization,
+        workspace,
+        user,
+        requested,
+    ):
+        requested.viewer_id = 3003
+        state = _state(organization, workspace, user)
+        assert (
+            _callback(
+                api_client,
+                state,
+                client=signed_in_client,
+                setup_action="request",
+                code="code",
+            )
+            == "requested"
+        )
+
+        signed_in_client.delete("/integrations/github/install/request/")
+        _approved(client, requester_id=REQUESTER_ID)
+        _approved(client, requester_id=3003)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert cache.get(github_app._request_key(REQUESTER_ID)) is None
+        assert cache.get(github_app._request_key(3003)) is None
+
+    def test_a_request_from_another_organization_takes_over_the_github_user(
+        self, organization, user, requested
+    ):
+        other = Organization.objects.create(name="Other Org")
+
+        github_app._remember_request(
+            github_user_id=REQUESTER_ID, user=user, organization=other, workspace=None
+        )
+
+        assert github_app.pending_install_request(organization) is None
+        assert github_app.pending_install_request(other)
+        kept = cache.get(github_app._request_key(REQUESTER_ID))
+        assert kept["organization_id"] == str(other.pk)
 
 
 @pytest.mark.django_db

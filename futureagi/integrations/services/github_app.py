@@ -388,7 +388,7 @@ def _user_token(code: str) -> str:
     return str(user_token)
 
 
-def _github_user_id(code: str) -> int | None:
+def _github_user_id(code: str) -> int:
     user_token = _user_token(code)
     try:
         viewer = _json(
@@ -399,7 +399,11 @@ def _github_user_id(code: str) -> int | None:
     finally:
         _revoke_user_token(user_token)
     github_user_id = viewer.get("id") if isinstance(viewer, dict) else None
-    return github_user_id if isinstance(github_user_id, int) else None
+    if not isinstance(github_user_id, int):
+        raise GitHubAppError(
+            "github_user_unreadable", "GitHub did not return the signed-in user"
+        )
+    return github_user_id
 
 
 def _verify_user_installation(code: str, installation_id: str) -> None:
@@ -590,52 +594,80 @@ def pending_install_request(organization: Organization) -> str | None:
     return pending.get("requested_at") if isinstance(pending, dict) else None
 
 
-def cancel_install_request(organization: Organization) -> None:
-    org_key = _org_request_key(organization.pk)
+def _org_requesters(organization_id: str) -> list[int]:
+    pending = cache.get(_org_request_key(organization_id))
+    ids = pending.get("github_user_ids") if isinstance(pending, dict) else None
+    return [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else []
+
+
+def _requested_for(github_user_id: int, organization_id: str) -> bool:
+    requested = cache.get(_request_key(github_user_id))
+    return (
+        isinstance(requested, dict)
+        and requested.get("organization_id") == organization_id
+    )
+
+
+def _forget_requester(github_user_id: int, organization_id: str) -> None:
+    if _requested_for(github_user_id, organization_id):
+        cache.delete(_request_key(github_user_id))
+    org_key = _org_request_key(organization_id)
     pending = cache.get(org_key)
-    keys = [org_key]
-    if isinstance(pending, dict) and pending.get("github_user_id") is not None:
-        user_key = _request_key(pending["github_user_id"])
-        requested = cache.get(user_key)
-        if isinstance(requested, dict) and requested.get("organization_id") == str(
-            organization.pk
-        ):
-            keys.append(user_key)
-    cache.delete_many(keys)
+    remaining = [i for i in _org_requesters(organization_id) if i != github_user_id]
+    if isinstance(pending, dict) and remaining:
+        cache.set(
+            org_key,
+            {**pending, "github_user_ids": remaining},
+            timeout=REQUEST_TTL_SECONDS,
+        )
+    else:
+        cache.delete(org_key)
+
+
+def _forget_org_requests(organization_id: str) -> None:
+    cache.delete_many(
+        [_org_request_key(organization_id)]
+        + [
+            _request_key(github_user_id)
+            for github_user_id in _org_requesters(organization_id)
+            if _requested_for(github_user_id, organization_id)
+        ]
+    )
+
+
+def cancel_install_request(organization: Organization) -> None:
+    _forget_org_requests(str(organization.pk))
     logger.info("github_install_request_canceled", organization_id=str(organization.pk))
 
 
 def _remember_request(
     *,
-    code: str,
+    github_user_id: int,
     user: Any,
     organization: Organization,
     workspace: Workspace | None,
 ) -> None:
-    github_user_id = None
-    if code:
-        try:
-            github_user_id = _github_user_id(code)
-        except GitHubAppError:
-            logger.warning("github_install_request_unreadable", exc_info=True)
-    if github_user_id is None:
-        logger.warning(
-            "github_install_request_not_kept", organization_id=str(organization.pk)
-        )
-        return
+    organization_id = str(organization.pk)
+    previous = cache.get(_request_key(github_user_id))
+    previous_org = (
+        previous.get("organization_id") if isinstance(previous, dict) else None
+    )
+    if previous_org and previous_org != organization_id:
+        _forget_requester(github_user_id, previous_org)
     cache.set(
         _request_key(github_user_id),
         {
             "user_id": str(user.pk),
-            "organization_id": str(organization.pk),
+            "organization_id": organization_id,
             "workspace_id": str(workspace.pk) if workspace is not None else None,
         },
         timeout=REQUEST_TTL_SECONDS,
     )
+    requesters = [i for i in _org_requesters(organization_id) if i != github_user_id]
     cache.set(
-        _org_request_key(organization.pk),
+        _org_request_key(organization_id),
         {
-            "github_user_id": github_user_id,
+            "github_user_ids": [*requesters, github_user_id],
             "requested_at": timezone.now().isoformat(),
         },
         timeout=REQUEST_TTL_SECONDS,
@@ -657,7 +689,7 @@ def link_requested_installation(*, installation_id: str, requester_id: int) -> N
         pk=pending.get("organization_id")
     ).first()
     if not can_manage_org_github(user, organization):
-        cache.delete_many([key, _org_request_key(pending.get("organization_id"))])
+        _forget_requester(requester_id, str(pending.get("organization_id")))
         logger.warning(
             "github_install_request_dropped",
             installation_id=installation_id,
@@ -672,15 +704,7 @@ def link_requested_installation(*, installation_id: str, requester_id: int) -> N
         if workspace_id
         else None
     )
-    try:
-        account, suspended = _installation_account(installation_id)
-    except GitHubAppError:
-        logger.warning(
-            "github_install_request_unlinked",
-            installation_id=installation_id,
-            exc_info=True,
-        )
-        return
+    account, suspended = _installation_account(installation_id)
     result = _save_connection(
         organization=organization,
         workspace=workspace,
@@ -689,7 +713,7 @@ def link_requested_installation(*, installation_id: str, requester_id: int) -> N
         account=account,
         suspended=suspended,
     )
-    cache.delete_many([key, _org_request_key(organization.pk)])
+    _forget_org_requests(str(organization.pk))
     logger.info(
         "github_install_request_linked",
         installation_id=installation_id,
@@ -756,9 +780,15 @@ def complete_github_install(
     if not can_manage_org_github(user, organization):
         raise ValueError("The user can no longer connect GitHub in this organization.")
     if setup_action == "request":
+        if not code:
+            raise ValueError("GitHub did not return the user's authorization.")
+        github_user_id = _github_user_id(code)
         _consume(state)
         _remember_request(
-            code=code, user=user, organization=organization, workspace=workspace
+            github_user_id=github_user_id,
+            user=user,
+            organization=organization,
+            workspace=workspace,
         )
         return InstallResult(outcome="requested")
     if not code or not installation_id.isdigit():

@@ -85987,7 +85987,7 @@
         "/simulate/api/harness/github/webhook/": {
             "post": {
                 "operationId": "simulate_api_harness_github_webhook_create",
-                "description": "GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, or 429 when throttled.",
+                "description": "GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, 429 when throttled, or 503 when GitHub could not be read and the event should be redelivered.",
                 "parameters": [
                     {
                         "name": "data",
@@ -86004,6 +86004,9 @@
                     },
                     "429": {
                         "description": "Throttled"
+                    },
+                    "503": {
+                        "description": "GitHub could not be read; redeliver the event"
                     },
                     "default": {
                         "description": "Default error response",

@@ -14,6 +14,7 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from integrations.services.github_app import (
+    GitHubAppError,
     apply_installation_event,
     forget_repositories,
 )
@@ -87,11 +88,19 @@ class HarnessGitHubWebhookView(APIView):
             forget_repositories(installation_id)
         else:
             requester = change.validated_data.get("requester")
-            apply_installation_event(
-                installation_id=installation_id,
-                action=change.validated_data["action"],
-                requester_id=requester["id"] if requester else None,
-            )
+            try:
+                apply_installation_event(
+                    installation_id=installation_id,
+                    action=change.validated_data["action"],
+                    requester_id=requester["id"] if requester else None,
+                )
+            except GitHubAppError:
+                logger.warning(
+                    "harness_webhook_installation_deferred delivery=%s",
+                    delivery,
+                    exc_info=True,
+                )
+                return Response(status=status.HTTP_503_SERVICE_UNAVAILABLE)
         if _DELIVERY.fullmatch(delivery):
             cache.add(seen_key, True, timeout=86_400)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -99,12 +108,17 @@ class HarnessGitHubWebhookView(APIView):
     @swagger_auto_schema(
         operation_description=(
             "GitHub App webhook for push and installation events, signed with "
-            "X-Hub-Signature-256. Answers 204, or 429 when throttled."
+            "X-Hub-Signature-256. Answers 204, 429 when throttled, or 503 when "
+            "GitHub could not be read and the event should be redelivered."
         ),
         request_body=HarnessGitHubPushSerializer,
         # Checked by the view once the signature over the raw body holds.
         runtime_request_validation=True,
-        responses={204: "Accepted or ignored", 429: "Throttled"},
+        responses={
+            204: "Accepted or ignored",
+            429: "Throttled",
+            503: "GitHub could not be read; redeliver the event",
+        },
     )
     def post(self, request):
         from simulate.services.harness_versioning.versions import versioning_enabled
