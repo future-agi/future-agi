@@ -68,6 +68,22 @@ function formatCompact(n) {
   return n.toLocaleString();
 }
 
+// Storage is charged on what is kept each month, so its rate reads per GB/mo.
+function rateUnit(dimKey, pricing) {
+  const unit = pricing.display_unit || dimKey;
+  return dimKey === "storage" ? `${unit}/mo` : unit;
+}
+
+function storageBillingNote(storage) {
+  const included = storage?.tiers?.find(
+    (tier) => tier.price_per_unit === 0 && tier.up_to,
+  );
+  const paid = storage?.tiers?.find((tier) => tier.price_per_unit > 0);
+  if (!included || !paid) return null;
+  const unit = storage.display_unit || "GB";
+  return `Storage is billed monthly. The first ${formatCompact(included.up_to)} ${unit} each month are included; storage above that is billed from ${fCurrency(paid.price_per_unit, true)} per ${unit} per month.`;
+}
+
 // Constants imported from ./constants.js
 
 // ── Tier Card (Free / PAYG) ────────────────────────────────────────────────
@@ -725,6 +741,7 @@ export default function PricingPage() {
   const currentAddon = addons.find((a) => a.key === currentPlan);
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
+  const storageNote = storageBillingNote(data?.pricing?.storage);
 
   // Build plan data map for feature matrix
   const plansData = {};
@@ -912,7 +929,7 @@ export default function PricingPage() {
                                 }}
                               >
                                 {fCurrency(tier.rate, true)} per{" "}
-                                {dim.display_unit}
+                                {rateUnit(dimKey, dim)}
                               </TableCell>
                             </TableRow>
                           )),
@@ -1074,6 +1091,16 @@ export default function PricingPage() {
             All plans include free usage allowances. You only pay for what
             exceeds the free tier.
           </Typography>
+          {storageNote && (
+            <Typography
+              variant="s1"
+              component="p"
+              color="text.secondary"
+              mb={2}
+            >
+              {storageNote}
+            </Typography>
+          )}
 
           {data?.pricing && (
             <TableContainer
@@ -1173,7 +1200,7 @@ export default function PricingPage() {
                               variant="caption"
                               color="text.secondary"
                             >
-                              per {pricing.display_unit}
+                              per {rateUnit(dimKey, pricing)}
                             </Typography>
                           </Stack>
                         </TableCell>
