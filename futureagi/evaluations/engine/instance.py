@@ -228,6 +228,7 @@ def _resolve_org_workspace_ids(eval_template, organization_id=None, workspace_id
     template_org_id = str(template_org.id) if template_org else None
     org_id = str(organization_id) if organization_id else template_org_id
 
+    ws_id: str | None
     if workspace_id:
         ws_id = str(workspace_id)
     elif not organization_id or str(organization_id) == template_org_id:

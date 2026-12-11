@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db import OperationalError, close_old_connections
@@ -840,7 +841,7 @@ def _resolve_preview_scope(
         return preview_org, row_org_id, row_workspace_id
 
     if isinstance(runner, EvaluationRunner):
-        raw_runner_org_id = getattr(runner, "organization_id", None)
+        raw_runner_org_id: Any = getattr(runner, "organization_id", None)
         if _is_scope_id(raw_runner_org_id):
             raw_runner_ws_id = getattr(runner, "workspace_id", None)
             runner_ws_id = raw_runner_ws_id if _is_scope_id(raw_runner_ws_id) else None
