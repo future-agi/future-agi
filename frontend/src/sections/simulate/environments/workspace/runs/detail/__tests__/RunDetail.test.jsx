@@ -364,10 +364,16 @@ function CallDrawerStub({
   onNext,
   onClose,
   onOpenTrial,
+  runLive,
+  runCompletedAt,
 }) {
   if (!task) return null;
   return (
-    <div>
+    <div
+      data-testid="call-drawer-stub"
+      data-run-live={String(Boolean(runLive))}
+      data-run-completed-at={runCompletedAt ?? ""}
+    >
       {`drawer:${task.id}`}
       <span>
         {`task:${task.simulationCallType}|${task.status}|${task.scenario}|${task.persona}`}
@@ -395,6 +401,8 @@ CallDrawerStub.propTypes = {
   onNext: PropTypes.func,
   onClose: PropTypes.func,
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };
 vi.mock("../CallDrawer", () => ({ default: CallDrawerStub }));
 
@@ -2200,6 +2208,30 @@ describe("RunDetail", () => {
     renderDetail();
     await user.click(screen.getByRole("button", { name: "open c1" }));
     expect(navArgs().live).toBe(true);
+    expect(screen.getByTestId("call-drawer-stub")).toHaveAttribute(
+      "data-run-live",
+      "true",
+    );
+  });
+
+  it("forwards runCompletedAt and runLive=false from identity to CallDrawer", async () => {
+    const user = userEvent.setup();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        completedAt: "2026-11-09T10:05:00Z",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "open c1" }));
+    const stub = screen.getByTestId("call-drawer-stub");
+    expect(stub).toHaveAttribute("data-run-live", "false");
+    expect(stub).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:05:00Z",
+    );
   });
 
   it("keeps the open tab in the URL, so a reload lands on it", async () => {
@@ -2856,6 +2888,27 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("stays offered and opens the brief even while an Epoch runs in the environment", async () => {
+    codingAgentOn.mockReturnValue(true);
+    fixLaunchOptions.mockReturnValue({
+      options: {
+        ...failing(true).options,
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderDetail();
+
+    const button = screen.getByRole("button", { name: NAME });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
+  });
+
   it("is not offered in Debug failures, which charges for a diagnosis", async () => {
     codingAgentOn.mockReturnValue(true);
     const user = userEvent.setup();
@@ -2868,6 +2921,27 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(
       Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
     ).not.toContain(NAME);
+  });
+});
+
+describe("RunDetail header fallback when ordinal is missing", () => {
+  it("never renders Run undefined when identity.ordinal is absent", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: undefined,
+        runNumber: undefined,
+        letter: "R",
+        name: "Desktop Operations CUA Agent",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Desktop Operations CUA Agent"),
+    ).toBeInTheDocument();
   });
 });
 

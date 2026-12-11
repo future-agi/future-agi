@@ -8,6 +8,11 @@ import {
   Alert,
   Box,
   ButtonBase,
+  Chip,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   Typography,
   Button,
@@ -94,7 +99,10 @@ import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
 import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
-import { BENCHMARK_COPY } from "../../../benchmarks/benchmarkCopy";
+import {
+  BENCHMARK_COPY,
+  isUnconnectedBenchmarkEnv,
+} from "../../../benchmarks/benchmarkCopy";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
@@ -104,7 +112,26 @@ import {
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
 
-function BenchmarkRunOfficialScore({ envId, executionId, live }) {
+const EXPORT_MENU_ITEM_SX = {
+  "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 },
+};
+
+const EXPORT_MENU_TEXT_PROPS = {
+  primaryTypographyProps: { typography: "s2", fontWeight: 500 },
+  secondaryTypographyProps: {
+    typography: "s3",
+    color: "text.tertiary",
+    sx: { whiteSpace: "normal" },
+  },
+};
+
+function formatLiveWebRate(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const pct = value > 1 ? value : value * 100;
+  return `${Math.round(pct)}%`;
+}
+
+function BenchmarkRunOfficialScore({ envId, executionId, live, release }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
     live,
   });
@@ -114,6 +141,7 @@ function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   return (
     <OfficialBenchmarkScoreCard
       officialScore={officialBenchmarkScore}
+      release={release}
       sx={{ mt: 1.5, mb: 1.5 }}
     />
   );
@@ -123,6 +151,7 @@ BenchmarkRunOfficialScore.propTypes = {
   envId: PropTypes.string,
   executionId: PropTypes.string,
   live: PropTypes.bool,
+  release: PropTypes.object,
 };
 
 /**
@@ -227,9 +256,11 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
   const {
     identity,
     stats,
+    liveWebMetrics: runLiveWebMetrics,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
@@ -237,6 +268,15 @@ export default function RunDetail({
     // run's grading, so the header then reads the run itself.
     callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
+  const liveWebMetrics = runLiveWebMetrics ?? null;
+  const measuredPassRate = formatLiveWebRate(
+    liveWebMetrics?.measured_pass_rate,
+  );
+  const botChallengeRate = formatLiveWebRate(
+    liveWebMetrics?.bot_challenge_rate,
+  );
+  const showLiveWebMetrics =
+    measuredPassRate != null || botChallengeRate != null;
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
@@ -314,6 +354,7 @@ export default function RunDetail({
       ? "Wait for this run to finish before asking about its trials."
       : null;
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
+  const isBenchmark = Boolean(env?.benchmarkRelease?.isLocked);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
@@ -378,17 +419,32 @@ export default function RunDetail({
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
   // The agent version this run was pinned to (including branch @ sha for GitHub
-  // agents), else the one it was recorded with.
-  const agentLabel =
-    formatAgentVersionLabel(
-      identity?.pinnedAgentVersion,
-      identity?.agentVersion,
-    ) ?? "-";
+  // agents), else the one it was recorded with, else the environment's test subject name.
+  const subjectName =
+    typeof env?.testSubject === "string"
+      ? env.testSubject
+      : env?.testSubject?.name || null;
+  const versionLabel = formatAgentVersionLabel(
+    identity?.pinnedAgentVersion,
+    identity?.agentVersion,
+  );
+  const agentLabel = versionLabel || subjectName || "-";
+  const connectedAgentName =
+    isBenchmark && !isUnconnectedBenchmarkEnv(env)
+      ? (typeof subjectName === "string" && subjectName.trim()) ||
+        env?.composition?.agent?.name?.trim() ||
+        null
+      : null;
+  const agentSubLine = connectedAgentName
+    ? versionLabel && versionLabel !== "-"
+      ? `${connectedAgentName} · ${versionLabel}`
+      : connectedAgentName
+    : `agent ${agentLabel}`;
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
   const suiteLabel = identity?.suiteVersion?.label
-    ? `scenarios ${identity.suiteVersion.label}`
+    ? `${isBenchmark ? "tasks" : "scenarios"} ${identity.suiteVersion.label}`
     : null;
   // The sub-line keeps agent, env, scenarios and when; the rest of what the
   // run was pinned to is in its hover card.
@@ -434,11 +490,12 @@ export default function RunDetail({
         paths.dashboard.simulate.environments.workspaceTab(env.id, "runs"),
     );
 
-  const exportResults = async () => {
+  const exportResults = async (format = "csv") => {
+    setExportMenuAnchor(null);
     setExporting(true);
     try {
       // What the table shows: its search and filters.
-      await exportRunResults(executionId, tableQuery);
+      await exportRunResults(executionId, tableQuery, { format });
       enqueueSnackbar("Run export downloaded", { variant: "success" });
     } catch {
       enqueueSnackbar("Run export could not be generated", {
@@ -492,7 +549,7 @@ export default function RunDetail({
             columnGap={1}
             rowGap={0.5}
           >
-            {identity && !fixRun && (
+            {identity && !fixRun && identity.ordinal != null && (
               <Box
                 sx={{
                   width: 24,
@@ -536,7 +593,13 @@ export default function RunDetail({
                     </Link>
                   </>
                 ) : identity ? (
-                  `Run ${identity.ordinal}`
+                  identity.ordinal != null ? (
+                    `Run ${identity.ordinal}`
+                  ) : identity.runNumber != null ? (
+                    `Run #${identity.runNumber}`
+                  ) : (
+                    identity.name || "Simulation Run"
+                  )
                 ) : (
                   "Run"
                 )}
@@ -555,6 +618,47 @@ export default function RunDetail({
               executionId={executionId}
               enabled={!!identity && !live}
             />
+            {showLiveWebMetrics && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.75}
+                data-testid="live-web-metrics-strip"
+              >
+                {measuredPassRate != null && (
+                  <Tooltip
+                    arrow
+                    title="Pass rate across measured live-web episodes, excluding bot challenges and provider errors."
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color="default"
+                      data-testid="live-web-measured-pass-rate"
+                      label={`Measured pass rate: ${measuredPassRate}`}
+                    />
+                  </Tooltip>
+                )}
+                {botChallengeRate != null && (
+                  <Tooltip
+                    arrow
+                    title="Share of live-web episodes blocked by an external bot challenge and marked unmeasured."
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color={
+                        Number(liveWebMetrics?.bot_challenge_rate) > 0
+                          ? "warning"
+                          : "default"
+                      }
+                      data-testid="live-web-bot-challenge-rate"
+                      label={`Bot challenge rate: ${botChallengeRate}`}
+                    />
+                  </Tooltip>
+                )}
+              </Stack>
+            )}
             {showRunCost && (
               <Tooltip
                 arrow
@@ -625,7 +729,7 @@ export default function RunDetail({
                 tabIndex={0}
               >
                 {/* No summary yet: name the environment, not 'agent -'. */}
-                {identity ? `agent ${agentLabel}` : env.name}
+                {identity ? agentSubLine : env.name}
                 {envLabel ? ` · ${envLabel}` : ""}
                 {suiteLabel ? ` · ${suiteLabel}` : ""}
                 {/* Before the time, so a narrow header cuts the time, not this. */}
@@ -697,15 +801,66 @@ export default function RunDetail({
             <Button
               variant="outlined"
               size="small"
-              onClick={exportResults}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuAnchor ? "true" : undefined}
+              onClick={(event) => setExportMenuAnchor(event.currentTarget)}
               disabled={!access.canEdit || live || exporting}
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
           </ViewerLock>
+          <Menu
+            open={Boolean(exportMenuAnchor)}
+            anchorEl={exportMenuAnchor}
+            onClose={() => setExportMenuAnchor(null)}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+            transformOrigin={{ vertical: "top", horizontal: "right" }}
+            slotProps={{ paper: { sx: { mt: 0.5, width: 300 } } }}
+          >
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("csv")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:document-text-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export CSV"
+                secondary="Filtered calls and evaluation scores as CSV"
+              />
+            </MenuItem>
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("rlds_jsonl")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:database-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export RLDS (JSONL)"
+                secondary="Step-level visual trajectories as RLDS JSONL"
+              />
+            </MenuItem>
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("sft_jsonl")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:chat-square-code-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export SFT (JSONL)"
+                secondary="Measured episodes formatted for supervised fine-tuning"
+              />
+            </MenuItem>
+          </Menu>
           {resumeState?.resumable &&
             (fixRun ||
               (runCost?.stopped_by !== "run_limit" &&
@@ -936,6 +1091,7 @@ export default function RunDetail({
               envId={env?.id}
               executionId={executionId}
               live={live}
+              release={env?.benchmarkRelease}
             />
           )}
           <CustomTabs
@@ -993,6 +1149,7 @@ export default function RunDetail({
               <RunTraceTable
                 key={tableHandoff.seq}
                 executionId={executionId}
+                isBenchmark={isBenchmark}
                 onOpenCall={(task) =>
                   showCall({ task, source: "table", page: null })
                 }
@@ -1214,6 +1371,8 @@ export default function RunDetail({
         openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
+        runLive={live}
+        runCompletedAt={identity?.completedAt}
         onClose={() => showCall(null)}
         hasPrev={callNav.hasPrev}
         hasNext={callNav.hasNext}
@@ -1297,6 +1456,10 @@ RunDetail.propTypes = {
     composition: PropTypes.object,
     // Present on a locked public benchmark release (T26).
     benchmarkRelease: PropTypes.object,
+    testSubject: PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.shape({ name: PropTypes.string }),
+    ]),
   }).isRequired,
   // Client store state — only read for a non-backed env, to drive the
   // fixture-only `AddEvalsDrawer` fallback the same way it always has.

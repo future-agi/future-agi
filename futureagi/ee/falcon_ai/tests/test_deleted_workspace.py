@@ -193,7 +193,12 @@ def _socket_agent(admin, organization, side, monkeypatch):
     consumer.organization_id = str(organization.id)
     consumer.workspace = side
     # Loaded now, as the socket's context is: before any delete below.
-    context = ToolContext(user=admin, organization=organization, workspace=side)
+    context = ToolContext(
+        user=admin,
+        organization=organization,
+        workspace=side,
+        support_session=False,
+    )
     agent = AgentLoop(
         context,
         _conversation(admin, organization, side),

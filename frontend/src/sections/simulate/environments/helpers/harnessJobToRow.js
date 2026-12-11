@@ -10,6 +10,7 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   ENV_STATUS,
   BUILD_STATUS,
   DESIGN_READING,
@@ -37,6 +38,7 @@ const STAGE_LED_STAGES = new Set([
   ...FINALIZING_STAGES,
   HARNESS_STAGE.CANCELED,
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
 ]);
 
 // The harness pipeline reports fine-grained stages; the table only needs the
@@ -46,6 +48,7 @@ const STAGE_LED_STAGES = new Set([
 // never Completed: more simulations can always run in it (PRD §7.1).
 export const stageToStatus = (stage) => {
   if (stage === AWAITING_APPROVAL_STAGE) return ENV_STATUS.AWAITING_APPROVAL;
+  if (stage === AWAITING_USER_INPUT_STAGE) return ENV_STATUS.NEEDS_INPUT;
   if (stage === HARNESS_STAGE.COMPLETED) return ENV_STATUS.READY;
   if (stage === HARNESS_STAGE.FAILED) return ENV_STATUS.FAILED;
   if (stage === HARNESS_STAGE.CANCELED) return ENV_STATUS.CANCELLED;
@@ -61,6 +64,7 @@ const LIST_STATUS_COMPLETED = "completed";
 export const envStatusFor = (stage, status) => {
   // Nothing is built until the design is approved, whatever the job is doing meanwhile.
   if (status === ENV_STATUS.AWAITING_APPROVAL) return status;
+  if (status === ENV_STATUS.NEEDS_INPUT) return status;
   if (status === ENV_STATUS.READING) return status;
   if (STAGE_LED_STAGES.has(stage)) return stageToStatus(stage);
   // A design that hasn't started building is still building to the rest of the list.
@@ -86,6 +90,8 @@ export const jobStatusFor = (status, job) => {
 // animation never stopping). A failed/canceled stage is now BUILD_STATUS.FAILED.
 export const buildStatusFor = (stage) => {
   if (stage === HARNESS_STAGE.COMPLETED) return BUILD_STATUS.READY;
+  if (stage === AWAITING_USER_INPUT_STAGE || stage === ENV_STATUS.NEEDS_INPUT)
+    return BUILD_STATUS.NEEDS_INPUT;
   if (stage === HARNESS_STAGE.FAILED || stage === HARNESS_STAGE.CANCELED)
     return BUILD_STATUS.FAILED;
   return BUILD_STATUS.BUILDING;
@@ -126,6 +132,8 @@ export function harnessJobToRow(item) {
 const ENV_AGENT_TYPE = {
   voice: AGENT_TYPES.VOICE,
   chat: AGENT_TYPES.CHAT,
+  browser: "browser",
+  computer: "computer",
 };
 
 // The value the API sent for `key`, null included, or NOT_PROVIDED when the
@@ -158,7 +166,7 @@ export function harnessEnvToRow(item) {
     design: item?.source_kind === "design",
     // §1 always reports status and agent_type, so these are passed through
     // rather than defaulted — inventing "building"/"chat" for a missing value
-    // would hide a real data gap. `agent_type` is one of two modalities.
+    // would hide a real data gap. `agent_type` is voice, chat or browser.
     status: envStatusFor(item?.stage, item?.status),
     // Still building, but waiting on the person to approve its sources or design.
     awaitingApproval:

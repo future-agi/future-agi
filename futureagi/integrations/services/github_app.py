@@ -41,6 +41,9 @@ HOST_URL = "https://github.com"
 STATE_TTL_SECONDS = 600
 STATE_SALT = "integrations.github.install.v1"
 STATE_CACHE_PREFIX = "github-install-state"
+REQUEST_CACHE_PREFIX = "github-install-request"
+REQUEST_ORG_CACHE_PREFIX = "github-install-request-org"
+REQUEST_TTL_SECONDS = 14 * 24 * 60 * 60
 LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
@@ -303,6 +306,15 @@ def _storage_workspace(
     return resolved
 
 
+def github_app_configured() -> bool:
+    """Whether GitHub App OAuth installation settings are configured."""
+    return bool(
+        _setting("GITHUB_APP_SLUG").strip()
+        and _setting("GITHUB_APP_CLIENT_ID").strip()
+        and _setting("GITHUB_APP_CLIENT_SECRET").strip()
+    )
+
+
 def start_github_install(
     *, organization: Organization, workspace: Workspace | None, user: Any
 ) -> str:
@@ -353,7 +365,7 @@ def _revoke_user_token(token: str) -> None:
         )
 
 
-def _verify_user_installation(code: str, installation_id: str) -> None:
+def _user_token(code: str) -> str:
     body = _json(
         _send(
             "post",
@@ -373,6 +385,25 @@ def _verify_user_installation(code: str, installation_id: str) -> None:
         raise GitHubAppError(
             "github_oauth_failed", "GitHub did not authorize the user", status_code=403
         )
+    return str(user_token)
+
+
+def _github_user_id(code: str) -> int | None:
+    user_token = _user_token(code)
+    try:
+        viewer = _json(
+            _send("get", f"{API_URL}/user", headers=_headers(user_token)),
+            code="github_user_unreadable",
+            message="GitHub did not return the signed-in user",
+        )
+    finally:
+        _revoke_user_token(user_token)
+    github_user_id = viewer.get("id") if isinstance(viewer, dict) else None
+    return github_user_id if isinstance(github_user_id, int) else None
+
+
+def _verify_user_installation(code: str, installation_id: str) -> None:
+    user_token = _user_token(code)
     try:
         for installation in _paged(
             f"{API_URL}/user/installations",
@@ -542,6 +573,131 @@ def _consume(state: str) -> None:
     )
 
 
+def _request_key(github_user_id: int) -> str:
+    return f"{REQUEST_CACHE_PREFIX}:{github_user_id}"
+
+
+def _org_request_key(organization_id: Any) -> str:
+    return f"{REQUEST_ORG_CACHE_PREFIX}:{organization_id}"
+
+
+def pending_install_request(organization: Organization) -> str | None:
+    if IntegrationConnection.no_workspace_objects.filter(
+        organization=organization, platform=IntegrationPlatform.GITHUB
+    ).exists():
+        return None
+    pending = cache.get(_org_request_key(organization.pk))
+    return pending.get("requested_at") if isinstance(pending, dict) else None
+
+
+def cancel_install_request(organization: Organization) -> None:
+    org_key = _org_request_key(organization.pk)
+    pending = cache.get(org_key)
+    keys = [org_key]
+    if isinstance(pending, dict) and pending.get("github_user_id") is not None:
+        user_key = _request_key(pending["github_user_id"])
+        requested = cache.get(user_key)
+        if isinstance(requested, dict) and requested.get("organization_id") == str(
+            organization.pk
+        ):
+            keys.append(user_key)
+    cache.delete_many(keys)
+    logger.info("github_install_request_canceled", organization_id=str(organization.pk))
+
+
+def _remember_request(
+    *,
+    code: str,
+    user: Any,
+    organization: Organization,
+    workspace: Workspace | None,
+) -> None:
+    github_user_id = None
+    if code:
+        try:
+            github_user_id = _github_user_id(code)
+        except GitHubAppError:
+            logger.warning("github_install_request_unreadable", exc_info=True)
+    if github_user_id is None:
+        logger.warning(
+            "github_install_request_not_kept", organization_id=str(organization.pk)
+        )
+        return
+    cache.set(
+        _request_key(github_user_id),
+        {
+            "user_id": str(user.pk),
+            "organization_id": str(organization.pk),
+            "workspace_id": str(workspace.pk) if workspace is not None else None,
+        },
+        timeout=REQUEST_TTL_SECONDS,
+    )
+    cache.set(
+        _org_request_key(organization.pk),
+        {
+            "github_user_id": github_user_id,
+            "requested_at": timezone.now().isoformat(),
+        },
+        timeout=REQUEST_TTL_SECONDS,
+    )
+    logger.info(
+        "github_install_request_kept",
+        organization_id=str(organization.pk),
+        github_user_id=github_user_id,
+    )
+
+
+def link_requested_installation(*, installation_id: str, requester_id: int) -> None:
+    key = _request_key(requester_id)
+    pending = cache.get(key)
+    if not isinstance(pending, dict):
+        return
+    user = get_user_model().objects.filter(pk=pending.get("user_id")).first()
+    organization = Organization.objects.filter(
+        pk=pending.get("organization_id")
+    ).first()
+    if not can_manage_org_github(user, organization):
+        cache.delete_many([key, _org_request_key(pending.get("organization_id"))])
+        logger.warning(
+            "github_install_request_dropped",
+            installation_id=installation_id,
+            organization_id=pending.get("organization_id"),
+        )
+        return
+    workspace_id = pending.get("workspace_id")
+    workspace = (
+        Workspace.objects.filter(
+            pk=workspace_id, organization=organization, is_active=True
+        ).first()
+        if workspace_id
+        else None
+    )
+    try:
+        account, suspended = _installation_account(installation_id)
+    except GitHubAppError:
+        logger.warning(
+            "github_install_request_unlinked",
+            installation_id=installation_id,
+            exc_info=True,
+        )
+        return
+    result = _save_connection(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        installation_id=installation_id,
+        account=account,
+        suspended=suspended,
+    )
+    cache.delete_many([key, _org_request_key(organization.pk)])
+    logger.info(
+        "github_install_request_linked",
+        installation_id=installation_id,
+        organization_id=str(organization.pk),
+        outcome=result.outcome,
+    )
+
+
 def complete_github_install(
     *,
     state: str,
@@ -601,6 +757,9 @@ def complete_github_install(
         raise ValueError("The user can no longer connect GitHub in this organization.")
     if setup_action == "request":
         _consume(state)
+        _remember_request(
+            code=code, user=user, organization=organization, workspace=workspace
+        )
         return InstallResult(outcome="requested")
     if not code or not installation_id.isdigit():
         raise ValueError("GitHub did not return an installation.")
@@ -676,6 +835,44 @@ def forget_repositories(installation_id: str) -> None:
     cache.delete(_repositories_key(installation_id))
 
 
+def installation_has_repository(
+    installation_id: str,
+    *,
+    repository: str = "",
+    repository_id: int | None = None,
+) -> bool:
+    """Whether ``installation_id`` grants access to this repository.
+
+    Reads cached installation repositories first and queries GitHub via
+    ``_installation_repositories`` on cache miss (populating the cache). Fails
+    safely to False on transient GitHub or config errors without caching
+    failures.
+    """
+    if not installation_id:
+        return False
+    target_name = repository.strip().lower()
+    try:
+        target_id = int(repository_id) if repository_id is not None else None
+    except (TypeError, ValueError):
+        target_id = None
+    if target_id is None and not target_name:
+        return False
+    try:
+        repositories = _installation_repositories(installation_id)
+    except GitHubAppError:
+        logger.warning(
+            "github_installation_repository_check_failed",
+            installation_id=installation_id,
+            exc_info=True,
+        )
+        return False
+    return any(
+        (target_id is not None and item.id == target_id)
+        or (target_name and item.full_name.lower() == target_name)
+        for item in repositories
+    )
+
+
 def _installation_suspended(installation_id: str) -> bool:
     try:
         _account, suspended = _installation_account(installation_id)
@@ -689,7 +886,15 @@ def _installation_suspended(installation_id: str) -> bool:
     return suspended
 
 
-def apply_installation_event(*, installation_id: str, action: str) -> None:
+def apply_installation_event(
+    *, installation_id: str, action: str, requester_id: int | None = None
+) -> None:
+    if action == "created":
+        if requester_id is not None:
+            link_requested_installation(
+                installation_id=installation_id, requester_id=requester_id
+            )
+        return
     connections = IntegrationConnection.no_workspace_objects.filter(
         platform=IntegrationPlatform.GITHUB, external_project_name=installation_id
     )
