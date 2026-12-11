@@ -1,7 +1,7 @@
-import { useReducer, useState } from "react";
+import { useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
@@ -21,6 +21,7 @@ import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
 import DraftStrip from "./DraftStrip";
+import DiscardChangesDialog from "./DiscardChangesDialog";
 import {
   AGENT_CONNECT_ITEMS,
   COMING_SOON_FRAMEWORKS,
@@ -36,6 +37,7 @@ import {
   connectDraftRow,
   readConnectDraft,
   saveConnectDraft,
+  useDraftsVersion,
 } from "./connectDraft";
 import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
 
@@ -72,8 +74,21 @@ export default function ConnectAgentPage() {
   const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   // An upload in flight dies if its drawer or this page goes, so both stay put.
   const [uploading, reportUpload] = useUploadLock();
-  // sessionStorage doesn't re-render; a discard from the strip does this.
-  const [, refreshDrafts] = useReducer((n) => n + 1, 0);
+  useDraftsVersion();
+  const hasChanges =
+    !!shown && !!connectDraftRow(shown, readConnectDraft(shown));
+  // Discarding always asks first: from a strip row, or from the open drawer (which then closes).
+  const [discarding, setDiscarding] = useState(null);
+  const clearOnExit = useRef(null);
+  const discard = () => {
+    const { source: from, closing } = discarding;
+    clearConnectDraft(from);
+    setDiscarding(null);
+    if (!closing) return;
+    // The flow can still save while it slides out; clear again once it's gone.
+    clearOnExit.current = from;
+    setParams(withPrefill());
+  };
   // Closing keeps the draft; the strip below the header brings it back.
   const close = () => {
     if (!uploading) setParams(withPrefill());
@@ -130,10 +145,7 @@ export default function ConnectAgentPage() {
           rows={draftRows(drawerOpen ? source : null).map((row) => ({
             ...row,
             onOpen: () => setParams(withPrefill({ source: row.key })),
-            onDiscard: () => {
-              clearConnectDraft(row.key);
-              refreshDrafts();
-            },
+            onDiscard: () => setDiscarding({ source: row.key }),
           }))}
         />
         <ConnectSection
@@ -166,6 +178,10 @@ export default function ConnectAgentPage() {
           open={drawerOpen}
           onClose={close}
           closeDisabled={uploading}
+          onExited={() => {
+            if (clearOnExit.current) clearConnectDraft(clearOnExit.current);
+            clearOnExit.current = null;
+          }}
           width={960}
           beside
         >
@@ -196,9 +212,30 @@ export default function ConnectAgentPage() {
                   icon={opened?.icon}
                   size={32}
                 />
-                <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "m2",
+                    fontWeight: 600,
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
                   {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
                 </Typography>
+                {hasChanges && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={uploading}
+                    onClick={() =>
+                      setDiscarding({ source: shown, closing: true })
+                    }
+                    sx={{ flexShrink: 0, color: "text.secondary" }}
+                  >
+                    Discard changes
+                  </Button>
+                )}
               </Stack>
               <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
                 {onPlatform ? (
@@ -225,6 +262,11 @@ export default function ConnectAgentPage() {
             </Box>
           )}
         </SideDrawer>
+        <DiscardChangesDialog
+          open={!!discarding}
+          onCancel={() => setDiscarding(null)}
+          onDiscard={discard}
+        />
       </Box>
     </UploadLockContext.Provider>
   );

@@ -630,6 +630,16 @@ describe("BuildEnvironmentDrawer setup", () => {
     expect(onClose).toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: /Discard/ })).toBeNull();
     expect(JSON.parse(sessionStorage.getItem(key))).toMatchObject(draft);
+
+    // Discard changes asks first (Cancel focused), then drops the draft and closes.
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    const asked = await screen.findByRole("dialog", {
+      name: /Discard changes/,
+    });
+    expect(within(asked).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(within(asked).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("asks before closing a setup that keeps no draft, once it is typed in", async () => {
@@ -645,6 +655,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     const dialog = (
       await screen.findByText("Discard this environment?")
     ).closest("[role='dialog']");
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
     expect(onClose).toHaveBeenCalledTimes(2);

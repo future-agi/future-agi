@@ -641,7 +641,7 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
-  it("closes the upload drawer without asking and offers its draft back", async () => {
+  it("closes the upload drawer without asking, offers its draft back, and asks before discarding it", async () => {
     sessionStorage.clear();
     const key = "agents.connect.upload.draft";
     sessionStorage.setItem(
@@ -659,14 +659,33 @@ describe("ConnectAgentPage", () => {
     expect(within(strip).getByText("support-agent")).toBeInTheDocument();
     expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
 
-    fireEvent.click(within(strip).getByRole("button", { name: "Open" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    // The row's × asks first, with Cancel focused so Enter keeps the draft.
     fireEvent.click(
-      within(await screen.findByTestId("draft-strip")).getByRole("button", {
-        name: "Discard this folder",
-      }),
+      within(strip).getByRole("button", { name: "Discard this folder" }),
+    );
+    const asked = await screen.findByRole("dialog", {
+      name: /Discard changes/,
+    });
+    expect(within(asked).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // From inside the drawer, Discard changes asks too, then closes it empty.
+    fireEvent.click(within(strip).getByRole("button", { name: "Open" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: /Discard changes/ }),
+      ).getByRole("button", { name: "Discard" }),
     );
     expect(sessionStorage.getItem(key)).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Close" })).toBeNull(),
+    );
+    expect(screen.queryByTestId("draft-strip")).toBeNull();
   });
 
   it("holds the drawer and what is behind it while a folder uploads", async () => {

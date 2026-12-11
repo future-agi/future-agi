@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
 import { ZIP_KIND, kindOf, uploadDetailsOf, uploadIconOf } from "./uploadKind";
@@ -10,6 +11,21 @@ const DRAFT_KEYS = {
 // Only GitHub and the upload keep a draft. Any other source (Vapi, Retell,
 // LiveKit, phone) has none, so it never reads or clears GitHub's.
 const keyOf = (source = GITHUB_SOURCE) => DRAFT_KEYS[source] || null;
+
+// sessionStorage fires no event in its own tab, so saves and clears announce themselves.
+const DRAFTS_CHANGED = "connect-drafts-changed";
+let draftsVersion = 0;
+export function announceDraftsChanged() {
+  draftsVersion += 1;
+  window.dispatchEvent(new Event(DRAFTS_CHANGED));
+}
+const onDraftsChanged = (notify) => {
+  window.addEventListener(DRAFTS_CHANGED, notify);
+  return () => window.removeEventListener(DRAFTS_CHANGED, notify);
+};
+/** Re-renders the caller whenever a connect or build draft is saved or cleared. */
+export const useDraftsVersion = () =>
+  useSyncExternalStore(onDraftsChanged, () => draftsVersion);
 
 export function readConnectDraft(source, key) {
   const storageKey = key || keyOf(source);
@@ -28,6 +44,7 @@ export function saveConnectDraft(draft, source, key) {
   if (!storageKey) return false;
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(draft));
+    announceDraftsChanged();
     return true;
   } catch {
     return false;
@@ -39,6 +56,7 @@ export function clearConnectDraft(source, key) {
   if (!storageKey) return false;
   try {
     sessionStorage.removeItem(storageKey);
+    announceDraftsChanged();
     return true;
   } catch {
     return false;

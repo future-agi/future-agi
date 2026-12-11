@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
@@ -20,9 +20,11 @@ import {
   clearBuildDrafts,
 } from "./buildDrawer/buildDraft";
 import DraftStrip from "src/sections/agent-playground/connect/DraftStrip";
+import DiscardChangesDialog from "src/sections/agent-playground/connect/DiscardChangesDialog";
 import {
   connectDraftRow,
   readConnectDraft,
+  useDraftsVersion,
 } from "src/sections/agent-playground/connect/connectDraft";
 import {
   GITHUB_SOURCE,
@@ -113,8 +115,8 @@ export default function EnvironmentsHome() {
     (myEnvironments.data !== undefined
       ? totalEnvironments === 0
       : !myEnvironments.isError);
-  // sessionStorage doesn't re-render; a discard from the strip does this.
-  const [, refreshDrafts] = useReducer((n) => n + 1, 0);
+  useDraftsVersion();
+  const [discardWay, setDiscardWay] = useState(null);
   const [initialContainerImage, setInitialContainerImage] = useState(
     () => location.state?.initialContainerImage || null,
   );
@@ -294,10 +296,7 @@ export default function EnvironmentsHome() {
         rows={buildDraftRows(drawerOpen ? buildWay : null).map((row) => ({
           ...row,
           onOpen: () => setBuildWay(row.key),
-          onDiscard: () => {
-            clearBuildDrafts(row.key);
-            refreshDrafts();
-          },
+          onDiscard: () => setDiscardWay(row.key),
         }))}
       />
       <Box
@@ -350,6 +349,14 @@ export default function EnvironmentsHome() {
         onClose={() => {
           setInitialContainerImage(null);
           closeDrawer();
+        }}
+      />
+      <DiscardChangesDialog
+        open={!!discardWay}
+        onCancel={() => setDiscardWay(null)}
+        onDiscard={() => {
+          clearBuildDrafts(discardWay);
+          setDiscardWay(null);
         }}
       />
       {importOpen && (

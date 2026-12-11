@@ -30,7 +30,17 @@ import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
 import useConnectWays, { requiresReading } from "./useConnectWays";
-import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
+import {
+  AGENT_WAY_PREFIX,
+  buildDraftKey,
+  clearBuildDrafts,
+} from "./buildDraft";
+import DiscardChangesDialog from "src/sections/agent-playground/connect/DiscardChangesDialog";
+import {
+  connectDraftRow,
+  readConnectDraft,
+  useDraftsVersion,
+} from "src/sections/agent-playground/connect/connectDraft";
 import {
   ConnectModeContext,
   ConnectNewAgentContext,
@@ -137,6 +147,12 @@ export default function BuildEnvironmentDrawer({
   const [uploading, reportUpload] = useUploadLock();
   const busy = creating || uploading;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // An upload or repository the user is working on: kept on close, discarded only after asking.
+  useDraftsVersion();
+  const [discardWay, setDiscardWay] = useState(null);
+  const clearOnExit = useRef(null);
+  const hasChanges = (way) =>
+    !!connectDraftRow(way, readConnectDraft(way, buildDraftKey(way, "flow")));
   // Setups typed into that keep no draft; × asks before losing them.
   const typedIn = useRef(new Set());
   const [agentWay, setAgentWay] = useState(null);
@@ -466,6 +482,17 @@ export default function BuildEnvironmentDrawer({
             </Typography>
           )}
         </Box>
+        {isTop && item && hasChanges(item.id) && (
+          <Button
+            size="small"
+            color="inherit"
+            disabled={busy}
+            onClick={() => setDiscardWay(item.id)}
+            sx={{ flexShrink: 0, color: "text.secondary" }}
+          >
+            Discard changes
+          </Button>
+        )}
         <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
@@ -641,6 +668,9 @@ export default function BuildEnvironmentDrawer({
       }}
       onExited={() => {
         if (resetPending.current) reset();
+        // The flow can still save while it slides out; clear again once it's gone.
+        if (clearOnExit.current) clearBuildDrafts(clearOnExit.current);
+        clearOnExit.current = null;
       }}
       width={DRAWER_WIDTH}
       hideClose
@@ -755,6 +785,7 @@ export default function BuildEnvironmentDrawer({
       <ConfirmDialog
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}
+        focusCancel
         title="Discard this environment?"
         content={
           <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
@@ -772,6 +803,16 @@ export default function BuildEnvironmentDrawer({
             Discard
           </Button>
         }
+      />
+      <DiscardChangesDialog
+        open={!!discardWay}
+        onCancel={() => setDiscardWay(null)}
+        onDiscard={() => {
+          clearBuildDrafts(discardWay);
+          clearOnExit.current = discardWay;
+          setDiscardWay(null);
+          finish();
+        }}
       />
     </SideDrawer>
   );
