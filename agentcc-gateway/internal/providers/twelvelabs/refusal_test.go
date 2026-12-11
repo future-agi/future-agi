@@ -181,15 +181,22 @@ func TestUpstreamErrorRedactsBeforeTruncating(t *testing.T) {
 }
 
 // An upstream error message is passed on to the caller, so its length is
-// bounded whether or not the body is TwelveLabs' JSON envelope.
+// bounded whether or not the body is TwelveLabs' JSON envelope. The cut falls
+// inside a three-byte character for the multibyte body, so it has to move back
+// to a character boundary.
 func TestUpstreamErrorMessagesAreBounded(t *testing.T) {
 	long := strings.Repeat("x", 5*maxErrorMessage)
+	multibyte := strings.Repeat("€", 2*maxErrorMessage)
 	envelope, _ := json.Marshal(map[string]string{"code": "bad_request", "message": long})
-	for name, body := range map[string][]byte{"json": envelope, "text": []byte(long)} {
+	bodies := map[string][]byte{"json": envelope, "text": []byte(long), "multibyte text": []byte(multibyte)}
+	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
 			apiErr := parseError(http.StatusBadRequest, body)
 			if got, limit := len(apiErr.Message), maxErrorMessage+64; got > limit {
 				t.Errorf("message is %d bytes, want at most %d", got, limit)
+			}
+			if !utf8.ValidString(apiErr.Message) {
+				t.Error("message is not valid UTF-8 after the cut")
 			}
 		})
 	}
