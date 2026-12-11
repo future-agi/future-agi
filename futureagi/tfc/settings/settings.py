@@ -68,6 +68,12 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
     ),
 )
 
+# Enable on producers only after every worker polling the configured exact queue
+# supports the ordered, source-scoped and grouped-filter dashboard namespaces.
+DASHBOARD_V1_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
+
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
 # source selection explicit so contract tests and standalone installs can use
 # the existing PostgreSQL fallback without changing global ClickHouse routing.
@@ -189,7 +195,10 @@ DEBUG = os.getenv("DEBUG", "False").lower() in (
 # Open by default for self-host-friendly OSS conventions —
 # production deployments should tighten this via the ALLOWED_HOSTS env var
 # or enforce via a reverse proxy (nginx / Caddy / load balancer).
+from tfc.middleware.rl_host_routing import parse_rl_api_hosts  # noqa: E402
+
 ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
+RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Default: permissive — any browser origin can hit the API. Production
@@ -323,6 +332,7 @@ MIDDLEWARE = [
     "tfc.middleware.cors_origin.OriginCheckMiddleware",
     "tfc.middleware.schema_readiness.SchemaReadinessMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "tfc.middleware.rl_host_routing.RlHostRoutingMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -855,7 +865,8 @@ TOPICS_EXPLORE = topics_explore_setting()
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
-# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+# them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
+# connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options
@@ -1063,6 +1074,15 @@ VAPI_PHONE_NUMBER_ID = os.getenv("VAPI_PHONE_NUMBER_ID", "")
 # HMAC secret for webhook signature verification (configure in VAPI dashboard)
 VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
+# Span-row id redaction key: the backend and collector use it to key id tokens
+# in redacted spans. It is not an OIDC or sign-in token secret.
+ID_TOKEN_SECRET = os.getenv("ID_TOKEN_SECRET", "")
+# true: the tracer app refuses to start while ID_TOKEN_SECRET is empty. Default
+# false keeps plain entity tokens with one startup warning.
+FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
+    "FI_REQUIRE_ID_TOKEN_SECRET", "false"
+).strip().lower() in ("true", "1", "yes")
+
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 
@@ -1168,6 +1188,12 @@ ERROR_FEED_OMEGA_LEASE_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_LEASE_SECONDS",
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
     os.getenv("ERROR_FEED_OMEGA_PROJECT_CONCURRENCY", "2")
 )
+ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
+    os.getenv(
+        "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
+        str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
+    )
+)
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
 ERROR_FEED_GROUPING_ALL_PROJECTS = (
@@ -1204,6 +1230,11 @@ ERROR_FEED_GROUPING_MERGE_BUDGET_USD = os.getenv(
 ERROR_FEED_GROUPING_DEBOUNCE_SECONDS = int(
     os.getenv("ERROR_FEED_GROUPING_DEBOUNCE_SECONDS", "5")
 )
+# Opt-in rollout flag for LSH candidate narrowing over large F6 candidate sets.
+# Off by default so grouping keeps exact cosine retrieval unless enabled.
+ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
+    "ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 
 # Hosted ALK control plane. HARNESS_PROVIDER chooses the public backend; the managed backend
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
@@ -1257,6 +1288,20 @@ ALK_HOSTED_SIMULATOR_SECRET_ENV = {
     "SIMULATOR_TTS_PROVIDER": "SIMULATOR_TTS_PROVIDER",
     "SIMULATOR_TTS_MODEL": "SIMULATOR_TTS_MODEL",
 }
+# Hosted cloud browser provider credentials are platform configuration for Future AGI-managed
+# browser provider accounts, resolved only at sandbox launch and never persisted on
+# HostedHarnessJob. Maps RemoteBrowserProvider value -> host environment variable name.
+ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+    "browserbase": "ALK_BROWSERBASE_API_KEY",
+    "steel": "ALK_STEEL_API_KEY",
+    "anchor": "ALK_ANCHOR_API_KEY",
+}
+# Operator-configured provider clients for the periodic remote-browser orphan sweeper.
+# Accepts a dotted import path (via env var) to a callable/mapping, a callable returning
+# {provider_name: client}, or a direct mapping; None disables provider sweeping.
+ALK_REMOTE_BROWSER_SWEEPER_CLIENTS = (
+    os.getenv("ALK_REMOTE_BROWSER_SWEEPER_CLIENTS") or None
+)
 # The platform's own outbound dialer: the LiveKit SIP trunk that places the PSTN call for a
 # phone target. Platform configuration, never customer input, so an empty value means no phone
 # run can be started and preflight says so rather than the run failing after authoring is paid for.
@@ -1372,22 +1417,47 @@ AGENT_FIX_ENGINE_COMMAND = os.getenv(
 # for each check run side by side). Two claims can race past a cap by a few fixes.
 AGENT_FIX_MAX_RUNNING = int(os.getenv("AGENT_FIX_MAX_RUNNING", "10"))
 AGENT_FIX_MAX_RUNNING_PER_ORG = int(os.getenv("AGENT_FIX_MAX_RUNNING_PER_ORG", "3"))
-# How long a fix may wait for room before it fails, free to retry; a fix whose time limit
-# plus AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
-AGENT_FIX_MAX_QUEUED_SECONDS = int(os.getenv("AGENT_FIX_MAX_QUEUED_SECONDS", "3600"))
+# Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
+AGENT_FIX_MAX_QUEUED_PER_ORG = int(os.getenv("AGENT_FIX_MAX_QUEUED_PER_ORG", "10"))
+AGENT_FIX_MONTHLY_RUNS_PER_ORG = int(os.getenv("AGENT_FIX_MONTHLY_RUNS_PER_ORG", "-1"))
+AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+)
+AGENT_FIX_START_RATE_PER_HOUR = int(os.getenv("AGENT_FIX_START_RATE_PER_HOUR", "30"))
+# Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
+# times out in queue). When positive, a fix whose time limit plus
+# AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
+AGENT_FIX_MAX_QUEUED_SECONDS = int(os.getenv("AGENT_FIX_MAX_QUEUED_SECONDS", "0"))
 # Sandboxes one fix may use in all; an engine that dies is started again after a pause.
 AGENT_FIX_MAX_SANDBOX_ATTEMPTS = int(os.getenv("AGENT_FIX_MAX_SANDBOX_ATTEMPTS", "3"))
 # Conversations a fix's check run holds at once. Every run of a fix asks for the same, so
 # its arms stay comparable.
-AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "2"))
+AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "6"))
+# Pack multiple Epoch check-run repeats (trials=N) into one sandbox to cut peak E2B
+# sandboxes per Epoch. Canonical values: "" / "off" (default, unpacked), "candidate", "all".
+AGENT_FIX_PACK_REPEATS_MODES = frozenset({"off", "candidate", "all"})
+AGENT_FIX_PACK_REPEATS = os.getenv("AGENT_FIX_PACK_REPEATS", "").strip().lower()
+if (
+    AGENT_FIX_PACK_REPEATS
+    and AGENT_FIX_PACK_REPEATS not in AGENT_FIX_PACK_REPEATS_MODES
+):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        f"AGENT_FIX_PACK_REPEATS must be one of {sorted(AGENT_FIX_PACK_REPEATS_MODES)} or empty"
+    )
 # The engine reports at least every minute; silent this long, it is treated as dead.
 AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS = int(
     os.getenv("AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS", "600")
 )
 # A check run reserves this much of a fix's budget for each scenario execution, for its
-# simulation, and the second for each platform eval a winner's grading may run on it.
+# simulation (unseeded voice runs use the higher voice floor), and the last for each
+# platform eval a winner's grading may run on it.
 AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EXECUTION", "0.05"
+)
+AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION = os.getenv(
+    "AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION", "0.40"
 )
 AGENT_FIX_WORST_CASE_USD_PER_EVAL = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"
@@ -1428,6 +1498,16 @@ AGENT_FIX_MAX_CHANGES_BYTES = int(
 )
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
+)
+# Steady-state poll backoff and mid-run diagnostics cadence for simulation_only runs.
+HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS", "15")
+)
+HOSTED_HARNESS_SIM_POLL_MAX_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_MAX_SECONDS", "60")
+)
+HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS = int(
+    os.getenv("HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS", "300")
 )
 
 # Scenario parallelism (W>1) admission belt (C4 §5, decisions D12/D23/D24).
@@ -1875,6 +1955,10 @@ if BASE_URL:
 _extra_csrf = os.getenv("EXTRA_CSRF_ORIGINS", "")
 if _extra_csrf:
     CSRF_TRUSTED_ORIGINS += [o.strip() for o in _extra_csrf.split(",") if o.strip()]
+
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts  # noqa: E402
+
+apply_rl_api_hosts(RL_API_HOSTS, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS)
 
 AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"

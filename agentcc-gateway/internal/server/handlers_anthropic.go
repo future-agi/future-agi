@@ -177,6 +177,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		// served a content-less 200. Request-shaped plugins skip on nil;
 		// guardrails read the text from GuardrailRequest instead.
 		rc.GuardrailRequest = guardrailRequest("anthropic", body)
+		if rc.GuardrailRequest == nil {
+			// No view to inspect: a selected blocking check refuses the call with
+			// this reason, any other call is forwarded as before.
+			rc.GuardrailInputUnsupported = anthropicUninspectableMessage
+		}
 		if isStream {
 			h.handleAnthropicStream(ctx, w, rc, ap, body, anthropicHeaders)
 		} else {
@@ -341,6 +346,10 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		h.setAgentccHeaders(w, rc)
+		if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
+			writeAnthropicErrorFromError(w, rejection)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -374,23 +383,28 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var respBody []byte
-	var statusCode int
+	var rejection *models.APIError
 
 	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = ap.CreateAnthropicMessage(ctx, body, headers)
 		if callErr != nil {
 			return callErr
 		}
 		recordServedBy(rc, ap)
-		if statusCode < 400 {
-			applyAnthropicUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
-			setNativeOutputProjection(rc, "anthropic", respBody)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			return rejection
 		}
+		applyAnthropicUsage(rc, respBody)
+		rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
+		setNativeOutputProjection(rc, "anthropic", respBody)
 		return nil
 	})
 	if err != nil {
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeAnthropicErrorFromError(w, err)
 		return
 	}
@@ -398,15 +412,6 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// A plugin answered it — a cache hit. Its response is canonical.
 	if respBody == nil {
 		h.writeAnthropicShortCircuit(w, rc)
-		return
-	}
-
-	// If upstream returned an error, forward as-is.
-	if statusCode >= 400 {
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(respBody)
 		return
 	}
 
@@ -469,17 +474,32 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 
 func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var stream io.ReadCloser
-	var statusCode int
+	var rejection *models.APIError
 
 	// Post-plugins wait for the close, when the counts are known.
 	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		stream, statusCode, callErr = ap.StreamAnthropicMessage(ctx, body, headers)
-		if callErr == nil {
-			recordServedBy(rc, ap)
+		if callErr != nil {
+			return callErr
 		}
-		return callErr
+		recordServedBy(rc, ap)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			if stream != nil {
+				stream.Close()
+				stream = nil
+			}
+			return rejection
+		}
+		return nil
 	}); err != nil {
+		if stream != nil {
+			stream.Close()
+		}
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeAnthropicErrorFromError(w, err)
 		return
 	}
@@ -505,19 +525,6 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			pluginCtx = context.Background()
 		}
 		h.engine.RunPostPlugins(pluginCtx, rc)
-	}
-
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(errBody)
-		finalize(false)
-		return
 	}
 
 	h.setAgentccHeaders(w, rc)

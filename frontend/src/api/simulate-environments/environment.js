@@ -106,9 +106,31 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
-const readHarnessJob = async (envId, held) => {
-  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
+// A design's progress comes from its whole chat, but a plain read holds only the
+// newest events, so a design's first read takes the rest from the start. A finished
+// design shows no progress, so it skips this. If it fails, the newest events show.
+const readFirst = async (envId) => {
+  const job = await getHarnessJob(envId);
+  const { conversation } = job;
+  if (
+    !designOf(job.job?.metadata) ||
+    job.status?.stage === "completed" ||
+    !(conversation?.events?.[0]?.sequence > 1)
+  )
+    return job;
   try {
+    return await readNewer(envId, {
+      conversation_id: conversation.conversation_id,
+      events: [{ sequence: 0 }],
+    });
+  } catch {
+    return job;
+  }
+};
+
+const readHarnessJob = async (envId, held) => {
+  try {
+    if (!held?.conversation?.events?.length) return await readFirst(envId);
     return await readNewer(envId, held.conversation);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
@@ -300,6 +322,7 @@ export function harnessJobToEnvironment(item) {
       designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
+    source: job.source || null,
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
     status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
@@ -320,8 +343,9 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    // A design has no versions until an agent is connected onto it.
     versioning: designOf(job.metadata)
-      ? { ...item?.versioning, enabled: false }
+      ? { ...item?.versioning, enabled: false, untilAgent: true }
       : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,

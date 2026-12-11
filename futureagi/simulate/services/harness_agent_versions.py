@@ -26,6 +26,11 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.credential_validation import (
+    choice_label,
+    is_reserved_environment_name,
+    user_env_choices,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -242,6 +247,22 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     return sorted({str(name) for name in runtime.required_variable_names or []} - held)
 
 
+def missing_required_choices(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> list[list[str]]:
+    if runtime is None or not runtime.required_variable_choices:
+        return []
+    held = set(version_credential_names(runtime))
+    return [names for names in stored_choices(runtime) if not held & set(names)]
+
+
+def stored_choices(runtime: HarnessAgentVersionRuntime) -> list[list[str]]:
+    return user_env_choices(
+        runtime.required_variable_choices or (),
+        runtime.required_variable_names or (),
+    )
+
+
 def values_gate(
     runtime: HarnessAgentVersionRuntime | None,
     *,
@@ -276,7 +297,9 @@ def values_to_warn_of(
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
         names |= set(version_credential_names(production))
-    missing = sorted(names - set(version_credential_names(runtime)))
+    missing = sorted(names - set(version_credential_names(runtime))) + [
+        choice_label(choice) for choice in missing_required_choices(runtime)
+    ]
     return missing if missing and own_credential_set(runtime) else []
 
 
@@ -470,7 +493,11 @@ def reading_required_names(
         names -= _names_the_run_supplies(runtime)
     except ValueError:
         return NoAnswer.UNREADABLE
-    return sorted(names - names_met_by_config(agent))
+    return sorted(
+        name
+        for name in (names - names_met_by_config(agent))
+        if not is_reserved_environment_name(name)
+    )
 
 
 def merge_required_names(
@@ -498,6 +525,16 @@ def merge_required_names(
     if mark is False:
         return sorted(written), None
     return sorted(written), {**payload, REQUIRED_NAMES_FROM_PARENT: False}
+
+
+def merged_choices(
+    runtime: HarnessAgentVersionRuntime,
+    choices: Iterable[Iterable[str]],
+    required: Iterable[str] | None,
+) -> list[list[str]]:
+    return user_env_choices(
+        [*(runtime.required_variable_choices or []), *choices], required or ()
+    )
 
 
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
@@ -635,8 +672,12 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    from simulate.services.harness_credentials import infer_credential_purpose
+
     agent["secret_refs"] = {
-        name: agent_version_secret_ref(name)
+        name: agent_version_secret_ref(
+            name, purpose=infer_credential_purpose(name, payload)
+        )
         for name in version_credential_names(runtime)
     }
     payload["agent"] = runtime_connection(runtime, agent)
@@ -849,18 +890,25 @@ def _row_values(row: ProviderCredentials | None) -> dict[str, str]:
     return {alias: value for alias, value in secret_values.items() if value}
 
 
-def pinned_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def pinned_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """Every value the job's pinned agent version holds, by alias; ``None`` when the job
     is unpinned or pinned to a legacy version, which resolve their refs as before."""
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
-    if job.environment_id is None and not versioning_enabled():
+    if (
+        job.environment_id is None
+        and agent_version_id is None
+        and not versioning_enabled()
+    ):
         # With versioning off an environment's own jobs read its stored refs, as its
         # unpinned runs do; a run pinned before reads the names-only refs it holds.
         return None
-    return _version_values(job.organization_id, job.agent_version_id)
+    return _version_values(job.organization_id, target_id)
 
 
 def _version_values(organization_id: Any, version_id: Any) -> dict[str, str] | None:
@@ -1424,6 +1472,8 @@ def create_agent_version(
     force_new: bool = False,
     copy_parent_preflight: bool = False,
     raise_on_promotion_error: bool = False,
+    required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -1707,6 +1757,13 @@ def create_agent_version(
             and parent_runtime.required_variable_names is not None
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
+        seeded = (
+            sorted({str(name) for name in required_names})
+            if parent_runtime is None and required_names
+            else None
+        )
+        if seeded:
+            payload[REQUIRED_NAMES_FROM_PARENT] = False
         resolved_skills = (
             {k: dict(v) for k, v in library_skills.items()}
             if library_skills is not None
@@ -1738,7 +1795,12 @@ def create_agent_version(
             required_variable_names=(
                 copy.deepcopy(parent_runtime.required_variable_names)
                 if parent_runtime is not None
-                else None
+                else seeded
+            ),
+            required_variable_choices=(
+                copy.deepcopy(parent_runtime.required_variable_choices)
+                if parent_runtime is not None
+                else user_env_choices(required_choices or (), seeded or ()) or None
             ),
             preflight_status=(
                 parent_runtime.preflight_status
@@ -2207,8 +2269,10 @@ def _preflight_payload(
     connector = _normalized_runtime_connector(
         runtime, str(agent.get("connector") or "auto")
     )
+    entry = str((runtime.agent_payload or {}).get("entry") or "").strip()
     return {
         "source": _payload_source(runtime),
+        **({"metadata": {"agent_entry": entry}} if entry else {}),
         "agent": {
             "connector": str(connector or "auto"),
             "mode": agent.get("mode"),
@@ -2304,14 +2368,35 @@ def _report(
     }
 
 
+def _failed_only_on_unchecked_keys(
+    checks: Iterable[Mapping[str, Any]], probe: Iterable[Mapping[str, Any]]
+) -> bool:
+    """Whether the one failed check is the key check, and every key it failed could
+    not be checked (unreachable, or not told apart from a bad one) rather than refused."""
+    from simulate.services.harness_provider import is_key_probe
+
+    failed = [check for check in checks if check.get("status") == "failed"]
+    if not failed or any(check.get("id") != "credentials_valid" for check in failed):
+        return False
+    key_failures = [item for item in probe if not item.get("ok") and is_key_probe(item)]
+    return bool(key_failures) and all(
+        not item.get("rejected") and (item.get("retryable") or item.get("unverified"))
+        for item in key_failures
+    )
+
+
 def _run_preflight(
     organization: Any,
     secret_payload: dict[str, Any],
     scan: Mapping[str, Any] | None = None,
     workspace_id: Any = None,
+    *,
+    scan_required_envs: list[str] | None = None,
+    allow_unchecked_keys: bool = False,
 ) -> tuple[bool, dict]:
     """Check the source and the credentials; a ``scan`` already made of this source
-    stands for acquiring it again."""
+    stands for acquiring it again. ``allow_unchecked_keys`` passes a check whose only
+    failure is keys the provider could not be asked about."""
     from simulate.services.harness_provider import run_preflight_checks
 
     analysis = (
@@ -2328,7 +2413,11 @@ def _run_preflight(
     )
     secret_checks, secret_readiness, secret_probe, source_error, analysis = (
         run_preflight_checks(
-            organization, secret_payload, analysis, workspace_id=workspace_id
+            organization,
+            secret_payload,
+            analysis,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
         )
     )
     (
@@ -2339,7 +2428,10 @@ def _run_preflight(
         optional_api_keys,
         nullable_api_keys,
     ) = analysis
-    passed = not any(check["status"] == "failed" for check in secret_checks)
+    passed = not any(check["status"] == "failed" for check in secret_checks) or (
+        allow_unchecked_keys
+        and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+    )
     error = source_error.code if source_error is not None else None
     found = (
         {
@@ -2405,13 +2497,16 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
 
 
 def _probed_with(wanted: set[str]) -> set[str]:
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+    from simulate.services.harness_credential_probes import (
+        PROVIDER_PROBES,
+        probed_names,
+    )
 
     return {
         alias
-        for spec in PROVIDER_PROBES.values()
-        if wanted.intersection((*spec.aliases, *spec.base_aliases))
-        for alias in (*spec.aliases, *spec.base_aliases)
+        for provider in PROVIDER_PROBES
+        if wanted.intersection(probed_names(provider))
+        for alias in probed_names(provider)
     }
 
 
@@ -3626,6 +3721,7 @@ class CreationCheck:
     # None when the check did not run (an environment built from a connected agent):
     # it has no answer, so it writes nothing.
     required_variable_names: list[str] | None
+    required_variable_choices: list[list[str]] | None = None
 
 
 def environment_owned(definition_id: Any) -> bool:
@@ -4111,10 +4207,12 @@ def lineage_version_ids(
     return allowed
 
 
-def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def environment_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """The values names-only refs of a job no version answers for are read from: its
     own pin's, else its environment's default's. ``None`` without a credential set."""
-    version_id = job.agent_version_id
+    version_id = agent_version_id or job.agent_version_id
     if version_id is None and job.environment_id is not None:
         version_id = (
             HostedHarnessJob.no_workspace_objects.filter(
@@ -4165,13 +4263,17 @@ def check_creation_credentials(
     payload: Mapping[str, Any],
     submitted: SubmittedCredentials,
     source_analysis: Any,
+    workspace: Any = None,
 ) -> CreationCheck:
     """Check a creation's credentials live, reusing its source scan; refused with 422
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
+        _scan_required_env_names,
         scan_parts,
     )
+
+    workspace_id = getattr(workspace, "id", None)
 
     (
         detected,
@@ -4202,6 +4304,9 @@ def check_creation_credentials(
         **submitted.secret_set.env,
         **submitted.provider_secrets,
     }
+    scan_required_envs = _scan_required_env_names(
+        organization, payload, workspace_id=workspace_id
+    )
     try:
         passed, report = _run_preflight(
             organization,
@@ -4210,6 +4315,9 @@ def check_creation_credentials(
                 "credential_values": submitted_values,
             },
             scan=scan,
+            workspace_id=workspace_id,
+            scan_required_envs=scan_required_envs,
+            allow_unchecked_keys=True,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
         logger.warning("harness_creation_preflight_error error=%s", type(exc).__name__)
@@ -4232,17 +4340,31 @@ def check_creation_credentials(
         scan["optional_api_keys"],
         scan.get("nullable_api_keys") or (),
         values=submitted_values,
+        scan_required_envs=scan_required_envs,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
     met_by_config = names_met_by_config(agent)
-    required = {
-        str(item["environment_name"])
-        for item in readiness["report"]["requirements"]
-        if item.get("required")
-    }
+    required = sorted(
+        {
+            str(item["environment_name"])
+            for item in readiness["report"]["requirements"]
+            if item.get("required")
+        }
+        - met_by_config
+    )
+    choices = user_env_choices(
+        [
+            [name for option in choice.get("options") or () for name in option]
+            for choice in readiness["report"].get("credential_choices") or ()
+            if choice.get("id") == "model_provider"
+        ],
+        required,
+    )
     return CreationCheck(
-        report=report, required_variable_names=sorted(required - met_by_config)
+        report=report,
+        required_variable_names=required,
+        required_variable_choices=choices or None,
     )
 
 
@@ -5152,6 +5274,12 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
+    if check.required_variable_choices:
+        finished["required_variable_choices"] = merged_choices(
+            runtime,
+            check.required_variable_choices,
+            finished.get("required_variable_names", runtime.required_variable_names),
+        )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
     )
@@ -5193,6 +5321,10 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        # Made by an environment build rather than connected on its own: its first
+        # version passes on the build's credential check without running the
+        # standalone reading workflow, so it must not wait on found_check.
+        found_checked=True,
     )
     if connected.created:
         if check.required_variable_names is None:
@@ -5488,6 +5620,10 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
+        if check.required_variable_choices:
+            finished["required_variable_choices"] = merged_choices(
+                runtime, check.required_variable_choices, required
+            )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
     )

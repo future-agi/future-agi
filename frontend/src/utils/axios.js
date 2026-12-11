@@ -30,7 +30,11 @@ import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 const axiosInstance = axios.create({ baseURL: HOST_API });
 const MAX_PICKER_GET_URL_LENGTH = 8192;
 
-// Only source-declared read aliases use POST; unrelated reads remain GET.
+/**
+ * Only source-declared read aliases use POST; unrelated reads remain GET.
+ * @param {string} url
+ * @param {import("axios").AxiosRequestConfig} [config]
+ */
 export const readQuery = (url, { params = {}, ...config } = {}) => {
   const template = findReadQueryPostTemplate(url);
   if (!template) {
@@ -1726,6 +1730,8 @@ export const endpoints = {
     scan: apiPath("/simulate/agents/scan/"),
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
+    scanStop: (id) =>
+      apiPath("/simulate/agents/scan/{scan_id}/stop/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
     connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
@@ -2053,9 +2059,12 @@ export const endpoints = {
     environment: (envId) =>
       apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
     run: (executionId) =>
-      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
-        test_execution_id: executionId,
-      }),
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+        {
+          test_execution_id: executionId,
+        },
+      ),
     trial: (callExecutionId) =>
       apiPath(
         "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",

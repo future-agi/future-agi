@@ -131,3 +131,92 @@ def test_langfuse_skill_metadata_never_becomes_a_skill_load(flattened):
         assert retained[key] == value
     assert retained["langfuse.skills.available"] == ["refund-policy"]
     assert retained["langfuse.trace.id"] == "trace-a"
+
+
+NATIVE_AVAILABLE = json.dumps(
+    [
+        {"name": "refund-policy", "version": 4},
+        {"name": "billing", "version": 1},
+    ]
+)
+
+
+def test_native_skills_available_is_retained_as_sent():
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+            "langfuse.observation.input": json.dumps({"private": "not retained"}),
+        }
+    )
+    assert result == {
+        "fi.external.langfuse.skills": {
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE
+        },
+        "fi.external.langfuse.skills_status": "retained",
+    }
+
+
+def test_native_skills_available_survives_the_adapter_on_any_observation():
+    span = {
+        "name": "agent-turn",
+        "attributes": {
+            "langfuse.observation.type": "span",
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+        },
+    }
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert attrs["fi.external.langfuse.skills"] == {
+        "langfuse.observation.skills_available": NATIVE_AVAILABLE
+    }
+    assert not [key for key in attrs if key.startswith("fi.external.skill_read.")]
+    assert not [key for key in attrs if key.startswith("langfuse.")]
+
+
+def test_read_with_native_availability_is_marked_unverified_never_a_skill_load():
+    # Availability and a metadata version id on a successful Read tool
+    # observation are retained, the read is marked unverified, and no top-level
+    # fi.skill.*, fi.skills.* or fi.context.* key appears.
+    span = {
+        "name": "Read",
+        "status": "OK",
+        "attributes": {
+            "langfuse.observation.type": "tool",
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+            "langfuse.observation.metadata": json.dumps(
+                {
+                    "loaded_skills": [{"name": "refund-policy", "version": 4}],
+                    "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+                }
+            ),
+            "langfuse.observation.input": json.dumps(
+                {"file_path": "/home/u/.claude/skills/refund-policy/SKILL.md"}
+            ),
+            "langfuse.observation.output": json.dumps("# Refund policy"),
+        },
+    }
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert span["name"] == "Read"
+    assert [
+        key
+        for key in attrs
+        if key.startswith(("fi.skill.", "fi.skills.", "fi.context.", "langfuse."))
+    ] == []
+    retained = attrs["fi.external.langfuse.skills"]
+    assert retained["langfuse.observation.skills_available"] == NATIVE_AVAILABLE
+    assert retained["fi.skill.version_id"] == "11111111-1111-4111-8111-111111111111"
+    marker = {
+        key: value
+        for key, value in attrs.items()
+        if key.startswith("fi.external.skill_read.")
+    }
+    assert marker == {
+        "fi.external.skill_read.evidence": "agent_read_unverified",
+        "fi.external.skill_read.name": "refund-policy",
+        "fi.external.skill_read.tool": "Read",
+    }
