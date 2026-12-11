@@ -1,0 +1,54 @@
+name: SDK eval quickstart gate
+
+# Runs unmocked SDK new-eval quickstart contract tests (sync + async/poll) and
+# run_eval dispatch regression tests on every PR touching SDK/evaluation engine
+# code (including drafts) and on dev/main landings.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "futureagi/sdk/**"
+      - "futureagi/evaluations/**"
+      - "futureagi/agentic_eval/**"
+      - ".github/workflows/sdk-eval-quickstart-gate.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "futureagi/sdk/**"
+      - "futureagi/evaluations/**"
+      - ".github/workflows/sdk-eval-quickstart-gate.yml"
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-eval-quickstart-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sdk-eval-quickstart:
+    name: SDK eval quickstart contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Prepare backend test environment
+        uses: ./.github/actions/backend-test-packages/environment
+        with:
+          services: test-db test-redis
+          install-apt: "false"
+          include-torch: "false"
+
+      - name: Run SDK eval quickstart contract and run_eval regression tests
+        working-directory: futureagi
+        run: |
+          uv run pytest --create-db -q \
+            sdk/tests/test_sdk_eval_quickstart_contract.py \
+            evaluations/engine/tests/test_jev_dispatch.py
