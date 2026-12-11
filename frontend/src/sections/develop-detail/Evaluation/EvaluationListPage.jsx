@@ -22,6 +22,7 @@ import { camelCaseToTitleCase } from "src/utils/utils";
 import DeleteEval from "../Common/AddEvaluation/DeleteEval";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const EvaluationListPage = ({
   onClose,
@@ -260,7 +261,7 @@ const EvaluationListPage = ({
                   .join(", ")}
                 model={eachUserEval?.model}
                 name={eachUserEval?.name}
-                description={eachUserEval?.description}
+                description={displayEvalDescription(eachUserEval)}
                 setSelectedUserEvalList={setSelectedUserEvalList}
                 selectedUserEvalList={selectedUserEvalList}
                 selected={Boolean(

@@ -33,6 +33,7 @@ import RulePromptInput from "./RulePromptInput";
 import ListInput from "./ListInput";
 import EvaluationTest from "./EvaluationTest";
 import { generateValidationSchema } from "./validation";
+import { readInstanceDescription } from "./instanceDescription";
 import ModelSelectInput from "./ModelSelectInput";
 import {
   allowedColumnFilter,
@@ -149,6 +150,8 @@ def main():
   return {
     // Auto-generate name from eval template
     name: editMode ? evalConfig?.name : getEvalBaseName(evalConfig),
+    // Instance note only. The template description stays helper text on Name.
+    description: editMode ? readInstanceDescription(evalConfig) : "",
     saveAsTemplate: false,
     config: {
       mapping,
@@ -348,6 +351,7 @@ const EvaluationConfigureFormChild = ({
     const config = {
       config: data.config.config,
       mapping: data.config.mapping,
+      description: data.config.description ?? "",
       id: selectedEval?.id,
       name: data.name,
     };
@@ -422,6 +426,15 @@ const EvaluationConfigureFormChild = ({
             text={selectedEval?.description || evalConfig?.description}
           />
         }
+      />
+      <FormTextFieldV2
+        fieldName="description"
+        control={control}
+        label="Description"
+        placeholder="Enter a description for this evaluation"
+        multiline
+        minRows={3}
+        helperText="Optional. Saved with this evaluation."
       />
       <ShowComponent condition={requiredKeys?.length > 0}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
