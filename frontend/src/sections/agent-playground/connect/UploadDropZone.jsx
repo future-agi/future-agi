@@ -174,6 +174,7 @@ export default function UploadDropZone({
   };
   const dismissReady = (event) => {
     event.stopPropagation();
+    stopScan(ready?.scanId);
     setReady(null);
   };
 
