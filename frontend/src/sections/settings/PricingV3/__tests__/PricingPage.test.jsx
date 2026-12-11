@@ -6,11 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
+const mockPut = vi.fn();
 
 vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mockGet(...args),
     post: (...args) => mockPost(...args),
+    put: (...args) => mockPut(...args),
   },
   endpoints: {
     settings: {
@@ -386,9 +388,98 @@ describe("PricingPage", () => {
     expect(previewBox).toHaveTextContent("2027-01-01");
     expect(previewBox).toHaveTextContent("$29.00/mo");
     expect(mockPost).not.toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {});
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm upgrade/i }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
   });
 
-  it("matches canonical EE deployment tier limits for Team and Business (OME-1607)", async () => {
+  it("shows downgrade preview with removed add-ons and effective dates when switching to Free/Developer", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "boost",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "business",
+              target_plan: "developer",
+              target_plan_display_name: "Developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              proration_note: "No charge today ($0.00).",
+              removed_addons: [
+                {
+                  addon: "security_pack",
+                  display_name: "Security Pack",
+                  monthly_usd: 250.0,
+                  effective_date: "2027-01-01",
+                  reason: "Security Pack is only available on Business.",
+                },
+              ],
+              lost_features: ["Workspaces: 10 -> 1"],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Free/i }),
+    );
+    const details = await screen.findByTestId("downgrade-preview-details");
+    expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+      plan: "developer",
+      billing_interval: "monthly",
+    });
+    expect(details).toHaveTextContent("2027-01-01");
+    expect(screen.getByTestId("downgrade-removed-addons")).toHaveTextContent(
+      "Security Pack",
+    );
+    expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
+      "Workspaces: 10 -> 1",
+    );
+  });
+
+  it("shows additional-organization copy on Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+          signup_credit_eligible: false,
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(
+      await screen.findByText(/Additional organization — one-time sign-up credits/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
+  });
+
+  it("matches canonical EE deployment tier limits for Team and Business", async () => {
     const { DEPLOYMENT_TIER_LIMITS } = await import("../constants");
     expect(DEPLOYMENT_TIER_LIMITS.team).toMatchObject({
       maxConcurrentRuns: 100,

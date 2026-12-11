@@ -237,7 +237,7 @@ describe("BillingPageV2", () => {
     });
   });
 
-  it("hides DataRetentionSection cleanly without an error banner when /usage/v2/retention/ returns 404", async () => {
+  it("hides DataRetentionSection and CustomContractAndCreditsCard cleanly without error banners when endpoints return 404", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);
 
@@ -247,11 +247,15 @@ describe("BillingPageV2", () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId("data-retention-section")).toBeNull();
+      expect(screen.queryByTestId("billing-custom-contract-card")).toBeNull();
     });
     expect(
       screen.queryByText(
         /Unable to load your current data retention settings/i,
       ),
+    ).toBeNull();
+    expect(
+      screen.queryByText(/Unable to load custom contract details/i),
     ).toBeNull();
   });
 

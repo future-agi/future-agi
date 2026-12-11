@@ -63,6 +63,7 @@ import {
   ADDON_DESCRIPTIONS,
   PLATFORM_RATE_CARD_ROWS,
   getFeatureGroups,
+  PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
 } from "./constants";
 
@@ -78,8 +79,13 @@ function formatCompact(n) {
 
 // ── Tier Card (Free / PAYG) ────────────────────────────────────────────────
 
-function TierCard({ tier, isCurrent, onUpgrade }) {
-  const isFree = tier.key === "free";
+function TierCard({
+  tier,
+  isCurrent,
+  onUpgrade,
+  signupCreditEligible = true,
+}) {
+  const isFree = tier.key === "free" || tier.key === "developer";
 
   return (
     <Section
@@ -106,7 +112,9 @@ function TierCard({ tier, isCurrent, onUpgrade }) {
 
       <Typography variant="body2" color="text.secondary" mb={2}>
         {isFree
-          ? "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits."
+          ? signupCreditEligible === false
+            ? "Get started with core observability, evaluations, and dashboards. Additional organization — one-time sign-up credits apply to your first organization only."
+            : "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits."
           : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
       </Typography>
 
@@ -135,6 +143,7 @@ TierCard.propTypes = {
   }).isRequired,
   isCurrent: PropTypes.bool,
   onUpgrade: PropTypes.func.isRequired,
+  signupCreditEligible: PropTypes.bool,
 };
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
@@ -607,9 +616,22 @@ export default function PricingPage() {
     if (upgrade === "success" && sessionId) {
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
-        .then(() => {
-          enqueueSnackbar("Upgraded to Pay-as-you-go!", { variant: "success" });
+        .then((res) => {
+          const result = res?.data?.result;
+          if (res?.status === 202 || result?.status === "pending") {
+            enqueueSnackbar(
+              result?.message ||
+                "Plan upgrade is activating — refreshing your plan status.",
+              { variant: "info" },
+            );
+            queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+            queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+            return;
+          }
+          enqueueSnackbar("Plan upgraded successfully!", { variant: "success" });
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+          queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+          queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
         })
         .catch((err) => {
           enqueueSnackbar(
@@ -633,24 +655,52 @@ export default function PricingPage() {
     setAddonDialog({ open: false, plan: null, action: null });
 
   const upgradeMutation = useMutation({
-    mutationFn: async () => {
-      const res = await axios.post(endpoints.settings.v2.upgradeToPayg, {});
-      const checkoutUrl = res.data?.result?.checkout_url;
-      if (!checkoutUrl) throw new Error("Failed to create checkout session");
-      // Redirect to Stripe Checkout — user enters card on Stripe's hosted page
-      window.location.href = checkoutUrl;
+    mutationFn: async ({ plan, billingInterval }) => {
+      const normalizedPlan =
+        PLAN_ALIAS_MAP[String(plan || "").toLowerCase()] || plan || "team";
+      const payload = {
+        plan: normalizedPlan === "developer" ? "team" : normalizedPlan,
+        billing_interval: billingInterval || (isAnnual ? "annual" : "monthly"),
+      };
+      const res = await axios.post(endpoints.settings.v2.upgradeToPayg, payload);
+      const result = res.data?.result;
+      if (result?.checkout_url) {
+        // Redirect to Stripe Checkout when no default payment method is on file
+        window.location.href = result.checkout_url;
+        return result;
+      }
+      return result;
+    },
+    onSuccess: (result) => {
+      if (result?.checkout_url) return;
+      enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+      closeUpgradeDialog();
     },
     onError: (err) =>
-      enqueueSnackbar(err?.message || "Upgrade failed", { variant: "error" }),
+      enqueueSnackbar(
+        err?.response?.data?.result || err?.message || "Upgrade failed",
+        { variant: "error" },
+      ),
   });
 
   const addonMutation = useMutation({
     mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
     onSuccess: (res) => {
-      enqueueSnackbar(`${res.data?.result?.plan} add-on activated!`, {
+      const result = res.data?.result;
+      enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
         variant: "success",
       });
+      if (result?.hard_cap_warning?.message) {
+        enqueueSnackbar(result.hard_cap_warning.message, {
+          variant: "warning",
+        });
+      }
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
     onError: () => {
@@ -707,8 +757,9 @@ export default function PricingPage() {
   });
 
   const handleUpgrade = (plan) => {
-    if (plan === "free") {
+    if (plan === "free" || plan === "developer") {
       setDowngradeOpen(true);
+      fetchPlanPreview("developer", "monthly");
       return;
     }
     setUpgradeDialog({ open: true, plan });
@@ -721,7 +772,11 @@ export default function PricingPage() {
   };
 
   const handleUpgradeConfirm = () => {
-    upgradeMutation.mutate();
+    if (previewState.loading) return;
+    upgradeMutation.mutate({
+      plan: upgradeDialog.plan,
+      billingInterval: isAnnual ? "annual" : "monthly",
+    });
   };
 
   const handleDowngradeConfirm = () => {
@@ -1078,6 +1133,7 @@ export default function PricingPage() {
                   tier={tier}
                   isCurrent={isActiveTier}
                   onUpgrade={handleUpgrade}
+                  signupCreditEligible={data?.signup_credit_eligible !== false}
                 />
               );
             })}
@@ -1348,7 +1404,7 @@ export default function PricingPage() {
         actionButton="Confirm upgrade"
         color="primary"
         onClickAction={handleUpgradeConfirm}
-        loading={upgradeMutation.isPending}
+        loading={upgradeMutation.isPending || previewState.loading}
         preTitleIcon="solar:arrow-up-linear"
       >
         <DialogContent sx={{ px: 0 }}>
@@ -1425,6 +1481,46 @@ export default function PricingPage() {
                     {previewState.data.service_period_start} to{" "}
                     {previewState.data.service_period_end}
                   </Typography>
+                )}
+              {Array.isArray(previewState.data.removed_addons) &&
+                previewState.data.removed_addons.length > 0 && (
+                  <Alert severity="warning" data-testid="upgrade-removed-addons">
+                    {previewState.data.removed_addons.map((addon) => (
+                      <Typography
+                        key={addon.addon || addon.display_name}
+                        variant="caption"
+                        display="block"
+                      >
+                        {addon.display_name} removed
+                        {addon.effective_date
+                          ? ` effective ${addon.effective_date}`
+                          : ""}
+                        {addon.reason ? ` (${addon.reason})` : ""}
+                      </Typography>
+                    ))}
+                  </Alert>
+                )}
+              {Array.isArray(previewState.data.lost_features) &&
+                previewState.data.lost_features.length > 0 && (
+                  <Box data-testid="upgrade-lost-features">
+                    <Typography variant="caption" fontWeight={600} display="block">
+                      Features changing
+                      {previewState.data.effective_date
+                        ? ` effective ${previewState.data.effective_date}`
+                        : ""}
+                      :
+                    </Typography>
+                    {previewState.data.lost_features.map((item) => (
+                      <Typography
+                        key={item}
+                        variant="caption"
+                        color="text.secondary"
+                        display="block"
+                      >
+                        • {item}
+                      </Typography>
+                    ))}
+                  </Box>
                 )}
             </Stack>
           ) : (
@@ -1588,9 +1684,15 @@ export default function PricingPage() {
 
       <ConfirmDowngrade
         open={downgradeOpen}
-        onClose={() => setDowngradeOpen(false)}
+        onClose={() => {
+          setDowngradeOpen(false);
+          setPreviewState({ loading: false, data: null, error: null });
+        }}
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
+        preview={previewState.data}
+        previewLoading={previewState.loading}
+        previewError={previewState.error}
       />
     </Box>
   );
