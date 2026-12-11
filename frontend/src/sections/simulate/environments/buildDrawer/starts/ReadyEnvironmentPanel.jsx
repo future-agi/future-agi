@@ -600,7 +600,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     }
   };
 
-  const { verdict, none, measurable } =
+  const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
   // An agent with no tools of its own has nothing to pair, so there is nothing to adapt.
   const noAgentTools =
@@ -630,11 +630,13 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
   const fewMeasurable =
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
-  const runTip = none
-    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : fewMeasurable
-      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
-      : "";
+  const runTip = requiresMappingReview
+    ? "Required tool inputs are missing. Adapt to review the mapping, or change the pairing or agent before running."
+    : none
+      ? "Nothing can be measured yet. Pair a world tool, or choose another world."
+      : fewMeasurable
+        ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+        : "";
 
   return (
     <StartCard title="Use with my agent">
@@ -878,12 +880,18 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 variant="contained"
                 size="small"
                 color="primary"
-                disabled={waiting || none || !canEdit || !canRun}
+                disabled={
+                  waiting ||
+                  none ||
+                  requiresMappingReview ||
+                  !canEdit ||
+                  !canRun
+                }
                 onClick={() => start("run")}
                 startIcon={<Iconify icon="solar:play-bold" width={14} />}
                 sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
               >
-                {verdict === "partial"
+                {!requiresMappingReview && verdict === "partial"
                   ? `Run the ${plural(measurable, "measurable case")}`
                   : "Run the same cases"}
               </Button>

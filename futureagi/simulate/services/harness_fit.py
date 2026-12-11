@@ -17,7 +17,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -145,27 +145,20 @@ def suggested_pairing(
 @dataclass(frozen=True)
 class _SolutionRoute:
     tools: frozenset[str]
-    fields: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
-    def from_steps(cls, steps):
-        fields: dict[str, set[str]] = {}
-        for step in steps or []:
-            fields.setdefault(str(step["tool"]), set()).update(
-                step.get("arguments") or {}
-            )
-        return cls(
-            frozenset(fields), {name: frozenset(args) for name, args in fields.items()}
-        )
+    def from_steps(cls, steps: list[dict[str, Any]]) -> "_SolutionRoute":
+        return cls(frozenset(str(step["tool"]) for step in steps))
 
 
 @lru_cache(maxsize=32)
 def _solution_tools(
     object_key: str, suite_json: str
 ) -> tuple[tuple[str, str, tuple[_SolutionRoute, ...]], ...]:
-    """Tools AND arguments used by each allowed route. A rule can require an argument
-    (e.g. approval_id) even when the general tool schema makes it optional. Keep field
-    names only: reference values must never be returned in a fit response."""
+    """Allowed tool routes; optional reference arguments are not capabilities.
+
+    Keep sealed reference values and field names out of the public fit response.
+    """
     files = archive_files(_download(object_key))
     return tuple(
         (
@@ -180,6 +173,15 @@ def _solution_tools(
             ),
         )
         for document in scenario_documents(json.loads(suite_json), files.__getitem__)
+    )
+
+
+def _schema_fixed_value(schema: Any) -> bool:
+    """A binding can supply an explicit schema default or a single allowed value."""
+    return isinstance(schema, dict) and (
+        "default" in schema
+        or isinstance(schema.get("enum"), list)
+        and len(schema["enum"]) == 1
     )
 
 
@@ -531,7 +533,13 @@ def release_fit(
         for name, agent_tool in paired.items()
     }
     required = {
-        tool["name"]: set((tool.get("parameters") or {}).get("required") or [])
+        tool["name"]: {
+            name
+            for name in (tool.get("parameters") or {}).get("required") or []
+            if not _schema_fixed_value(
+                (tool.get("parameters") or {}).get("properties", {}).get(name, {})
+            )
+        }
         for tool in world_tools
     }
     # Coverage is per route, not the union of every case's fields. An ordinary reply
@@ -542,20 +550,18 @@ def release_fit(
         if any(
             route.tools <= reached
             and all(
-                not _missing_fields(
-                    required[name] | set(route.fields.get(name, ())), available[name]
-                )
+                not _missing_fields(required[name], available[name])
                 for name in route.tools
             )
             for route in routes
         )
     }
-    displayed_required = {name: set(fields) for name, fields in required.items()}
-    for _key, _title, routes in scenarios:
-        for route in routes:
-            for name, fields in route.fields.items():
-                if name in displayed_required:
-                    displayed_required[name].update(fields)
+    # Missing tools can leave cases unscorable. A paired route with missing inputs
+    # needs a reviewed binding; ALK must not silently discard a failed proof.
+    requires_mapping_review = any(
+        key not in measurable and any(route.tools <= reached for route in routes)
+        for key, _name, routes in scenarios
+    )
     from simulate.models import HarnessReleaseLock
 
     published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
@@ -575,22 +581,18 @@ def release_fit(
         }
     return {
         "split_coverage": split_coverage,
+        "requires_mapping_review": requires_mapping_review,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
         },
-        "agent_tools": [
-            {"name": t["name"], "fields": sorted(_parameters(t))} for t in agent_tools
-        ],
+        "agent_tools": [{"name": t["name"]} for t in agent_tools],
         "rows": [
             {
                 "world": tool["name"],
                 "agent": paired[tool["name"]],
-                "world_fields": sorted(_parameters(tool)),
-                "agent_fields": sorted(available[tool["name"]]),
-                "required_fields": sorted(displayed_required[tool["name"]]),
                 "missing_fields": _missing_fields(
-                    displayed_required[tool["name"]], available[tool["name"]]
+                    required[tool["name"]], available[tool["name"]]
                 ),
                 "kind": (
                     "missing"

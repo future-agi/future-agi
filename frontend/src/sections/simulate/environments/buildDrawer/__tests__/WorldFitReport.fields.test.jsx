@@ -3,7 +3,7 @@ import { render, screen } from "src/utils/test-utils";
 import WorldFitReport from "../starts/WorldFitReport";
 
 const fit = {
-  agent_tools: [{ name: "post_reply", fields: ["channel", "text"] }],
+  agent_tools: [{ name: "post_reply" }],
   rows: [
     {
       world: "slack_send_message",
@@ -12,6 +12,7 @@ const fit = {
       missing_fields: ["approval_id"],
     },
   ],
+  requires_mapping_review: true,
   total: 2,
   unmeasured: [{ key: "approved-reply", title: "Approved reply" }],
   platform_actions: [],
@@ -23,10 +24,9 @@ describe("required tool fields", () => {
     expect(
       screen.getByText(/post_reply is missing fields.*approval_id/),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Mapped tools 1" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 1" }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("does not show stale field blockers while recounting a changed pairing", () => {

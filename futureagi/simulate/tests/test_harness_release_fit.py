@@ -2182,14 +2182,19 @@ def test_proof_blocker_waits_for_user_and_never_enables_approval(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("same_name", [False, True])
-@pytest.mark.parametrize("schema_required", [False, True])
-def test_fit_does_not_count_a_tool_without_the_rules_required_field(
-    retail, shopmate, monkeypatch, same_name, schema_required
+@pytest.mark.parametrize("schema_mode", ["optional", "required", "default", "enum"])
+def test_fit_requires_review_only_for_schema_required_fields(
+    retail, shopmate, monkeypatch, same_name, schema_mode
 ):
-    """approval_id is optional in the schema but required by this scenario's rule."""
+    """Optional reference values do not block otherwise valid mappings."""
     world = _tool("slack_send_message", "channel", "thread_ts", "text", "approval_id")
-    if schema_required:
+    schema_required = schema_mode == "required"
+    if schema_mode != "optional":
         world["parameters"]["required"] = ["approval_id"]
+    if schema_mode == "default":
+        world["parameters"]["properties"]["approval_id"]["default"] = "fixed"
+    elif schema_mode == "enum":
+        world["parameters"]["properties"]["approval_id"]["enum"] = ["fixed"]
     agent = _tool(
         "slack_send_message" if same_name else "post_reply",
         "channel",
@@ -2279,19 +2284,31 @@ def test_fit_does_not_count_a_tool_without_the_rules_required_field(
         harness_fit._solution_tools.cache_clear()
     serialized = HarnessReleaseFitResponseSerializer(data=fit)
     assert serialized.is_valid(), serialized.errors
-    assert serialized.validated_data["rows"][0]["missing_fields"] == ["approval_id"]
+    assert serialized.validated_data["rows"][0]["missing_fields"] == (
+        ["approval_id"] if schema_required else []
+    )
     assert fit["split_coverage"] == {
         "train": {"runnable": 1 if schema_required else 2, "total": 2},
-        "test": {"runnable": 0, "total": 1},
+        "test": {"runnable": 0 if schema_required else 1, "total": 1},
     }
     assert fit["total"] == 3
-    expected = [{"key": "approved-reply", "title": "approved-reply"}]
-    if schema_required:
-        expected.append({"key": "ordinary-reply", "title": "ordinary-reply"})
+    expected = (
+        [
+            {"key": "approved-reply", "title": "approved-reply"},
+            {"key": "ordinary-reply", "title": "ordinary-reply"},
+        ]
+        if schema_required
+        else []
+    )
     assert fit["unmeasured"] == expected
-    assert fit["rows"][0]["missing_fields"] == ["approval_id"]
-    assert fit["rows"][0]["required_fields"] == ["approval_id", "channel", "text"]
-    assert fit["agent_tools"][0]["fields"] == ["channel", "text", "thread_ts"]
+    assert fit["requires_mapping_review"] is schema_required
+    assert fit["rows"][0]["missing_fields"] == (
+        ["approval_id"] if schema_required else []
+    )
+    assert (
+        not {"world_fields", "agent_fields", "required_fields"} & fit["rows"][0].keys()
+    )
+    assert "fields" not in fit["agent_tools"][0]
     assert "approval-123" not in str(fit)
 
 

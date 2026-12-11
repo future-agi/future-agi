@@ -30705,7 +30705,6 @@ export interface HarnessReleaseFitAgentApi {
 export interface HarnessReleaseFitToolApi {
   /** @minLength 1 */
   name: string;
-  fields?: string[];
   /** @minLength 1 */
   description?: string;
 }
@@ -30769,10 +30768,6 @@ export interface HarnessReleaseFitRowApi {
   /** @minLength 1 */
   agent: string;
   kind: HarnessReleaseFitRowApiKind;
-  world_fields: string[];
-  agent_fields: string[];
-  /** Fields required by the tool schema or at least one reference route. */
-  required_fields: string[];
   /** Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility. */
   missing_fields: string[];
 }
@@ -30785,6 +30780,8 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  /** A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded. */
+  requires_mapping_review: boolean;
   split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];

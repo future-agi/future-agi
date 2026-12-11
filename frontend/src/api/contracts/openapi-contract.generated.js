@@ -92669,6 +92669,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "requires_mapping_review",
         "split_coverage",
         "agent",
         "agent_tools",
@@ -92679,6 +92680,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        requires_mapping_review: {
+          title: "Requires mapping review",
+          description:
+            "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+          type: "boolean",
+        },
         split_coverage: {
           $ref: "#/definitions/HarnessReleaseSplitCoverage",
         },
@@ -149743,15 +149750,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseFitRow: {
-      required: [
-        "world",
-        "agent",
-        "kind",
-        "world_fields",
-        "agent_fields",
-        "required_fields",
-        "missing_fields",
-      ],
+      required: ["world", "agent", "kind", "missing_fields"],
       type: "object",
       properties: {
         world: {
@@ -149769,29 +149768,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Kind",
           type: "string",
           enum: ["matched", "mapped", "missing"],
-        },
-        world_fields: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        agent_fields: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        required_fields: {
-          description:
-            "Fields required by the tool schema or at least one reference route.",
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
         },
         missing_fields: {
           description:
@@ -149812,13 +149788,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
-        },
-        fields: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
         },
         description: {
           title: "Description",
