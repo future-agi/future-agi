@@ -100837,10 +100837,14 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
  * How a connected agent fits a release suite: its tools paired with the world's and
 the cases that pairing can measure. Nothing is built.
  */
+export const simulateApiHarnessReleasesFitBodyRetryReadingDefault = false;
 
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
+  retry_reading: zod
+    .boolean()
+    .default(simulateApiHarnessReleasesFitBodyRetryReadingDefault),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
 });
 

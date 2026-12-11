@@ -3004,6 +3004,11 @@ class HostedHarnessProvider:
                 refuse_pending_connect(target)
             else:
                 suite = visible_suite(organization, data["suite_id"])
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
+
+            ensure_ready_agent_contract(agent_version)
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
             source: dict[str, Any] | None = None
             code_agent: dict[str, Any] | None = None

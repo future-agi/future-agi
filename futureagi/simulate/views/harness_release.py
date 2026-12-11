@@ -215,15 +215,22 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
             return _no_organization()
         data = request.validated_data
         try:
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
+
+            suite = visible_suite(organization, data["suite_id"])
+            version = organization_agent_version(
+                organization,
+                request_workspace(request),
+                data["agent_version_id"],
+                for_adaptation=True,
+            )
+            ensure_ready_agent_contract(version, retry=data.get("retry_reading", False))
             return Response(
                 release_fit(
-                    visible_suite(organization, data["suite_id"]),
-                    organization_agent_version(
-                        organization,
-                        request_workspace(request),
-                        data["agent_version_id"],
-                        for_adaptation=True,
-                    ),
+                    suite,
+                    version,
                     data.get("pairing"),
                 )
             )

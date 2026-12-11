@@ -328,6 +328,7 @@ class HarnessDesignDocumentResponseSerializer(serializers.Serializer):
 class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     suite_id = serializers.UUIDField()
     agent_version_id = serializers.UUIDField()
+    retry_reading = serializers.BooleanField(required=False, default=False)
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )

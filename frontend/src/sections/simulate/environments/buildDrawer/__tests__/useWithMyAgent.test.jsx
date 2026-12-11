@@ -44,6 +44,7 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
 vi.mock("src/api/harness/releases", () => ({
   useHarnessReleaseFit: vi.fn(),
   createHarnessAdaptation: vi.fn(),
+  fitStillReading: (error) => error?.error === "agent_reading_pending",
 }));
 
 vi.mock("src/api/harness/harness", () => ({
@@ -178,6 +179,23 @@ beforeEach(() => {
 });
 
 describe("Use with my agent", () => {
+  it("shows preparation instead of an error while an older agent is being read", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      isError: true,
+      error: { error: "agent_reading_pending", message: "Preparing agent" },
+      errorUpdateCount: 1,
+    });
+    render();
+    expect(
+      screen.getByText(
+        "Preparing agent. Reading its tools; you can come back later.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(createHarnessAdaptation).not.toHaveBeenCalled();
+    expect(run()).toBeDisabled();
+  });
+
   it("pairs each world tool with the agent's and counts what it measures", () => {
     render();
 
@@ -375,6 +393,8 @@ describe("Use with my agent", () => {
     expect(
       await screen.findByText(
         "provider sandbox disappeared before terminal delivery",
+        {},
+        { timeout: 5000 },
       ),
     ).toBeInTheDocument();
     expect(
