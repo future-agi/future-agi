@@ -161,9 +161,7 @@ def scripted_server(monkeypatch):
 @pytest.fixture(autouse=True)
 def stub_orchestrator_clients():
     with (
-        patch(
-            "ee.agenthub.eval_orchestrator.orchestrator.TuringClient"
-        ) as turing_cls,
+        patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient") as turing_cls,
         patch("ee.agenthub.eval_orchestrator.orchestrator.LLM") as llm_cls,
     ):
         turing_cls.return_value.token_usage = {}
