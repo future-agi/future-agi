@@ -1024,17 +1024,38 @@ def _grown_rows(batch):
     return spans, items
 
 
+def _relation_scoped_in_where(side, scope):
+    """The trace-scoped relation as the RCA search ran it before: the scope
+    in WHERE behind the project-only PREWHERE, and the referenced-items set
+    filtering the item read in WHERE."""
+    sql = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(pid)s", span_scope_sql=scope
+    )
+    suffix = f"\n              AND ({scope})"
+    inline = f"AND NOT {trajectory_sql.side_is_inline_sql(side)}"
+    items = "(project_id, scope_id, toString(item_hash)) IN ("
+    prewhere_items = f"PREWHERE (project_id = %(pid)s)\n                AND {items}"
+    where_items = f"PREWHERE project_id = %(pid)s\n                WHERE {items}"
+    assert sql.count(suffix) == sql.count(inline) == 2
+    assert sql.count(prewhere_items) == 1
+    sql = sql.replace(suffix, "").replace(inline, inline + suffix)
+    return sql.replace(prewhere_items, where_items)
+
+
 def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
     """Grown by compacted spans and items outside the searched traces, the
     project's RCA search reads no more rows past PREWHERE, and finds what
-    the inline spans give. (The logical search once read every compacted
-    span of the project, so its cost grew with the project, not the
-    traces searched.)"""
+    the inline spans give. The control is the relation as it was, with the
+    trace scope in WHERE: it reads the growth past PREWHERE, so the count
+    can see the cost the search had (it grew with the project's compacted
+    content, not with the traces searched)."""
     from tracer.services.clickhouse import cluster_rca_spans
 
     analytics = _QueryLoggedAnalytics(ch.native)
     monkeypatch.setattr(cluster_rca_spans, "_analytics", analytics)
     trace_ids = [T1, T2, T3, T4]
+    scope = cluster_rca_spans._RCA_TRACE_SCOPE
+    cte = cluster_rca_spans._RCA_TRACE_SCOPE_CTE
 
     def search(project, state):
         with pinned_read_state(state):
@@ -1052,7 +1073,7 @@ def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
     span_rows, item_rows = _rows(COMPACT)
     for table, rows in (("trajectory_items", item_rows), ("spans", span_rows)):
         _insert(ch.http, table, [{**row, "project_id": GROWN} for row in rows])
-    read = []
+    read, control = [], []
     for batch in (1, 2):
         grown_spans, grown_items = _grown_rows(batch)
         _insert(ch.http, "trajectory_items", grown_items)
@@ -1063,12 +1084,26 @@ def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
         analytics.query_ids.clear()
         assert search(GROWN, READY) == expected
         read.append(_rows_read_past_prewhere(ch.native, analytics.query_ids))
+        control_ids = []
+        for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
+            query_id = f"rca_cost_{uuid.uuid4().hex}"
+            relation = _relation_scoped_in_where(side, scope)
+            ch.native.execute(
+                f"{cte} SELECT count() FROM ({relation})",
+                {"pid": GROWN, "tids": trace_ids},
+                query_id=query_id,
+            )
+            control_ids.append(query_id)
+        control.append(_rows_read_past_prewhere(ch.native, control_ids))
     # The counter is live: the searched spans and their items are read.
     assert read[0] > 0, read
     # The second batch added GROWN_SPANS spans and GROWN_SPANS * GROWN_ITEMS
     # items to the project, outside the searched traces: none is read past
     # PREWHERE (the margin covers merges of the searched traces' small part).
     assert read[1] - read[0] < GROWN_SPANS // 4, read
+    # With the scope in WHERE, every span of the second batch is read past
+    # PREWHERE (at least once per side): the count sees the old cost.
+    assert control[1] - control[0] >= GROWN_SPANS, control
 
 
 # --------------------------------------------------------------------------- #
