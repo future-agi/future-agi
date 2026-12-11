@@ -506,8 +506,25 @@ def test_monthly_companion_read_is_scoped_to_primary_traces(monthly_eval_buckets
 
 def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_buckets):
     client, query = monthly_eval_buckets
+    # A third template with the secondary's results, so a second companion
+    # matches the same rows and the chart's answer does not change.
+    tertiary = str(uuid4())
+    client.execute(
+        """
+        INSERT INTO usage_apicalllog
+            (id, workspace_id, source_id, created_at, status, config, _peerdb_version)
+        SELECT 3000000 + id, workspace_id, %(tertiary)s, created_at, status, config,
+               _peerdb_version
+        FROM usage_apicalllog WHERE source_id = %(secondary)s
+        """,
+        {"tertiary": tertiary, "secondary": SECONDARY},
+    )
     outcome = {"type": "eval_metric", "name": SECONDARY, "output_type": "PASS_FAIL"}
     passed = {**_filter("eval_metric", SECONDARY, "Passed"), "output_type": "PASS_FAIL"}
+    also_passed = {
+        **_filter("eval_metric", tertiary, "Passed"),
+        "output_type": "PASS_FAIL",
+    }
     sql, params = query(
         end=MINUTE,
         granularity="month",
@@ -515,13 +532,24 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         filters=[passed],
         statement_only=True,
     )
+    two_sql, two_params = query(
+        end=MINUTE,
+        granularity="month",
+        breakdowns=[outcome],
+        filters=[passed, also_passed],
+        statement_only=True,
+    )
+    assert sql.count("FROM usage_apicalllog AS usage_cross_") == 1
+    assert two_sql.count("FROM usage_apicalllog AS usage_cross_") == 2
 
     alone_sql, alone_params = query(
         end=MINUTE, granularity="month", statement_only=True
     )
 
-    def rows_read():
-        rows = client.execute(sql, params, settings={"use_query_cache": 0})
+    def rows_read(statement=sql, statement_params=params):
+        rows = client.execute(
+            statement, statement_params, settings={"use_query_cache": 0}
+        )
         assert [(value, label) for _, value, label in rows] == [(0.125, "Passed")]
         return client.last_query.progress.rows
 
@@ -530,6 +558,7 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         return client.last_query.progress.rows
 
     baseline = rows_read()
+    two_baseline = rows_read(two_sql, two_params)
     alone_baseline = rows_read_alone()
     # Successful reruns of the winning trace in the same bucket, each a distinct
     # storage key with the winner's score. The trace, bucket and companion are
@@ -547,14 +576,21 @@ def test_companion_read_does_not_repeat_the_primary_election(monthly_eval_bucket
         """,
         {"reruns": reruns},
     )
-    # The same chart without the companion runs one election; the companion
-    # query runs a second to find its targets, and no more. Measuring the
-    # growth of both calibrates the bound to the election's own cost, so it
-    # fails exactly when the election repeats per reference.
+    # The chart without a companion runs one election, which reads each rerun
+    # twice: the request slice that finds the storage keys, and the scan of
+    # their versions. With a companion, the election also reads the request
+    # slice of candidate traces that narrows the visible-trace lookup, so it
+    # reads each rerun three times. The companion chart runs two such
+    # elections, its own and the one that fixes the companion targets, and
+    # no more.
     alone_growth = rows_read_alone() - alone_baseline
     growth = rows_read() - baseline
-    assert alone_growth >= reruns
-    assert growth <= 2.5 * alone_growth
+    two_growth = rows_read(two_sql, two_params) - two_baseline
+    assert alone_growth == 2 * reruns
+    assert growth == 2 * 3 * reruns
+    # A second companion reads only its own template's rows. Any further
+    # election would read every rerun at least once more.
+    assert growth <= two_growth < growth + reruns
 
 
 def test_bucket_uses_canonical_root(eval_buckets):
