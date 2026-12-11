@@ -6001,22 +6001,24 @@ class TestPullRequestDescription:
         )
 
         assert title == "Epoch: fix 2 diagnosed causes in 3 files"
-        # The fix page's headline: the pass rates and the must-pass cases it broke.
-        # A normal result carries no strength label.
+        # The pull request never writes held-back pass rates into repository text;
+        # a normal result carries no strength label.
         assert (
-            "Held-back pass rate 25% → 75%. No must-pass scenario broke."
+            "Target pass rate 0% → 63%. No must-pass scenario broke."
             "\n\n### Verdict\n\n| Check |" in body
         )
+        assert "Held-back pass rate" not in body
+        assert "25%" not in body and "75%" not in body
         assert "Verified" not in title and "Verified" not in body
         # The engine's own reason is not product text: the checks say it in words.
         assert "passed every tier" not in body
-        # The fix page's words for each check, from the verdict's own numbers.
+        # The fix page's words for each check, from the filtered verdict.
         table, decided = body.split("<details><summary>How it was decided</summary>")
         for row in (
             "| Change is valid | Passed | Applies cleanly and edits only allowed files. |",
             "| Target scenarios | Passed | 0% → 63%, a clear gain. |",
-            "| Held-back scenarios | Passed | 25% → 75% on scenarios the epoch never"
-            " saw, a clear gain. |",
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |",
             "| Must-pass scenarios | Passed | None of the 6 must-pass scenarios broke,"
             " including the 2 you protected. |",
             "| Holds over repeats | Passed | Held up over the repeat runs. |",
@@ -6027,9 +6029,11 @@ class TestPullRequestDescription:
         assert "| target |" not in body and "| passed |" not in body
         # The engine's statistics are folded below, never in the table.
         assert "0/8 → 5/8" not in table
-        # The engine's words stay text: its pipe is escaped, so it reads as written.
+        # The engine's feedback-tier words stay text: its pipe is escaped.
         assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        assert (
+            "The held-back pass rate above comes from the repeat runs." not in decided
+        )
         # The platform did not measure the calls itself, so nothing says how it does.
         assert "Measured automatically" not in body
         # The feature is Epoch wherever the user reads it.
@@ -6190,16 +6194,15 @@ class TestPullRequestDescription:
 
         assert title == "Epoch: fix 6 diagnosed causes in instructions.md"
         table, decided = body.split("<details><summary>How it was decided</summary>")
-        # The headline and its row quote the verdict's one held-back rate.
+        # The headline and table never write held-back pass rates into the repository.
         assert table.startswith(
-            "Held-back pass rate 0% → 56%. No must-pass scenario broke."
+            "Target pass rate 3% → 58%. No must-pass scenario broke."
         )
-        assert table.count("0% → 56%") == 2
         assert (
-            "| Held-back scenarios | Passed | 0% → 56% on scenarios the epoch never saw,"
-            " a clear gain. |" in table
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |" in table
         )
-        assert "50%" not in table
+        assert "0% → 56%" not in body and "50%" not in body
         # An unmetered agent's cost was never measured: it never reads passed.
         assert (
             "| Reply time and cost | Couldn't measure |  |\n"
@@ -6209,10 +6212,17 @@ class TestPullRequestDescription:
             " Python SDK on its own. For other agents, add traceAI tracing. |" in table
         )
         assert "Measured automatically" not in body
-        # The statistics stay folded, with the engine's numbers as it sent them.
-        assert "p < 0.001" not in table and "chance predicts" not in table
-        assert "- Held-back scenarios: 50% pass vs baseline 0%" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        # Only feedback-tier statistics stay folded; non-feedback tiers stay out.
+        assert "p < 0.001" not in table and "chance predicts" not in body
+        assert "- Change is valid: 6 checks passed, no model call" in decided
+        assert "- Target scenarios: 58% pass vs baseline 3%" in decided
+        for hidden_tier in (
+            "- Held-back scenarios:",
+            "- Must-pass scenarios:",
+            "- Holds over repeats:",
+            "The held-back pass rate above comes from the repeat runs.",
+        ):
+            assert hidden_tier not in decided
 
     def test_the_measured_line_shows_only_when_the_platform_measured_the_calls(
         self, source_run
@@ -6347,11 +6357,10 @@ class TestPullRequestDescription:
             "| Model unchanged | Couldn't measure | This agent sends no traces. The"
             " change names no new model. |" in body
         )
-        # The engine's own words for each part stay folded below.
-        assert (
-            "- Reply time and cost: Cost not measured.\n  - Reply time: 1.2 s of 1.5 s"
-            in body
-        )
+        # Feedback-tier details stay folded; non-feedback tiers are omitted.
+        assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in body
+        assert "- Reply time and cost:" not in body
+        assert "1.2 s of 1.5 s" not in body
         # No cost was measured, so nothing says how one is.
         assert "Measured automatically" not in body
         # A protected scenario reads once, by its name; one without a name is only
@@ -6417,7 +6426,8 @@ class TestPullRequestDescription:
         assert "Target pass rate 0% → 63%. 1 must-pass scenario broke." in body
         assert "### Verdict: Known regression" in body
         assert "| Must-pass scenarios | Failed | 1 must-pass scenario broke. |" in body
-        assert "- Must-pass scenarios: 1 of 6 regressed." in body
+        assert "- Must-pass scenarios:" not in body
+        assert "1 of 6 regressed." not in body
         assert (
             "- A must-pass scenario passed less often, within normal noise, so it was"
             " not counted." in body

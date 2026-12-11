@@ -7,7 +7,7 @@ import html
 import re
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -16,7 +16,7 @@ import requests
 import structlog
 from django.conf import settings
 
-from simulate.models import AgentFixCandidate
+from simulate.models import AgentFixCandidate, AgentFixRun
 from simulate.pydantic_schemas.agent_fix import (
     HELD_BACK_VERIFIED_MIN,
     EvalGrading,
@@ -31,20 +31,28 @@ from simulate.selectors.agent_fix import (
     held_back_cases,
     is_recheck,
     overridable_regressions,
+    scenario_results,
     too_few_held_back,
     verdict_tiers,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs, live_issue
+from simulate.selectors.agent_fix_outside import (
+    epoch_cases,
+    hidden_checks,
+    hidden_tier,
+    hidden_verdict,
+)
 from simulate.selectors.agent_fix_verify import is_verify_change
 from simulate.selectors.agent_fix_wording import (
     CandidateWording,
     FixNames,
     candidate_wording,
     flaky_protected,
+    must_pass_check,
     percent,
     plural,
-    regressions,
 )
+from simulate.selectors.held_back import held_back
 from simulate.services.agent_fix_engine import (
     ChangedFile,
     counted_files,
@@ -193,12 +201,72 @@ def _limited_note(candidate: AgentFixCandidate) -> str:
     )
 
 
-def _override_note(candidate: AgentFixCandidate, names: FixNames) -> str:
-    """What a candidate the must-pass check refused is opened with, and the user's reason."""
-    checks = "\n".join(
-        f"- {_text(one)}"
-        for one in regressions(overridable_regressions(candidate), names)
+def _hidden_cases(
+    fix_run: AgentFixRun, verdict: Mapping[str, Any] | None = None
+) -> set[str]:
+    """Every scenario key a pull request must not name: the epoch's own held-back
+    cases, any case the environment holds back from coding agents, and variations of
+    those cases."""
+    request: dict[str, Any] = fix_run.request or {}
+    held: set[str] = {str(key) for key in request.get("held_back_scenario_keys") or []}
+    chosen = held_back(fix_run.environment)
+    if chosen is not None:
+        seen = frozenset(chosen.seen_keys)
+        held |= set(chosen.scenario_keys)
+        run = fix_run.source_run
+        ran = [one.key for one in scenario_results(run)] if run is not None else []
+        referenced = epoch_cases(request, ran)
+        if verdict:
+            for field in ("must_pass_regressions", "must_pass_within_noise"):
+                referenced |= {
+                    str(check).partition(": ")[0]
+                    for check in verdict.get(field) or []
+                }
+        report: dict[str, Any] = fix_run.report or {}
+        referenced |= {
+            str(row.get("key"))
+            for row in report.get("flaky_protected") or []
+            if row.get("key") is not None
+        }
+        held |= referenced - seen
+    parents = request.get("variation_parents") or {}
+    held |= {str(key) for key, parent in parents.items() if parent in held}
+    return held
+
+
+def _override_note(
+    candidate: AgentFixCandidate, names: FixNames, held_keys: set[str]
+) -> str:
+    """What a candidate the must-pass check refused is opened with, and the user's
+    reason. Held-back cases are counted only, never named."""
+    raw = overridable_regressions(candidate)
+    visible = hidden_checks(raw, held_keys)
+    visible_set = set(visible)
+    named = list(
+        dict.fromkeys(
+            one for one in (must_pass_check(check, names) for check in visible) if one
+        )
     )
+    unlisted = {
+        str(check).partition(": ")[0]
+        for check in raw
+        if check not in visible_set or must_pass_check(check, names) is None
+    }
+    items = list(named)
+    if unlisted:
+        if items:
+            items.append(
+                plural(
+                    len(unlisted),
+                    "other must-pass scenario",
+                    "other must-pass scenarios",
+                )
+            )
+        elif len(unlisted) == 1:
+            items.append("A must-pass scenario")
+        else:
+            items.append(f"{len(unlisted)} must-pass scenarios")
+    checks = "\n".join(f"- {_text(one)}" for one in items)
     reason = "\n".join(
         f"> {_line(line)}" for line in candidate.override_reason.splitlines()
     )
@@ -413,31 +481,28 @@ _MEASURED = (
 )
 
 
-def _decided_section(tiers: list[VerdictTier], verdict: dict, request: dict) -> str:
-    """The engine's own account of each check, its statistics included, folded away for a
-    reviewer who wants to see how the verdict was reached."""
+def _decided_section(
+    tiers: list[VerdictTier], request: dict[str, Any], held_keys: set[str]
+) -> str:
+    """The engine's own account of each feedback check, folded away for a reviewer who
+    wants to see how the verdict was reached. Tiers outside FEEDBACK_TIERS, and any
+    detail naming a held-back case, are left out (hidden_tier)."""
     lines = []
     for tier in tiers:
-        if tier.detail:
-            lines.append(f"- {_check_label(tier.name, request)}: {_text(tier.detail)}")
+        shown = hidden_tier(tier.model_dump(), held_keys)
+        if shown.get("detail"):
+            lines.append(
+                f"- {_check_label(tier.name, request)}: {_text(shown['detail'])}"
+            )
         lines += [
-            f"  - {_part_label(part.name)}: {_text(part.detail)}"
-            for part in tier.parts
-            if part.detail
+            f"  - {_part_label(part['name'])}: {_text(part['detail'])}"
+            for part in shown.get("parts") or []
+            if part.get("detail")
         ]
     if not lines:
         return ""
-    # The engine reports the held-back pass rate from the repeat runs when they ran.
-    pooled = verdict.get("held_back_pass_rate") and any(
-        tier.name == "repeats" for tier in tiers
-    )
-    note = (
-        "The held-back pass rate above comes from the repeat runs.\n\n"
-        if pooled
-        else ""
-    )
     listed = "\n".join(lines)
-    return f"<details><summary>How it was decided</summary>\n\n{note}{listed}\n\n</details>"
+    return f"<details><summary>How it was decided</summary>\n\n{listed}\n\n</details>"
 
 
 def _verdict_section(
@@ -446,6 +511,7 @@ def _verdict_section(
     standing: str,
     request: dict,
     wording: CandidateWording,
+    held_keys: set[str],
 ) -> str:
     """The verdict's checks in the fix page's words, each part of one on its own row, and
     the engine's statistics folded below them. A normal result has no standing, so its
@@ -467,7 +533,7 @@ def _verdict_section(
     measured = (
         f"\n\n{_MEASURED}" if request.get("measured_automatically") is True else ""
     )
-    decided = _decided_section(tiers, verdict, request)
+    decided = _decided_section(tiers, request, held_keys)
     return "\n\n".join(
         part for part in (f"{heading}\n\n{table}{measured}", decided) if part
     )
@@ -517,11 +583,18 @@ def _risks_section(
     wording: CandidateWording,
     review: EvalReview | None,
     names: FixNames,
+    held_keys: set[str],
 ) -> str:
     """What the checks could not hold this change to, or flagged without refusing it: the
     epoch page's caveats, word for word, then the flaky protected scenarios and the evals.
-    No scenario key or check id is ever said."""
-    flaky = flaky_protected(candidate.fix_run.report or {}, names)
+    No scenario key, check id, or held-back scenario is ever named."""
+    report = candidate.fix_run.report or {}
+    shown_flaky = [
+        row
+        for row in report.get("flaky_protected") or []
+        if str(row.get("key")) not in held_keys
+    ]
+    flaky = flaky_protected({"flaky_protected": shown_flaky}, names)
     lines = [f"- {_text(line)}" for line in [*wording.caveats, *flaky]]
     evals = _evals_note(candidate, review) if review is not None else ""
     if not lines and not evals:
@@ -614,7 +687,8 @@ def _description(candidate: AgentFixCandidate, patch: bytes) -> tuple[str, str]:
     changes and why, what could still go wrong, and where it came from. Both say so when
     too few cases were held back to verify it, and when it ships with a known regression
     on the user's reason."""
-    verdict = candidate.verdict or {}
+    held_keys = _hidden_cases(candidate.fix_run, candidate.verdict)
+    verdict = hidden_verdict(candidate.verdict, held_keys) if candidate.verdict else {}
     tiers = verdict_tiers(candidate)
     # Only a winner is graded.
     winner = candidate.outcome == AgentFixCandidate.Outcome.WINNER
@@ -624,9 +698,10 @@ def _description(candidate: AgentFixCandidate, patch: bytes) -> tuple[str, str]:
     counted = counted_files(candidate.fix_run, patch)
     files = counted or []
     names = FixNames(candidate.fix_run)
-    # The epoch page's words: the read takes them from the same place.
+    # The epoch page's words without held-back cases: a pull request and its commit
+    # land in the repository, where any reader or coding agent can read them.
     wording = candidate_wording(
-        candidate, tiers, review=review, files=counted, names=names
+        candidate, tiers, review=review, files=counted, names=names, verdict=verdict
     )
     held = held_back_cases(candidate.fix_run)
     limited = too_few_held_back(candidate.fix_run)
@@ -636,16 +711,21 @@ def _description(candidate: AgentFixCandidate, patch: bytes) -> tuple[str, str]:
     head = "\n\n".join(
         part
         for part in (
-            _override_note(candidate, names) if overridden else "",
+            _override_note(candidate, names, held_keys) if overridden else "",
             _limited_note(candidate) if limited else "",
             # Not the engine's own reason: the checks below say the same in words.
             _text(wording.headline),
             _verdict_section(
-                tiers, verdict, standing, candidate.fix_run.request or {}, wording
+                tiers,
+                verdict,
+                standing,
+                candidate.fix_run.request or {},
+                wording,
+                held_keys,
             ),
             _files_section(files, wording),
             _why_section(candidate),
-            _risks_section(candidate, wording, review, names),
+            _risks_section(candidate, wording, review, names, held_keys),
             _evidence_origin(candidate),
             _notes_section(candidate),
         )
