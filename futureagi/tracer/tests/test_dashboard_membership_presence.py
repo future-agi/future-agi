@@ -105,7 +105,7 @@ def builder_for(config, mode):
 
 
 def membership_key(family):
-    return "(project_id, trace_id)" if family == "eval_metric" else "trace_id"
+    return "(project_id, trace_id)"
 
 
 def compact(sql):
@@ -177,24 +177,51 @@ def assert_annotation_scope(sql, params, mode, prefix="s_", index=0):
     ):
         assert f"{alias}.{predicate}" in sql
     assert f"{alias}.is_deleted" not in sql  # Score retains the legacy CDC schema.
-    assert "SELECT DISTINCT annotation_membership.trace_id" in sql
+    assert f"{alias}.tracer_project_id AS tracer_project_id" in sql
+    assert (
+        "SELECT DISTINCT annotation_membership.project_id, "
+        "annotation_membership.trace_id"
+    ) in sql
     assert "WHERE annotation_membership.trace_id != ''" in sql
+    assert (
+        "AND annotation_membership.project_id != "
+        "toUUID('00000000-0000-0000-0000-000000000000')"
+    ) in sql
     scan = f"annotation_{prefix}span_filter_scan_{index}"
     latest = f"annotation_{prefix}span_filter_latest_{index}"
     assert f"{scan}.project_id IN %(project_ids)s" in sql
     assert f"GROUP BY {scan}.id" in sql
     assert f"{latest}.identity_count = 1" in sql
     assert f"tupleElement( {latest}.latest_state, 2 ) = 0" in sql
+    assert (
+        "nullIf(span_annotation.tracer_project_id, "
+        "toUUID('00000000-0000-0000-0000-000000000000'))"
+    ) in sql
     assert "UNION ALL" in sql  # Trace-attached and child-span-attached Scores.
     if mode == "base":
+        assert "dictHas('trace_dict', direct_annotation.trace_id)" in sql
+        assert (
+            "nullIf(direct_annotation.tracer_project_id, "
+            "toUUID('00000000-0000-0000-0000-000000000000'))"
+        ) in sql
         assert "'trace_dict', 'project_id', direct_annotation.trace_id" in sql
         assert ") IN %(project_ids)s" in sql
         assert f"{scan}._peerdb_is_deleted" in sql
         assert f"{scan}._peerdb_version" in sql
     else:
         assert "trace_project_scan.project_id IN %(project_ids)s" in sql
-        assert "WHERE project_identity_count = 1" in sql
-        assert "AND tupleElement(latest_state, 2) = 0" in sql
+        assert "GROUP BY GROUPING SETS" in sql
+        assert (
+            "HAVING argMax(trace_project_scan.is_deleted, "
+            "trace_project_scan._version) = 0"
+        ) in sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in sql
+        assert (
+            "project_scoped_trace.recorded_project_id = "
+            "ifNull(direct_annotation.tracer_project_id, "
+            "toUUID('00000000-0000-0000-0000-000000000000'))"
+        ) in sql
+        assert "project_scoped_trace.owner_project_id AS project_id" in sql
         assert f"{scan}.is_deleted" in sql
         assert f"{scan}._version" in sql
 
@@ -389,7 +416,7 @@ def test_global_and_metric_presence_conjoin_without_alias_or_parameter_collision
         f"({project}, {outer}) IN ( SELECT {latest}.eval_project_id, "
         f"{latest}.eval_trace_id" in sql
     )
-    assert f"{outer} NOT IN ( WITH annotation_s_candidates_1 AS" in sql
+    assert f"({project}, {outer}) NOT IN ( WITH annotation_s_candidates_1 AS" in sql
     assert_eval_presence(sql, "PASS_FAIL")
     assert_eval_scope(sql, params)
     assert_annotation_presence(sql, "text", index=1)
@@ -600,7 +627,7 @@ def test_membership_helper_ignores_unrelated_filters_and_preserves_all_inputs(mo
         assert (config, filters, params) == before
     assert (ignored, ignored_params) == ([], {})
     assert len(clauses) == 2
-    assert clauses[0].startswith("subject.trace_id IN (")
+    assert clauses[0].startswith("(subject.project_id, subject.trace_id) IN (")
     assert clauses[1].startswith("(subject.project_id, subject.trace_id) NOT IN (")
     assert extra == {
         "probe_label_id_0": LABEL,

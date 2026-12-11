@@ -9756,7 +9756,10 @@ class TestFrontendPayloadSimulation:
         assert "annotation_s_filter_0.deleted = 0" in compact_sql
         assert "direct_annotation.trace_id IS NOT NULL" in compact_sql
         assert "observation_span_id AS observation_span_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert params["s_ann_org_id_0"] == organization_uuid
         assert params["s_label_id_0"] == label_uuid
         assert params["start_date"] == datetime(2026, 1, 1, tzinfo=UTC)
@@ -11270,12 +11273,7 @@ class TestDashboardV2RewriteRouting:
 
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
-        outer = (
-            "(s.project_id, s.trace_id)"
-            if filter_type == "eval_metric"
-            else "s.trace_id"
-        )
-        assert f"{outer} IN (" in sql
+        assert "(s.project_id, s.trace_id) IN (" in sql
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -11283,6 +11281,10 @@ class TestDashboardV2RewriteRouting:
         assert params["s_0_val"] == 25
         if filter_type == "annotation_metric":
             assert "annotation_s_filter_0.trace_id AS trace_id" in compact_sql
+            assert (
+                "annotation_s_filter_0.tracer_project_id AS tracer_project_id"
+                in compact_sql
+            )
             assert "annotation_s_filter_0._peerdb_is_deleted = 0" in sql
             assert "annotation_s_filter_0.created_at >= %(start_date)s" in sql
             assert "annotation_s_filter_0.created_at < %(end_date)s" in sql
@@ -11293,15 +11295,21 @@ class TestDashboardV2RewriteRouting:
                     in compact_sql
                 )
                 assert "trace_project_scan.id AS trace_id" in compact_sql
+                assert "GROUP BY GROUPING SETS" in compact_sql
                 assert (
-                    "SELECT trace_id, tupleElement(latest_state, 1) AS project_id"
-                    in compact_sql
+                    "HAVING argMax(trace_project_scan.is_deleted, "
+                    "trace_project_scan._version) = 0"
+                ) in compact_sql
+                assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
+                assert (
+                    "project_scoped_trace.owner_project_id AS project_id" in compact_sql
                 )
-                assert "WHERE project_identity_count = 1" in compact_sql
-                assert "AND tupleElement(latest_state, 2) = 0" in compact_sql
             else:
                 assert (
-                    "SELECT toString(direct_annotation.trace_id) AS trace_id"
+                    "dictHas('trace_dict', direct_annotation.trace_id)" in compact_sql
+                )
+                assert (
+                    "AS project_id, toString(direct_annotation.trace_id) AS trace_id"
                     in compact_sql
                 )
                 assert (
@@ -11363,8 +11371,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count("s.trace_id IN (") == 1
-        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 1
+        assert "s.trace_id IN (" not in compact_sql
+        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 2
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -11378,7 +11386,10 @@ class TestDashboardV2RewriteRouting:
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
         assert "annotation_s_filter_1.trace_id AS trace_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_s_span_filter_latest_1.identity_count = 1" in sql
         assert (
             "tupleElement( annotation_s_span_filter_latest_1.latest_state, 2 ) = 0"
@@ -11466,8 +11477,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count(" AND trace_id IN (") == 1
-        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 1
+        assert " AND trace_id IN (" not in compact_sql
+        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 2
         assert "s.trace_id IN (" not in sql
         assert "LEFT JOIN model_hub_score AS ann0" not in sql
         assert "FROM model_hub_score AS ann0_score" not in sql
@@ -11479,7 +11490,10 @@ class TestDashboardV2RewriteRouting:
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
         assert "annotation_s_filter_1.trace_id AS trace_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_s_span_filter_latest_1.identity_count = 1" in sql
         assert (
             "tupleElement( annotation_s_span_filter_latest_1.latest_state, 2 ) = 0"
@@ -11777,8 +11791,8 @@ class TestDashboardV2RewriteRouting:
             "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
             f"if(a.trace_id IS NOT NULL, {trace_project}, annotation_subject_span.project_id))"
         )
-        assert f"({project_expr}, {subject_expr}) IN (" in compact_sql
-        assert f"{subject_expr} IN (" in compact_sql
+        assert compact_sql.count(f"({project_expr}, {subject_expr}) IN (") == 2
+        assert f"AND {subject_expr} IN (" not in compact_sql
         assert "FROM usage_apicalllog AS usage_ann_metric_eval_filter_scan_0" in sql
         assert "FROM model_hub_score AS annotation_ann_metric_filter_1 FINAL" in sql
         assert "created_at >= %(start_date)s" in sql
@@ -12145,15 +12159,16 @@ class TestDashboardV2RewriteRouting:
         assert "WITH annotation_ann_metric_candidates_0 AS" in compact_sql
         assert "observation_span_id AS observation_span_id" in compact_sql
         assert "UNION ALL" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_ann_metric_span_filter_latest_0.identity_count = 1" in (
             compact_sql
         )
-        assert (
-            "uniqExact(trace_project_scan.project_id) AS project_identity_count"
-            in compact_sql
-        )
-        assert "WHERE project_identity_count = 1" in compact_sql
+        assert "GROUP BY GROUPING SETS" in compact_sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
+        assert "project_scoped_trace.owner_project_id AS project_id" in compact_sql
 
     def test_v1_annotation_metric_preserves_trace_dictionary_scope(self):
         config = _single_metric_config(

@@ -64,7 +64,6 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
-    latest_live_trace_projects_sql,
 )
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
@@ -2435,14 +2434,14 @@ class DashboardQueryBuilder:
                 )
                 continue
 
+            is_range = op in ("between", "not_between")
             op_symbol = _get_operator_symbol(op)
-            if not op_symbol:
+            if not op_symbol and not is_range:
                 continue
 
             val_key = f"_evf_{i}_val"
 
             if f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS:
-                filter_on_span = True
                 metric_key = f_name.lower()
                 string_expression = self._string_filter_column_expression(metric_key)
                 span_expr = (
@@ -2450,18 +2449,47 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                where_parts.append(f"{span_expr} {op_symbol} %({val_key})s")
-                params[val_key] = (
-                    _coerce_string_filter_value(val, op)
-                    if string_expression is not None
-                    else _coerce_filter_value(val, op)
-                )
+                if is_range:
+                    if not isinstance(val, list) or len(val) != 2:
+                        raise InvalidMetricCombinationError(
+                            "Eval dashboard range filters require two values"
+                        )
+                    filter_on_span = True
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    coerce = (
+                        _coerce_string_filter_value
+                        if string_expression is not None
+                        else _coerce_filter_value
+                    )
+                    params[lo_key] = coerce(val[0], "equal_to")
+                    params[hi_key] = coerce(val[1], "equal_to")
+                    negation = "NOT " if op == "not_between" else ""
+                    where_parts.append(
+                        f"{span_expr} {negation}BETWEEN %({lo_key})s AND %({hi_key})s"
+                    )
+                else:
+                    filter_on_span = True
+                    where_parts.append(f"{span_expr} {op_symbol} %({val_key})s")
+                    params[val_key] = (
+                        _coerce_string_filter_value(val, op)
+                        if string_expression is not None
+                        else _coerce_filter_value(val, op)
+                    )
 
             elif f_type == "system_metric" and f_name.lower() in EVAL_SOURCE_DIMENSIONS:
+                if is_range:
+                    raise InvalidMetricCombinationError(
+                        f"Unsupported eval dashboard filter operation: {op}"
+                    )
                 where_parts.append(f"e.source {op_symbol} %({val_key})s")
                 params[val_key] = _coerce_string_filter_value(val, op)
 
             elif f_type == "system_metric" and f_name.lower() == EVAL_DATASET_DIMENSION:
+                if is_range:
+                    raise InvalidMetricCombinationError(
+                        f"Unsupported eval dashboard filter operation: {op}"
+                    )
                 positive_op = _NEGATED_TO_POSITIVE_OPERATORS.get(op, op)
                 membership = "IN" if positive_op == op else "NOT IN"
                 # Deleted datasets stay matchable: their eval rows outlive them.
@@ -2485,7 +2513,33 @@ class DashboardQueryBuilder:
                 ev_tid = self._resolve_eval_template_identity(f, ev_tid)
                 f_out_type = (f.get("output_type") or "SCORE").upper()
 
-                if ev_tid == eval_template_id:
+                if is_range:
+                    if f_out_type in ("PASS_FAIL", "CHOICE", "CHOICES"):
+                        raise InvalidMetricCombinationError(
+                            "Range filters require numeric eval output"
+                        )
+                    if not isinstance(val, list) or len(val) != 2:
+                        raise InvalidMetricCombinationError(
+                            "Eval dashboard range filters require two values"
+                        )
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    params[lo_key] = _coerce_filter_value(val[0], "equal_to")
+                    params[hi_key] = _coerce_filter_value(val[1], "equal_to")
+                    negation = "NOT " if op == "not_between" else ""
+                    if ev_tid == eval_template_id:
+                        where_parts.append(
+                            f"e.eval_score {negation}BETWEEN %({lo_key})s "
+                            f"AND %({hi_key})s"
+                        )
+                    else:
+                        ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
+                        where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
+                        where_parts.append(
+                            f"{ev_alias}.eval_score {negation}BETWEEN %({lo_key})s "
+                            f"AND %({hi_key})s"
+                        )
+                elif ev_tid == eval_template_id:
                     if f_out_type == "PASS_FAIL":
                         eval_col = eval_pass_fail_label_expr(
                             "e.eval_score", "e.eval_output_str"
@@ -2519,9 +2573,6 @@ class DashboardQueryBuilder:
                         params[val_key] = _coerce_filter_value(val, op)
 
             elif f_type == "custom_attribute":
-                filter_on_span = True
-                key_param = f"_evf_{i}_attr_key"
-                params[key_param] = _validate_attribute_key(f_name)
                 attr_type = f.get("attribute_type", "string")
                 if attr_type == "number":
                     attr_map = "span_attr_num"
@@ -2529,14 +2580,39 @@ class DashboardQueryBuilder:
                     attr_map = "span_attr_bool"
                 else:
                     attr_map = "span_attr_str"
-                where_parts.append(
-                    f"s.{attr_map}[%({key_param})s] {op_symbol} %({val_key})s"
-                )
-                params[val_key] = (
-                    _coerce_string_filter_value(val, op)
-                    if attr_type not in ("number", "boolean")
-                    else _coerce_filter_value(val, op)
-                )
+                key_param = f"_evf_{i}_attr_key"
+                if is_range:
+                    if not isinstance(val, list) or len(val) != 2:
+                        raise InvalidMetricCombinationError(
+                            "Eval dashboard range filters require two values"
+                        )
+                    filter_on_span = True
+                    params[key_param] = _validate_attribute_key(f_name)
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    coerce = (
+                        _coerce_string_filter_value
+                        if attr_type not in ("number", "boolean")
+                        else _coerce_filter_value
+                    )
+                    params[lo_key] = coerce(val[0], "equal_to")
+                    params[hi_key] = coerce(val[1], "equal_to")
+                    negation = "NOT " if op == "not_between" else ""
+                    where_parts.append(
+                        f"s.{attr_map}[%({key_param})s] {negation}BETWEEN "
+                        f"%({lo_key})s AND %({hi_key})s"
+                    )
+                else:
+                    filter_on_span = True
+                    params[key_param] = _validate_attribute_key(f_name)
+                    where_parts.append(
+                        f"s.{attr_map}[%({key_param})s] {op_symbol} %({val_key})s"
+                    )
+                    params[val_key] = (
+                        _coerce_string_filter_value(val, op)
+                        if attr_type not in ("number", "boolean")
+                        else _coerce_filter_value(val, op)
+                    )
 
         if filter_on_span:
             where_parts.append("ifNull(s.span_matched, 0) = 1")
@@ -3038,14 +3114,15 @@ class DashboardQueryBuilder:
             scope_keyword = "WHERE" if derived_source else "PREWHERE"
             predicate_keyword = "AND" if derived_source else "WHERE"
             filtered_trace_ids = f"""
-                SELECT DISTINCT s.trace_id
+                SELECT DISTINCT s.project_id, s.trace_id
                 FROM {filtered_spans_source}
                 {scope_keyword} s.project_id IN %(project_ids)s
                   AND s.trace_id IN ({annotation_subject_trace_candidates})
                 {predicate_keyword} {" AND ".join(span_predicates)}
             """
             where_parts.append(
-                f"{annotation_subject_trace_id} IN ({filtered_trace_ids})"
+                f"({annotation_subject_project_id}, "
+                f"{annotation_subject_trace_id}) IN ({filtered_trace_ids})"
             )
 
         if membership_filters:
@@ -4274,12 +4351,14 @@ class DashboardQueryBuilder:
                 # Keep FINAL for score-table latest/tombstone semantics and
                 # bound the candidate set before JSON extraction. Annotation
                 # rows may attach directly to a trace or only to an observation
-                # span; resolve the latter through a project-scoped, unique,
-                # latest-live span identity and union trace IDs without fanout.
+                # span; resolve both with the same project-ownership rules used
+                # by annotation metrics and union (project_id, trace_id) pairs
+                # without fanout.
                 filtered_annotations = f"""
                     SELECT
                         {annotation_alias}.trace_id AS trace_id,
-                        {annotation_alias}.observation_span_id AS observation_span_id
+                        {annotation_alias}.observation_span_id AS observation_span_id,
+                        {annotation_alias}.tracer_project_id AS tracer_project_id
                     FROM model_hub_score AS {annotation_alias} FINAL
                     PREWHERE {annotation_alias}.label_id =
                                  toUUID(%({label_id_key})s)
@@ -4300,34 +4379,65 @@ class DashboardQueryBuilder:
                     WHERE direct_candidate.trace_id IS NOT NULL
                 """
                 if self._direct_trace_project_scope_available:
-                    direct_trace_projects = latest_live_trace_projects_sql(
-                        candidate_trace_ids_sql=direct_trace_candidates
+                    direct_trace_projects = _visible_trace_keys(direct_trace_candidates)
+                    direct_recorded_project = (
+                        "ifNull(direct_annotation.tracer_project_id, "
+                        f"toUUID('{NIL_UUID}'))"
                     )
                     direct_trace_branch = f"""
-                        SELECT toString(project_scoped_trace.trace_id) AS trace_id
-                        FROM ({direct_trace_projects}) AS project_scoped_trace
+                        SELECT
+                            project_scoped_trace.owner_project_id AS project_id,
+                            toString(project_scoped_trace.trace_id) AS trace_id
+                        FROM {candidate_alias} AS direct_annotation
+                        INNER JOIN ({direct_trace_projects}) AS project_scoped_trace
+                          ON project_scoped_trace.trace_id = direct_annotation.trace_id
+                         AND project_scoped_trace.recorded_project_id =
+                             {direct_recorded_project}
+                        WHERE direct_annotation.trace_id IS NOT NULL
                     """
                 else:
+                    direct_stamp = nullable_score_project_expr(
+                        "direct_annotation.tracer_project_id"
+                    )
+                    direct_trace_project = (
+                        "dictGet('trace_dict', 'project_id', "
+                        "direct_annotation.trace_id)"
+                    )
                     direct_trace_branch = f"""
-                        SELECT toString(direct_annotation.trace_id) AS trace_id
+                        SELECT
+                            ifNull(
+                                {direct_stamp},
+                                {direct_trace_project}
+                            ) AS project_id,
+                            toString(direct_annotation.trace_id) AS trace_id
                         FROM {candidate_alias} AS direct_annotation
                         WHERE direct_annotation.trace_id IS NOT NULL
-                          AND dictGet(
-                                  'trace_dict',
-                                  'project_id',
-                                  direct_annotation.trace_id
+                          AND dictHas('trace_dict', direct_annotation.trace_id)
+                          AND ifNull(
+                                  {direct_stamp},
+                                  {direct_trace_project}
                               ) IN %(project_ids)s
                     """
-                subquery = f"""{trace_id_expr} {membership} (
+                span_stamp = nullable_score_project_expr(
+                    "span_annotation.tracer_project_id"
+                )
+                subquery = f"""({project_id_expr}, {trace_id_expr}) {membership} (
                     WITH {candidate_alias} AS ({filtered_annotations})
-                    SELECT DISTINCT annotation_membership.trace_id
+                    SELECT DISTINCT
+                        annotation_membership.project_id,
+                        annotation_membership.trace_id
                     FROM (
                         {direct_trace_branch}
                         UNION ALL
-                        SELECT tupleElement(
-                                   {latest_span_alias}.latest_state, 1
-                               ) AS trace_id
-                        FROM (
+                        SELECT
+                            tupleElement(
+                                {latest_span_alias}.latest_state, 3
+                            ) AS project_id,
+                            tupleElement(
+                                {latest_span_alias}.latest_state, 1
+                            ) AS trace_id
+                        FROM {candidate_alias} AS span_annotation
+                        INNER JOIN (
                             SELECT
                                 {span_alias}.id AS id,
                                 uniqExact(
@@ -4339,7 +4449,8 @@ class DashboardQueryBuilder:
                                 argMax(
                                     tuple(
                                         {span_alias}.trace_id,
-                                        {span_alias}._peerdb_is_deleted
+                                        {span_alias}._peerdb_is_deleted,
+                                        {span_alias}.project_id
                                     ),
                                     {span_alias}._peerdb_version
                                 ) AS latest_state
@@ -4353,12 +4464,21 @@ class DashboardQueryBuilder:
                             )
                             GROUP BY {span_alias}.id
                         ) AS {latest_span_alias}
-                        WHERE {latest_span_alias}.identity_count = 1
+                          ON {latest_span_alias}.id =
+                             span_annotation.observation_span_id
+                        WHERE span_annotation.observation_span_id IS NOT NULL
+                          AND span_annotation.observation_span_id != ''
+                          AND {latest_span_alias}.identity_count = 1
                           AND tupleElement(
                                   {latest_span_alias}.latest_state, 2
                               ) = 0
+                          AND ({span_stamp} IS NULL
+                               OR {span_stamp} = tupleElement(
+                                   {latest_span_alias}.latest_state, 3
+                               ))
                     ) AS annotation_membership
                     WHERE annotation_membership.trace_id != ''
+                      AND annotation_membership.project_id != toUUID('{NIL_UUID}')
                 )"""
                 clauses.append(subquery)
                 extra_params[label_id_key] = label_id
