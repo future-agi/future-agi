@@ -7,10 +7,14 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import structlog
-from django.db.models import Count, F, Q
+from django.db.models import Count, Q, Value
+from django.db.models.fields.json import KT
+from django.db.models.functions import Coalesce, NullIf
+from django.utils import timezone
 
 from simulate.models import (
     CallLogEntry,
@@ -1203,42 +1207,77 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
     return lines
 
 
+def _latest_hosted_attempts(
+    job_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, HostedHarnessAttempt]:
+    """The latest attempt per job: the one the trial log reader in ``sandbox_logs`` reads."""
+    latest: dict[uuid.UUID, HostedHarnessAttempt] = {}
+    attempts = HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id__in=set(job_ids)
+    ).order_by("job_id", "-attempt_number")
+    for attempt in attempts.only(
+        "id",
+        "job_id",
+        "attempt_number",
+        "diagnostics_object_key",
+        "diagnostics_captured_at",
+    ):
+        latest.setdefault(attempt.job_id, attempt)
+    return latest
+
+
 def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
-    """Cheap existence check for whether a hosted execution has call or harness logs."""
+    """Whether ``attempt_log`` returns lines for this execution: call logs, or the trial's own harness lines."""
     if execution.call_execution_id is None:
         return False
     if CallLogEntry.objects.filter(
         call_execution_id=execution.call_execution_id
     ).exists():
         return True
-    return (
-        HostedHarnessAttempt.no_workspace_objects.filter(job_id=execution.job_id)
-        .filter(
-            Q(events__accepted=True)
-            | (Q(diagnostics_object_key__isnull=False) & ~Q(diagnostics_object_key=""))
-        )
-        .exists()
-    )
+    attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
+    if attempt is None:
+        return False
+    if (
+        not attempt.diagnostics_object_key
+        and not attempt.events.filter(accepted=True).exists()
+    ):
+        return False
+    return bool(_hosted_sandbox_log_lines(execution))
 
 
 def _hosted_fallback_log_counts(
     missing_execs: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
 ) -> dict[uuid.UUID, int]:
-    """Compute fallback error counts per call_execution_id in constant queries."""
+    """Error counts per call_execution_id for trials whose own harness events exist, in constant queries.
+
+    Matches events the way the trial log reader does: the latest attempt of the job, the event trial key
+    (``execution_key``, else ``trial_key``, else ``scenario_key``), and a bare scenario key only when the
+    job has one trial for that scenario.
+    """
     job_ids = {run.id for run, _ in missing_execs}
     if not job_ids:
         return {}
+    latest = _latest_hosted_attempts(job_ids)
+    if not latest:
+        return {}
+    retention_cutoff = timezone.now() - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS)
     scenario_counts = Counter(
-        (run.id, ex.source_scenario.scenario_key)
-        for run, ex in missing_execs
-        if ex.source_scenario_id is not None
+        (row["job_id"], row["source_scenario__scenario_key"])
+        for row in HostedHarnessExecution.no_workspace_objects.filter(
+            job_id__in=job_ids, source_scenario__isnull=False
+        ).values("job_id", "source_scenario__scenario_key")
+    )
+    event_trial_key = Coalesce(
+        NullIf(KT("payload__execution_key"), Value("")),
+        NullIf(KT("payload__trial_key"), Value("")),
+        NullIf(KT("payload__scenario_key"), Value("")),
     )
     event_rows = (
         HostedHarnessEvent.no_workspace_objects.filter(
-            attempt__job_id__in=job_ids,
+            attempt_id__in=[attempt.id for attempt in latest.values()],
             accepted=True,
         )
-        .values("attempt__job_id", trial_key=F("payload__trial_key"))
+        .values("attempt__job_id", trial_key=event_trial_key)
         .annotate(
             total=Count("event_id"),
             errors=Count(
@@ -1263,18 +1302,15 @@ def _hosted_fallback_log_counts(
         prev_tot, prev_err = events_by_job_trial.get(k, (0, 0))
         events_by_job_trial[k] = (prev_tot + item["total"], prev_err + item["errors"])
 
-    diag_job_ids = set(
-        HostedHarnessAttempt.no_workspace_objects.filter(
-            job_id__in=job_ids,
-            diagnostics_object_key__isnull=False,
-        )
-        .exclude(diagnostics_object_key="")
-        .values_list("job_id", flat=True)
-    )
-
     result: dict[uuid.UUID, int] = {}
     for run, ex in missing_execs:
         if ex.call_execution_id is None:
+            continue
+        attempt = latest.get(run.id)
+        retention_ref = (
+            attempt.diagnostics_captured_at if attempt is not None else None
+        ) or run.terminal_at
+        if retention_ref is not None and retention_ref < retention_cutoff:
             continue
         sc_key = (
             ex.source_scenario.scenario_key
@@ -1298,8 +1334,6 @@ def _hosted_fallback_log_counts(
             errors += e_cnt
         if total > 0:
             result[ex.call_execution_id] = errors
-        elif run.id in diag_job_ids:
-            result[ex.call_execution_id] = 0
     return result
 
 
