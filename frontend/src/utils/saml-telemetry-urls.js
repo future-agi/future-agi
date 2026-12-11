@@ -1,8 +1,20 @@
+import {
+  isOneTimeParam,
+  MAX_DEPTH,
+  nestedUrl,
+  ONE_TIME_PARAM_PREFIXES,
+  ONE_TIME_PARAMS,
+  PAGE_PARAMS,
+  pageParamEntries,
+  TOKEN_PAGE_PATTERNS,
+} from "./analytics-url";
 import { isMandatoryReplayBlockedPath } from "./sessionReplayPolicy";
 
 // Normalizes sign-in callback URLs in the Sentry URL fields listed below. It
 // does not rewrite other strings or DOM content; normal diagnostics and the
-// Replay text/media masking are unchanged.
+// Replay text/media masking are unchanged. The same fields, and URLs in
+// error text, also leave out each page's own one-time names, one-time path
+// codes, a user name and password, and search text (scrubProtocolUrl below).
 const FILTERED = "[Filtered protocol URL]";
 const CAPABILITY_KEYS = new Set([
   "saml_code",
@@ -15,6 +27,31 @@ const CAPABILITY_KEYS = new Set([
   "relaystate",
 ]);
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
+// Query names that sign a storage link: every X-Amz-* and X-Goog-* name (S3
+// and GCS signed URLs), and the names below (the older S3 and GCS form,
+// CloudFront and Azure). Whoever holds the whole link can read the file
+// until it expires. Compared in lower case.
+const STORAGE_SIGNATURE_PREFIXES = Object.freeze(["x-amz-", "x-goog-"]);
+const STORAGE_SIGNATURE_PARAMS = Object.freeze([
+  "signature",
+  "sig",
+  "awsaccesskeyid",
+  "googleaccessid",
+  "key-pair-id",
+]);
+const isStorageSignatureParam = (name) => {
+  const lower = name.toLowerCase();
+  return (
+    STORAGE_SIGNATURE_PARAMS.includes(lower) ||
+    STORAGE_SIGNATURE_PREFIXES.some((prefix) => lower.startsWith(prefix))
+  );
+};
+// Also removed on every page, beside CAPABILITY_KEYS: the one-time names
+// analytics remove (ONE_TIME_PARAMS, and any name starting with one of
+// ONE_TIME_PARAM_PREFIXES, in analytics-url.js) and the storage signature
+// names.
+const isOneTimeKey = (name) =>
+  isOneTimeParam(name) || isStorageSignatureParam(name);
 const URL_FIELDS = [
   "url",
   "href",
@@ -23,6 +60,8 @@ const URL_FIELDS = [
   "previous",
   "referrer",
   "referer",
+  // The header in an event's request.headers.
+  "Referer",
   "http.url",
   "url.full",
   "http.target",
@@ -34,9 +73,27 @@ const URL_FIELDS = [
   // Long Animation Frame script metadata can retain the original page URL.
   "browser.script.invoker",
   "code.filepath",
+  // The largest image of a page load, often a signed storage link.
+  "lcp.url",
 ];
 const MARKER =
   /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+const escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const alternatives = (names) => names.map(escapeText).join("|");
+const ONE_TIME_NAMES = alternatives([
+  ...ONE_TIME_PARAMS,
+  ...STORAGE_SIGNATURE_PARAMS,
+]);
+const ONE_TIME_PREFIXES = alternatives([
+  ...ONE_TIME_PARAM_PREFIXES,
+  ...STORAGE_SIGNATURE_PREFIXES,
+]);
+// An isOneTimeKey name as a parameter. A name after a prefix ends at the
+// next =, ?, &, # or white space, so each one is read once.
+const ONE_TIME_MARKER = new RegExp(
+  `[?#&](?:${ONE_TIME_NAMES}|(?:${ONE_TIME_PREFIXES})[^=?&#\\s]*)=`,
+  "i",
+);
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary
@@ -45,17 +102,23 @@ const decodeOnce = (value) =>
   value.replace(/%[0-9a-f]{2}/gi, (escape) =>
     String.fromCharCode(parseInt(escape.slice(1), 16)),
   );
+const hasMarker = (text) => MARKER.test(text) || ONE_TIME_MARKER.test(text);
 const hasCapabilityMarker = (value) =>
-  MARKER.test(value) || (value.includes("%") && MARKER.test(decodeOnce(value)));
+  hasMarker(value) || (value.includes("%") && hasMarker(decodeOnce(value)));
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
 // Shared with the Sentry Replay route rule (sentry-replay-routes.js).
 export const isSamlCallbackPath = isCallbackPath;
+// A URL in error text, and a URL field (a URL or path, after a request
+// method in a span description).
+const URL_IN_TEXT = /(?:https?:\/\/|\/)[^\s<>"']+/gi;
+const URL_VALUE =
+  /^(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?((?:https?:\/\/|\/|\?|#)[\s\S]*)$/i;
 const hasCallbackMarker = (value) => {
   // Error diagnostics can contain a URL rather than be one. Classify its
   // decoded pathname, not the whole message/query, just as for URL fields.
-  for (const [raw] of value.matchAll(/(?:https?:\/\/|\/)[^\s<>"']+/gi)) {
+  for (const [raw] of value.matchAll(URL_IN_TEXT)) {
     let parsed;
     try {
       parsed = new URL(raw, BASE);
@@ -87,12 +150,12 @@ const hasCallbackMarker = (value) => {
   return false;
 };
 
-export function scrubProtocolUrl(value) {
+// Removes capability and callback parameters (the first step of
+// scrubProtocolUrl below).
+function scrubSignInUrl(value) {
   if (typeof value !== "string") return value;
   const marker = hasCapabilityMarker(value) || hasCallbackMarker(value);
-  const match = value.match(
-    /^(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?((?:https?:\/\/|\/|\?|#)[\s\S]*)$/i,
-  );
+  const match = value.match(URL_VALUE);
   if (!match) return marker ? FILTERED : value;
   if (value.length > 32768) return FILTERED;
   const prefix = match[1] ? `${match[1]} ` : "";
@@ -119,6 +182,7 @@ export function scrubProtocolUrl(value) {
   const callback = isCallbackPath(pathname);
   const secretKey = (key) =>
     CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    isOneTimeKey(key) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
   for (const key of Array.from(parsed.searchParams.keys())) {
@@ -141,6 +205,233 @@ export function scrubProtocolUrl(value) {
   // fragment route; replace the whole field in that case.
   if (hasCapabilityMarker(result)) return FILTERED;
   return prefix + result;
+}
+
+// Names that hold a one-time value only on the page that receives them
+// (PAGE_PARAMS in analytics-url.js), such as request_id, code and state on
+// the MCP authorization routes, access and refresh on /sos, and code and
+// state on connector callbacks and the GitHub install return. The same
+// names on other pages are kept. Sign-in callbacks keep their own path rule
+// (isCallbackPath and CALLBACK_KEYS above); `callback` adds the other names
+// of their entry.
+const SSO_CALLBACK_ID = "sso-callback";
+const SSO_CALLBACK_PARAMS =
+  PAGE_PARAMS.find(({ id }) => id === SSO_CALLBACK_ID)?.params ?? [];
+const pageKeys = (pathname, callback) =>
+  new Set([
+    ...pageParamEntries(pathname)
+      .filter(({ id }) => id !== SSO_CALLBACK_ID)
+      .flatMap(({ params }) => params),
+    ...(callback ? SSO_CALLBACK_PARAMS : []),
+  ]);
+
+// `url` (a URL or path) without its page's own names (pageKeys) in the
+// query, without a fragment that holds one, and with each URL in a
+// parameter value (nestedUrl, such as a sign-in returnTo) cleaned the same
+// way, down to MAX_DEPTH levels as analytics-url.js cleans them; a URL
+// value deeper than that is removed. `url` itself when nothing changes.
+function withoutPageParams(url, depth) {
+  let parsed;
+  try {
+    parsed = new URL(url, BASE);
+  } catch {
+    return url;
+  }
+  let callback;
+  try {
+    callback = isCallbackPath(decodeURIComponent(parsed.pathname));
+  } catch {
+    // A malformed path cannot be classified; its callback names go too.
+    callback = true;
+  }
+  const names = pageKeys(parsed.pathname, callback);
+  const isPageKey = (name) => names.has(name.toLowerCase());
+  const kept = new URLSearchParams();
+  let changed = false;
+  for (const [name, value] of parsed.searchParams) {
+    const nested = nestedUrl(value);
+    if (isPageKey(name) || (nested && depth >= MAX_DEPTH)) {
+      changed = true;
+      continue;
+    }
+    const cleaned = nested && withoutPageParams(nested.url, depth + 1);
+    if (!nested || cleaned === nested.url) {
+      kept.append(name, value);
+      continue;
+    }
+    changed = true;
+    kept.append(
+      name,
+      nested.encodedAgain ? encodeURIComponent(cleaned) : cleaned,
+    );
+  }
+  const fragment = new URLSearchParams(parsed.hash.slice(1));
+  if (Array.from(fragment.keys()).some(isPageKey)) {
+    parsed.hash = "";
+    changed = true;
+  }
+  if (!changed) return url;
+  parsed.search = kept.toString();
+  return /^https?:\/\//i.test(url) || url.startsWith("//")
+    ? parsed.href
+    : parsed.pathname + parsed.search + parsed.hash;
+}
+
+// A URL field without its page's own names (withoutPageParams). In error
+// text, a URL with one replaces the whole text, as callback names do.
+function scrubPageParams(value) {
+  const match = value.match(URL_VALUE);
+  if (!match) {
+    for (const [raw] of value.matchAll(URL_IN_TEXT)) {
+      if (withoutPageParams(raw, 0) !== raw) return FILTERED;
+    }
+    return value;
+  }
+  const cleaned = withoutPageParams(match[2], 0);
+  if (cleaned === match[2]) return value;
+  return (match[1] ? `${match[1]} ` : "") + cleaned;
+}
+
+// Some addresses carry a one-time code or name a person outside those
+// parameters. In a URL field, and in any text that holds an address (an
+// error message), scrubProtocolUrl also replaces:
+// - the code segments of a token route (TOKEN_ROUTES) with ":uid" and
+//   ":token";
+// - a user name and password before a host ("https://name:pw@host");
+// - the text of a search parameter (?search=...), in the query or fragment.
+// An address percent-encoded once or twice inside another URL's parameter
+// (a sign-in returnTo) is matched in that encoding. The rest of the text is
+// kept as it is. Each pattern reads each part of the text a bounded number
+// of times, and the patterns ignore letter case.
+
+// "/" at each encoding level: as written (0), and percent-encoded once (1)
+// or twice (2), as in a path inside another URL's parameter.
+const SEPARATORS = ["/", "%2f", "%252f"];
+const SEPARATOR = "(?:/|%(?:25)?2f)";
+// Characters that end a path segment in text: /, ?, #, &, white space, a
+// quote, an angle bracket, a backslash or a backtick.
+const SEGMENT_END = "/?#&\\s\"'<>\\\\\\x60";
+// One path parameter at an encoding level. As written, it runs to the next
+// "/" or a character above, and an encoded character stays inside it, as the
+// router reads it ("/auth/jwt/verify/a%2Fb/..." has the parameter "a%2Fb").
+// Encoded, it also ends at an encoded /, ?, # or & of its own level or an
+// outer one (where the parameter holding the address ends).
+const segmentAt = (level) =>
+  level
+    ? `(?:(?!%(?:25){0,${level - 1}}(?:2f|3f|23|26))[^${SEGMENT_END}])+`
+    : `[^${SEGMENT_END}]+`;
+// Where a path starts: the start of the text, after "//" and a host (also
+// encoded), or after a character that ends a word, a name or a value in
+// text, a query or a fragment (also encoded). A relative path ("./shared/",
+// "../shared/", as in a module name) does not start one.
+const PATH_START = [
+  "^",
+  `${SEPARATOR}{2}(?:(?!%(?:25)?2f)[^${SEGMENT_END}])*`,
+  "[\\s\"'<>(\\[,;=?&#]",
+  "%(?:25)?(?:3d|3f|26|23)",
+].join("|");
+
+// One character of a route word: as written, or percent-encoded once or
+// twice in either letter case (the router decodes "/%73hared/x").
+const routeCharacter = (character) => {
+  const codes = new Set(
+    [character.toLowerCase(), character.toUpperCase()].map((form) =>
+      form.charCodeAt(0).toString(16),
+    ),
+  );
+  const encoded = `%(?:25)?(?:${[...codes].join("|")})`;
+  return `(?:${escapeText(character)}|${encoded})`;
+};
+const routeText = (text) => Array.from(text, routeCharacter).join("");
+
+const UID = ":uid";
+const TOKEN = ":token";
+// The API routes whose path holds a one-time code: those the token pages
+// call (src/utils/axios.js) and the account activation link. TOKEN_PATH
+// below lists the first two for Replay.
+const API_TOKEN_PATTERNS = [
+  "/accounts/accept-invitation/:uid/:token",
+  "/accounts/password-reset-confirm/:uid/:token",
+  "/accounts/activate/:uid/:token",
+  "/tracer/shared/:token",
+];
+
+// A route pattern (its words, then one or two parameters) as an expression
+// and its replacement, one per encoding level. A route of one word
+// (/shared/:token) is matched only where a path starts, so the same word
+// deeper in another path (a source file such as /src/pages/shared/x.js) is
+// left alone; longer routes are matched after any path prefix, as the app
+// and the API can be served under one. A link cut off after its first
+// parameter has that one replaced.
+const tokenRoutes = (pattern) => {
+  const segments = pattern.split("/").filter(Boolean);
+  const words = segments
+    .filter((segment) => !segment.startsWith(":"))
+    .map(routeText);
+  const params = segments
+    .filter((segment) => segment.startsWith(":"))
+    .map((segment) => (/^:uu?id$/.test(segment) ? UID : TOKEN));
+  const start = words.length > 1 ? "" : `(?:${PATH_START})`;
+  return SEPARATORS.map((separator, level) => {
+    const segment = segmentAt(level);
+    const head = `${start}${separator}${words.join(separator)}${separator}`;
+    const second = params.length > 1 ? `(?:(${separator})${segment})?` : "";
+    return {
+      pattern: new RegExp(`(${head})${segment}${second}`, "gi"),
+      replace: (_match, kept, between) => {
+        const hasSecond = params.length > 1 && between !== undefined;
+        return kept + params[0] + (hasSecond ? between + params[1] : "");
+      },
+    };
+  });
+};
+
+// The pages in TOKEN_PAGE_PATTERNS (analytics-url.js) and the API routes.
+const TOKEN_PATTERNS = [...TOKEN_PAGE_PATTERNS, ...API_TOKEN_PATTERNS];
+const TOKEN_ROUTES = TOKEN_PATTERNS.flatMap(tokenRoutes);
+
+// A user name and password: from a scheme's "//" to the last "@" before the
+// host ends.
+const USER_INFO = /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>\\]*@/gi;
+
+// `?search=` as written, and encoded once or twice inside another URL's
+// parameter (a sign-in returnTo). Its value ends where that level's
+// parameter ends (an & or #, as written or at that level's encoding; an &
+// inside the search text is encoded one level deeper), or at white space,
+// a double quote, an angle bracket, a backslash or a backtick.
+const SEARCH_NAME = routeText("search");
+const SEARCH_CHARACTER = '[^&#\\s"<>\\\\\\x60]';
+const SEARCH_VALUES = [0, 1, 2].map((level) => {
+  const percent = level ? `%${"25".repeat(level - 1)}` : "";
+  const start = level ? `${percent}(?:3f|26|23)` : "[?&#]";
+  const equals = level ? `${percent}3d` : "=";
+  const end = level ? `(?!%(?:25){0,${level - 1}}(?:26|23))` : "";
+  return new RegExp(
+    `(${start}${SEARCH_NAME}${equals})(?:${end}${SEARCH_CHARACTER})*`,
+    "gi",
+  );
+});
+
+const scrubAddressParts = (text) => {
+  let result = text.replace(USER_INFO, "$1$2");
+  for (const { pattern, replace } of TOKEN_ROUTES) {
+    result = result.replace(pattern, replace);
+  }
+  for (const pattern of SEARCH_VALUES) result = result.replace(pattern, "$1");
+  return result;
+};
+
+/**
+ * Returns `value` as error reports record it: capability parameters,
+ * callback parameters on callback paths and each page's own names removed
+ * (or the whole value replaced when one cannot be removed), then token path
+ * codes, a user name and password, and search text replaced. One-time values
+ * are not recorded. A value that is not a string is returned unchanged.
+ */
+export function scrubProtocolUrl(value) {
+  const result = scrubSignInUrl(value);
+  if (typeof result !== "string" || result === FILTERED) return result;
+  return scrubAddressParts(scrubPageParams(result));
 }
 
 // Invitation and reset URLs can include a deployment prefix. The public
@@ -193,13 +484,60 @@ export function hasVisitedTokenReplayPath() {
   return visitedTokenPath;
 }
 
+// Fields that hold only a query ("?a=1", or "a=1") or a fragment, such as
+// http.query on a request span.
+const QUERY_FIELDS = [
+  "http.query",
+  "http.fragment",
+  "url.query",
+  "url.fragment",
+  "query_string",
+];
+
+// The request URL fields a query field belongs with.
+const REQUEST_URLS = ["url", "http.url", "url.full"];
+
+// The path of the request URL in a span's or breadcrumb's fields; "/"
+// without one.
+const requestPath = (data) => {
+  const key = REQUEST_URLS.find((name) => typeof data[name] === "string");
+  return (key && replayUrlPathname(data[key])) || "/";
+};
+
+// A query or fragment field, cleaned as the query or fragment of `path`, so
+// that page's own names go too.
+function scrubQueryField(value, path) {
+  if (typeof value !== "string" || !value) return value;
+  const query = /^[?#]/.test(value) ? value : `?${value}`;
+  const result = scrubProtocolUrl(path + query);
+  if (result === FILTERED) return result;
+  if (result === path + query) return value;
+  const start = result.search(/[?#]/);
+  const rest = start < 0 ? "" : result.slice(start);
+  return query === value ? rest : rest.replace(/^\?/, "");
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
   for (const key of URL_FIELDS) {
     if (key in result) result[key] = scrubProtocolUrl(result[key]);
   }
+  if (QUERY_FIELDS.some((key) => key in result)) {
+    const path = requestPath(data);
+    for (const key of QUERY_FIELDS) {
+      if (key in result) result[key] = scrubQueryField(result[key], path);
+    }
+  }
   return result;
+}
+
+// An event's request: its URL fields and its headers (Referer is the page a
+// full page load came from, such as an invitation link).
+function requestUrls(request) {
+  const result = urlsIn(request);
+  if (!result?.headers || typeof result.headers !== "object") return result;
+  return { ...result, headers: urlsIn(result.headers) };
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
@@ -250,7 +588,7 @@ export function scrubSamlTelemetryEvent(event) {
   }
   return {
     ...event,
-    ...(event.request ? { request: urlsIn(event.request) } : {}),
+    ...(event.request ? { request: requestUrls(event.request) } : {}),
     ...(typeof event.message === "string"
       ? { message: scrubProtocolUrl(event.message) }
       : {}),

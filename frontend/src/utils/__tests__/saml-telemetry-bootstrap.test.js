@@ -100,6 +100,47 @@ describe("Sentry callback URL configuration", () => {
     });
   });
 
+  it("leaves link codes, user names and search text out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSend({
+        message: "Cannot navigate to /shared/example",
+        request: {
+          url: "https://name:pw@app.invalid/skills?search=Jane",
+          headers: {
+            Referer: "https://app.invalid/auth/jwt/verify/id/example",
+          },
+        },
+      }),
+    ).toEqual({
+      message: "Cannot navigate to /shared/:token",
+      request: {
+        url: "https://app.invalid/skills?search=",
+        headers: {
+          Referer: "https://app.invalid/auth/jwt/verify/:uid/:token",
+        },
+      },
+    });
+    expect(
+      options.beforeBreadcrumb({
+        category: "xhr",
+        data: { url: "https://files.invalid/a.png?X-Amz-Signature=example" },
+      }),
+    ).toEqual({
+      category: "xhr",
+      data: { url: "https://files.invalid/a.png" },
+    });
+    expect(
+      options.beforeSendSpan({
+        description: "GET https://api.invalid/tracer/shared/example/",
+        data: { "http.query": "?search=Jane" },
+      }),
+    ).toEqual({
+      description: "GET https://api.invalid/tracer/shared/:token/",
+      data: { "http.query": "?search=" },
+    });
+  });
+
   it("leaves Replay registration to the post-paint effect", () => {
     expect(
       sentryOptions().integrations.find(
