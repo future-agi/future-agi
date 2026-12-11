@@ -229,6 +229,10 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
     mock_run_prompt = MagicMock()
     mock_run_prompt.litellm_response.side_effect = auth_err
     monkeypatch.setattr(
+        "model_hub.views.prompt_template.close_old_connections",
+        lambda: None,
+    )
+    monkeypatch.setattr(
         "model_hub.views.prompt_template.RunPrompt",
         lambda *args, **kwargs: mock_run_prompt,
     )
