@@ -41901,12 +41901,12 @@ export interface HarnessSubGoalApi {
    */
   name: string;
   held: boolean;
+  /** @maxLength 2000 */
   reason?: string;
   judged: boolean;
   verdict?: HarnessSubGoalApiVerdict;
   /** @maxItems 16 */
   evidence?: string[];
-  /** @minimum 1 */
   cited_turn?: number;
   /**
    * @minLength 1

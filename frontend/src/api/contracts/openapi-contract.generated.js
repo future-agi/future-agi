@@ -149980,6 +149980,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reason: {
           title: "Reason",
           type: "string",
+          maxLength: 2000,
           "x-nullable": true,
         },
         judged: {
@@ -150009,7 +150010,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cited_turn: {
           title: "Cited turn",
           type: "integer",
-          minimum: 1,
           "x-nullable": true,
         },
         subject: {

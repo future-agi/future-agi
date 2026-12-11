@@ -101033,6 +101033,8 @@ export const simulateApiHarnessAttemptsResultsBodyWorldIndexMax = 7;
 
 export const simulateApiHarnessAttemptsResultsBodySubGoalsItemNameMax = 255;
 
+export const simulateApiHarnessAttemptsResultsBodySubGoalsItemReasonMax = 2000;
+
 export const simulateApiHarnessAttemptsResultsBodySubGoalsItemEvidenceItemMax = 64;
 
 export const simulateApiHarnessAttemptsResultsBodySubGoalsItemEvidenceMax = 16;
@@ -101134,7 +101136,10 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
         .min(1)
         .max(simulateApiHarnessAttemptsResultsBodySubGoalsItemNameMax),
       held: zod.boolean(),
-      reason: zod.string().optional(),
+      reason: zod
+        .string()
+        .max(simulateApiHarnessAttemptsResultsBodySubGoalsItemReasonMax)
+        .optional(),
       judged: zod.boolean(),
       verdict: zod
         .enum(["pass", "fail", "not_applicable", "inconclusive", "unmeasured"])
@@ -101150,7 +101155,7 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
         )
         .max(simulateApiHarnessAttemptsResultsBodySubGoalsItemEvidenceMax)
         .optional(),
-      cited_turn: zod.number().min(1).optional(),
+      cited_turn: zod.number().optional(),
       subject: zod
         .string()
         .min(1)
