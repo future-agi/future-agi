@@ -341,8 +341,9 @@ class WebSocketTicketView(HandoffRedeemView):
                     "query": data.get("query", {}),
                 },
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - fail closed on cache/storage errors without leaking diagnostics
             # Storage failure must also be categorical and no-store, never an
             # uncaught cache exception containing request-adjacent diagnostics.
+            logger.warning("ws_ticket_issue_failed", error_class=type(exc).__name__)
             return _refused()
         return Response({"ticket": ticket})
