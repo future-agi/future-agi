@@ -78,7 +78,13 @@ def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
     assert response.status_code == 200, response.content
     body = response.json()
     result = body.get("result") or body
-    rows = result.get("data") or result.get("rows") or result.get("spans") or []
+    rows = (
+        result.get("table")
+        or result.get("data")
+        or result.get("rows")
+        or result.get("spans")
+        or []
+    )
     assert len(rows) >= 1, body
     assert not any(
         "observe_span_list_request_failed" in rec.getMessage() for rec in caplog.records

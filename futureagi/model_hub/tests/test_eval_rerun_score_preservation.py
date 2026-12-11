@@ -269,7 +269,7 @@ def test_db_backed_full_rerun_preserves_prior_scores_on_running_and_failure(
         name="Answer Similarity",
         dataset=dataset,
         data_type="text",
-        source="eval",
+        source="evaluation",
     )
     rows = [Row.objects.create(dataset=dataset, order=i) for i in range(5)]
     initial_scores = ["0.91", "0.85", "0.77", "0.95", "0.82"]

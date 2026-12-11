@@ -311,8 +311,7 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
     data.children in both sync response and async poll."""
     from accounts.models.user import OrgApiKey
     from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
-    from model_hub.models.evaluation import StatusChoices
-    from sdk.models.evaluations import Evaluation
+    from model_hub.models.evaluation import Evaluation, StatusChoices
     from sdk.utils.evaluations import _run_eval
 
     child_a = EvalTemplate.objects.create(

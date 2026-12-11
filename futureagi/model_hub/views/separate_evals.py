@@ -8226,7 +8226,7 @@ class EvalPlayGroundAPIView(APIView):
                     error_localizer=error_localizer,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
-                    workspace=request.workspace,
+                    workspace=getattr(request, "workspace", None),
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
