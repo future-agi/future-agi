@@ -255,9 +255,7 @@ def test_scan_logs_http_endpoint_redacts_jwt_and_handles_long_token_run_linearly
         assert body["scope"] == "scan"
         assert body["available"] is True
         messages = [
-            entry["message"]
-            for step in body["steps"]
-            for entry in step["entries"]
+            entry["message"] for step in body["steps"] for entry in step["entries"]
         ]
         joined = "\n".join(messages)
         assert _SAMPLE_JWT not in joined
