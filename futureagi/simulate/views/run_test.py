@@ -7981,10 +7981,6 @@ class CallExecutionRerunView(APIView):
                                 # it and drives the released SDK instead.
                                 _create_rerun_call_execution(call_execution)
 
-                        # Mark as pending - will be launched via Temporal below
-                        call_execution.status = CallExecution.CallStatus.PENDING
-                        call_execution.save()
-
                         has_pending_calls = True
                         logger.info(
                             f"Rerunning call and evaluations for call execution {call_execution.id}"

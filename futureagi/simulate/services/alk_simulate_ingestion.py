@@ -1002,6 +1002,12 @@ def create_alk_sim_call_execution_batch(
     own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
     platform (``is_platform_owned_call``) is never claimed; both checked under
     the execution's row lock, which a hosted rerun's hand-over also takes.
+
+    Without ``sdk_caller`` (internal runner): on an SDK-started execution
+    (``result_sink == "sdk"``), only rows already handed over to the platform
+    are adopted and no new rows are created; on any other execution without a
+    platform sink, rows created or adopted are stamped with
+    ``HOSTED_RUNNER_RESULT_SINK`` so an SDK caller cannot write them.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -1012,6 +1018,16 @@ def create_alk_sim_call_execution_batch(
         )
         if sdk_caller and not is_sdk_owned_execution(locked_execution):
             raise ALKSimulateExecutionNotFoundError("Test execution not found")
+        execution_metadata = locked_execution.execution_metadata or {}
+        execution_sink = execution_metadata.get(RESULT_SINK_KEY)
+        # On an SDK-started execution, the internal runner claims only rows
+        # explicitly handed over for a hosted rerun and never creates new rows.
+        handed_over_only = not sdk_caller and execution_sink == SDK_RESULT_SINK
+        # On any other execution without a platform sink (native or pre-deploy),
+        # stamp rows created or adopted by an internal batch for the hosted runner.
+        stamp_hosted_runner = (
+            not sdk_caller and execution_sink not in PLATFORM_RESULT_SINKS
+        )
         expected_calls = _build_expected_call_executions(locked_execution)
         existing_calls = list(
             locked_execution.calls.select_for_update()
@@ -1024,15 +1040,19 @@ def create_alk_sim_call_execution_batch(
         for expected_call in expected_calls:
             existing_call = existing_by_key.get(_call_execution_key(expected_call))
             if existing_call is None:
-                available.append((expected_call, False))
+                if not handed_over_only:
+                    available.append((expected_call, False))
                 continue
 
             is_unclaimed = (
                 existing_call.status == CallExecution.CallStatus.PENDING
                 and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
             )
-            # A call handed to the platform is the platform's runner's to claim.
+            # A call handed to the platform is the platform's runner's to claim;
+            # on an SDK-started execution, the runner claims only handed-over calls.
             if sdk_caller and is_platform_owned_call(existing_call):
+                is_unclaimed = False
+            elif handed_over_only and not is_platform_owned_call(existing_call):
                 is_unclaimed = False
             if is_unclaimed:
                 available.append((existing_call, True))
@@ -1050,6 +1070,8 @@ def create_alk_sim_call_execution_batch(
         for call, already_exists in selected:
             metadata = dict(call.call_metadata or {})
             metadata[_ALK_BATCH_CLAIMED_KEY] = True
+            if stamp_hosted_runner and not is_platform_owned_call(call):
+                metadata[RESULT_SINK_KEY] = HOSTED_RUNNER_RESULT_SINK
             call.call_metadata = metadata
             if already_exists:
                 adopted.append(call)
@@ -1187,6 +1209,7 @@ def ingest_alk_sim_result(
             "ALK result can only be submitted to VOICE or TEXT call executions"
         )
 
+    sealed_retry = False
     with transaction.atomic():
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
@@ -1198,9 +1221,15 @@ def ingest_alk_sim_result(
         if refuse_finished and is_terminal_call(call_execution):
             if not is_sealed_result_retry(call_execution, payload):
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
-            return sealed_retry_outcome(call_execution)
-        _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+            sealed_retry = True
+        else:
+            _claim_result_digest(call_execution, payload)
+            _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+
+    if sealed_retry:
+        # Run the parent roll-up after releasing the call row lock so this path
+        # never locks CallExecution -> TestExecution opposite to /batch and reruns.
+        return sealed_retry_outcome(call_execution)
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
