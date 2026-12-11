@@ -69,6 +69,7 @@ const MOVED = {
     "changes",
     "skill-packages",
     "lock-wheels",
+    "e2e-images-frontend",
     "skills-receipts",
     "report",
     "db-reuse",
@@ -81,6 +82,8 @@ const MOVED = {
 // be skipped in a merge group makes its whole job ineligible. The Docker E2E
 // jobs relocate Docker's data-root before their builds, and that relocation is
 // unverified on the Blacksmith 4-vCPU disk layout until a trusted disk canary.
+// e2e-images-frontend skips disk relocation (frontend builds use < 5 GB), so
+// it is eligible for the Blacksmith pool above.
 const KEPT_HOSTED = {
   "backend-ci/migrated-database": "private package token",
   "backend-ci/extended-overlay": "private package token",
@@ -95,8 +98,6 @@ const KEPT_HOSTED = {
   "e2e-ci/error-feed-db-control":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   "e2e-ci/e2e-images":
-    "Docker data-root relocation unverified on the 4-vCPU disk layout",
-  "e2e-ci/e2e-images-frontend":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
   "backend-ci/gce-rerun": "private package token",
@@ -908,9 +909,13 @@ test("a fork pull request and a merge group not proved fork-free never log in to
   );
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
-    // The same hosted label and package read as before: nothing added (the
-    // images reach a leg through download-artifact's own run access).
-    assert.equal(job["runs-on"], "ubuntu-latest", id);
+    // Package read stays read-only (images reach legs through download-artifact's
+    // own run access). e2e-images-frontend uses the fork-gated Blacksmith pool
+    // (skipping Docker data-root relocation); the other Docker jobs stay hosted.
+    const expectedRunsOn = MOVED["e2e-ci"].includes(id)
+      ? `\${{ ${POOL} && '${OFF_POOL}' || 'ubuntu-latest' }}`
+      : "ubuntu-latest";
+    assert.equal(job["runs-on"], expectedRunsOn, id);
     assert.deepEqual(
       job.permissions,
       { contents: "read", packages: "read" },
@@ -929,11 +934,16 @@ test("a fork pull request and a merge group not proved fork-free never log in to
     assert.doesNotMatch(String(job.if ?? ""), /e2e-images/, id);
     // The shared frontend job builds the single default frontend image with no
     // build-time variant flags; runtime container env enables UI flags per leg.
+    // It skips Docker data-root relocation so Blacksmith's disk layout works.
     if (id === FRONTEND_IMAGE_JOB) {
       assert.deepEqual(job.strategy.matrix.include, [
         { image: "frontend", target: "frontend" },
       ]);
       assert.deepEqual(Object.keys(job.env ?? {}), ["E2E_STACK"]);
+      const reclaim = job.steps.find(
+        (step) => step.name === "Reclaim runner disk",
+      );
+      assert.equal(reclaim?.if, "matrix.image != 'frontend'");
     }
     if (!handedOver(id)) {
       assert.deepEqual(job.steps, workflow.jobs[IMAGES_JOB].steps, id);
