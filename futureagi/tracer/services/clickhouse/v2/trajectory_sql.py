@@ -316,7 +316,76 @@ def logical_lengths_readable(state: TrajectoryReadState | None = None) -> bool:
     return state.projects_pointers
 
 
+# --------------------------------------------------------------------------- #
+# Fragment allowlist
+# --------------------------------------------------------------------------- #
+# The relation helpers splice their callers' SQL into the statement: the
+# project bound, the scope filters, table names and aliases. Each is checked
+# against the shapes below before any SQL is built, and anything else raises
+# ValueError: a value reaches the statement only as a bound query parameter,
+# never as text. The errors never quote the rejected fragment.
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PARAMETER = r"%\([A-Za-z_][A-Za-z0-9_]*\)s"
+_PROJECT_SQL = re.compile(
+    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)?project_id"
+    rf" (?:= (?:{_PARAMETER}|toUUID\({_PARAMETER}\))|IN {_PARAMETER})"
+)
+# Text no registered scope may hold: a quote, a statement or comment marker.
+_UNSAFE_SCOPE = re.compile(r"['\"`;\x00]|--|/\*")
+_SCOPE_FRAGMENTS: set[str] = set()
+_SCOPE_FRAGMENTS_LOCK = threading.Lock()
+
+
+def scope_fragment(sql: str) -> str:
+    """Register ``sql`` as a scope the relation helpers accept as their
+    ``span_scope_sql`` or ``row_scope_sql``, and return it.
+
+    Call it at import, on a module constant whose values are all bound
+    query parameters: a scope is never built per request. A fragment that
+    holds a quote, ``;``, ``--`` or ``/*`` is refused here too."""
+    if not isinstance(sql, str) or not sql.strip() or _UNSAFE_SCOPE.search(sql):
+        raise ValueError(
+            "a scope fragment is a non-empty SQL constant with no quote, "
+            "';', '--' or '/*'"
+        )
+    with _SCOPE_FRAGMENTS_LOCK:
+        _SCOPE_FRAGMENTS.add(sql)
+    return sql
+
+
+def _check_identifier(name: str, value: str, *, empty: bool = False) -> None:
+    if empty and value == "":
+        return
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        raise ValueError(f"{name} must be a plain SQL identifier")
+
+
+def _check_project_sql(project_sql: str) -> None:
+    if not isinstance(project_sql, str) or not _PROJECT_SQL.fullmatch(project_sql):
+        raise ValueError(
+            "project_sql must be project_id = %(name)s, "
+            "project_id = toUUID(%(name)s) or project_id IN %(name)s"
+        )
+
+
+def _check_scope(name: str, value: str) -> None:
+    if value and value not in _SCOPE_FRAGMENTS:
+        raise ValueError(f"{name} must be a scope registered with scope_fragment")
+
+
+def _check_relation_fragments(
+    *, project_sql: str, table: str, span_scope_sql: str, items_table: str = ""
+) -> None:
+    """Every fragment a relation read splices in, checked before any SQL."""
+    _check_project_sql(project_sql)
+    _check_identifier("table", table)
+    if items_table:
+        _check_identifier("items_table", items_table)
+    _check_scope("span_scope_sql", span_scope_sql)
+
+
 def _q(alias: str) -> str:
+    _check_identifier("alias", alias, empty=True)
     return f"{alias}." if alias else ""
 
 
@@ -376,6 +445,9 @@ def _compacted_envelopes_sql(
     side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
 ) -> str:
     """Every distinct compacted template of ``side`` in scope, once."""
+    _check_relation_fragments(
+        project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
     s = side.envelope_key
     tools = side.tools_column or "emptyArrayString()"
     return f"""
@@ -450,6 +522,9 @@ def _referenced_items_sql(
     reference: its hash arrays and its ``sh``, ``p:`` refs in the
     ``__project__`` scope. A superset of the slots' refs (it reads no
     template), used only to bound the items read."""
+    _check_relation_fragments(
+        project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
     s = side.envelope_key
     tools = side.tools_column or "emptyArrayString()"
     prefix = len(PROJECT_HASH_PREFIX)
@@ -496,7 +571,18 @@ def logical_content_relation_sql(
     The scope and the referenced-items set are both PREWHERE filters, so
     the rest of the project's spans and items are rejected on their filter
     columns and read in full only in a granule shared with a row in scope.
+
+    Every fragment must pass the allowlist (``project_sql`` one of the
+    bound ``project_id`` shapes, ``span_scope_sql`` a registered
+    ``scope_fragment``, plain table names), or ``ValueError`` is raised
+    before any SQL is built.
     """
+    _check_relation_fragments(
+        project_sql=project_sql,
+        table=table,
+        span_scope_sql=span_scope_sql,
+        items_table=items_table,
+    )
     slots = _slot_rows_sql(
         side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
     )
@@ -599,6 +685,10 @@ def logical_text_predicate(
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         # Without a project bound the relation would rebuild every tenant.
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    _check_relation_fragments(
+        project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    _check_scope("row_scope_sql", row_scope_sql)
     inline_predicate = compile_predicate(f"{_q(alias)}{side.column}")
     if inline_predicate is None:
         return None
@@ -662,6 +752,9 @@ def logical_text_join_sql(
     """
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    _check_relation_fragments(project_sql=project_sql, table=table, span_scope_sql="")
+    _check_identifier("alias", alias, empty=True)
+    _check_identifier("join_alias", join_alias)
     relation = " ".join(
         logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
     )
@@ -905,6 +998,7 @@ __all__ = [
     "require_logical_reads",
     "require_logical_reads_for",
     "reset_compacted_scope_cache",
+    "scope_fragment",
     "scope_has_compacted_content",
     "scope_project_ids",
     "side_is_inline_sql",

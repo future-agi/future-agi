@@ -738,13 +738,16 @@ def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
     assert caught.value.code == "logical_content_unavailable"
 
 
+TRACE_SCOPE = trajectory_sql.scope_fragment("trace_id IN %(t)s")
+
+
 def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
     side = trajectory_sql.INPUT_SIDE
     base = trajectory_sql.logical_content_relation_sql(
         side, project_sql="project_id = %(p)s"
     )
     scoped = trajectory_sql.logical_content_relation_sql(
-        side, project_sql="project_id = %(p)s", span_scope_sql="trace_id IN %(t)s"
+        side, project_sql="project_id = %(p)s", span_scope_sql=TRACE_SCOPE
     )
     encoding = f"payload_encoding = '{trajectory_sql.ENCODING_ITEMS_V1}'"
     scope = "\n              AND (trace_id IN %(t)s)"
@@ -759,12 +762,12 @@ def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
     assert base.count(items_base) == 1 and items_scoped not in base
     assert scoped.count(items_scoped) == 1 and items_base not in scoped
     assert scoped.replace(scope, "").replace(items_scoped, items_base) == base
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="go together"):
         trajectory_sql.logical_text_predicate(
             side,
             lambda e: f"{e} = 'x'",
             project_sql="project_id = %(p)s",
-            span_scope_sql="trace_id IN %(t)s",
+            span_scope_sql=TRACE_SCOPE,
         )
 
 
