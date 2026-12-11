@@ -991,7 +991,7 @@ def eval_template_scope_q(
                 f"{prefix}organization_id": org_id,
                 f"{prefix}workspace_id__isnull": True,
             }
-        ) & Exists(active_default)
+        ) & Q(Exists(active_default))
         return system_template | explicit_owned | legacy_default
 
     active_requested = active_workspaces.filter(id=ws_id)
@@ -1000,13 +1000,13 @@ def eval_template_scope_q(
             f"{prefix}organization_id": org_id,
             f"{prefix}workspace_id": ws_id,
         }
-    ) & Exists(active_requested)
+    ) & Q(Exists(active_requested))
     legacy_default = Q(
         **{
             f"{prefix}organization_id": org_id,
             f"{prefix}workspace_id__isnull": True,
         }
-    ) & Exists(active_requested.filter(is_default=True))
+    ) & Q(Exists(active_requested.filter(is_default=True)))
     return system_template | explicit_owned | legacy_default
 
 
@@ -1045,7 +1045,7 @@ def simulation_agent_workspace_q(
         }
     )
     explicit = Q(**{f"{prefix}workspace_id": ws_id})
-    legacy = Q(**{f"{prefix}workspace_id__isnull": True}) & Exists(active_default)
+    legacy = Q(**{f"{prefix}workspace_id__isnull": True}) & Q(Exists(active_default))
     return agent_scope & (explicit | legacy)
 
 
