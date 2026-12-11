@@ -38871,6 +38871,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/agents/scan/{scan_id}/stop/": {
+      post: {
+        operationId: "simulate_agents_scan_stop_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentScanStartedResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-definition-operations/": {
       get: {
         operationId: "simulate_api_agent-definition-operations_list",
@@ -66418,6 +66443,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        required_env_names: {
+          description:
+            "Names the scan found the agent requires; kept on its first version.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the scan found the agent needs one of; kept on its first version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
+        },
         files: {
           description:
             "Credential files staged through secret-files/, by their refs.",
@@ -70239,6 +70290,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        missing_required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
+        },
         followers_to_rebuild: {
           title: "Followers to rebuild",
           type: "integer",
@@ -70888,6 +70950,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+          readOnly: true,
+        },
+        required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
+        },
+        missing_required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
           },
           readOnly: true,
         },
@@ -91749,6 +91833,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
+        },
       },
     },
     HarnessJobExtend: {
@@ -92408,6 +92518,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             maxLength: 65536,
           },
+        },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
         },
       },
     },
@@ -129986,6 +130122,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
+        required_env_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
           },
           readOnly: true,
           default: [],

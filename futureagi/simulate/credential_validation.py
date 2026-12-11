@@ -19,6 +19,8 @@ RUNNER_RESERVED_ENVIRONMENT = {
 
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
+MAX_ENV_CHOICES = 8
+MAX_CHOICE_NAMES = 20
 
 
 def is_reserved_environment_name(name: object) -> bool:
@@ -49,6 +51,36 @@ def user_agent_env_names(
         dict.fromkeys([*required, *filter_user_environment_names(env_names)])
     )[:MAX_AGENT_ENV_NAMES]
     return merged, required
+
+
+def user_env_choices(
+    choices: Iterable[object], required: Iterable[object] = ()
+) -> list[list[str]]:
+    taken = set(filter_user_environment_names(required))
+    kept: list[list[str]] = []
+    for choice in choices or ():
+        if isinstance(choice, str | bytes) or not isinstance(choice, Iterable):
+            continue
+        names = sorted(set(filter_user_environment_names(choice)) - taken)
+        if len(names) < 2 or len(names) > MAX_CHOICE_NAMES or names in kept:
+            continue
+        kept.append(names)
+        if len(kept) == MAX_ENV_CHOICES:
+            break
+    return kept
+
+
+def usable_env_choices(choices: Iterable[Iterable[str]]) -> list[list[str]]:
+    return user_env_choices(
+        [
+            [name for name in choice if not check_credential_values({name: ""})]
+            for choice in choices
+        ]
+    )
+
+
+def choice_label(names: Iterable[str]) -> str:
+    return " or ".join(names)
 
 
 def check_variable_values(values: Mapping[str, object]) -> list[str]:

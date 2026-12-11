@@ -57085,6 +57085,9 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
   created: zod.boolean().optional(),
   up_to_date: zod.boolean().optional(),
   missing_required_names: zod.array(zod.string().min(1)).optional(),
+  missing_required_choices: zod
+    .array(zod.array(zod.string().min(1)))
+    .optional(),
   followers_to_rebuild: zod.number().optional(),
 });
 
@@ -58831,6 +58834,10 @@ export const SimulateAgentDefinitionsVersionsValuesListResponse = zod.object({
     )
     .optional(),
   missing_required_names: zod.array(zod.string().min(1)).optional(),
+  required_choices: zod.array(zod.array(zod.string().min(1))).optional(),
+  missing_required_choices: zod
+    .array(zod.array(zod.string().min(1)))
+    .optional(),
   made_by_environment: zod.array(zod.string().min(1)).optional(),
 });
 
@@ -58868,6 +58875,16 @@ export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
   "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvNamesMax = 200;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvChoicesItemItemMax = 255;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvChoicesItemMax = 20;
+
+export const simulateAgentsConnectCreateBodyRequiredEnvChoicesMax = 8;
 
 export const simulateAgentsConnectCreateBodyFilesItemKeyMax = 255;
 
@@ -58931,6 +58948,34 @@ export const SimulateAgentsConnectCreateBody = zod.object({
       zod.string().min(1).max(simulateAgentsConnectCreateBodyEnvValuesMaxOne),
     )
     .optional(),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateAgentsConnectCreateBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateAgentsConnectCreateBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the scan found the agent requires; kept on its first version.",
+    ),
+  required_env_choices: zod
+    .array(
+      zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(simulateAgentsConnectCreateBodyRequiredEnvChoicesItemItemMax),
+        )
+        .max(simulateAgentsConnectCreateBodyRequiredEnvChoicesItemMax),
+    )
+    .max(simulateAgentsConnectCreateBodyRequiredEnvChoicesMax)
+    .optional()
+    .describe(
+      "Groups of names the scan found the agent needs one of; kept on its first version.",
+    ),
   files: zod
     .array(
       zod.object({
@@ -59055,6 +59100,8 @@ export const SimulateAgentsScanReadParams = zod.object({
 
 export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
   [];
+export const simulateAgentsScanReadResponseAgentsItemRequiredEnvChoicesDefault =
+  [];
 
 export const SimulateAgentsScanReadResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -59085,6 +59132,11 @@ export const SimulateAgentsScanReadResponse = zod.object({
           .array(zod.string().min(1))
           .default(
             simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault,
+          ),
+        required_env_choices: zod
+          .array(zod.array(zod.string().min(1)))
+          .default(
+            simulateAgentsScanReadResponseAgentsItemRequiredEnvChoicesDefault,
           ),
         estimates: zod
           .object({
@@ -59301,6 +59353,20 @@ export const SimulateAgentScanLogsResponse = zod.object({
       ),
     }),
   ),
+});
+
+/**
+ * POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs.
+ */
+export const SimulateAgentsScanStopCreateParams = zod.object({
+  scan_id: zod.string(),
+});
+
+export const SimulateAgentsScanStopCreateBody = zod.object({});
+
+export const SimulateAgentsScanStopCreateResponse = zod.object({
+  id: zod.string().uuid().optional(),
+  status: zod.string().min(1).optional(),
 });
 
 export const SimulateApiAgentDefinitionOperationsListQueryParams = zod.object({
@@ -96669,6 +96735,16 @@ export const simulateApiHarnessJobsCreateBodyPlatformRunIdMax = 255;
 export const simulateApiHarnessJobsCreateBodyMetadataDefault = {};
 export const simulateApiHarnessJobsCreateBodyCredentialValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsCreateBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateApiHarnessJobsCreateBodyRequiredEnvNamesMax = 200;
+
+export const simulateApiHarnessJobsCreateBodyRequiredEnvChoicesItemItemMax = 255;
+
+export const simulateApiHarnessJobsCreateBodyRequiredEnvChoicesItemMax = 20;
+
+export const simulateApiHarnessJobsCreateBodyRequiredEnvChoicesMax = 8;
+
 export const SimulateApiHarnessJobsCreateBody = zod.object({
   test_focus: zod
     .string()
@@ -97045,6 +97121,34 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
     .describe(
       "Agent credential values by name; stored with the environment's first agent version, never echoed.",
     ),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsCreateBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateApiHarnessJobsCreateBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+    ),
+  required_env_choices: zod
+    .array(
+      zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(simulateApiHarnessJobsCreateBodyRequiredEnvChoicesItemItemMax),
+        )
+        .max(simulateApiHarnessJobsCreateBodyRequiredEnvChoicesItemMax),
+    )
+    .max(simulateApiHarnessJobsCreateBodyRequiredEnvChoicesMax)
+    .optional()
+    .describe(
+      "Groups of names the build form needs one of; kept on the environment's first agent version.",
+    ),
 });
 
 /**
@@ -97210,6 +97314,16 @@ export const simulateApiHarnessJobsPreflightBodyPlatformRunIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodyMetadataDefault = {};
 export const simulateApiHarnessJobsPreflightBodyCredentialValuesMaxOne = 65536;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvNamesItemMax = 255;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvNamesMax = 200;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesItemItemMax = 255;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesItemMax = 20;
+
+export const simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesMax = 8;
 
 export const SimulateApiHarnessJobsPreflightBody = zod.object({
   test_focus: zod
@@ -97601,6 +97715,36 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     .optional()
     .describe(
       "Target-provider values to verify live; used for this check only.",
+    ),
+  required_env_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsPreflightBodyRequiredEnvNamesItemMax),
+    )
+    .max(simulateApiHarnessJobsPreflightBodyRequiredEnvNamesMax)
+    .optional()
+    .describe(
+      "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+    ),
+  required_env_choices: zod
+    .array(
+      zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesItemItemMax,
+            ),
+        )
+        .max(simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesItemMax),
+    )
+    .max(simulateApiHarnessJobsPreflightBodyRequiredEnvChoicesMax)
+    .optional()
+    .describe(
+      "Groups of names the build form needs one of; kept on the environment's first agent version.",
     ),
 });
 

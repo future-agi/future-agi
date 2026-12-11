@@ -529,6 +529,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     credential_names = models.JSONField(default=list, blank=True)
     # NULL means unknown (pre-versioning agents); checks skip it.
     required_variable_names = models.JSONField(null=True, blank=True)
+    required_variable_choices = models.JSONField(null=True, blank=True)
     preflight_status = models.CharField(
         max_length=16,
         choices=PreflightStatus.choices,

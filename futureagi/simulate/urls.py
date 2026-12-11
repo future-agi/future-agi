@@ -142,6 +142,7 @@ from .views.agent_connect import (
     AgentConnectView,
     AgentFoundCheckView,
     AgentScanDetailView,
+    AgentScanStopView,
     AgentScanView,
     ConnectedAgentView,
 )
@@ -634,6 +635,11 @@ urlpatterns = [
         "agents/scan/<uuid:scan_id>/",
         AgentScanDetailView.as_view(),
         name="agents-scan-detail",
+    ),
+    path(
+        "agents/scan/<uuid:scan_id>/stop/",
+        AgentScanStopView.as_view(),
+        name="agents-scan-stop",
     ),
     path(
         "agents/scan/<uuid:scan_id>/logs/",

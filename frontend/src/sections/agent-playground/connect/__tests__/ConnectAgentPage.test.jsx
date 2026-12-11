@@ -48,6 +48,8 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ data: null, isLoading: false, isError: false }),
   useConnectAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopReplacedScan: () => vi.fn(),
+  useStopScan: () => vi.fn(),
 }));
 
 const mockCopy = vi.hoisted(() => vi.fn());
