@@ -103,6 +103,22 @@ class PasskeyRegisterVerifyView(APIView):
                 request.user, credential_response, expected_challenge, name=name
             )
 
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.PASSKEY_REGISTERED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=credential.id,
+                    changes={"name": credential.name},
+                    actor=request.user,
+                )
+
             # If this is the user's first 2FA method, generate recovery codes
             from accounts.services.recovery_service import (
                 generate_recovery_codes,
@@ -183,7 +199,25 @@ class PasskeyDetailView(APIView):
         except WebAuthnCredential.DoesNotExist:
             return self._gm.not_found("Passkey not found.")
 
+        passkey_id = passkey.id
+        passkey_name = passkey.name
         passkey.delete()
+
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.PASSKEY_DELETED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=passkey_id,
+                changes={"name": passkey_name},
+                actor=request.user,
+            )
 
         # If no more 2FA methods, clean up recovery codes
         user = request.user

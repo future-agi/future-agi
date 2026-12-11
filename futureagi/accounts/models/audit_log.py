@@ -16,9 +16,20 @@ class AuditAction:
     MEMBER_DEACTIVATED = "member.deactivated"
     INVITE_RESENT = "invite.resent"
     INVITE_CANCELLED = "invite.cancelled"
+    INVITE_ACCEPTED = "invite.accepted"
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    WS_MEMBER_REACTIVATED = "workspace_member.reactivated"
+    WORKSPACE_CREATED = "workspace.created"
+    WORKSPACE_UPDATED = "workspace.updated"
+    WORKSPACE_DELETED = "workspace.deleted"
+    PASSKEY_REGISTERED = "passkey.registered"
+    PASSKEY_DELETED = "passkey.deleted"
+    API_KEY_CREATED = "api_key.created"
+    API_KEY_ENABLED = "api_key.enabled"
+    API_KEY_DISABLED = "api_key.disabled"
+    API_KEY_REVOKED = "api_key.revoked"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

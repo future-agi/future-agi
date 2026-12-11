@@ -185,7 +185,7 @@ const GatewayOverviewSection = () => {
   const errorRate = Number(val(overview?.error_rate) ?? 0);
 
   return (
-    <Box p={3}>
+    <Box sx={{ p: 3, pb: 9 }}>
       <PageHeader
         description="Route every LLM call through one endpoint, with fallbacks, caching, guardrails and budgets."
         title={gateway.name}

@@ -52,6 +52,18 @@ def get_current_actor():
     user = getattr(_thread_locals, "current_user", None)
     if user and hasattr(user, "is_authenticated") and user.is_authenticated:
         return user
+    # DRF JWT and API-key authentication execute after Django middleware, so
+    # AuditMiddleware observes AnonymousUser while workspace_context binds the
+    # authenticated user during DRF authentication.
+    from tfc.middleware.workspace_context import get_current_user
+
+    ctx_user = get_current_user()
+    if (
+        ctx_user
+        and hasattr(ctx_user, "is_authenticated")
+        and ctx_user.is_authenticated
+    ):
+        return ctx_user
     return None
 
 

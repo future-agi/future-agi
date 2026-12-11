@@ -19,7 +19,9 @@ import {
 } from "@mui/material";
 import { useNavigate, useParams, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import axios, { endpoints } from "src/utils/axios";
 // palette import removed — no longer used
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { getStorage, setStorage } from "src/hooks/use-local-storage";
@@ -46,6 +48,7 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
   const [openShareUrl, setOpenShareUrl] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [isAggregationRefreshing, setIsAggregationRefreshing] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
@@ -272,6 +275,69 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
 
     return DOC_LINKS.llmTracing;
   };
+
+  const handleBoundedCsvExport = useCallback(async () => {
+    if (!observeId || isExportingCsv) return;
+    const isSessionsExport = text === "Sessions";
+    const endpoint = isSessionsExport
+      ? endpoints.project.projectSessionListExport
+      : endpoints.project.getTraceForObserveExport;
+    if (!endpoint) return;
+
+    const params = { project_id: observeId };
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const rawFilters = searchParams.get("filters");
+      if (rawFilters) {
+        const parsed = JSON.parse(rawFilters);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          params.filters = rawFilters;
+        }
+      }
+    } catch {
+      // Ignore malformed URL filter query strings and export unfiltered bounded page.
+    }
+
+    setIsExportingCsv(true);
+    try {
+      const response = await axios.get(endpoint, {
+        params,
+        responseType: "text",
+      });
+      const csvText =
+        typeof response?.data === "string" ? response.data : String(response?.data ?? "");
+      const projectSlug = String(
+        currentProject?.label || projectDetail?.name || observeId,
+      )
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]+/g, "_")
+        .replace(/^_+|_+$/g, "") || "project";
+      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `${projectSlug}_${fileSlug}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      const isTruncated = /^#/m.test(csvText);
+      enqueueSnackbar(
+        isTruncated
+          ? "Exported bounded CSV (narrow filters for remaining rows)"
+          : "Exported CSV",
+        { variant: isTruncated ? "info" : "success" },
+      );
+    } catch {
+      enqueueSnackbar("CSV export failed. Narrow filters or retry.", {
+        variant: "error",
+      });
+    } finally {
+      setIsExportingCsv(false);
+    }
+  }, [currentProject?.label, isExportingCsv, observeId, projectDetail?.name, text]);
 
   return (
     <Box display="flex" flexDirection="column" width="100%">
@@ -596,12 +662,13 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
               </ObserveIconButton>
             </CustomTooltip>
 
-            {/* Exact Observe exports remain fail-closed until a bounded,
-                resumable export contract is available. */}
+            {/* Bounded workspace-scoped CSV export (terminal comment row discloses truncation). */}
             {(text === "LLM Tracing" || text === "Sessions") && (
               <CustomTooltip
                 show
-                title="Exact CSV export is temporarily unavailable"
+                title={
+                  isExportingCsv ? "Exporting CSV…" : "Export CSV (bounded)"
+                }
                 arrow
                 size="small"
                 type="black"
@@ -609,13 +676,18 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                 <span>
                   <ObserveIconButton
                     size="small"
-                    aria-label="Exact CSV export is temporarily unavailable"
-                    disabled
+                    aria-label="Export CSV (bounded)"
+                    disabled={isExportingCsv || !observeId}
+                    onClick={handleBoundedCsvExport}
                   >
-                    <Iconify
-                      icon="solar:download-minimalistic-linear"
-                      width={16}
-                    />
+                    {isExportingCsv ? (
+                      <CircularProgress size={14} />
+                    ) : (
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={16}
+                      />
+                    )}
                   </ObserveIconButton>
                 </span>
               </CustomTooltip>

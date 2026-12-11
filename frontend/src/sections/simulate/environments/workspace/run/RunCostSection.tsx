@@ -8,7 +8,10 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { formatRunCreditsRange } from "src/api/simulate-environments/runCost";
+import {
+  formatRunCreditsRange,
+  formatRunCreditsUsd,
+} from "src/api/simulate-environments/runCost";
 import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.schemas";
 import {
   unavailableCostReasonText,
@@ -16,7 +19,7 @@ import {
 } from "./runCostValidation";
 
 const STOP_AT_TOOLTIP =
-  "Credits used at list rates (simulation + platform evaluations, before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
+  "Simulation credits used at list rates (100 simulation credits = $1.00; $0.01 per credit, covering simulation + platform evaluations before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
 
 const OPTION_A_LIMIT_NOTE =
   "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at list rates.";
@@ -241,7 +244,21 @@ export default function RunCostSection({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`max ${cost.max_allowed.toLocaleString("en-US")}`}
+              {`max ${cost.max_allowed.toLocaleString("en-US")} (${formatRunCreditsUsd(cost.max_allowed)})`}
+            </Typography>
+          )}
+          {effectiveLimit != null && !inputError && (
+            <Typography
+              data-testid="run-cost-usd-equivalent"
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                textAlign: "right",
+                mt: 0.25,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {`= ${formatRunCreditsUsd(effectiveLimit)} ($0.01/credit)`}
             </Typography>
           )}
         </Box>
