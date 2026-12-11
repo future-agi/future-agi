@@ -34,15 +34,28 @@ function formatFieldError(value) {
   return value != null ? String(value) : "";
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function extractValidationErrors(error) {
-  const details = error?.details ?? null;
-  const fieldErrors =
-    details?.field_errors &&
-    typeof details.field_errors === "object" &&
-    !Array.isArray(details.field_errors)
-      ? details.field_errors
+  // HostedHarnessError.as_dict() spreads details flat onto the response body,
+  // and the axios interceptor spreads response.data flat onto the rejected error.
+  const nested = isPlainObject(error?.details)
+    ? error.details
+    : isPlainObject(error?.response?.data)
+      ? error.response.data
+      : null;
+  const fieldErrors = isPlainObject(error?.field_errors)
+    ? error.field_errors
+    : isPlainObject(nested?.field_errors)
+      ? nested.field_errors
       : {};
-  const probes = Array.isArray(details?.probes) ? details.probes : [];
+  const probes = Array.isArray(error?.probes)
+    ? error.probes
+    : Array.isArray(nested?.probes)
+      ? nested.probes
+      : [];
   return { fieldErrors, probes };
 }
 

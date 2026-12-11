@@ -190,19 +190,20 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     mockResumeMutate.mockImplementationOnce((_payload, opts) => {
       opts.onError({
         statusCode: 422,
+        error: "build_input_invalid",
         message: "One or more credentials failed validation.",
-        details: {
-          field_errors: {
-            OPENAI_API_KEY: "OpenAI rejected OPENAI_API_KEY (HTTP 401).",
-          },
-          probes: [
-            {
-              provider: "openai",
-              ok: false,
-              message: "OpenAI rejected OPENAI_API_KEY (HTTP 401).",
-            },
-          ],
+        retryable: false,
+        field_errors: {
+          OPENAI_API_KEY: "OpenAI rejected OPENAI_API_KEY (HTTP 401).",
         },
+        probes: [
+          {
+            provider: "openai",
+            aliases: ["OPENAI_API_KEY"],
+            ok: false,
+            message: "OpenAI rejected OPENAI_API_KEY (HTTP 401).",
+          },
+        ],
       });
     });
 
@@ -243,8 +244,85 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     });
 
     expect(
+      screen
+        .getByTestId("missing-input-field-OPENAI_API_KEY")
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(
       screen.getAllByText("OpenAI rejected OPENAI_API_KEY (HTTP 401).").length,
-    ).toBeGreaterThanOrEqual(1);
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads flat HostedHarnessError.as_dict() 422 field_errors and probes (highlighting matched fields and rendering unmatched errors and probes)", async () => {
+    const status = {
+      state: "parked",
+      stage: "awaiting_user_input",
+      retry_from: "validation",
+      input_request: {
+        reason_code: "target_runtime_configuration_missing",
+        failed_stage: "validating_environment",
+        resume_stage: "validation",
+        summary: "Provide OPENAI_API_KEY to resume.",
+        fields: [
+          {
+            key: "OPENAI_API_KEY",
+            kind: "secret",
+            label: "OpenAI API key",
+            required: true,
+            sensitive: true,
+          },
+        ],
+      },
+    };
+
+    mockResumeMutate.mockImplementationOnce((_payload, opts) => {
+      opts.onError({
+        statusCode: 422,
+        error: "build_input_invalid",
+        message: "One or more credentials or connection settings failed validation.",
+        retryable: false,
+        field_errors: {
+          OPENAI_API_KEY: "API key format is invalid.",
+          SIP_OUTBOUND_TRUNK: "LiveKit trunk rejected the caller number.",
+        },
+        probes: [
+          {
+            provider: "openai",
+            aliases: ["OPENAI_API_KEY"],
+            ok: false,
+            message: "OpenAI auth probe failed (HTTP 401).",
+          },
+        ],
+      });
+    });
+
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-flat-422"
+        status={status}
+        step={stepOfStage("validating_environment")}
+        readsAgent
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("missing-input-field-OPENAI_API_KEY"), {
+      target: { value: "sk-invalid" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("OpenAI auth probe failed (HTTP 401).");
+    expect(alert.textContent).toContain(
+      "SIP_OUTBOUND_TRUNK: LiveKit trunk rejected the caller number.",
+    );
+    expect(
+      screen
+        .getByTestId("missing-input-field-OPENAI_API_KEY")
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(screen.getByText("API key format is invalid.")).toBeTruthy();
   });
 
   it("displays unmatched server field errors in the banner instead of asking to fix highlighted fields", async () => {
@@ -272,11 +350,9 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     mockResumeMutate.mockImplementationOnce((_payload, opts) => {
       opts.onError({
         statusCode: 422,
-        details: {
-          field_errors: {
-            SIP_OUTBOUND_TRUNK: "LiveKit trunk rejected the caller number.",
-            AGENT_ENTRYPOINT: ["Entrypoint could not be loaded."],
-          },
+        field_errors: {
+          SIP_OUTBOUND_TRUNK: "LiveKit trunk rejected the caller number.",
+          AGENT_ENTRYPOINT: ["Entrypoint could not be loaded."],
         },
       });
     });
@@ -307,7 +383,7 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     expect(alert.textContent).not.toContain("highlighted fields");
   });
 
-  it("shows both matched field helper text and unmatched field errors from flat error.details", async () => {
+  it("falls back to nested error.details for matched field helper text and unmatched field errors", async () => {
     const status = {
       state: "parked",
       stage: "awaiting_user_input",
