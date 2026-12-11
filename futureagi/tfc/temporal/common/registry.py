@@ -884,7 +884,7 @@ def _ensure_activities_registered() -> None:
         )
         from simulate.temporal.constants import QUEUE_RUNNER
 
-        hosted_runner_activities = [
+        hosted_runner_activities: list[Callable] = [
             build_runner_job,
             run_hosted_sdk_job,
             finalize_hosted_execution,

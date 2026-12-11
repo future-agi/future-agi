@@ -160,7 +160,10 @@ def test_authoring_egress_domains_for_non_website_job_omits_url_gym_provider_hos
     None
 ):
     job = SimpleNamespace(
-        payload={"source": {"kind": "github", "repository": "acme/agent"}, "metadata": {}}
+        payload={
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "metadata": {},
+        }
     )
     domains = _authoring_egress_domains({}, "", provider_profile=False, job=job)
 
@@ -228,7 +231,10 @@ def test_ask_harness_to_build_handles_website_source_without_repo_or_agent() -> 
 def test_ask_harness_to_build_preserves_agent_prompt_for_non_website_source() -> None:
     job = SimpleNamespace(
         scenario_count=8,
-        payload={"source": {"kind": "github", "repository": "acme/agent"}, "metadata": {}},
+        payload={
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "metadata": {},
+        },
     )
     attempt = SimpleNamespace(id=uuid.uuid4())
 
@@ -281,9 +287,7 @@ def test_sync_authoring_progress_syncs_url_gym_provenance_and_upserts_build(
     ) as sync_spy:
         HostedHarnessGateway._sync_authoring_progress(
             attempt,
-            _make_sandbox(
-                {provenance_path: json.dumps(provenance_v1).encode("utf-8")}
-            ),
+            _make_sandbox({provenance_path: json.dumps(provenance_v1).encode("utf-8")}),
         )
         assert sync_spy.call_count == 1
 
@@ -373,9 +377,7 @@ def test_authoring_stage_outputs_and_archive_extract_url_gym_provenance() -> Non
         id=uuid.uuid4(),
         payload=_website_payload(url="https://app.acme.com/", mode="clone"),
     )
-    from_archive = authoring_stage_outputs_from_archive(
-        buf.getvalue(), job=website_job
-    )
+    from_archive = authoring_stage_outputs_from_archive(buf.getvalue(), job=website_job)
     by_kind = {item["kind"]: item for item in from_archive}
     assert by_kind["url_gym_provenance"]["data"]["track"] == "clone"
     assert by_kind["url_gym_provenance"]["id"] == URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
@@ -393,7 +395,9 @@ def test_sync_provenance_malformed_file_does_not_crash_sync_or_poll(workspace) -
     for bad_raw in (
         b"{not valid json",
         b"[]",
-        json.dumps({"track": "not_a_real_track", "target_url": "https://docs.acme.com/"}).encode(),
+        json.dumps(
+            {"track": "not_a_real_track", "target_url": "https://docs.acme.com/"}
+        ).encode(),
         json.dumps(
             {
                 "track": "replay",
@@ -781,7 +785,9 @@ def test_provenance_url_path_tokens_are_redacted_in_sync_and_archive(workspace) 
     archived = next(
         item for item in archived_outputs if item["kind"] == "url_gym_provenance"
     )
-    assert archived["data"]["target_url"] == "https://docs.acme.com/docs/getting-started"
+    assert (
+        archived["data"]["target_url"] == "https://docs.acme.com/docs/getting-started"
+    )
     assert archived["data"]["final_url"] == "https://docs.acme.com/auth/[REDACTED]"
     assert archived["data"]["redirect_url"] == "https://sso.acme.com/magic/[REDACTED]"
 

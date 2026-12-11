@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+UPDATE_SCOPE = ("postgres:simulate_call_execution",)
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -20,7 +22,6 @@ class Migration(migrations.Migration):
                     ("provider_error", "Provider error"),
                     ("agent_induced_block", "Agent-induced block"),
                 ],
-                db_index=True,
                 help_text="Live-web surface measurement status written at hosted artifact ingest.",
                 max_length=32,
                 null=True,

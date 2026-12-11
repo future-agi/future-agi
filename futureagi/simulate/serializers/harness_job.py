@@ -43,7 +43,10 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
-from simulate.services.harness_credentials import agent_version_secret_ref
+from simulate.services.harness_credentials import (
+    agent_version_secret_ref,
+    infer_credential_purpose,
+)
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
     validate_website_source,
@@ -255,7 +258,9 @@ class UrlGymProvenanceSerializer(serializers.Serializer):
 
     def to_internal_value(self, data: Any) -> dict[str, Any]:
         if not isinstance(data, Mapping):
-            raise serializers.ValidationError("provenance payload must be a JSON object")
+            raise serializers.ValidationError(
+                "provenance payload must be a JSON object"
+            )
         normalized = dict(data)
         raw_origins = normalized.get("origins")
         if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
@@ -908,7 +913,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 for name in sorted(secret_values):
                     if secret_values[name]:
                         # A given value wins over a ref under the same name.
-                        refs[name] = agent_version_secret_ref(name)
+                        refs[name] = agent_version_secret_ref(
+                            name, purpose=infer_credential_purpose(name, data)
+                        )
                 data = {**data, "agent": {**agent, "secret_refs": refs}}
         return super().to_internal_value(data)
 

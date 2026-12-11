@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -2132,6 +2132,64 @@ def live_web_run_metrics(
     provider_error_count = int(agg["provider_error_count"] or 0)
     agent_induced_block_count = int(agg["agent_induced_block_count"] or 0)
 
+    return {
+        "total_calls": total_calls,
+        "measured_calls": measured_calls,
+        "bot_challenge_count": bot_challenge_count,
+        "provider_error_count": provider_error_count,
+        "agent_induced_block_count": agent_induced_block_count,
+        "bot_challenge_rate": (
+            bot_challenge_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "provider_error_rate": (
+            provider_error_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "measured_pass_rate": (
+            passed_calls / measured_calls if measured_calls > 0 else None
+        ),
+    }
+
+
+def live_web_run_metrics_from_rows(
+    rows: Sequence[Mapping[str, Any]], *, only_if_present: bool = False
+) -> dict[str, Any] | None:
+    """Aggregate live-web measurement metrics from already-fetched call rows (zero SQL queries)."""
+    status_enum = CallExecution.SurfaceMeasurementStatus
+    terminal_statuses = {
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    }
+    total_calls = len(rows)
+    surface_status_calls = 0
+    measured_calls = 0
+    passed_calls = 0
+    bot_challenge_count = 0
+    provider_error_count = 0
+    agent_induced_block_count = 0
+    for row in rows:
+        sms = row.get("surface_measurement_status")
+        call_status = row.get("status")
+        if sms is not None:
+            surface_status_calls += 1
+            if sms == status_enum.BOT_CHALLENGE:
+                bot_challenge_count += 1
+            elif sms == status_enum.PROVIDER_ERROR:
+                provider_error_count += 1
+            elif sms == status_enum.AGENT_INDUCED_BLOCK:
+                agent_induced_block_count += 1
+        if call_status in terminal_statuses and (
+            sms in (status_enum.MEASURED, status_enum.AGENT_INDUCED_BLOCK)
+            or sms is None
+        ):
+            measured_calls += 1
+            if (
+                sms != status_enum.AGENT_INDUCED_BLOCK
+                and call_status == CallExecution.CallStatus.COMPLETED
+                and bool(row.get("result_harness_passed"))
+            ):
+                passed_calls += 1
+    if only_if_present and surface_status_calls == 0:
+        return None
     return {
         "total_calls": total_calls,
         "measured_calls": measured_calls,

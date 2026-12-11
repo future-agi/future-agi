@@ -209,7 +209,9 @@ def _redact_urls_in_text(value: Any) -> str:
     text = str(value or "")
     if "://" not in text:
         return text
-    return _URL_IN_TEXT_RE.sub(lambda match: _sanitize_url_for_log(match.group(0)), text)
+    return _URL_IN_TEXT_RE.sub(
+        lambda match: _sanitize_url_for_log(match.group(0)), text
+    )
 
 
 def _operator_int(name: str, default: int) -> int:
@@ -253,9 +255,7 @@ def _operator_float(name: str, default: float) -> float:
 def provider_semaphore_limits(provider: str) -> tuple[int, int]:
     """Return ``(max_concurrent, creates_per_min)`` for ``provider`` from operator config."""
     normalized = _normalize_provider(provider)
-    default_concurrent, default_rate = DEFAULT_PROVIDER_LIMITS.get(
-        normalized, (32, 60)
-    )
+    default_concurrent, default_rate = DEFAULT_PROVIDER_LIMITS.get(normalized, (32, 60))
     suffix = normalized.upper()
     max_concurrent = _operator_int(
         f"ALK_REMOTE_BROWSER_MAX_CONCURRENT_{suffix}", default_concurrent
@@ -268,7 +268,9 @@ def provider_semaphore_limits(provider: str) -> tuple[int, int]:
 
 def default_live_web_budget_usd() -> float:
     """Return the operator-configured default per-run live-web budget ceiling in USD."""
-    return _operator_float("ALK_LIVE_WEB_DEFAULT_BUDGET_USD", DEFAULT_LIVE_WEB_BUDGET_USD)
+    return _operator_float(
+        "ALK_LIVE_WEB_DEFAULT_BUDGET_USD", DEFAULT_LIVE_WEB_BUDGET_USD
+    )
 
 
 class RemoteBrowserCapacityError(HostedHarnessError):
@@ -777,7 +779,9 @@ class RemoteBrowserAccountSemaphore:
             try:
                 if callable(getattr(client, "eval", None)):
                     try:
-                        return int(client.eval(_RELEASE_LUA, 2, sem_key, j_key, job_str))
+                        return int(
+                            client.eval(_RELEASE_LUA, 2, sem_key, j_key, job_str)
+                        )
                     except NotImplementedError:
                         pass
                 with self._client_lock:
@@ -1056,10 +1060,9 @@ def check_live_web_run_budget(
     ceiling = (
         float(budget_usd) if budget_usd is not None else default_live_web_budget_usd()
     )
-    estimated_cost = (
-        task_count * (max(0.0, minutes) / 60.0) * max(0.0, hourly)
-        + task_count * (max(0.0, mb_per_task) / 1024.0) * max(0.0, gb_rate)
-    )
+    estimated_cost = task_count * (max(0.0, minutes) / 60.0) * max(
+        0.0, hourly
+    ) + task_count * (max(0.0, mb_per_task) / 1024.0) * max(0.0, gb_rate)
     within_budget = estimated_cost <= ceiling
     if not within_budget and not budget_confirmed:
         raise LiveWebBudgetExceededError(
@@ -1079,7 +1082,7 @@ def check_live_web_run_budget(
 
 
 def check_live_web_run_budget_for_dispatch(
-    dispatch_payload: Mapping[str, Any],
+    dispatch_payload: Any,
     *,
     job: Any = None,
     budget_usd: float | None = None,
@@ -1174,7 +1177,9 @@ def _parse_created_at_ts(raw: Any) -> float | None:
         return raw.timestamp()
     if isinstance(raw, str) and raw.strip():
         try:
-            return datetime.fromisoformat(raw.strip().replace("Z", "+00:00")).timestamp()
+            return datetime.fromisoformat(
+                raw.strip().replace("Z", "+00:00")
+            ).timestamp()
         except ValueError:
             return None
     return None
@@ -1230,16 +1235,18 @@ def _extract_session_fields(
         raw_tag = getter("tag")
         job_id = _extract_job_id_from_tag_value(raw_tag, tag_prefix=tag_prefix)
 
-    created_at_ts = _parse_created_at_ts(
-        getter("created_at") or getter("started_at")
-    )
+    created_at_ts = _parse_created_at_ts(getter("created_at") or getter("started_at"))
     org_id = getter("org_id") or getter("organization_id")
     account_key = getter("account_key") or getter("project_id")
     if not org_id or not account_key:
         for container_name in ("tags", "metadata", "user_metadata"):
             container = getter(container_name)
             if isinstance(container, Mapping):
-                org_id = org_id or container.get("org_id") or container.get("organization_id")
+                org_id = (
+                    org_id
+                    or container.get("org_id")
+                    or container.get("organization_id")
+                )
                 account_key = (
                     account_key
                     or container.get("account_key")
@@ -1373,10 +1380,9 @@ def sweep_orphan_remote_browser_sessions(
                 skipped_active_sessions += 1
                 continue
 
-            is_expired = (
-                created_at_ts is not None
-                and (current_ts - created_at_ts) > float(max_session_age_s)
-            )
+            is_expired = created_at_ts is not None and (
+                current_ts - created_at_ts
+            ) > float(max_session_age_s)
             try:
                 is_orphan = is_expired or bool(terminal_check(job_id))
                 if not is_orphan:

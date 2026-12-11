@@ -54,7 +54,9 @@ class _FakeRedis:
         self.strings: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
-    def zremrangebyscore(self, key: str, min_score: str | float, max_score: float) -> int:
+    def zremrangebyscore(
+        self, key: str, min_score: str | float, max_score: float
+    ) -> int:
         zset = self.zsets.get(key)
         if not zset:
             return 0
@@ -147,7 +149,10 @@ class _FakeProviderClient:
 
 
 def test_provider_semaphore_limits_defaults_and_operator_overrides(monkeypatch):
-    assert provider_semaphore_limits("browserbase") == DEFAULT_PROVIDER_LIMITS["browserbase"]
+    assert (
+        provider_semaphore_limits("browserbase")
+        == DEFAULT_PROVIDER_LIMITS["browserbase"]
+    )
     assert provider_semaphore_limits("steel") == (100, 60)
     assert provider_semaphore_limits("anchor") == (100, 60)
     assert provider_semaphore_limits("remote_cdp") == (32, 600)
@@ -207,8 +212,12 @@ def test_semaphore_100_task_concurrency_simulation_caps_capacity_and_releases():
         finished = in_flight[: max(1, len(in_flight) // 2)]
         in_flight = in_flight[len(finished) :]
         for job_id in finished:
-            assert sem.release("org-1", "browserbase", "acct-primary", job_id=job_id) == 1
-            assert sem.release("org-1", "browserbase", "acct-primary", job_id=job_id) == 0
+            assert (
+                sem.release("org-1", "browserbase", "acct-primary", job_id=job_id) == 1
+            )
+            assert (
+                sem.release("org-1", "browserbase", "acct-primary", job_id=job_id) == 0
+            )
             completed.append(job_id)
 
     assert len(completed) == 100
@@ -269,9 +278,9 @@ def test_semaphore_enforces_creation_rate_limit_and_refills():
 
     # At 6/min (0.1 token/s), advancing 10s refills 1 token.
     clock.advance(10.0)
-    assert sem.acquire("org-r", "browserbase", "acct-r", job_id="rate-after", slots=1) == [
-        "rate-after:0"
-    ]
+    assert sem.acquire(
+        "org-r", "browserbase", "acct-r", job_id="rate-after", slots=1
+    ) == ["rate-after:0"]
 
 
 def test_semaphore_auto_expires_stale_leases_after_ttl():
@@ -562,7 +571,9 @@ def test_remote_cdp_endpoint_account_key_is_hashed_and_never_leaks_token(
         },
         "runtime": {"parallelism": 1},
     }
-    job = SimpleNamespace(id="job-cdp-secret-1", organization_id="org-cdp", payload=payload)
+    job = SimpleNamespace(
+        id="job-cdp-secret-1", organization_id="org-cdp", payload=payload
+    )
 
     identity = _remote_browser_identity(payload, job=job)
     assert identity is not None
@@ -636,11 +647,15 @@ def test_remote_cdp_endpoint_account_key_is_hashed_and_never_leaks_token(
 
 def test_url_sanitizers_and_redis_resolution_fallback_warning(caplog, monkeypatch):
     assert (
-        _sanitize_url_for_log("wss://user:secret@cdp.example.com:9443/ws?token=XYZ#frag")
+        _sanitize_url_for_log(
+            "wss://user:secret@cdp.example.com:9443/ws?token=XYZ#frag"
+        )
         == "wss://cdp.example.com:9443/ws"
     )
     assert (
-        _redact_urls_in_text("failed connecting to redis://:pw@redis.internal:6379/0?auth=1")
+        _redact_urls_in_text(
+            "failed connecting to redis://:pw@redis.internal:6379/0?auth=1"
+        )
         == "failed connecting to redis://redis.internal:6379/0"
     )
 
@@ -652,7 +667,9 @@ def test_url_sanitizers_and_redis_resolution_fallback_warning(caplog, monkeypatc
         client = _resolve_default_redis_client()
 
     assert client is None
-    assert "remote_browser_semaphore_redis_unavailable_in_process_fallback" in caplog.text
+    assert (
+        "remote_browser_semaphore_redis_unavailable_in_process_fallback" in caplog.text
+    )
     assert "supersecret" not in caplog.text
     assert "token=ABC" not in caplog.text
 
@@ -789,8 +806,9 @@ def test_remote_browser_sweeper_registered_in_temporal_worker_and_schedule():
         }
         assert "sweep_orphan_remote_browser_sessions" in activity_names
         assert remote_browser_sweeper.sweep_orphan_remote_browser_sessions in activities
-        assert SweepOrphanRemoteBrowserSessionsWorkflow in registry.get_workflows_for_queue(
-            queue
+        assert (
+            SweepOrphanRemoteBrowserSessionsWorkflow
+            in registry.get_workflows_for_queue(queue)
         )
 
     [sim_sched] = [

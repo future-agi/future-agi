@@ -258,7 +258,6 @@ class CallExecution(BaseModel):
         choices=SurfaceMeasurementStatus.choices,
         null=True,
         blank=True,
-        db_index=True,
         help_text="Live-web surface measurement status written at hosted artifact ingest.",
     )
 

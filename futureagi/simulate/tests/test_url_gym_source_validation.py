@@ -26,6 +26,7 @@ from simulate.constants.url_gym import (
 from simulate.models import HarnessUrlGymBuild
 from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
+    HarnessPreflightSerializer,
     HarnessSourceSerializer,
     UrlGymProvenanceSerializer,
     WebsiteSourceSerializer,
@@ -51,9 +52,7 @@ from simulate.tests.hosted_job_payloads import hosted_job_payload
 _PUBLIC_IP_ADDRINFO = [
     (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
 ]
-_PRIVATE_IP_ADDRINFO = [
-    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.42", 0))
-]
+_PRIVATE_IP_ADDRINFO = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.42", 0))]
 
 
 def _public_dns_patch():
@@ -250,9 +249,7 @@ def test_missing_or_false_attestation_rejected() -> None:
         assert "source" in s_false.errors
 
         s_missing = HarnessJobCreateSerializer(
-            data=_website_job_payload(
-                website={"url": "https://docs.example.com/"}
-            )
+            data=_website_job_payload(website={"url": "https://docs.example.com/"})
         )
         assert not s_missing.is_valid()
         assert "source" in s_missing.errors
@@ -343,9 +340,7 @@ def test_auth_secret_alias_requires_matching_target_site_login_ref() -> None:
         assert "source" in s_missing.errors
 
         s_wrong = HarnessJobCreateSerializer(
-            data=_website_job_payload(
-                website=website, secret_refs=wrong_purpose_refs
-            )
+            data=_website_job_payload(website=website, secret_refs=wrong_purpose_refs)
         )
         assert not s_wrong.is_valid()
         assert "source" in s_wrong.errors
@@ -368,9 +363,7 @@ def test_auth_secret_alias_requires_matching_target_site_login_ref() -> None:
 def test_extra_origins_bounds_and_safety_checks() -> None:
     with _public_dns_patch():
         # > 10 entries rejected
-        too_many = [
-            f"s{i}.example.com" for i in range(MAX_URL_GYM_EXTRA_ORIGINS + 1)
-        ]
+        too_many = [f"s{i}.example.com" for i in range(MAX_URL_GYM_EXTRA_ORIGINS + 1)]
         with pytest.raises(drf_serializers.ValidationError) as exc_many:
             validate_website_source(
                 {
@@ -422,7 +415,9 @@ def test_two_label_public_suffix_does_not_bypass_cross_domain_check() -> None:
             return _PRIVATE_IP_ADDRINFO
         return _PUBLIC_IP_ADDRINFO
 
-    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo):
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo
+    ):
         with pytest.raises(drf_serializers.ValidationError) as exc_info:
             validate_website_source(
                 {
@@ -558,9 +553,10 @@ def test_dispatch_metadata_and_authoring_egress() -> None:
             metadata={"remote_browser": {"provider": "browserbase"}}
         )
     )
-    assert authoring_egress(bb_job) == PROVIDER_EGRESS_DOMAINS[
-        RemoteBrowserProvider.BROWSERBASE
-    ]
+    assert (
+        authoring_egress(bb_job)
+        == PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE]
+    )
 
     custom_steel_job = SimpleNamespace(
         payload=_website_job_payload(
@@ -572,9 +568,7 @@ def test_dispatch_metadata_and_authoring_egress() -> None:
             }
         )
     )
-    assert authoring_egress(custom_steel_job) == frozenset(
-        {"steel.acme.example.com"}
-    )
+    assert authoring_egress(custom_steel_job) == frozenset({"steel.acme.example.com"})
 
 
 # ---------------------------------------------------------------------------
@@ -706,16 +700,16 @@ def test_provenance_serializer_rejects_invalid_payloads() -> None:
 
 def test_extra_origins_nip_io_metadata_ip_is_rejected() -> None:
     """P1-17: target=https://x.nip.io with extra_origins=['169.254.169.254.nip.io'] MUST be rejected."""
-    metadata_ip = [
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))
-    ]
+    metadata_ip = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))]
 
     def _fake_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any):
         if host == "169.254.169.254.nip.io":
             return metadata_ip
         return _PUBLIC_IP_ADDRINFO
 
-    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo):
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo
+    ):
         with pytest.raises(drf_serializers.ValidationError) as exc_info:
             validate_website_source(
                 {
@@ -736,7 +730,9 @@ def test_extra_origins_same_registrable_domain_private_ip_is_rejected() -> None:
             return internal_ip
         return _PUBLIC_IP_ADDRINFO
 
-    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo):
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo
+    ):
         with pytest.raises(drf_serializers.ValidationError) as exc_info:
             validate_website_source(
                 {
@@ -768,7 +764,9 @@ def test_website_source_provider_preflight_and_sandbox_flattening_do_not_raise_4
     with patch.object(
         HostedSourceAcquirer,
         "acquire",
-        side_effect=AssertionError("HostedSourceAcquirer must not be called for website"),
+        side_effect=AssertionError(
+            "HostedSourceAcquirer must not be called for website"
+        ),
     ):
         assert _preflight_source_connectors(None, payload) == ([], [], 0, [], [], [])
 
@@ -787,5 +785,64 @@ def test_website_source_provider_preflight_and_sandbox_flattening_do_not_raise_4
 
     flattened = SandboxHarnessProvider._flatten_source(payload)
     assert flattened["website"]["url"] == "https://docs.example.com/start"
-    assert flattened["metadata"]["url_gym_request"]["url"] == "https://docs.example.com/start"
+    assert (
+        flattened["metadata"]["url_gym_request"]["url"]
+        == "https://docs.example.com/start"
+    )
     assert flattened["metadata"]["url_gym_request"]["mode"] == "replay"
+
+
+# ---------------------------------------------------------------------------
+# 10. Inline credential_values purpose inference for website login & remote browser
+# ---------------------------------------------------------------------------
+
+
+def test_website_auth_secret_alias_with_inline_credential_values_passes_create_and_preflight() -> (
+    None
+):
+    payload = _website_job_payload(
+        website={
+            "url": "https://app.example.com/dashboard",
+            "mode": "replay",
+            "authorization_attested": True,
+            "auth_secret_alias": "TARGET_SITE_LOGIN",
+        },
+        credential_values={"TARGET_SITE_LOGIN": "user@example.com:s3cr3t"},
+    )
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", return_value=_PUBLIC_IP_ADDRINFO
+    ):
+        for serializer_cls in (HarnessJobCreateSerializer, HarnessPreflightSerializer):
+            ser = serializer_cls(data=payload)
+            assert ser.is_valid(), ser.errors
+            ref = ser.validated_data["agent"]["secret_refs"]["TARGET_SITE_LOGIN"]
+            assert ref["purpose"] == "target_site_login"
+
+
+def test_remote_browser_credential_alias_with_inline_credential_values_gets_browser_provider_purpose() -> (
+    None
+):
+    from simulate.services.hosted_harness_gateway import _resolve_browser_provider_env
+
+    payload = _website_job_payload(
+        website={
+            "url": "https://app.example.com/dashboard",
+            "mode": "replay",
+            "authorization_attested": True,
+        },
+        metadata={
+            "remote_browser": {
+                "provider": "browserbase",
+                "credential_alias": "BROWSERBASE_API_KEY",
+            }
+        },
+        credential_values={"BROWSERBASE_API_KEY": "bb-key-123"},
+    )
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", return_value=_PUBLIC_IP_ADDRINFO
+    ):
+        ser = HarnessJobCreateSerializer(data=payload)
+        assert ser.is_valid(), ser.errors
+        ref = ser.validated_data["agent"]["secret_refs"]["BROWSERBASE_API_KEY"]
+        assert ref["purpose"] == "browser_provider"
+        assert _resolve_browser_provider_env(ser.validated_data) == {}

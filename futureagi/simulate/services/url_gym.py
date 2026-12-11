@@ -142,9 +142,7 @@ def _validate_extra_origin(entry: Any) -> str | None:
     if _has_forbidden_url_chars(entry):
         return "extra_origins entries must not contain whitespace or control characters"
     if "@" in entry:
-        return (
-            "extra_origins entries must not include username or password credentials"
-        )
+        return "extra_origins entries must not include username or password credentials"
 
     if "://" in entry:
         parsed = urlsplit(entry)
@@ -191,7 +189,7 @@ def _validate_extra_origin(entry: Any) -> str | None:
 
 def _has_matching_target_site_login_ref(
     alias: str,
-    secret_refs: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+    secret_refs: Sequence[Any] | Mapping[str, Any],
 ) -> bool:
     """Return True when ``secret_refs`` has an entry matching ``alias`` with purpose ``target_site_login``."""
     if isinstance(secret_refs, Mapping):
@@ -457,9 +455,7 @@ def authoring_egress(job: Any) -> frozenset[str]:
     return URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
 
 
-def authoring_egress_domains(
-    job: Any, *, gateway_host: str | None = None
-) -> list[str]:
+def authoring_egress_domains(job: Any, *, gateway_host: str | None = None) -> list[str]:
     """Return the provider-only authoring egress host list for a website job.
 
     Excludes code-host and package-index domains (GitHub/PyPI) as well as the
@@ -486,9 +482,7 @@ def build_website_authoring_message(job: Any) -> str | None:
     )
 
 
-def _is_opaque_token_segment(
-    decoded: str, *, after_sensitive_prefix: bool
-) -> bool:
+def _is_opaque_token_segment(decoded: str, *, after_sensitive_prefix: bool) -> bool:
     if not _OPAQUE_TOKEN_CHARS_RE.fullmatch(decoded):
         return False
     has_lower = any(ch.islower() for ch in decoded)
@@ -623,9 +617,7 @@ def _provenance_origins_count(data: Mapping[str, Any]) -> int:
     return 0
 
 
-def _provenance_summary(
-    *, track: str, target_host: str, origins_count: int
-) -> str:
+def _provenance_summary(*, track: str, target_host: str, origins_count: int) -> str:
     parts = [track]
     if target_host:
         parts.append(target_host)
@@ -740,9 +732,9 @@ def _prepare_validated_provenance(
         if auth_target_url_raw
         else ""
     )
-    target_host = (urlsplit(auth_target_url_raw).hostname or "").lower().rstrip(".")[
-        :255
-    ]
+    target_host = (
+        (urlsplit(auth_target_url_raw).hostname or "").lower().rstrip(".")[:255]
+    )
     raw_requested_mode = website.get("mode") or UrlGymMode.AUTO
     requested_mode = (
         str(raw_requested_mode)

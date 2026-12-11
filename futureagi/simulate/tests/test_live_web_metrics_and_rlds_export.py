@@ -29,7 +29,9 @@ EXPORT_URL = "/simulate/v3/test-executions/{}/export/"
 CALLS_URL = "/simulate/v3/test-executions/{}/calls/"
 
 
-def _make_execution(organization, workspace, *, name: str = "Live Web Run") -> TestExecution:
+def _make_execution(
+    organization, workspace, *, name: str = "Live Web Run"
+) -> TestExecution:
     run_test = RunTest.no_workspace_objects.create(
         name=name,
         organization=organization,
@@ -41,7 +43,9 @@ def _make_execution(organization, workspace, *, name: str = "Live Web Run") -> T
     )
 
 
-def _make_scenario(organization, workspace, *, name: str = "Checkout flow") -> Scenarios:
+def _make_scenario(
+    organization, workspace, *, name: str = "Checkout flow"
+) -> Scenarios:
     return Scenarios.objects.create(
         name=name,
         source="test",
@@ -69,7 +73,6 @@ class TestSurfaceMeasurementStatusModelAndIngestion:
         field = CallExecution._meta.get_field("surface_measurement_status")
         assert field.null is True
         assert field.blank is True
-        assert field.db_index is True
         assert field.max_length == 32
         assert "surface_measurement_status" in CallExecution.RESET_FIELDS
 
@@ -138,7 +141,10 @@ class TestSurfaceMeasurementStatusModelAndIngestion:
             "viewer_url": "https://app.browserbase.com/sessions/bb-sess-123?view=1",
         }
         # Credentials must never survive inside either top-level or nested timeline copy.
-        for container in (visual["remote_browser"], visual["timeline"]["remote_browser"]):
+        for container in (
+            visual["remote_browser"],
+            visual["timeline"]["remote_browser"],
+        ):
             assert "connectUrl" not in container
             assert "api_key" not in container
             assert "credential_alias" not in container
@@ -458,7 +464,10 @@ class TestRunExportV3AndSummaryMetrics:
                         "steps": [
                             {
                                 "step": 1,
-                                "action": {"type": "goto", "url": "https://shop.example.com/cart"},
+                                "action": {
+                                    "type": "goto",
+                                    "url": "https://shop.example.com/cart",
+                                },
                                 "url": "https://shop.example.com/cart",
                                 "before_frame": "frames/abcd1234abcd1234.png",
                             }
@@ -487,9 +496,7 @@ class TestRunExportV3AndSummaryMetrics:
                 "harness_outcome_status": "failed",
                 "alk_visual_artifacts": {
                     "surface": "browser",
-                    "timeline": {
-                        "steps": [{"step": 1, "action": {"type": "reload"}}]
-                    },
+                    "timeline": {"steps": [{"step": 1, "action": {"type": "reload"}}]},
                     "cua_guards": {
                         "live_web_health": {
                             "status": "agent_induced_block",
@@ -513,9 +520,7 @@ class TestRunExportV3AndSummaryMetrics:
                 "harness_outcome_status": "errored",
                 "alk_visual_artifacts": {
                     "surface": "browser",
-                    "timeline": {
-                        "steps": [{"step": 1, "action": {"type": "goto"}}]
-                    },
+                    "timeline": {"steps": [{"step": 1, "action": {"type": "goto"}}]},
                     "cua_guards": {
                         "live_web_health": {
                             "status": "bot_challenge",
@@ -699,7 +704,11 @@ class TestRunExportV3AndSummaryMetrics:
             assert pass_row["surface_measurement_status"] == "measured"
             assert pass_row["reward"] == 1.0
             assert pass_row["outcome"] == "passed"
-            assert pass_row["steps"][0]["action"] == {"type": "click", "x": 120, "y": 340}
+            assert pass_row["steps"][0]["action"] == {
+                "type": "click",
+                "x": 120,
+                "y": 340,
+            }
             assert "private_shot" not in pass_row["steps"][0]
 
             # Verify timeline synthesis fallback on measured_fallback.
@@ -809,9 +818,7 @@ class TestRunExportV3AndSummaryMetrics:
                 "harness_outcome_status": "failed",
                 "alk_visual_artifacts": {
                     "surface": "browser",
-                    "timeline": {
-                        "steps": [{"step": 1, "action": {"type": "click"}}]
-                    },
+                    "timeline": {"steps": [{"step": 1, "action": {"type": "click"}}]},
                 },
             },
         )

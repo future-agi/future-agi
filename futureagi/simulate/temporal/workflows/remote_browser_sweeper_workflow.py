@@ -22,7 +22,7 @@ class SweepOrphanRemoteBrowserSessionsWorkflow:
         self, input: SweepOrphanRemoteBrowserSessionsInput | None = None
     ) -> SweepOrphanRemoteBrowserSessionsOutput:
         params = input or SweepOrphanRemoteBrowserSessionsInput()
-        return await workflow.execute_activity(
+        result: SweepOrphanRemoteBrowserSessionsOutput = await workflow.execute_activity(
             "sweep_orphan_remote_browser_sessions",
             params,
             start_to_close_timeout=timedelta(minutes=5),
@@ -30,6 +30,7 @@ class SweepOrphanRemoteBrowserSessionsWorkflow:
             retry_policy=RetryPolicy(maximum_attempts=1),
             result_type=SweepOrphanRemoteBrowserSessionsOutput,
         )
+        return result
 
 
 __all__ = ["SweepOrphanRemoteBrowserSessionsWorkflow"]

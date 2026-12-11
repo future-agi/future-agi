@@ -18,6 +18,7 @@ def _remote_browser_sweeper_workflow() -> Any:
 
     return SweepOrphanRemoteBrowserSessionsWorkflow
 
+
 # Simulate schedules for test execution
 SIMULATE_SCHEDULES: list[ScheduleConfig] = [
     # ScheduleConfig(

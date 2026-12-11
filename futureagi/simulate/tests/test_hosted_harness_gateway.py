@@ -11071,7 +11071,9 @@ def test_managed_browser_provider_key_refused_when_custom_endpoint_is_set(
     }
     with pytest.raises(HostedHarnessError) as exc_info:
         resolve_platform_browser_provider_secrets(payload)
-    assert exc_info.value.code == "browser_provider_endpoint_requires_customer_credential"
+    assert (
+        exc_info.value.code == "browser_provider_endpoint_requires_customer_credential"
+    )
 
     # Customer-supplied browser_provider ref with custom endpoint IS allowed (no managed key used)
     payload_byo = {
@@ -11293,9 +11295,7 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     # 1. Non-website job -> 0 provenance downloads
     _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
     gh_fs = _SpyFS({})
-    HostedHarnessGateway._sync_authoring_progress(
-        gh_attempt, SimpleNamespace(fs=gh_fs)
-    )
+    HostedHarnessGateway._sync_authoring_progress(gh_attempt, SimpleNamespace(fs=gh_fs))
     assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
 
     # 2. Website job (absent file) -> exactly 1 canonical download
@@ -11314,9 +11314,9 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     HostedHarnessGateway._sync_authoring_progress(
         web_attempt, SimpleNamespace(fs=web_fs_empty)
     )
-    assert [
-        p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p
-    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+    assert [p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == [
+        URL_GYM_PROVENANCE_SANDBOX_PATH
+    ]
 
     # 3. Website job (present file) -> still exactly 1 canonical download
     prov_bytes = json.dumps(
@@ -11334,5 +11334,3 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     assert [
         p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
     ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
-
-

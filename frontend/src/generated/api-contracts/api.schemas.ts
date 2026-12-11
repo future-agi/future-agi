@@ -35564,6 +35564,22 @@ export interface SimulateRunV3ScoringCountsApi {
   timed_out: number;
 }
 
+export interface SimulateRunV3LiveWebMetricsApi {
+  /** @minimum 0 */
+  total_calls: number;
+  /** @minimum 0 */
+  measured_calls: number;
+  /** @minimum 0 */
+  bot_challenge_count: number;
+  /** @minimum 0 */
+  provider_error_count: number;
+  /** @minimum 0 */
+  agent_induced_block_count: number;
+  bot_challenge_rate: number;
+  provider_error_rate: number;
+  measured_pass_rate: number;
+}
+
 export interface SimulateRunV3CallsSummaryApi {
   total: number;
   outcomes: OutcomeCountsApi;
@@ -35574,6 +35590,7 @@ export interface SimulateRunV3CallsSummaryApi {
   tokens: TotalMetricStatsApi;
   cost_cents: TotalMetricStatsApi;
   scoring: SimulateRunV3ScoringCountsApi;
+  live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
 }
 
 /**
@@ -47994,6 +48011,7 @@ export interface AnalyticsSummaryApi {
   evaluators: number;
   /** The run's verdict from its calls: no_score when it completed with only unscored calls. */
   outcome_status: AnalyticsSummaryApiOutcomeStatus;
+  live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
 }
 
 export interface RiskApi {
@@ -48777,10 +48795,26 @@ export const RunExportV3RequestApiOrdering = {
   "-outcome": "-outcome",
 } as const;
 
+/**
+ * Export format: csv (default), rlds_jsonl, or sft_jsonl.
+ */
+export type RunExportV3RequestApiFormat =
+  (typeof RunExportV3RequestApiFormat)[keyof typeof RunExportV3RequestApiFormat];
+
+export const RunExportV3RequestApiFormat = {
+  csv: "csv",
+  rlds_jsonl: "rlds_jsonl",
+  sft_jsonl: "sft_jsonl",
+} as const;
+
 export interface RunExportV3RequestApi {
   search?: string;
   filters?: RunExportV3RequestApiFilters;
   ordering?: RunExportV3RequestApiOrdering;
+  /** Export format: csv (default), rlds_jsonl, or sft_jsonl. */
+  format?: RunExportV3RequestApiFormat;
+  /** Include unmeasured live-web calls (bot_challenge, provider_error) in rlds_jsonl and sft_jsonl exports; excluded by default. */
+  include_unmeasured?: boolean;
 }
 
 export interface RunTraceApi {

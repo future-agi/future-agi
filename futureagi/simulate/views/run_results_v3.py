@@ -80,7 +80,9 @@ from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
-from simulate.services.hosted_harness_ingestion import live_web_run_metrics
+from simulate.services.hosted_harness_ingestion import (
+    live_web_run_metrics_from_rows,
+)
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_export import (
@@ -1423,8 +1425,8 @@ class RunCallsV3View(APIView):
                     now=now,
                     derived={row["id"]: row["scoring_status"] for row in page_rows},
                 ),
-                "live_web_metrics": live_web_run_metrics(
-                    execution, only_if_present=True
+                "live_web_metrics": live_web_run_metrics_from_rows(
+                    calls_page["execution_rows"], only_if_present=True
                 ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
@@ -1927,7 +1929,6 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
         chunk_rows = _csv_rows(rows, columns, rollups)
         next(chunk_rows)
         yield from chunk_rows
-
 
 
 class RunExportV3View(APIView):

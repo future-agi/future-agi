@@ -9139,7 +9139,7 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
-        if job.state in _ENDED_JOB_STATES or retry_pending:
+        if getattr(job, "state", None) in _ENDED_JOB_STATES or retry_pending:
             _release_remote_browser_semaphore_best_effort(job)
         if (
             attempt.state != HostedHarnessAttempt.State.SUPERSEDED

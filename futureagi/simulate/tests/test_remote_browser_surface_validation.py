@@ -512,9 +512,8 @@ def test_remote_browser_egress_domains_returns_exact_provider_hosts() -> None:
     assert remote_browser_egress_domains(
         {"remote_browser": {"provider": RemoteBrowserProvider.BROWSERBASE}}
     ) == frozenset({"api.browserbase.com", "connect.browserbase.com"})
-    assert (
-        PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE]
-        == frozenset({"api.browserbase.com", "connect.browserbase.com"})
+    assert PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE] == frozenset(
+        {"api.browserbase.com", "connect.browserbase.com"}
     )
 
     assert remote_browser_egress_domains(
@@ -574,7 +573,9 @@ def test_remote_browser_egress_domains_returns_exact_provider_hosts() -> None:
 
 def test_mint_secret_refs_supports_browser_provider_and_target_site_login() -> None:
     org = SimpleNamespace(id="org-1")
-    with patch("simulate.services.harness_credentials.HostedHarnessSecret.objects.create") as mock_create:
+    with patch(
+        "simulate.services.harness_credentials.HostedHarnessSecret.objects.create"
+    ) as mock_create:
         default_refs = mint_secret_refs(org, {"OPENAI_API_KEY": "sk-1"})
         assert default_refs["OPENAI_API_KEY"]["purpose"] == "target_provider"
 

@@ -77784,6 +77784,16 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummarySco
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringTimedOutMin = 0;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsTotalCallsMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsMeasuredCallsMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsBotChallengeCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsProviderErrorCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsAgentInducedBlockCountMin = 0;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemTrialsItemCallsItemSubGoalResultsItemSubjectKindDefault = `task`;
 
 export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
@@ -78763,6 +78773,38 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringTimedOutMin,
             ),
         }),
+        live_web_metrics: zod
+          .object({
+            total_calls: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsTotalCallsMin,
+              ),
+            measured_calls: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsMeasuredCallsMin,
+              ),
+            bot_challenge_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsBotChallengeCountMin,
+              ),
+            provider_error_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsProviderErrorCountMin,
+              ),
+            agent_induced_block_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryLiveWebMetricsAgentInducedBlockCountMin,
+              ),
+            bot_challenge_rate: zod.number(),
+            provider_error_rate: zod.number(),
+            measured_pass_rate: zod.number(),
+          })
+          .optional(),
       }),
       status_counts: zod.object({
         queued: zod.number(),
@@ -114202,6 +114244,16 @@ export const SimulateV3TestExecutionAnalyticsParams = zod.object({
   test_execution_id: zod.string(),
 });
 
+export const simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsTotalCallsMin = 0;
+
+export const simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsMeasuredCallsMin = 0;
+
+export const simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsBotChallengeCountMin = 0;
+
+export const simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsProviderErrorCountMin = 0;
+
+export const simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsAgentInducedBlockCountMin = 0;
+
 export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
   dashboard: zod.object({
     metrics: zod.array(
@@ -114529,6 +114581,38 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       .describe(
         "The run's verdict from its calls: no_score when it completed with only unscored calls.",
       ),
+    live_web_metrics: zod
+      .object({
+        total_calls: zod
+          .number()
+          .min(
+            simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsTotalCallsMin,
+          ),
+        measured_calls: zod
+          .number()
+          .min(
+            simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsMeasuredCallsMin,
+          ),
+        bot_challenge_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsBotChallengeCountMin,
+          ),
+        provider_error_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsProviderErrorCountMin,
+          ),
+        agent_induced_block_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionAnalyticsResponseSummaryLiveWebMetricsAgentInducedBlockCountMin,
+          ),
+        bot_challenge_rate: zod.number(),
+        provider_error_rate: zod.number(),
+        measured_pass_rate: zod.number(),
+      })
+      .optional(),
   }),
   scenario_risk: zod.array(
     zod.object({
@@ -115625,6 +115709,16 @@ export const simulateV3TestExecutionCallsResponseSummaryScoringFailedMin = 0;
 
 export const simulateV3TestExecutionCallsResponseSummaryScoringTimedOutMin = 0;
 
+export const simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsTotalCallsMin = 0;
+
+export const simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsMeasuredCallsMin = 0;
+
+export const simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsBotChallengeCountMin = 0;
+
+export const simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsProviderErrorCountMin = 0;
+
+export const simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsAgentInducedBlockCountMin = 0;
+
 export const simulateV3TestExecutionCallsResponseResultsItemSubGoalResultsItemSubjectKindDefault = `task`;
 
 export const SimulateV3TestExecutionCallsResponse = zod.object({
@@ -116566,6 +116660,38 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         .number()
         .min(simulateV3TestExecutionCallsResponseSummaryScoringTimedOutMin),
     }),
+    live_web_metrics: zod
+      .object({
+        total_calls: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsTotalCallsMin,
+          ),
+        measured_calls: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsMeasuredCallsMin,
+          ),
+        bot_challenge_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsBotChallengeCountMin,
+          ),
+        provider_error_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsProviderErrorCountMin,
+          ),
+        agent_induced_block_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseSummaryLiveWebMetricsAgentInducedBlockCountMin,
+          ),
+        bot_challenge_rate: zod.number(),
+        provider_error_rate: zod.number(),
+        measured_pass_rate: zod.number(),
+      })
+      .optional(),
   }),
   rows: zod.enum(["calls", "scenarios"]),
   count: zod.number().describe("Calls, or scenarios with rows=scenarios."),
@@ -117042,6 +117168,8 @@ export const SimulateV3TestExecutionExportParams = zod.object({
 export const simulateV3TestExecutionExportBodySearchDefault = ``;
 export const simulateV3TestExecutionExportBodyFiltersDefault = {};
 export const simulateV3TestExecutionExportBodyOrderingDefault = `-started_at`;
+export const simulateV3TestExecutionExportBodyFormatDefault = `csv`;
+export const simulateV3TestExecutionExportBodyIncludeUnmeasuredDefault = false;
 
 export const SimulateV3TestExecutionExportBody = zod.object({
   search: zod.string().default(simulateV3TestExecutionExportBodySearchDefault),
@@ -117071,6 +117199,16 @@ export const SimulateV3TestExecutionExportBody = zod.object({
       "-outcome",
     ])
     .default(simulateV3TestExecutionExportBodyOrderingDefault),
+  format: zod
+    .enum(["csv", "rlds_jsonl", "sft_jsonl"])
+    .default(simulateV3TestExecutionExportBodyFormatDefault)
+    .describe("Export format: csv (default), rlds_jsonl, or sft_jsonl."),
+  include_unmeasured: zod
+    .boolean()
+    .default(simulateV3TestExecutionExportBodyIncludeUnmeasuredDefault)
+    .describe(
+      "Include unmeasured live-web calls (bot_challenge, provider_error) in rlds_jsonl and sft_jsonl exports; excluded by default.",
+    ),
 });
 
 /**

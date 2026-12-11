@@ -775,7 +775,7 @@ class _Judge:
 _ENTRIES_START, _ENTRY_SEPARATOR, _KEY_SEPARATOR = "\x1d", "\x1e", "\x1f"
 _SCAN_BATCH_SIZE = 1000
 _SCAN_SQL = """
-SELECT ce.id, ce.status, ce.duration_seconds,
+SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   ce.avg_agent_latency_ms::float8, ce.customer_cost_cents::float8,
   ce.avg_stop_time_after_interruption_ms, ce.ai_interruption_count, ce.row_id,
   ce.scenario_id,
@@ -817,7 +817,7 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
   {scoring}
 FROM (
-  SELECT id, status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
+  SELECT id, status, surface_measurement_status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
     avg_stop_time_after_interruption_ms, ai_interruption_count, row_id,
     scenario_id, started_at, conversation_metrics_data,
     created_at, completed_at, ended_at, overall_score,
@@ -986,6 +986,7 @@ def scan_call_values(
                 (
                     call_id,
                     status,
+                    surface_measurement_status,
                     duration,
                     latency,
                     cost,
@@ -1083,6 +1084,8 @@ def scan_call_values(
                     "result_actors": call_actor_keys(
                         None if actors_text is None else json.loads(actors_text)
                     ),
+                    "surface_measurement_status": surface_measurement_status,
+                    "result_harness_passed": harness_status in _HARNESS_PASSED,
                     "scores": scores,
                 }
                 if scoring:

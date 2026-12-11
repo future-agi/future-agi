@@ -120,20 +120,21 @@ def _execution_recordings_kept(execution: TestExecution) -> bool:
         return False
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _scrub_export_record(
     record: dict[str, Any], *, recordings_kept: bool
 ) -> dict[str, Any]:
-    cleaned = _strip_private_storage_urls(record)
+    cleaned: dict[str, Any] = _as_dict(_strip_private_storage_urls(record))
     if not recordings_kept:
-        return without_urls(cleaned)
+        return _as_dict(without_urls(cleaned))
     return cleaned
 
 
 def _call_export_outcome(call: CallExecution, measurement_status: str | None) -> str:
-    if (
-        measurement_status
-        == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK
-    ):
+    if measurement_status == CallExecution.SurfaceMeasurementStatus.AGENT_INDUCED_BLOCK:
         return "failed"
     annotated = getattr(call, "result_outcome", None)
     if isinstance(annotated, str) and annotated:
@@ -169,16 +170,10 @@ def _call_export_scenario_name(call: CallExecution) -> str:
 
 
 def _call_export_task_prompt(call: CallExecution, scenario_name: str) -> str:
-    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-    visual = (
-        meta.get("alk_visual_artifacts")
-        if isinstance(meta.get("alk_visual_artifacts"), dict)
-        else {}
-    )
-    timeline = (
-        visual.get("timeline") if isinstance(visual.get("timeline"), dict) else {}
-    )
-    row_data = meta.get("row_data") if isinstance(meta.get("row_data"), dict) else {}
+    meta = _as_dict(call.call_metadata)
+    visual = _as_dict(meta.get("alk_visual_artifacts"))
+    timeline = _as_dict(visual.get("timeline"))
+    row_data = _as_dict(meta.get("row_data"))
     scenario = getattr(call, "scenario", None)
     for candidate in (
         visual.get("task"),
@@ -239,17 +234,9 @@ def _synthesize_steps_from_timeline(visual: dict[str, Any]) -> list[dict[str, An
 
 
 def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
-    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-    visual = (
-        meta.get("alk_visual_artifacts")
-        if isinstance(meta.get("alk_visual_artifacts"), dict)
-        else {}
-    )
-    rlds_meta = (
-        visual.get("rlds_trajectory")
-        if isinstance(visual.get("rlds_trajectory"), dict)
-        else {}
-    )
+    meta = _as_dict(call.call_metadata)
+    visual = _as_dict(meta.get("alk_visual_artifacts"))
+    rlds_meta = _as_dict(visual.get("rlds_trajectory"))
     schema_version = str(rlds_meta.get("schema_version") or "alk.rlds-verl.v1")
     object_key = rlds_meta.get("object_key")
     rlds_format = str(rlds_meta.get("format") or "jsonl").lower()
@@ -314,20 +301,17 @@ def _build_rlds_record(
     measurement_status: str | None,
     recordings_kept: bool,
 ) -> dict[str, Any]:
-    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-    visual = (
-        meta.get("alk_visual_artifacts")
-        if isinstance(meta.get("alk_visual_artifacts"), dict)
-        else {}
-    )
+    meta = _as_dict(call.call_metadata)
+    visual = _as_dict(meta.get("alk_visual_artifacts"))
     steps, schema_version = _read_call_rlds_steps(call)
     outcome = _call_export_outcome(call, measurement_status)
     reward = _call_export_reward(steps, outcome)
     scenario_name = _call_export_scenario_name(call)
     live_web_health = extract_live_web_health(meta)
     raw_remote = visual.get("remote_browser")
-    if raw_remote is None and isinstance(visual.get("timeline"), dict):
-        raw_remote = visual["timeline"].get("remote_browser")
+    timeline_dict = _as_dict(visual.get("timeline"))
+    if raw_remote is None and timeline_dict:
+        raw_remote = timeline_dict.get("remote_browser")
     remote_browser = sanitize_remote_browser_metadata(raw_remote)
     if remote_browser is not None and not recordings_kept:
         remote_browser = {k: v for k, v in remote_browser.items() if k != "viewer_url"}
@@ -405,12 +389,8 @@ def _build_sft_record(
         measurement_status=measurement_status,
         recordings_kept=recordings_kept,
     )
-    meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-    visual = (
-        meta.get("alk_visual_artifacts")
-        if isinstance(meta.get("alk_visual_artifacts"), dict)
-        else {}
-    )
+    meta = _as_dict(call.call_metadata)
+    visual = _as_dict(meta.get("alk_visual_artifacts"))
     allowed_sites = visual.get("allowed_sites")
     system_content = (
         "You are an autonomous browser agent executing a live-web task. "
@@ -438,9 +418,7 @@ def _build_sft_record(
             else:
                 user_content = obs_text or f"Step {idx + 1} observation."
             messages.append({"role": "user", "content": user_content})
-            messages.append(
-                {"role": "assistant", "content": _format_step_action(step)}
-            )
+            messages.append({"role": "assistant", "content": _format_step_action(step)})
     if len(messages) == 1:
         messages.append({"role": "user", "content": f"Task: {task_prompt}"})
         messages.append(
@@ -484,7 +462,10 @@ def _iter_export_calls(
         measurement_status = call.surface_measurement_status or (
             extract_surface_measurement_status(call.call_metadata)
         )
-        if not include_unmeasured and measurement_status in _UNMEASURED_SURFACE_STATUSES:
+        if (
+            not include_unmeasured
+            and measurement_status in _UNMEASURED_SURFACE_STATUSES
+        ):
             continue
         yield call, measurement_status
 

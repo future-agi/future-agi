@@ -906,7 +906,10 @@ def validate_surface_metadata(
         and metadata["browser_egress_policy"] is not None
     ):
         raw_policy = metadata["browser_egress_policy"]
-        if not isinstance(raw_policy, str) or raw_policy not in BrowserEgressPolicy.values:
+        if (
+            not isinstance(raw_policy, str)
+            or raw_policy not in BrowserEgressPolicy.values
+        ):
             errors["browser_egress_policy"] = (
                 f"must be one of {', '.join(BrowserEgressPolicy.values)}"
             )
@@ -939,9 +942,7 @@ def validate_surface_metadata(
         if metadata.get("browser_host_overrides"):
             conflicts.append("browser_host_overrides")
         if conflicts and "remote_browser" not in errors:
-            errors["remote_browser"] = (
-                f"cannot be combined with {', '.join(conflicts)}"
-            )
+            errors["remote_browser"] = f"cannot be combined with {', '.join(conflicts)}"
     elif (
         egress_policy != BrowserEgressPolicy.STRICT.value
         and "browser_egress_policy" not in errors
