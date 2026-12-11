@@ -113,7 +113,8 @@ COPY bin/ /opt/futureagi/bin/
 RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
         /etc/futureagi/supervisord.conf \
-        /etc/nginx/nginx.conf /etc/nginx/security-headers.conf \
+        /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
+        /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries
