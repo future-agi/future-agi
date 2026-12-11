@@ -2405,6 +2405,23 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
+    analyticsBillingSummary: "/agentcc/analytics/billing-summary/",
+    analyticsBillingMargin: "/agentcc/analytics/billing-margin/",
+    analyticsAgents: "/agentcc/analytics/agents/",
+    analyticsFailures: "/agentcc/analytics/failures/",
+    analyticsHealthSeries: "/agentcc/analytics/health-series/",
+    analyticsReport: "/agentcc/analytics/report/",
+    runs: "/agentcc/runs/",
+    runDetail: (runId) => `/agentcc/runs/${encodeURIComponent(runId)}/`,
+    capabilities: "/agentcc/capabilities/",
+    policyRollout: "/agentcc/policy-rollout/",
+    policyRolloutStage: "/agentcc/policy-rollout/stage/",
+    policyRolloutPromote: "/agentcc/policy-rollout/promote/",
+    policyRolloutAbort: "/agentcc/policy-rollout/abort/",
+    providerCredentialTest: (id) =>
+      `/agentcc/provider-credentials/${encodeURIComponent(id)}/test/`,
+    providerCredentialRotate: (id) =>
+      apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {
       list: apiPath("/agentcc/org-configs/"),
       active: apiPath("/agentcc/org-configs/active/"),

@@ -1,5 +1,7 @@
 import { render } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import PropTypes from "prop-types";
@@ -17,14 +19,21 @@ const testTheme = createTheme({
  */
 const customRender = (ui, options = {}) => {
   const { theme: customTheme = testTheme, ...renderOptions } = options;
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
 
   const Wrapper = ({ children }) => (
-    <BrowserRouter>
-      <ThemeProvider theme={customTheme}>
-        <CssBaseline />
-        {children}
-      </ThemeProvider>
-    </BrowserRouter>
+    <HelmetProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <ThemeProvider theme={customTheme}>
+            <CssBaseline />
+            {children}
+          </ThemeProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </HelmetProvider>
   );
 
   Wrapper.propTypes = {
