@@ -695,32 +695,46 @@ def _cited_turn(item: Mapping[str, Any]) -> int | None:
     return None
 
 
+SUB_GOAL_REASON_MAX_LENGTH = 500
+
+
+def truncate_reason(
+    reason: object, max_length: int = SUB_GOAL_REASON_MAX_LENGTH
+) -> str:
+    text = str(reason or "").strip()
+    if len(text) <= max_length:
+        return text
+    return text[:max_length].rstrip()
+
+
 def sub_goal_entries(
     raw_sub_goals: Iterable[object],
     worker_names: Mapping[str, str] | None = None,
     *,
     pending: bool = False,
 ) -> list[SubGoalEntry]:
-    """The call's sub-goals as the results list them, each with its verdict, reason, and whose check it is;
-    ``worker_names`` names each worker by its contract id."""
+    """The call's sub-goals as the results list them, each with its verdict and whose check it is; ``worker_names``
+    names each worker by its contract id."""
     entries: list[SubGoalEntry] = []
     for item in raw_sub_goals:
         name = item.get("name") if isinstance(item, dict) else item
         if not name:
             continue
         result = sub_goal_result(item) if isinstance(item, dict) else None
-        reason = str(item.get("reason") or "") if isinstance(item, dict) else ""
+        reason = truncate_reason(item.get("reason")) if isinstance(item, dict) else ""
         entry: SubGoalEntry = {
             "name": str(name),
             "passed": SUB_GOAL_PASSED.get(result),
             "verdict": _sub_goal_verdict(result, pending=pending),
-            "reason": reason,
             "subject_kind": "task",
             "display_name": str(name),
         }
         if isinstance(item, dict):
             if result in get_args(SubGoalUnscored):
                 entry["result"] = cast(SubGoalUnscored, result)
+                entry["reason"] = reason
+            elif reason:
+                entry["reason"] = reason
             if isinstance(item.get("evidence"), list):
                 # What it was decided from: world_state, tool_calls, transcript, recording.
                 entry["evidence"] = [str(one) for one in item["evidence"]]
@@ -1118,17 +1132,22 @@ def build_call_rows(
             for goal in sub_goal_results
             if goal["subject_kind"] == "task"
         }
+        raw_eval_outputs = (
+            call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
+        )
         outcome = call_outcome(call, live_eval_configs, specs)
         for evaluation in evaluations:
+            raw_eval = raw_eval_outputs.get(evaluation["id"])
+            is_worker_eval = isinstance(raw_eval, dict) and is_worker_subject(
+                raw_eval.get("subject")
+            )
             is_sub_goal = evaluation["name"] in receipt_sub_goals
-            if is_sub_goal:
+            if is_sub_goal and not is_worker_eval:
                 matched_goal = task_sub_goals_by_name.get(evaluation["name"])
                 if matched_goal is not None:
-                    goal_reason = matched_goal.get("reason") or ""
-                    if not evaluation["reason"] and goal_reason:
-                        evaluation["reason"] = goal_reason
-                    elif not goal_reason and evaluation["reason"]:
-                        matched_goal["reason"] = evaluation["reason"]
+                    if not matched_goal.get("reason") and evaluation["reason"]:
+                        matched_goal["reason"] = truncate_reason(evaluation["reason"])
+                    evaluation["reason"] = ""
             harness_columns[evaluation["id"]] = {
                 "id": evaluation["id"],
                 "name": evaluation["name"],

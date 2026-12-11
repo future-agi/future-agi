@@ -673,6 +673,10 @@ def test_scenario_eval_picks_first_failing_reason_then_scored_then_unscored():
     )
     assert unscored_fallback["reason"] == "No transcript available."
 
+    truncated = _only(_rows([_eval(passed=False, score=0.0, reason="z" * 650)]))
+    assert len(truncated["reason"]) == 500
+    assert truncated["reason"] == "z" * 500
+
 
 def test_a_numeric_eval_with_a_threshold_reads_its_verdicts_and_mean():
     evaluation = _only(

@@ -717,15 +717,34 @@ def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():
     assert entries[2]["reason"] == "Caller never requested a discount."
 
     assert entries[3]["verdict"] == SubGoalVerdict.PASSED
-    assert entries[3]["reason"] == ""
+    assert "reason" not in entries[3]
     assert "cited_turn" not in entries[3]
 
     assert entries[4]["verdict"] == SubGoalVerdict.FAILED
-    assert entries[4]["reason"] == ""
+    assert "reason" not in entries[4]
     assert "cited_turn" not in entries[4]
 
     assert entries[5]["verdict"] == SubGoalVerdict.SKIPPED
-    assert entries[5]["reason"] == ""
+    assert "reason" not in entries[5]
+
+
+def test_sub_goal_entries_truncate_long_reasons():
+    long_reason = "x" * 700
+    entries = sub_goal_entries(
+        [
+            {"name": "long_goal", "held": False, "reason": long_reason},
+            {
+                "name": "unscored_long",
+                "held": None,
+                "verdict": "inconclusive",
+                "reason": long_reason,
+            },
+        ]
+    )
+    assert len(entries[0]["reason"]) == 500
+    assert entries[0]["reason"] == "x" * 500
+    assert len(entries[1]["reason"]) == 500
+    assert entries[1]["reason"] == "x" * 500
 
 
 def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
@@ -745,4 +764,6 @@ def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
         SubGoalVerdict.PENDING,
         SubGoalVerdict.PENDING,
     ]
-    assert [entry["reason"] for entry in entries] == ["Verified.", "", ""]
+    assert entries[0]["reason"] == "Verified."
+    assert "reason" not in entries[1]
+    assert "reason" not in entries[2]

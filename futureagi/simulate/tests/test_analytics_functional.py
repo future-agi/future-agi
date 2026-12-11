@@ -646,7 +646,6 @@ class TestRunResultsV3Views:
                 "name": "Verify identity",
                 "passed": True,
                 "verdict": "passed",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "Verify identity",
             },
@@ -654,7 +653,6 @@ class TestRunResultsV3Views:
                 "name": "Create refund",
                 "passed": False,
                 "verdict": "failed",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "Create refund",
             },
@@ -662,7 +660,6 @@ class TestRunResultsV3Views:
                 "name": "Lookup stayed read-only",
                 "passed": False,
                 "verdict": "failed",
-                "reason": "",
                 "subject": "worker:order_lookup",
                 "subject_kind": "worker",
                 "worker_id": "order_lookup",
@@ -672,7 +669,6 @@ class TestRunResultsV3Views:
                 "name": "Send confirmation",
                 "passed": None,
                 "verdict": "skipped",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "Send confirmation",
             },
@@ -689,7 +685,6 @@ class TestRunResultsV3Views:
                 "name": "Unmeasured goal",
                 "passed": None,
                 "verdict": "skipped",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "Unmeasured goal",
             },
@@ -709,6 +704,7 @@ class TestRunResultsV3Views:
     def test_sub_goal_verdict_reason_and_cited_turn_in_calls_scenarios_and_detail(
         self, auth_client, test_execution, scenario
     ):
+        long_reason = "R" * 600
         call = CallExecution.objects.create(
             test_execution=test_execution,
             scenario=scenario,
@@ -730,7 +726,7 @@ class TestRunResultsV3Views:
                         {
                             "name": "assigns_team",
                             "held": True,
-                            "reason": "Assigned the ticket to Support.",
+                            "reason": "",
                             "evidence": ["world_state"],
                         },
                         {
@@ -747,7 +743,7 @@ class TestRunResultsV3Views:
                     "name": "resolves_due_dates",
                     "output": "Failed",
                     "output_type": "Pass/Fail",
-                    "reason": "",
+                    "reason": "Agent quoted Friday instead of Tuesday.",
                     "status": "completed",
                     "source": "harness",
                 },
@@ -756,6 +752,14 @@ class TestRunResultsV3Views:
                     "output": "Passed",
                     "output_type": "Pass/Fail",
                     "reason": "Assigned the ticket to Support.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "eval-tone": {
+                    "name": "Tone",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "reason": long_reason,
                     "status": "completed",
                     "source": "harness",
                 },
@@ -811,20 +815,13 @@ class TestRunResultsV3Views:
             evaluation["name"]: evaluation
             for evaluation in finished_row["evaluations"]
         }
-        assert (
-            evals_by_name["resolves_due_dates"]["reason"]
-            == "Agent quoted Friday instead of Tuesday."
-        )
-        assert (
-            evals_by_name["assigns_team"]["reason"]
-            == "Assigned the ticket to Support."
-        )
+        assert evals_by_name["resolves_due_dates"]["reason"] == ""
+        assert evals_by_name["assigns_team"]["reason"] == ""
         assert by_id[str(live_call.id)]["sub_goal_results"] == [
             {
                 "name": "resolves_due_dates",
                 "passed": None,
                 "verdict": "pending",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "resolves_due_dates",
             }
@@ -843,14 +840,9 @@ class TestRunResultsV3Views:
             evaluation["name"]: evaluation
             for evaluation in scenario_row["evaluations"]
         }
-        assert (
-            scenario_evals["resolves_due_dates"]["reason"]
-            == "Agent quoted Friday instead of Tuesday."
-        )
-        assert (
-            scenario_evals["assigns_team"]["reason"]
-            == "Assigned the ticket to Support."
-        )
+        assert scenario_evals["resolves_due_dates"]["reason"] == ""
+        assert scenario_evals["assigns_team"]["reason"] == ""
+        assert scenario_evals["Tone"]["reason"] == "R" * 500
 
         detail_body = auth_client.get(
             f"/simulate/v3/call-executions/{call.id}/"
@@ -1537,7 +1529,6 @@ class TestRunResultsV3Views:
                 "name": "identity_verified",
                 "passed": True,
                 "verdict": "passed",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -4419,7 +4410,6 @@ class TestRunResultsV3Views:
                 "name": "pin_verified",
                 "passed": None,
                 "verdict": "skipped",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             },
@@ -4427,7 +4417,6 @@ class TestRunResultsV3Views:
                 "name": "exact_greeting",
                 "passed": None,
                 "verdict": "skipped",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "exact_greeting",
             },
@@ -4463,7 +4452,6 @@ class TestRunResultsV3Views:
                 "name": "identity_verified",
                 "passed": True,
                 "verdict": "passed",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -4538,7 +4526,6 @@ class TestRunResultsV3Views:
                 "name": "pin_verified",
                 "passed": None,
                 "verdict": "skipped",
-                "reason": "",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             }

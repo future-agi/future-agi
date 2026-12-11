@@ -471,7 +471,6 @@ def test_slim_page_renders_the_same_rows_and_columns(run, goals):
         "name": "Verifies",
         "passed": None,
         "verdict": "skipped",
-        "reason": "",
         "subject_kind": "task",
         "display_name": "Verifies",
     }

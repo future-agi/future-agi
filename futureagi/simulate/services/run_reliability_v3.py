@@ -21,7 +21,7 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS
+from simulate.services.run_results_v3 import OUTCOME_LABELS, truncate_reason
 from simulate.services.run_results_v3_expressions import _json_text
 
 if TYPE_CHECKING:
@@ -151,7 +151,7 @@ def _scenario_eval_reason(
         entries,
     ):
         for entry in group:
-            reason = str(entry.get("reason") or "").strip()
+            reason = truncate_reason(entry.get("reason"))
             if reason:
                 return reason
     return ""

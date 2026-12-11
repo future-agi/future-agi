@@ -48,6 +48,20 @@ def test_a_sub_goal_s_verdict_is_accepted_and_an_unknown_one_refused():
     assert HarnessSubGoalSerializer(data=_GOALS[3]).is_valid()
 
 
+def test_sub_goal_serializer_accepts_non_positive_cited_turn_and_caps_reason():
+    for cited_turn in (0, -1, 1, 5, None):
+        serializer = HarnessSubGoalSerializer(
+            data={**_GOALS[0], "cited_turn": cited_turn}
+        )
+        assert serializer.is_valid(), serializer.errors
+
+    assert HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2000}).is_valid()
+    assert (
+        HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2001}).is_valid()
+        is False
+    )
+
+
 @pytest.mark.parametrize(
     "goal, result",
     [

@@ -79,7 +79,9 @@ class HarnessEventBatchSerializer(serializers.Serializer):
 class HarnessSubGoalSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     held = serializers.BooleanField(allow_null=True)
-    reason = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    reason = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True, max_length=2000
+    )
     judged = serializers.BooleanField()
     verdict = serializers.ChoiceField(
         choices=("pass", "fail", "not_applicable", "inconclusive", "unmeasured"),
@@ -89,7 +91,7 @@ class HarnessSubGoalSerializer(serializers.Serializer):
     evidence = serializers.ListField(
         child=serializers.CharField(max_length=64), max_length=16, required=False
     )
-    cited_turn = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    cited_turn = serializers.IntegerField(required=False, allow_null=True)
     # Whose result this is: the task, or one of the agent's workers; reported beside the task verdict.
     subject = serializers.RegexField(
         rf"^(task|{WORKER_SUBJECT_PREFIX}.*\S.*)$", required=False, max_length=255
