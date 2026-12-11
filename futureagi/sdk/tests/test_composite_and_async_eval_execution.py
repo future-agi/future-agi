@@ -334,7 +334,7 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
             "function_eval": True,
             "required_keys": ["output"],
             "params": {"keyword": "hello"},
-            "output": "boolean",
+            "output": "Pass/Fail",
         },
     )
     parent = EvalTemplate.objects.create(
@@ -343,7 +343,7 @@ def test_new_eval_api_composite_sync_and_poll_return_structured_children(
         workspace=workspace,
         template_type="composite",
         aggregation_enabled=True,
-        aggregation_function="weighted_average",
+        aggregation_function="weighted_avg",
         config={"output": "score"},
     )
     CompositeEvalChild.objects.create(parent=parent, child=child_a, weight=1.0, order=0)
