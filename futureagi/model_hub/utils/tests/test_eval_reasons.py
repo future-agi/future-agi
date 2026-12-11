@@ -24,15 +24,12 @@ def test_plain_name():
 def test_name_containing_reason_is_not_truncated():
     # Regression: split("-reason")[0] returned "no" here.
     assert (
-        eval_name_from_reason_column_name("no-reason-check-reason")
-        == "no-reason-check"
+        eval_name_from_reason_column_name("no-reason-check-reason") == "no-reason-check"
     )
 
 
 def test_name_ending_in_reason_word():
-    assert (
-        eval_name_from_reason_column_name("gives-reason-reason") == "gives-reason"
-    )
+    assert eval_name_from_reason_column_name("gives-reason-reason") == "gives-reason"
 
 
 def test_only_trailing_suffix_stripped():
