@@ -579,12 +579,16 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 			break
 		}
-		if ev.Name == "content_block_delta" {
-			streamed.addEvent(data)
-		}
-		if ev.Name == "message_stop" && (readErr == nil || json.Valid(data)) {
+		if anthropicTerminalEvent(ev.Name, data) && (readErr == nil || json.Valid(data)) {
 			endRelay(ctx, w, flusher, rc, ev, stream, finalize)
 			return
+		}
+		if readErr == io.EOF {
+			reportError(incompleteStreamError())
+			break
+		}
+		if ev.Name == "content_block_delta" {
+			streamed.addEvent(data)
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
@@ -594,10 +598,6 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 				return
 			}
 			flusher.Flush()
-		}
-		if readErr == io.EOF {
-			finalize(false)
-			return
 		}
 		if ctx.Err() != nil {
 			reportError(ctx.Err())
