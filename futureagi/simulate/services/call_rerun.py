@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import structlog
-from django.db import DatabaseError, transaction
+from django.db import transaction
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
@@ -330,9 +330,14 @@ def stage_eval_only_calls_locked(
             metadata[EVAL_ONLY_STAGED_AT_KEY] = stamped_at.isoformat()
             stamp_eval_queued(metadata, rerun_eval_ids, now=stamped_at)
             cleared.add(call_execution, slots=cleared_slots)
-        except DatabaseError:
-            raise
-        except Exception as exc:
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RuntimeError,
+            copy.Error,
+        ) as exc:
             logger.error(
                 "eval_only_stage_call_failed",
                 call_execution_id=str(call_execution.id),

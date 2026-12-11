@@ -350,6 +350,7 @@ async def _terminate_with_retries(
     Returns ``(stopped, existed)``. ``NOT_FOUND`` returns ``(True, False)``;
     ``FAILED_PRECONDITION`` (already closed) returns ``(True, True)``.
     """
+    from temporalio.exceptions import TemporalError
     from temporalio.service import RPCError, RPCStatusCode
 
     retryable_statuses = {
@@ -388,7 +389,7 @@ async def _terminate_with_retries(
                 error=str(e),
             )
             return False, True
-        except Exception as e:
+        except (OSError, RuntimeError, TemporalError) as e:
             last_error = e
             logger.warning(
                 "workflow_terminate_failed",
@@ -435,6 +436,7 @@ async def _terminate_eval_only_rerun_workflow_async(
     rerun_id: str | None = None,
     reason: str = "eval-only rerun aborted before dispatch was recorded",
 ) -> bool:
+    from temporalio.exceptions import TemporalError
     from temporalio.service import RPCError, RPCStatusCode
 
     from tfc.temporal.common.client import get_client
@@ -468,7 +470,7 @@ async def _terminate_eval_only_rerun_workflow_async(
             workflow_id=workflow_id,
             error=str(exc),
         )
-    except Exception as exc:
+    except (OSError, RuntimeError, TemporalError) as exc:
         logger.warning(
             "eval_only_rerun_fetch_history_failed",
             workflow_id=workflow_id,
