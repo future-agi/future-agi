@@ -493,23 +493,37 @@ def test_too_many_refs_are_refused_before_any_lookup(client, make_skill_files, d
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["publish", "dry-run"])
-def test_many_refs_to_one_file_stop_at_the_size_limit(
-    client, make_skill_files, dry_run
-):
-    big = "Reference text. " * 25
+def test_refs_stop_reading_blobs_at_the_size_limit(client, make_skill_files, dry_run):
+    # Distinct content of equal size, so every ref has its own hash.
+    texts = [f"Reference text {number:02d}. " * 25 for number in range(10)]
+    sizes = [len(text.encode()) for text in texts]
     push(
         client,
-        make_skill_files(extra=[{"path": "references/big.md", "content": big}]),
+        make_skill_files(
+            extra=[
+                {"path": f"references/doc-{number}.md", "content": text}
+                for number, text in enumerate(texts)
+            ]
+        ),
     )
+    assert len({file_sha256(text) for text in texts}) == len(texts)
     files = [
         make_skill_files(body="A changed instruction.")[0],
-        *[ref(f"references/copy-{number}.md", big) for number in range(10)],
+        *[ref(f"references/doc-{number}.md", text) for number, text in enumerate(texts)],
     ]
     before = all_counts()
-    # Two copies fit; the third passes the limit.
-    limit = 2 * len(big.encode()) + 1
+    # Two files fit; the third passes the limit.
+    limit = 2 * sizes[0] + 1
+    allowed, running = 0, 0
+    for size in sizes:
+        allowed += 1
+        running += size
+        if running > limit:
+            break
+    assert 0 < allowed < len(texts)
     with (
         patch("model_hub.services.skills_hub.checks.MAX_VERSION_BYTES", limit),
+        patch.object(file_refs, "_load", wraps=file_refs._load) as blob_read,
         patch.object(
             file_refs, "run_checks", wraps=file_refs.run_checks
         ) as bounded_checks,
@@ -520,10 +534,41 @@ def test_many_refs_to_one_file_stop_at_the_size_limit(
     assert "bundle_too_large" in [
         item["code"] for item in refused.data["detail"]["items"]
     ]
-    # The refusal was found on SKILL.md and the first three references; the other
-    # seven were neither read nor expanded.
-    assert [len(call.args[0]) for call in bounded_checks.call_args_list] == [4]
+    # One read, for only the references up to the one that passed the limit; the
+    # rest were neither read nor expanded.
+    assert blob_read.call_count == 1
+    assert len(blob_read.call_args.args[1]) == allowed == 3
+    assert [len(call.args[0]) for call in bounded_checks.call_args_list] == [
+        1 + allowed
+    ]
     assert all_counts() == before
+
+
+def test_locate_picks_the_newest_eligible_version(
+    organization, workspace, hub_actor, make_skill_files
+):
+    published = [
+        publish_by_name(
+            organization=organization,
+            workspace=workspace,
+            actor=hub_actor,
+            files=make_skill_files(body=f"Revision {number}.", extra=[policy_file()]),
+            note="",
+            labels=[],
+            acknowledge_warnings=True,
+        ).version
+        for number in range(1, 4)
+    ]
+    skill = published[0].skill
+    digest = file_sha256(POLICY)
+    assert file_refs._locate(skill, [digest])[digest].version_id == published[2].pk
+    # With the newest version quarantined, the next newest eligible one is chosen.
+    quarantine(published[2].pk)
+    assert file_refs._locate(skill, [digest])[digest].version_id == published[1].pk
+    quarantine(published[1].pk)
+    assert file_refs._locate(skill, [digest])[digest].version_id == published[0].pk
+    quarantine(published[0].pk)
+    assert file_refs._locate(skill, [digest]) == {}
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["publish", "dry-run"])

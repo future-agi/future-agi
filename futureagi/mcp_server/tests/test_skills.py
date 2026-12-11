@@ -532,6 +532,35 @@ def test_publish_skill_hash_reference_keeps_file_text_out_of_the_usage_record(
 
 
 @pytest.mark.django_db
+def test_publish_skill_hash_reference_is_refused_when_the_flag_is_off(
+    user, organization, workspace, settings
+):
+    settings.SKILLS_FILE_REFS_ENABLED = False
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    content = "---\nname: ref-off-skill\ndescription: Use when a workspace needs reusable instructions for reviewing a request.\n---\n\nRead the request.\n"
+    digest = hashlib.sha256(b"Refunds above 100 need a lead's approval.").hexdigest()
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            required_tool(registry, "publish_skill"),
+            {
+                "files": [
+                    {"path": "SKILL.md", "content": content},
+                    {"path": "references/policy.md", "sha256": digest},
+                ]
+            },
+            context,
+        )
+    # The message the REST path returns for file_refs_disabled.
+    assert error.value.status_code == 400
+    assert "Sending files by hash is not enabled" in str(error.value)
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+
+
+@pytest.mark.django_db
 def test_set_history_label_through_executor(user, organization, workspace):
     registry = GeneratedToolRegistry.from_manifest()
     executor = DjangoAPIExecutor()

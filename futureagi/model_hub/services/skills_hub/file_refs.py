@@ -193,33 +193,33 @@ def _locate(skill: HubSkill, hashes: list[str]) -> dict[str, _Source]:
     holds the hash, so an unchanged file costs the eligibility check of the head
     alone.
     """
-    rows = (
-        HubSkillFile.objects.filter(
-            version__skill_id=skill.pk,
-            sha256__in=hashes,
-            blob__organization_id=skill.organization_id,
-        )
-        .order_by("-version__number")
-        .values_list("sha256", "version_id", "blob_id", "size_bytes")
-    )
-    candidates: dict[str, list[_Source]] = {}
-    for sha256, version_id, blob_id, size_bytes in rows:
-        candidates.setdefault(sha256, []).append(
-            _Source(version_id=version_id, blob_id=blob_id, size_bytes=size_bytes)
-        )
-    # Through the skill, so each version already carries its tenant-scoped skill.
-    ids = {source.version_id for sources in candidates.values() for source in sources}
-    candidate_versions = {v.pk: v for v in skill.versions.filter(pk__in=ids)}
     verdicts: dict[UUID, bool] = {}
     chosen: dict[str, _Source] = {}
-    for sha256, sources in candidates.items():
-        for source in sources:
-            if source.version_id not in verdicts:
-                verdicts[source.version_id] = _is_eligible(
-                    candidate_versions[source.version_id]
+    for sha256 in hashes:
+        rows = (
+            HubSkillFile.objects.filter(
+                version__skill_id=skill.pk,
+                sha256=sha256,
+                blob__organization_id=skill.organization_id,
+            )
+            .order_by("-version__number")
+            .only("sha256", "version_id", "blob_id", "size_bytes")
+            .iterator(chunk_size=20)
+        )
+        # Newest first: stop at the first row whose version is eligible.
+        for row in rows:
+            if row.version_id not in verdicts:
+                # Through the skill, so the version carries its tenant-scoped skill.
+                version = skill.versions.filter(pk=row.version_id).first()
+                verdicts[row.version_id] = version is not None and _is_eligible(
+                    version
                 )
-            if verdicts[source.version_id]:
-                chosen[sha256] = source
+            if verdicts[row.version_id]:
+                chosen[sha256] = _Source(
+                    version_id=row.version_id,
+                    blob_id=row.blob_id,
+                    size_bytes=row.size_bytes,
+                )
                 break
     return chosen
 
