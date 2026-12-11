@@ -136,7 +136,7 @@ describe("Observe project settings", () => {
     expect(update).toBeDisabled();
     fireEvent.click(update);
     // The form validates before it submits; let that finish before checking.
-    await act(async () => {});
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(state.mutate).not.toHaveBeenCalled();
   });
 
