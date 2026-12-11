@@ -203,8 +203,13 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
         original_template=template,
         template_version="v1",
         is_default=True,
-        messages=[{"role": "user", "content": "Hello {{topic}}"}],
-        model_configuration={"model": "gpt-4o-mini"},
+        prompt_config_snapshot=[
+            {
+                "messages": [{"role": "user", "content": "Hello {{topic}}"}],
+                "model_configuration": {"model": "gpt-4o-mini"},
+            }
+        ],
+        variable_names={"topic": ["alpha"]},
         output=[],
         metadata=[],
     )
