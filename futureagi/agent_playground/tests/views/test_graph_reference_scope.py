@@ -16,14 +16,25 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from agent_playground.models.choices import GraphVersionStatus, NodeType, PortDirection
+from agent_playground.models.choices import (
+    GraphExecutionStatus,
+    GraphVersionStatus,
+    NodeExecutionStatus,
+    NodeType,
+    PortDirection,
+)
+from agent_playground.models.edge import Edge
+from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.graph import Graph
+from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
+from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.port import Port
 from agent_playground.services.node_crud import _replace_output_ports
 from agent_playground.utils.version_content import create_node
+from model_hub.models.develop_dataset import Cell, Column, Row
 
 # ── helpers ────────────────────────────────────────────────────────────
 
@@ -722,87 +733,8 @@ def _mirrored_port(parent, other, direction=PortDirection.OUTPUT):
 
 @pytest.mark.unit
 class TestResponsesLeaveOutUnusableLinks:
-    """Routes that describe ports leave out or blank the ports of a link the
-    graph may not use."""
-
-    def test_node_detail_masks_the_link(
-        self, authenticated_client, graph, graph_version, other_org
-    ):
-        parent = _parent_pointing_at(graph_version, other_org["draft"])
-        _mirrored_port(parent, other_org)
-
-        response = authenticated_client.get(
-            _node_detail_url(graph, graph_version, parent.id)
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        result = response.data["result"]
-        assert result["ref_graph_version_id"] is None
-        assert result["ref_graph_name"] is None
-        assert [p["display_name"] for p in result["ports"]] == [""]
-        assert result["ports"][0]["ref_port_id"] is None
-        _assert_other_org_names_absent(response, other_org)
-        assert "other_summary" not in response.content.decode()
-
-    def test_port_patch_response_masks_the_port(
-        self, authenticated_client, graph, graph_version, other_org
-    ):
-        parent = _parent_pointing_at(graph_version, other_org["draft"])
-        port = _mirrored_port(parent, other_org)
-        url = reverse(
-            "graph-version-port-update",
-            kwargs={
-                "pk": graph.id,
-                "version_id": graph_version.id,
-                "port_id": port.id,
-            },
-        )
-
-        response = authenticated_client.patch(
-            url, {"display_name": "renamed"}, format="json"
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        result = response.data["result"]
-        assert result["display_name"] == ""
-        assert result["data_schema"] == {}
-        assert result["ref_port_id"] is None
-        assert str(other_org["port"].id) not in response.content.decode()
-
-    def test_possible_edge_mappings_mask_the_source_ports(
-        self, authenticated_client, graph, graph_version, node_template, other_org
-    ):
-        parent = _parent_pointing_at(graph_version, other_org["draft"])
-        _mirrored_port(parent, other_org)
-        target = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            node_template=node_template,
-            type=NodeType.ATOMIC,
-            name="Target Node",
-            config={},
-        )
-        NodeConnection.no_workspace_objects.create(
-            graph_version=graph_version, source_node=parent, target_node=target
-        )
-        url = reverse(
-            "node-possible-edge-mappings",
-            kwargs={
-                "pk": graph.id,
-                "version_id": graph_version.id,
-                "node_id": target.id,
-            },
-        )
-
-        response = authenticated_client.get(url)
-
-        assert response.status_code == status.HTTP_200_OK
-        [entry] = response.data["result"]
-        assert entry["source_node_name"] == "Parent Node"
-        [port] = entry["output_ports"]
-        assert port["display_name"] == ""
-        assert port["data_schema"] == {}
-        assert port["ref_port_id"] is None
-        _assert_other_org_names_absent(response, other_org)
+    """Routes that list exposed ports leave out the ports of a link the graph
+    may not use."""
 
     def test_version_list_leaves_out_mirrored_inputs(
         self, authenticated_client, graph, graph_version, dynamic_node, other_org
@@ -859,3 +791,759 @@ class TestResponsesLeaveOutUnusableLinks:
         names = [p["display_name"] for p in version["exposed_ports"]]
         assert names == ["own_input"]
         assert "other_question" not in response.content.decode()
+
+
+# =====================================================================
+# Routes: nested, deleted, earlier-link and no-link ports
+# =====================================================================
+
+# How the masked node's ports come to mirror a graph its graph may not use.
+MASKED_CASES = ["nested", "deleted", "stale", "no-link"]
+# Cases where the masked node's own link may not be used.
+LINK_MASKED_CASES = ["direct", "nested", "deleted"]
+MASKED_NAMES = ("masked_question", "masked_answer")
+
+
+def _scope_version(graph, user, name):
+    """An active version of a new graph in ``graph``'s organization and
+    workspace."""
+    new_graph = Graph.no_workspace_objects.create(
+        organization=graph.organization,
+        workspace=graph.workspace,
+        name=name,
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=new_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+
+
+def _inner_ports(version, node_template, name):
+    """An atomic node on ``version`` with an input and an output port."""
+    inner = Node.no_workspace_objects.create(
+        graph_version=version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name=name,
+        config={},
+    )
+    return {
+        direction: Port.no_workspace_objects.create(
+            node=inner,
+            key=f"{direction}1",
+            display_name=f"{direction}1",
+            direction=direction,
+            data_schema={"type": "string"},
+        )
+        for direction in (PortDirection.INPUT, PortDirection.OUTPUT)
+    }
+
+
+def _masked_node(case, version, other, user, node_template):
+    """A SUBGRAPH node "Masked Node" on ``version`` whose ports mirror a
+    graph the version's graph may not use.
+
+    By ``case``: "direct" links the other organization's draft; "nested"
+    links a usable version that itself links there; "deleted" links a
+    version that is then deleted; "stale" links a usable version while its
+    ports still point at the other organization; "no-link" has no link and
+    its ports still point there. Returns the node and its ports by
+    direction.
+    """
+    linked = _scope_version(version.graph, user, "Linked Graph")
+    if case == "nested":
+        _parent_pointing_at(linked, other["draft"])
+    ref_version = {
+        "direct": other["draft"],
+        "nested": linked,
+        "deleted": linked,
+        "stale": linked,
+        "no-link": None,
+    }[case]
+    source = linked if case in ("nested", "deleted") else other["draft"]
+    inner = _inner_ports(source, node_template, "Mirrored Step")
+
+    node = Node(graph_version=version, type=NodeType.SUBGRAPH, name="Masked Node")
+    node.save(skip_validation=True)
+    if ref_version is not None:
+        Node.no_workspace_objects.filter(pk=node.pk).update(
+            ref_graph_version_id=ref_version.id
+        )
+        node = Node.no_workspace_objects.get(pk=node.pk)
+    ports = {}
+    for direction, name in zip(
+        (PortDirection.INPUT, PortDirection.OUTPUT), MASKED_NAMES, strict=True
+    ):
+        port = Port(
+            node=node,
+            key="custom",
+            display_name=name,
+            direction=direction,
+            data_schema={"type": "string", "title": name},
+            ref_port=inner[direction],
+        )
+        port.save(skip_validation=True)
+        ports[direction] = port
+    if case == "deleted":
+        GraphVersion.no_workspace_objects.filter(pk=linked.pk).update(deleted=True)
+    return node, ports
+
+
+def _assert_masked_names_absent(response, case, other):
+    """No name of a masked port, and no name of a graph the masked node may
+    not use, appears in the response."""
+    text = response.content.decode()
+    for name in MASKED_NAMES:
+        assert name not in text
+    assert other["graph"].name not in text
+    if case in LINK_MASKED_CASES:
+        assert "Linked Graph" not in text
+
+
+def _own_input(node, name="own_input"):
+    """An exposed input port on one of the graph's own nodes."""
+    return Port.no_workspace_objects.create(
+        node=node,
+        key="custom",
+        display_name=name,
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    )
+
+
+def _version_detail_url(graph, version):
+    return reverse(
+        "graph-version-detail", kwargs={"pk": graph.id, "version_id": version.id}
+    )
+
+
+@pytest.mark.unit
+class TestMaskedPortsAcrossRoutes:
+    """Every route that describes ports blanks the ports of a nested link, a
+    deleted linked version, an earlier link and a node without a link."""
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_node_detail(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        node, _ = _masked_node(case, graph_version, other_org, user, node_template)
+
+        response = authenticated_client.get(
+            _node_detail_url(graph, graph_version, node.id)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert {p["display_name"] for p in result["ports"]} == {""}
+        assert {p["ref_port_id"] for p in result["ports"]} == {None}
+        if case in LINK_MASKED_CASES:
+            assert result["ref_graph_version_id"] is None
+            assert result["ref_graph_name"] is None
+        _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", ["nested", "deleted"])
+    def test_port_patch_response(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        _, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        url = reverse(
+            "graph-version-port-update",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "port_id": ports[PortDirection.OUTPUT].id,
+            },
+        )
+
+        response = authenticated_client.patch(
+            url, {"display_name": "renamed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["display_name"] == ""
+        assert result["data_schema"] == {}
+        assert result["ref_port_id"] is None
+        _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_possible_edge_mappings(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        node, _ = _masked_node(case, graph_version, other_org, user, node_template)
+        target = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Target Node",
+            config={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version, source_node=node, target_node=target
+        )
+        url = reverse(
+            "node-possible-edge-mappings",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "node_id": target.id,
+            },
+        )
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        [entry] = response.data["result"]
+        assert entry["source_node_name"] == "Masked Node"
+        [port] = entry["output_ports"]
+        assert port["display_name"] == ""
+        assert port["data_schema"] == {}
+        assert port["ref_port_id"] is None
+        _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_version_detail(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        _masked_node(case, graph_version, other_org, user, node_template)
+        url = _version_detail_url(graph, graph_version)
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        [masked] = response.data["result"]["nodes"]
+        assert {p["display_name"] for p in masked["ports"]} == {""}
+        if case in LINK_MASKED_CASES:
+            assert masked["ref_graph_version_id"] is None
+            assert masked["input_mappings"] is None
+        else:
+            assert masked["input_mappings"] == [{"key": "", "value": None}]
+        _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_execution_node_detail_and_one_hop_downstream(
+        self,
+        authenticated_client,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        """The masked node's run shows no payloads, and neither does the
+        input of the node it feeds, which holds a copy of that output."""
+        masked = _masked_node(case, graph_version, other_org, user, node_template)
+        node, ports = masked
+        consumer = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Consumer Node",
+            config={},
+        )
+        consumer_input = Port.no_workspace_objects.create(
+            node=consumer,
+            key="input1",
+            display_name="input1",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version, source_node=node, target_node=consumer
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_port=ports[PortDirection.OUTPUT],
+            target_port=consumer_input,
+        )
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=graph_version, status=GraphExecutionStatus.SUCCESS
+        )
+        runs = {}
+        for run_node, port in (
+            (node, ports[PortDirection.OUTPUT]),
+            (consumer, consumer_input),
+        ):
+            runs[run_node.name] = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=run_node,
+                status=NodeExecutionStatus.SUCCESS,
+            )
+            ExecutionData.no_workspace_objects.create(
+                node_execution=runs[run_node.name],
+                port=port,
+                payload="masked answer value",
+            )
+
+        results = {}
+        for name, run in runs.items():
+            url = reverse(
+                "graph-node-execution-detail",
+                kwargs={"execution_id": execution.id, "node_execution_id": run.id},
+            )
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+            results[name] = response
+            assert "masked answer value" not in response.content.decode()
+
+        masked = results["Masked Node"].data["result"]
+        assert masked["outputs"][0]["payload"] is None
+        assert masked["outputs"][0]["validation_errors"] is None
+        consumer_data = results["Consumer Node"].data["result"]
+        assert consumer_data["inputs"][0]["payload"] is None
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_version_list_global_variables(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node,
+        other_org,
+        case,
+    ):
+        _masked_node(case, graph_version, other_org, user, node_template)
+        _own_input(dynamic_node)
+
+        response = authenticated_client.get(_versions_url(graph))
+
+        assert response.status_code == status.HTTP_200_OK
+        [version] = response.data["result"]["versions"]
+        assert version["global_variables"] == ["own_input"]
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_dataset_detail(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node,
+        dataset,
+        graph_dataset,
+        other_org,
+        case,
+    ):
+        _masked_node(case, graph_version, other_org, user, node_template)
+        _own_input(dynamic_node)
+        row = Row.no_workspace_objects.create(dataset=dataset, order=1)
+        for name in ("own_input", "masked_question"):
+            column = Column.no_workspace_objects.create(
+                name=name, data_type="text", dataset=dataset, source="run_prompt"
+            )
+            Cell.no_workspace_objects.create(
+                dataset=dataset, column=column, row=row, value=f"{name} value"
+            )
+
+        response = authenticated_client.get(
+            reverse("graph-dataset-detail", kwargs={"graph_id": graph.id})
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert [c["name"] for c in result["columns"]] == ["own_input"]
+        assert "masked_question" not in response.content.decode()
+
+
+# =====================================================================
+# Changing the link of a node whose link may not be used
+# =====================================================================
+
+
+@pytest.mark.unit
+class TestLinkChangeWhileMasked:
+    """While a node's link may not be used, PATCH may not change or remove
+    the link, answering like a missing version. The node may be deleted."""
+
+    @pytest.mark.parametrize("change", ["unlink", "relink"])
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_link_change_is_refused(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        active_referenced_graph_version,
+        other_org,
+        case,
+        change,
+    ):
+        node, _ = _masked_node(case, graph_version, other_org, user, node_template)
+        linked_before = node.ref_graph_version_id
+        new_link = None
+        if change == "relink":
+            new_link = str(active_referenced_graph_version.id)
+        own = Node(graph_version=graph_version, type=NodeType.SUBGRAPH, name="Own")
+        own.save(skip_validation=True)
+
+        response = authenticated_client.patch(
+            _node_detail_url(graph, graph_version, node.id),
+            {"ref_graph_version_id": new_link},
+            format="json",
+        )
+        missing_response = authenticated_client.patch(
+            _node_detail_url(graph, graph_version, own.id),
+            {"ref_graph_version_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        _assert_same_answer(response, missing_response)
+        node.refresh_from_db()
+        assert node.ref_graph_version_id == linked_before
+        _assert_masked_names_absent(response, case, other_org)
+
+    def test_repeating_the_current_link_with_a_rename_goes_through(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+    ):
+        """A PATCH that repeats the node's current link and renames the node
+        is saved, and the response still masks the link and its ports."""
+        case = "nested"
+        node, _ = _masked_node(case, graph_version, other_org, user, node_template)
+        linked_id = node.ref_graph_version_id
+
+        response = authenticated_client.patch(
+            _node_detail_url(graph, graph_version, node.id),
+            {"ref_graph_version_id": str(linked_id), "name": "Renamed Node"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["name"] == "Renamed Node"
+        assert result["ref_graph_version_id"] is None
+        assert result["ref_graph_name"] is None
+        assert {p["display_name"] for p in result["ports"]} == {""}
+        node.refresh_from_db()
+        assert node.name == "Renamed Node"
+        assert node.ref_graph_version_id == linked_id
+        _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_masked_node_can_still_be_deleted(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        node, _ = _masked_node(case, graph_version, other_org, user, node_template)
+        url = _node_detail_url(graph, graph_version, node.id)
+
+        refused = authenticated_client.patch(
+            url, {"ref_graph_version_id": None}, format="json"
+        )
+        deleted = authenticated_client.delete(url)
+
+        assert refused.status_code == status.HTTP_404_NOT_FOUND
+        assert deleted.status_code == status.HTTP_200_OK
+        assert not Node.no_workspace_objects.filter(pk=node.pk).exists()
+
+
+# =====================================================================
+# Answers naming exposed ports
+# =====================================================================
+
+
+@pytest.mark.unit
+class TestSharedExposedNameAnswer:
+    """Two exposed outputs sharing a display name are refused without naming
+    a port or node when either mirrors a graph the graph may not use."""
+
+    @pytest.mark.parametrize("case", ["direct", *MASKED_CASES])
+    def test_commit_message_patch(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        dynamic_node,
+        dynamic_node_template,
+        other_org,
+        case,
+    ):
+        _masked_node(case, graph_version, other_org, user, node_template)
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="masked_answer",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        usable_version = GraphVersion.no_workspace_objects.create(
+            graph=graph, version_number=5, status=GraphVersionStatus.DRAFT
+        )
+        for name in ("Usable A", "Usable B"):
+            usable = Node.no_workspace_objects.create(
+                graph_version=usable_version,
+                node_template=dynamic_node_template,
+                type=NodeType.ATOMIC,
+                name=name,
+                config={},
+            )
+            Port.no_workspace_objects.create(
+                node=usable,
+                key="custom",
+                display_name="shared_answer",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+            )
+
+        body = {"commit_message": "note"}
+        response = authenticated_client.patch(
+            _version_detail_url(graph, graph_version), body, format="json"
+        )
+        usable_response = authenticated_client.patch(
+            _version_detail_url(graph, usable_version), body, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        text = response.content.decode()
+        assert "Two exposed output ports share a display name" in text
+        for name in ("Masked Node", "Dynamic Node"):
+            assert name not in text
+        _assert_masked_names_absent(response, case, other_org)
+        assert usable_response.status_code == status.HTTP_400_BAD_REQUEST
+        usable_text = usable_response.content.decode()
+        assert "shared_answer" in usable_text
+        assert "Usable A" in usable_text
+        assert "Usable B" in usable_text
+
+
+# =====================================================================
+# Ports copied from a linked version
+# =====================================================================
+
+
+@pytest.fixture
+def nested_link_version(active_referenced_graph_version, node_template, other_org):
+    """A usable version holding its own exposed input and output, and a link
+    to the other organization with an exposed input and output mirrored from
+    there."""
+    version = active_referenced_graph_version
+    own_step = Node.no_workspace_objects.create(
+        graph_version=version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name="Own Step",
+        config={},
+    )
+    for direction, name in (
+        (PortDirection.INPUT, "own_question"),
+        (PortDirection.OUTPUT, "own_answer"),
+    ):
+        Port.no_workspace_objects.create(
+            node=own_step,
+            key=f"{direction}1",
+            display_name=name,
+            direction=direction,
+            data_schema={"type": "string"},
+        )
+    parent = _parent_pointing_at(version, other_org["draft"])
+    Port.no_workspace_objects.create(
+        node=parent,
+        key="custom",
+        display_name="hidden_question",
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    )
+    hidden_port = Port.no_workspace_objects.create(
+        node=parent,
+        key="custom",
+        display_name="hidden_answer",
+        direction=PortDirection.OUTPUT,
+        data_schema={"type": "string"},
+        ref_port=other_org["port"],
+    )
+    return {"version": version, "hidden": hidden_port}
+
+
+def _subgraph_node_body(ref_version, ports=None):
+    body = {
+        "id": str(uuid.uuid4()),
+        "type": NodeType.SUBGRAPH,
+        "name": "Linked Copy",
+        "ref_graph_version_id": str(ref_version.id),
+    }
+    if ports is not None:
+        body["ports"] = ports
+    return body
+
+
+@pytest.mark.unit
+class TestPortsCopiedFromLinkedVersion:
+    """A new subgraph node copies or accepts only ports its linked version
+    may describe."""
+
+    def test_copied_ports_leave_out_mirrored_ports(
+        self, authenticated_client, graph, graph_version, nested_link_version
+    ):
+        body = _subgraph_node_body(nested_link_version["version"])
+
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version), body, format="json"
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        names = set(
+            Port.no_workspace_objects.filter(node_id=body["id"]).values_list(
+                "display_name", flat=True
+            )
+        )
+        assert names == {"own_question", "own_answer"}
+
+    def test_sent_port_mirroring_an_unusable_graph_reads_like_missing(
+        self, authenticated_client, graph, graph_version, nested_link_version
+    ):
+        hidden_id = nested_link_version["hidden"].id
+        missing_id = uuid.uuid4()
+        version = nested_link_version["version"]
+
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version),
+            _subgraph_node_body(version, ports=[_fe_port(hidden_id)]),
+            format="json",
+        )
+        missing_response = authenticated_client.post(
+            _node_create_url(graph, graph_version),
+            _subgraph_node_body(version, ports=[_fe_port(missing_id)]),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        _assert_same_answer(
+            response, missing_response, swap=(str(hidden_id), str(missing_id))
+        )
+        created = Port.all_objects.filter(node__graph_version=graph_version)
+        assert not created.exists()
+
+
+# =====================================================================
+# Dataset cell update after the masked port changes
+# =====================================================================
+
+
+@pytest.mark.unit
+class TestCellUpdateColumnName:
+    """A cell update names its column only while a usable exposed port of the
+    graph carries that name."""
+
+    @pytest.fixture
+    def masked_column_cells(
+        self, graph_version, user, node_template, dynamic_node, dataset, other_org
+    ):
+        node, ports = _masked_node(
+            "direct", graph_version, other_org, user, node_template
+        )
+        _own_input(dynamic_node)
+        row = Row.no_workspace_objects.create(dataset=dataset, order=1)
+        cells = {}
+        for name in ("own_input", "masked_question"):
+            column = Column.no_workspace_objects.create(
+                name=name, data_type="text", dataset=dataset, source="run_prompt"
+            )
+            cells[name] = Cell.no_workspace_objects.create(
+                dataset=dataset, column=column, row=row, value=None
+            )
+        return {"node": node, "port": ports[PortDirection.INPUT], "cells": cells}
+
+    def _column_names(self, client, graph, cells):
+        names = {}
+        for name, cell in cells.items():
+            url = reverse(
+                "graph-dataset-cell-update",
+                kwargs={"graph_id": graph.id, "cell_id": cell.id},
+            )
+            response = client.put(url, data={"value": "updated"}, format="json")
+            assert response.status_code == status.HTTP_200_OK
+            names[name] = response.data["result"]["column_name"]
+        return names
+
+    def test_after_the_masked_port_is_renamed(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        graph_dataset,
+        masked_column_cells,
+    ):
+        url = reverse(
+            "graph-version-port-update",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "port_id": masked_column_cells["port"].id,
+            },
+        )
+        renamed = authenticated_client.patch(
+            url, {"display_name": "renamed_question"}, format="json"
+        )
+        assert renamed.status_code == status.HTTP_200_OK
+
+        names = self._column_names(
+            authenticated_client, graph, masked_column_cells["cells"]
+        )
+
+        assert names == {"own_input": "own_input", "masked_question": None}
+
+    def test_after_the_masked_node_is_deleted(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        graph_dataset,
+        masked_column_cells,
+    ):
+        node = masked_column_cells["node"]
+        deleted = authenticated_client.delete(
+            _node_detail_url(graph, graph_version, node.id)
+        )
+        assert deleted.status_code == status.HTTP_200_OK
+
+        names = self._column_names(
+            authenticated_client, graph, masked_column_cells["cells"]
+        )
+
+        assert names == {"own_input": "own_input", "masked_question": None}

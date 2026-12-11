@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.urls import reverse
+from rest_framework import status
 
 from agent_playground.models.choices import (
     GraphVersionStatus,
@@ -391,11 +393,12 @@ class TestActivationReferenceScope:
         assert nested_references_allowed([first.id], max_depth=2) is True
         assert nested_references_allowed([first.id], max_depth=1) is False
 
-    def test_default_depth_cap_refuses_one_level_more(
-        self, graph, graph_version, user, store_reference
+    def test_default_depth_cap_refuses_and_masks_one_level_more(
+        self, authenticated_client, graph, graph_version, user, store_reference
     ):
         """With the default cap, a link whose nested chain is one level deeper
-        than MAX_REFERENCE_DEPTH is refused, and a link at the cap passes."""
+        than MAX_REFERENCE_DEPTH is refused on activation and not described
+        by the version detail; a link at the cap passes and is described."""
         scope = (graph.organization, graph.workspace, user)
         chain = [
             _active_version(f"Chain {index}", *scope)
@@ -412,15 +415,28 @@ class TestActivationReferenceScope:
         assert exc_info.value.messages == [
             "Node 'Deep': Referenced graph version not found"
         ]
+        url = reverse(
+            "graph-version-detail",
+            kwargs={"pk": graph.id, "version_id": graph_version.id},
+        )
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        nodes = {n["name"]: n for n in response.data["result"]["nodes"]}
+        assert nodes["Deep"]["ref_graph_version_id"] is None
+        assert nodes["At Cap"]["ref_graph_version_id"] == str(chain[1].id)
 
     def test_links_to_one_version_share_one_check(
-        self, graph_version, other_org_active_graph_version, store_reference
+        self, graph, graph_version, user, store_reference
     ):
-        """Two nodes linking the same version share one chain check, and each
-        still gets the fixed error."""
-        other = other_org_active_graph_version
+        """Two nodes linking the same version, which holds a link to a deleted
+        version, share one chain check, and each gets the fixed error."""
+        scope = (graph.organization, graph.workspace, user)
+        holder = _active_version("Holder", *scope)
+        gone = _active_version("Gone", *scope)
+        _link(holder, gone, "To Gone", store_reference)
+        GraphVersion.no_workspace_objects.filter(pk=gone.pk).update(deleted=True)
         for name in ("First", "Second"):
-            _link(graph_version, other, name, store_reference)
+            _link(graph_version, holder, name, store_reference)
 
         original = graph_validation.can_reference_graph_version
         with patch.object(

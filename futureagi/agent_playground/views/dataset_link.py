@@ -21,7 +21,10 @@ from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
 )
-from agent_playground.utils.graph import get_linked_only_input_names
+from agent_playground.utils.graph import (
+    get_linked_only_input_names,
+    get_usable_input_names,
+)
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
 from tfc.routers import primary_required
@@ -322,9 +325,11 @@ class GraphDatasetViewSet(GenericViewSet):
             graph = graph_dataset.graph
             versions = GraphVersion.no_workspace_objects.filter(graph=graph)
             version_ids = list(versions.values_list("id", flat=True))
-            if column_name in get_linked_only_input_names(version_ids):
-                # The column is named after a port that mirrors a graph this
-                # graph may not use.
+            if column_name not in get_usable_input_names(version_ids):
+                # The name is shown only while a usable exposed port of some
+                # version carries it, as the dataset detail decides. A column
+                # left from a port that mirrors a graph this graph may not use
+                # keeps no name here after that port is renamed or deleted.
                 column_name = None
 
             return self._gm.success_response(

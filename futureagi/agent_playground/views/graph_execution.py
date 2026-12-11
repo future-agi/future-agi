@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agent_playground.models.choices import NodeType, PortDirection
+from agent_playground.models.edge import Edge
 from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.node_execution import NodeExecution
@@ -244,7 +245,7 @@ class GraphExecutionViewSet(GenericViewSet):
         # When the node's link, or its inner run, belongs to a graph this
         # graph may not use, the payloads, validation errors and error
         # message are left blank; so are the payloads and validation errors
-        # of a port that mirrors such a graph.
+        # of a port that mirrors such a graph, and of an input fed by one.
         try:
             graph_execution = self.get_queryset(exclude_children=False).get(
                 id=execution_id
@@ -272,6 +273,17 @@ class GraphExecutionViewSet(GenericViewSet):
                 for port in node_ports
                 if run_hidden or port_reference_unusable(port, checks)
             }
+            # An input copied from a port that mirrors a graph this graph may
+            # not use is left blank too.
+            fed_edges = Edge.no_workspace_objects.filter(target_port__node=node)
+            fed_edges = fed_edges.select_related(
+                "source_port__node__graph_version__graph",
+                "source_port__node__ref_graph_version__graph",
+                "source_port__ref_port__node",
+            )
+            for edge in fed_edges:
+                if port_reference_unusable(edge.source_port, checks):
+                    hidden_ports.add(edge.target_port_id)
             error_message: str | None = node_execution.error_message
             if run_hidden:
                 error_message = None

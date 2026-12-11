@@ -100,13 +100,11 @@ def get_exposed_ports_for_versions(
     return {vid: data["ports"] for vid, data in result.items()}
 
 
-def get_linked_only_input_names(version_ids: list) -> set[str]:
+def _exposed_input_names(version_ids: list) -> tuple[set[str], set[str]]:
     """
-    Get the exposed input names of the given versions that may not be shown.
-
-    These are names exposed only by ports that mirror a graph their node's
-    graph may not use (see ``port_reference_unusable``). A name that a usable
-    port also exposes is not included.
+    Split the exposed input names of the given versions in two: names of
+    ports that mirror a graph their node's graph may not use (see
+    ``port_reference_unusable``), and names of the other ports.
     """
     hidden: set[str] = set()
     shown: set[str] = set()
@@ -118,7 +116,28 @@ def get_linked_only_input_names(version_ids: list) -> set[str]:
             hidden.add(port.display_name)
         else:
             shown.add(port.display_name)
+    return hidden, shown
+
+
+def get_linked_only_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that may not be shown.
+
+    These are names exposed only by ports that mirror a graph their node's
+    graph may not use (see ``port_reference_unusable``). A name that a usable
+    port also exposes is not included.
+    """
+    hidden, shown = _exposed_input_names(version_ids)
     return hidden - shown
+
+
+def get_usable_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that a usable port
+    exposes, i.e. one that mirrors no graph its node's graph may not use.
+    """
+    _, shown = _exposed_input_names(version_ids)
+    return shown
 
 
 def get_global_variable_names_for_versions(version_ids: list) -> dict:
