@@ -35,6 +35,9 @@ import {
 
 // Design system: nav icons are Solar linear, the same set as the rest of
 // the product. Names not listed fall back to the old navbar SVGs.
+// An Epoch's own page: /simulate/environments/<env>/improvements/<epoch>.
+const EPOCH_PAGE = /\/simulate\/environments\/[^/]+\/improvements(\/|$)/;
+
 const SOLAR_NAV_ICONS = {
   ic_blog: "solar:chart-square-linear",
   ic_analytics: "solar:database-linear",
@@ -298,6 +301,8 @@ export function useNavData() {
             title: "Environment",
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
+            // An Epoch's page sits under its environment's path; Epochs owns it.
+            inactiveMatch: EPOCH_PAGE,
           },
           // Epochs run in environments, so an org restricted to Environments
           // sees them too; an org without Epoch does not.
@@ -306,6 +311,7 @@ export function useNavData() {
                 {
                   title: "Epochs",
                   path: paths.dashboard.simulate.epochs,
+                  activeMatch: EPOCH_PAGE,
                   icon: <Iconify icon="solar:magic-stick-3-linear" />,
                 },
               ]

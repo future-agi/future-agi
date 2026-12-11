@@ -538,6 +538,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config=get_default_project_version_config(),
                 )
                 self._invalidate_pii_cache(project, [project.name])
+                if serializer.validated_data.get("trace_type") == "experiment":
+                    # The collector briefly caches that a name has no Experiment
+                    # project; drop that on commit so the new one is seen at once.
+                    project_ids = [str(project.id)]
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids
+                        )
+                    )
 
                 return self._gm.success_response(
                     {

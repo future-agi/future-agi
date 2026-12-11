@@ -137,7 +137,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
         "/simulate/api/agent-fix-runs/verify-change/",
-        { source_run_id: RUN_ID, agent_version_id: V4_ID },
+        { source_run_id: RUN_ID, agent_version_id: V4_ID, notify_me: true },
       ),
     );
     expect(onClose).toHaveBeenCalled();

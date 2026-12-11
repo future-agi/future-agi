@@ -42,6 +42,7 @@ flows/dashboards/boolean-attribute-widget.spec.ts	factory ingestion=request	1	co
 flows/dashboards/catalog-source-parity.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/conversation-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/derived-metric.spec.ts	factory req=request	1	collector
+flows/dashboards/eval-metric-latest-per-trace.spec.ts	factory req=request	1	collector
 flows/dashboards/numeric-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/preset-burst-requests.spec.ts	binding requestId,request,timestamp	1	CDP Network.requestWillBeSent event data; not an API context
 flows/dashboards/preset-burst-requests.spec.ts	factory context=browser	1	browser; not an API context
@@ -255,6 +256,7 @@ lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression
 lib/key-administrator.ts	factory req=request	1	ApiClient
 lib/licensed-customer.ts	factory req=pwRequest	1	ApiClient
+lib/licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/mock-model-fixtures.ts	factory req=request	1	ApiClient
 lib/otlp-delivery.ts	send req.post url	1	reviewed first-hop expression
 lib/page-sign-in.ts	factory req=request	1	ApiClient
