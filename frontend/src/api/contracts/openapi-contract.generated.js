@@ -67712,6 +67712,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -67731,6 +67732,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -67990,7 +67992,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentFixContinue: {
-      required: ["budget_credits"],
       type: "object",
       properties: {
         budget_credits: {
@@ -67998,6 +67999,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 50000,
           minimum: 1,
+          "x-nullable": true,
+        },
+        extra_minutes: {
+          title: "Extra minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
         },
         notify_me: {
           title: "Notify me",
@@ -68055,6 +68064,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -68097,6 +68107,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         stopped_at_budget: {
           $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
@@ -68576,6 +68591,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_constraints: {
           $ref: "#/definitions/AgentEpochConstraints",
         },
+        quotas: {
+          $ref: "#/definitions/AgentFixOrgQuotas",
+        },
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
         },
@@ -68721,6 +68739,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -68977,6 +68996,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -127686,6 +127706,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "step",
         "failure_code",
         "retryable",
+        "continuable",
         "limited_validation",
         "pull_request_url",
       ],
@@ -127725,6 +127746,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         retryable: {
           title: "Retryable",
+          type: "boolean",
+        },
+        continuable: {
+          title: "Continuable",
           type: "boolean",
         },
         limited_validation: {
@@ -128158,6 +128183,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Rerun with candidate",
           type: "integer",
           minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixOrgQuotas: {
+      description:
+        "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+      required: [
+        "running",
+        "max_running",
+        "queued",
+        "max_queued",
+        "monthly_runs_used",
+        "monthly_runs_limit",
+        "monthly_spend_credits",
+        "monthly_spend_limit_credits",
+        "remaining_spend_credits",
+      ],
+      type: "object",
+      properties: {
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        max_running: {
+          title: "Max running",
+          type: "integer",
+        },
+        queued: {
+          title: "Queued",
+          type: "integer",
+          minimum: 0,
+        },
+        max_queued: {
+          title: "Max queued",
+          type: "integer",
+        },
+        monthly_runs_used: {
+          title: "Monthly runs used",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_runs_limit: {
+          title: "Monthly runs limit",
+          type: "integer",
+        },
+        monthly_spend_credits: {
+          title: "Monthly spend credits",
+          type: "number",
+          minimum: 0,
+        },
+        monthly_spend_limit_credits: {
+          title: "Monthly spend limit credits",
+          type: "integer",
+        },
+        remaining_spend_credits: {
+          title: "Remaining spend credits",
+          type: "number",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,

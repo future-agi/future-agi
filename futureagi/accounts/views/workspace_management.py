@@ -265,6 +265,12 @@ class WorkspaceListAPIView(APIView):
                     id__in=user_workspace_ids, organization=organization, is_active=True
                 )
 
+            # A bound key lists only its own workspace.
+            if _is_workspace_bound_key(request):
+                if bound_key_names_other_workspace(request, None):
+                    return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+                workspaces = workspaces.filter(id=request.org_api_key.workspace_id)
+
             # Apply search filter
             if search_query:
                 workspaces = workspaces.filter(

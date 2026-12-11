@@ -29,7 +29,7 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
-import RaiseBudgetBar from "./RaiseBudgetBar";
+import ExtendEpochBar from "./ExtendEpochBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import StaleRecheckBanner from "./StaleRecheckBanner";
@@ -239,8 +239,13 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
-  // Raise budget and continue lives in RaiseBudgetBar below the ending.
-  if (fix.state === "out_of_budget" && fix.continuable) return null;
+  // Extending budget or time to continue lives in ExtendEpochBar.
+  if (
+    (fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+    fix.continuable
+  ) {
+    return null;
+  }
   const again = {
     size: "small",
     variant: "contained",
@@ -383,9 +388,8 @@ export default function FixFinishedView({
       {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
-      {fix.state === "out_of_budget" && fix.continuable && (
-        <RaiseBudgetBar fix={fix} />
-      )}
+      {(fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+        fix.continuable && <ExtendEpochBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}

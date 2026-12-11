@@ -490,10 +490,12 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token
+                # Create new access token. It keeps the refresh token's
+                # origin, so a support session stays one after a refresh.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=refresh_token_obj.auth_origin,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )

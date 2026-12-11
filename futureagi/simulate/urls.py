@@ -804,7 +804,7 @@ urlpatterns = [
         name="run-test-execute",
     ),
     path(
-        "run-tests/get-id-by-name/<str:run_test_name>/",
+        "run-tests/get-id-by-name/<path:run_test_name>/",
         RunTestNameView.as_view(),
         name="run-test-get-id-by-name",
     ),
