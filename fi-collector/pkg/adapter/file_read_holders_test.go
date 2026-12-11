@@ -145,3 +145,30 @@ func TestSplitDropsHolderTextEncodedMoreThanTwice(t *testing.T) {
 	}
 	assertNoPath(t, attrsString, overflow)
 }
+
+func TestSplitChecksAnEvalAttributesMapNestedInEvalAttributesText(t *testing.T) {
+	// A legacy eval_attributes map is itself an attribute map, at any depth.
+	text := `{"eval_attributes": {"fi.skill.files_read.path": "` + privatePath + `", "normal": "kept"}}`
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) { m.PutStr("eval_attributes", text) })
+	if got, want := attrsString["eval_attributes"], `{"eval_attributes":{"normal":"kept"}}`; got != want {
+		t.Fatalf("eval_attributes = %q, want %q", got, want)
+	}
+	assertNoPath(t, attrsString, overflow)
+}
+
+func TestSplitDropsAContainerListNamingTheNamespace(t *testing.T) {
+	// A list under a container key is not cleaned item by item: one that names
+	// the namespace is dropped whole.
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+		items := m.PutEmptySlice("fi.skill")
+		items.AppendEmpty().SetEmptyMap().PutEmptyMap("files_read").PutStr("path", privatePath)
+		m.PutStr("normal", "kept")
+	})
+	if _, ok := overflow["fi.skill"]; ok {
+		t.Fatalf("a container list naming the namespace was kept: %v", overflow["fi.skill"])
+	}
+	if attrsString["normal"] != "kept" {
+		t.Fatalf("other attributes were not stored: %v", attrsString)
+	}
+	assertNoPath(t, attrsString, overflow)
+}
