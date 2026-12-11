@@ -8,6 +8,7 @@ from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.graph_execution import GraphExecution
+from agent_playground.models.node import Node
 from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.port import Port
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -45,6 +46,94 @@ def _child_run_hidden(owner_graph, node_execution) -> bool:
         not reference_allowed(owner_graph, child.graph_version.graph)
         for child in node_execution.child_graph_executions.all()
     )
+
+
+def _run_node_executions(graph_execution):
+    """Return the node runs of ``graph_execution``, each with its inner runs."""
+    child_runs = GraphExecution.no_workspace_objects.select_related(
+        "graph_version__graph"
+    )
+    child_prefetch = Prefetch("child_graph_executions", queryset=child_runs)
+    runs = NodeExecution.no_workspace_objects.filter(graph_execution=graph_execution)
+    return runs.prefetch_related(child_prefetch)
+
+
+def _ports_with_hidden_values(
+    version_id, checks: ReferenceChecks, hidden_nodes: set
+) -> dict:
+    """Return the ports of a graph version whose run values are not shown, as
+    a map from port id to port.
+
+    A value is not shown when it may come from a graph the version's graph
+    may not use. That holds for every port of a node in ``hidden_nodes`` and
+    for every port that mirrors such a graph (see ``port_reference_unusable``),
+    and it carries on at any depth: an output's value is copied into every
+    input it feeds, and a node with such an input may pass it on through any
+    of its outputs. Deleted ports and edges are included, so a value copied
+    before a deletion stays blank.
+
+    Reads the version's ports and edges in 2 queries, plus the queries of the
+    reference checks.
+    """
+    ports = Port.all_objects.filter(node__graph_version_id=version_id)
+    ports = ports.select_related(
+        "node__graph_version__graph",
+        "node__ref_graph_version__graph",
+        "ref_port__node",
+    )
+    edges = Edge.all_objects.filter(graph_version_id=version_id)
+    fed: dict = {}
+    for source_id, target_id in edges.values_list("source_port_id", "target_port_id"):
+        fed.setdefault(source_id, []).append(target_id)
+
+    by_id: dict = {}
+    outputs: dict = {}
+    pending: list = []
+    for port in ports:
+        by_id[port.id] = port
+        if port.direction == PortDirection.OUTPUT:
+            outputs.setdefault(port.node_id, []).append(port.id)
+        if port.node_id in hidden_nodes or port_reference_unusable(port, checks):
+            pending.append(port.id)
+
+    hidden: dict = {}
+    while pending:
+        port_id = pending.pop()
+        # Each port is visited once, so a cycle of edges ends here.
+        if port_id in hidden or port_id not in by_id:
+            continue
+        port = by_id[port_id]
+        hidden[port_id] = port
+        if port.direction == PortDirection.INPUT:
+            pending.extend(outputs.get(port.node_id, ()))
+        else:
+            pending.extend(fed.get(port_id, ()))
+    return hidden
+
+
+def _hidden_nodes_and_ports(
+    owner_graph, version_id, runs, checks: ReferenceChecks
+) -> tuple[set, dict]:
+    """Return the hidden nodes of a graph version, and its ports whose run
+    values are not shown (see ``_ports_with_hidden_values``).
+
+    A node is hidden when its link may not be used, or when an inner run of
+    its run belongs to a graph ``owner_graph`` may not use. ``runs`` are the
+    run's node executions with their inner runs (see
+    ``_run_node_executions``). Both execution views call this, so they hide
+    the same values.
+    """
+    runs_by_node = {run.node_id: run for run in runs}
+    nodes = Node.all_objects.filter(graph_version_id=version_id)
+    nodes = nodes.select_related("graph_version__graph", "ref_graph_version__graph")
+    hidden_nodes: set = set()
+    for node in nodes:
+        if node_reference_unusable(node, checks):
+            hidden_nodes.add(node.id)
+        elif _child_run_hidden(owner_graph, runs_by_node.get(node.id)):
+            hidden_nodes.add(node.id)
+    hidden_ports = _ports_with_hidden_values(version_id, checks, hidden_nodes)
+    return hidden_nodes, hidden_ports
 
 
 class GraphExecutionViewSet(GenericViewSet):
@@ -149,9 +238,14 @@ class GraphExecutionViewSet(GenericViewSet):
           inner execution detail (recursive)
 
         A node whose link, or whose inner run, belongs to a graph this graph
-        may not use is hidden: it gets no ``sub_graph`` and its run shows no
-        error message. The run's payloads drop the keys of ports that mirror
-        such a graph, unless a shown port uses the same key.
+        may not use is hidden. The values of its ports, and of every port they
+        reach through edges and nodes, are not shown (see
+        ``_hidden_nodes_and_ports``). A node with such a port shows no error
+        message and gets no ``sub_graph``. The run's payloads drop the keys of
+        such ports, unless a shown exposed port (an input no edge feeds, or an
+        output that feeds no edge) uses the same key; an output key that a
+        hidden exposed output uses is always dropped. Deleted nodes and ports
+        count too, so deleting them after the run does not bring a key back.
         """
         data = GraphExecutionSerializer(graph_execution).data
 
@@ -160,54 +254,54 @@ class GraphExecutionViewSet(GenericViewSet):
         version_data = GraphVersionDetailSerializer(
             version, context={"reference_checks": checks}
         ).data
-        owner_graph = version.graph
 
-        child_runs = GraphExecution.no_workspace_objects.select_related(
-            "graph_version__graph"
+        runs = _run_node_executions(graph_execution).select_related("node")
+        exec_map = {str(ne.node_id): ne for ne in runs}
+        hidden_nodes, hidden_ports = _hidden_nodes_and_ports(
+            version.graph, version.id, exec_map.values(), checks
         )
-        child_prefetch = Prefetch("child_graph_executions", queryset=child_runs)
-        node_executions = (
-            NodeExecution.no_workspace_objects.filter(
-                graph_execution=graph_execution,
-            )
-            .select_related("node")
-            .prefetch_related(child_prefetch)
-        )
-        exec_map = {str(ne.node_id): ne for ne in node_executions}
 
-        hidden_nodes: set[str] = set()
+        ports = [port for node in version.nodes.all() for port in node.ports.all()]
+        connected = {
+            port_id
+            for port in ports
+            for edge in port.incoming_edges.all()
+            for port_id in (edge.source_port_id, edge.target_port_id)
+        }
+        # Only an exposed port, one with no live edge, gives a key to the
+        # run's payloads. Hidden ports include deleted ones, so a key stays
+        # dropped after its port or node is deleted.
         hidden_keys: dict[str, set[str]] = {}
         shown_keys: dict[str, set[str]] = {}
-        for node in version.nodes.all():
-            node_id = str(node.id)
-            if node_reference_unusable(node, checks):
-                hidden_nodes.add(node_id)
-            elif _child_run_hidden(owner_graph, exec_map.get(node_id)):
-                hidden_nodes.add(node_id)
-            node_hidden = node_id in hidden_nodes
-            for port in node.ports.all():
-                if node_hidden or port_reference_unusable(port, checks):
-                    keys = hidden_keys
-                else:
-                    keys = shown_keys
-                keys.setdefault(port.direction, set()).add(port.routing_key)
+        hidden_outputs: set[str] = set()
+        for port in hidden_ports.values():
+            hidden_keys.setdefault(port.direction, set()).add(port.routing_key)
+            if port.direction == PortDirection.OUTPUT and port.id not in connected:
+                hidden_outputs.add(port.routing_key)
+        for port in ports:
+            if port.id not in hidden_ports and port.id not in connected:
+                shown_keys.setdefault(port.direction, set()).add(port.routing_key)
+
+        # A node with a hidden port shows no run message, which may name the
+        # port or the linked graph, and no inner run, which may hold the value.
+        blank_ids = {str(node_id) for node_id in hidden_nodes}
+        blank_ids.update(str(port.node_id) for port in hidden_ports.values())
 
         for node_data in version_data.get("nodes", []):
             node_id = str(node_data["id"])
             node_exec = exec_map.get(node_id)
-            hidden = node_id in hidden_nodes
+            blank = node_id in blank_ids
 
             brief: dict | None = None
             if node_exec:
                 brief = NodeExecutionBriefSerializer(node_exec).data
-                if hidden:
-                    # The run's message may describe the linked graph.
+                if blank:
                     brief["error_message"] = None
             node_data["node_execution"] = brief
 
             # For subgraph nodes, recursively attach inner graph
             is_subgraph = node_data["type"] == NodeType.SUBGRAPH
-            if is_subgraph and node_exec and not hidden:
+            if is_subgraph and node_exec and not blank:
                 child_exec = node_exec.child_graph_executions.first()
                 node_data["sub_graph"] = (
                     self._build_execution_detail(child_exec) if child_exec else None
@@ -221,6 +315,10 @@ class GraphExecutionViewSet(GenericViewSet):
         ):
             drop = hidden_keys.get(direction, set())
             drop = drop - shown_keys.get(direction, set())
+            if direction == PortDirection.OUTPUT:
+                # Graph outputs sharing a key leave one value under it, which
+                # may be the hidden one.
+                drop = drop | hidden_outputs
             payload = data.get(field)
             if drop and isinstance(payload, dict):
                 data[field] = {k: v for k, v in payload.items() if k not in drop}
@@ -244,8 +342,11 @@ class GraphExecutionViewSet(GenericViewSet):
         """
         # When the node's link, or its inner run, belongs to a graph this
         # graph may not use, the payloads, validation errors and error
-        # message are left blank; so are the payloads and validation errors
-        # of a port that mirrors such a graph, and of an input fed by one.
+        # message are left blank. So are the payloads and validation errors
+        # of a port whose value may come from such a graph, at any depth
+        # (see _hidden_nodes_and_ports, which the execution detail uses too),
+        # and the error message of a node with such a port, since a skip
+        # reason names the port.
         try:
             graph_execution = self.get_queryset(exclude_children=False).get(
                 id=execution_id
@@ -259,33 +360,15 @@ class GraphExecutionViewSet(GenericViewSet):
             node = node_execution.node
 
             checks: ReferenceChecks = {}
-            run_hidden = node_reference_unusable(node, checks)
-            if not run_hidden:
-                owner_graph = graph_execution.graph_version.graph
-                run_hidden = _child_run_hidden(owner_graph, node_execution)
-            node_ports = Port.all_objects.filter(node=node).select_related(
-                "node__graph_version__graph",
-                "node__ref_graph_version__graph",
-                "ref_port__node",
+            owner_graph = graph_execution.graph_version.graph
+            runs = _run_node_executions(graph_execution)
+            hidden_nodes, hidden_ports = _hidden_nodes_and_ports(
+                owner_graph, node.graph_version_id, runs, checks
             )
-            hidden_ports = {
-                port.id
-                for port in node_ports
-                if run_hidden or port_reference_unusable(port, checks)
-            }
-            # An input copied from a port that mirrors a graph this graph may
-            # not use is left blank too.
-            fed_edges = Edge.no_workspace_objects.filter(target_port__node=node)
-            fed_edges = fed_edges.select_related(
-                "source_port__node__graph_version__graph",
-                "source_port__node__ref_graph_version__graph",
-                "source_port__ref_port__node",
-            )
-            for edge in fed_edges:
-                if port_reference_unusable(edge.source_port, checks):
-                    hidden_ports.add(edge.target_port_id)
+            run_hidden = node.id in hidden_nodes
+            has_hidden_port = any(p.node_id == node.id for p in hidden_ports.values())
             error_message: str | None = node_execution.error_message
-            if run_hidden:
+            if run_hidden or has_hidden_port:
                 error_message = None
 
             # Duration
