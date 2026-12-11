@@ -7,9 +7,12 @@ import pytest
 from ee.falcon_ai import tool_scope
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tests import test_mcp_workspace_scope as fixtures
+from ee.falcon_ai.tests._test_compat import (
+    set_workspace_context_compat as set_workspace_context,
+)
 from ee.falcon_ai.tests.test_mcp_workspace_scope import SCHEMA, grant
 from ee.falcon_ai.tests.test_wsl_merge_nested_mcp import call, orchestrator
-from tfc.middleware.workspace_context import set_workspace_context, workspace_context
+from tfc.middleware.workspace_context import workspace_context
 
 scope_state = fixtures.scope_state
 connector = fixtures.connector

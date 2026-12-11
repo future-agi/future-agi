@@ -266,6 +266,20 @@ def _name_conflict(name):
     )
 
 
+def _release_deleted_name(workspace_id, name):
+    """Rename deleted connectors that still hold ``name`` in the workspace.
+
+    A deleted connector keeps its row, and the (workspace, name) unique
+    constraint still counts it. Renaming it lets a new or renamed connector
+    take the name without reviving the old row's credentials or tools.
+    """
+    for old in MCPConnector.all_objects.filter(
+        workspace_id=workspace_id, name=name, deleted=True
+    ):
+        old.name = f"{old.id}:{old.name}"[:100]
+        old.save(update_fields=["name", "updated_at"])
+
+
 class MCPConnectorListView(FalconCredentialAPIView):
     """List and create MCP connectors."""
 
@@ -325,6 +339,8 @@ class MCPConnectorListView(FalconCredentialAPIView):
         # Check for name uniqueness within workspace
         if MCPConnector.objects.filter(workspace=workspace, name=data["name"]).exists():
             return _name_conflict(data["name"])
+
+        _release_deleted_name(workspace.id, data["name"])
 
         # A credential header name the address check drops is refused.
         if is_stripped_endpoint_header(data.get("auth_header_name", "Authorization")):
@@ -408,6 +424,7 @@ class MCPConnectorDetailView(FalconCredentialAPIView):
             ).exists()
             if taken:
                 return _name_conflict(new_name)
+            _release_deleted_name(connector.workspace_id, new_name)
 
         # A new credential header name the address check drops is refused.
         header_name = request.validated_data.get("auth_header_name")

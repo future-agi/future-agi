@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import time
 from typing import Any
@@ -9,10 +10,10 @@ import structlog
 from django.conf import settings
 from django.utils import timezone
 
+from agentcc.services.credential_manager import decrypt_token  # noqa: F401
+from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
-    guarded_async_httpx_client,
-    guarded_httpx_client,
     model_endpoint_policy,
 )
 from ee.falcon_ai.credentials import (
@@ -193,6 +194,23 @@ class MCPConnectorProxy:
                 unique.append(u)
         return unique
 
+    def _parse_body(self, content_type: str, body: bytes, request_id=None):
+        """Parse a bounded MCP response body (JSON or SSE-wrapped JSON-RPC)."""
+        if "text/event-stream" in content_type:
+            text = body.decode("utf-8", errors="replace")
+            for line in text.splitlines():
+                if line.startswith("data: "):
+                    try:
+                        data = json.loads(line[6:])
+                    except json.JSONDecodeError:
+                        continue
+                    if request_id is None:
+                        return data
+                    if isinstance(data, dict) and data.get("id") == request_id:
+                        return data
+            raise NotAConnectorAnswer("no answer to the request in the event stream")
+        return json.loads(body.decode("utf-8"))
+
     def _parse_response(self, response, request_id):
         """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC.
 
@@ -216,37 +234,44 @@ class MCPConnectorProxy:
     def _post_jsonrpc(self, url, payload, headers, timeout=None):
         """POST a JSON-RPC request and return the parsed response.
 
-        Raises on HTTP errors, non-JSON responses and answers that are not a
+        Raises on HTTP errors, non-JSON responses, compressed/oversized bodies
+        (past ``outbound.MAX_RESPONSE_BYTES``), and answers that are not a
         JSON-RPC 2.0 answer to this request.
         """
         timeout = timeout or self.TIMEOUT
         self._check_background()
         check_connector_call_address(url)
-        with guarded_httpx_client(timeout=self._background_timeout(timeout)) as client:
-            response = client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        req_headers = {"Accept-Encoding": "identity", **(headers or {})}
+        with outbound.client(self._background_timeout(timeout)) as client:
+            with client.stream(
+                "POST", url, json=payload, headers=req_headers
+            ) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = outbound.read_body(response)
         request_id = payload.get("id")
-        answer = self._parse_response(response, request_id)
+        answer = self._parse_body(content_type, body, request_id)
         return _connector_answer(answer, request_id)
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
-        """Async version of _post_jsonrpc."""
+        """Async version of _post_jsonrpc with bounded body reading."""
         timeout = timeout or self.TIMEOUT
         check_connector_call_address(url)
-        async with guarded_async_httpx_client(
-            timeout=self._background_timeout(timeout)
-        ) as client:
+        req_headers = {"Accept-Encoding": "identity", **(headers or {})}
+        async with outbound.async_client(self._background_timeout(timeout)) as client:
             await self._check_background_async()
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 url,
                 json=payload,
-                headers=headers,
-                timeout=self._background_timeout(timeout),
-            )
-            response.raise_for_status()
-            request_id = payload.get("id")
-            answer = self._parse_response(response, request_id)
-            return _connector_answer(answer, request_id)
+                headers=req_headers,
+            ) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = await outbound.aread_body(response)
+        request_id = payload.get("id")
+        answer = self._parse_body(content_type, body, request_id)
+        return _connector_answer(answer, request_id)
 
     def _initialize_session(self, url, headers, timeout=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
@@ -267,7 +292,7 @@ class MCPConnectorProxy:
         }
         self._check_background()
         check_connector_call_address(url)
-        with guarded_httpx_client(timeout=self._background_timeout(timeout)) as client:
+        with outbound.client(self._background_timeout(timeout)) as client:
             response = client.post(url, json=init_payload, headers=headers)
         response.raise_for_status()
         session_id = response.headers.get("mcp-session-id")
@@ -281,7 +306,7 @@ class MCPConnectorProxy:
         if session_id:
             notif_headers["Mcp-Session-Id"] = session_id
         self._check_background()
-        with guarded_httpx_client(timeout=self._background_timeout(timeout)) as client:
+        with outbound.client(self._background_timeout(timeout)) as client:
             client.post(url, json=notif_payload, headers=notif_headers)
 
         return session_id
@@ -300,15 +325,12 @@ class MCPConnectorProxy:
             },
         }
         check_connector_call_address(url)
-        async with guarded_async_httpx_client(
-            timeout=self._background_timeout(timeout)
-        ) as client:
+        async with outbound.async_client(self._background_timeout(timeout)) as client:
             await self._check_background_async()
             response = await client.post(
                 url,
                 json=init_payload,
                 headers=headers,
-                timeout=self._background_timeout(timeout),
             )
             response.raise_for_status()
             session_id = response.headers.get("mcp-session-id")
@@ -325,31 +347,72 @@ class MCPConnectorProxy:
                 url,
                 json=notif_payload,
                 headers=notif_headers,
-                timeout=self._background_timeout(timeout),
             )
 
             return session_id
 
+    @staticmethod
+    def _credential_fingerprint(connector):
+        """SHA-256 over the connector's auth settings as stored.
+
+        Changes whenever the auth type, header name, header value or OAuth
+        access token changes, so a session opened with one credential is not
+        reused with another.
+        """
+        parts = [
+            getattr(connector, field, "") or ""
+            for field in (
+                "auth_type",
+                "auth_header_name",
+                "auth_header_value",
+                "oauth_access_token",
+            )
+        ]
+        material = "\x00".join(str(part) for part in parts)
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _session_cache_key(connector):
+        """Cache key for a connector's session: id, URL, and credential fingerprint."""
+        connector_id = getattr(connector, "id", None)
+        if connector_id is None:
+            connector_id = getattr(connector, "pk", None)
+        if connector_id is None:
+            return None
+        return (
+            str(connector_id),
+            connector.server_url,
+            MCPConnectorProxy._credential_fingerprint(connector),
+        )
+
     def _session_key(self, connector):
-        """A session belongs to one connector at one address."""
-        return (connector.pk, connector.server_url)
+        """A session belongs to one connector at one address with one credential."""
+        return self._session_cache_key(connector)
 
     def _get_cached_session(self, connector):
         """Get cached session for a connector, if any."""
-        cache_key = self._session_key(connector)
+        cache_key = self._session_cache_key(connector)
+        if cache_key is None:
+            return None, None
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
         return None, None
 
     def _cache_session(self, connector, session_id, url):
-        """Cache a successful session for reuse."""
-        if session_id:
-            self._session_cache[self._session_key(connector)] = (session_id, url)
+        """Cache a successful session for reuse and drop stale credential entries."""
+        cache_key = self._session_cache_key(connector)
+        if session_id and cache_key is not None:
+            for key in list(self._session_cache):
+                if key[0] == cache_key[0] and key != cache_key:
+                    self._session_cache.pop(key, None)
+            self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
         """Clear cached session (e.g. on expiry)."""
-        self._session_cache.pop(self._session_key(connector), None)
+        cache_key = self._session_cache_key(connector)
+        if cache_key is not None:
+            self._session_cache.pop(cache_key, None)
 
     def _post_with_fallback(
         self, connector, payload, headers, timeout=None, needs=None

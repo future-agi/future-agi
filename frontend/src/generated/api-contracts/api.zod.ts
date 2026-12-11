@@ -12029,7 +12029,7 @@ export const FalconAiMcpConnectorsReadResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsReadResponseResultOauthClientIdMax)
       .optional(),
-    has_oauth_client_secret: zod.string().optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12106,7 +12106,7 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsPartialUpdateResponseResultOauthClientIdMax)
       .optional(),
-    has_oauth_client_secret: zod.string().optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12174,7 +12174,7 @@ export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
           falconAiMcpConnectorsAuthenticateCreateResponseResultOauthClientIdMax,
         )
         .optional(),
-      has_oauth_client_secret: zod.string().optional(),
+      has_oauth_client_secret: zod.boolean().optional(),
       is_active: zod.boolean().optional(),
       is_verified: zod.boolean().optional(),
       discovered_tools: zod.object({}).passthrough().optional(),
@@ -12232,7 +12232,7 @@ export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsDiscoverCreateResponseResultOauthClientIdMax)
       .optional(),
-    has_oauth_client_secret: zod.string().optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12334,7 +12334,7 @@ export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
         falconAiMcpConnectorsToolsPartialUpdateResponseResultOauthClientIdMax,
       )
       .optional(),
-    has_oauth_client_secret: zod.string().optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),

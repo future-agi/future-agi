@@ -174,20 +174,18 @@ def _is_hosted() -> bool:
     try:
         from django.conf import settings
 
-        env_type = getattr(settings, "ENV_TYPE", None)
+        cloud_deployment = getattr(settings, "CLOUD_DEPLOYMENT", None)
     except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
-        env_type = None
-    if env_type is None:
-        env_type = os.environ.get("ENV_TYPE", "")
-    if str(env_type).strip().lower() in {
-        "prod",
-        "production",
-        "staging",
-        "stage",
-        "hosted",
-        "cloud",
-    }:
-        return True
+        cloud_deployment = None
+    if cloud_deployment is None:
+        cloud_deployment = os.environ.get("CLOUD_DEPLOYMENT")
+    try:
+        from tfc.ee_loader import is_cloud_env
+
+        if is_cloud_env(cloud_deployment):
+            return True
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+        pass
     try:
         mod = importlib.import_module("tfc.views.deployment_mode")
         fn = getattr(mod, "is_hosted_deployment", None)
@@ -198,13 +196,28 @@ def _is_hosted() -> bool:
     return False
 
 
+def _private_connectors_allowed() -> bool:
+    try:
+        from django.conf import settings
+
+        setting = getattr(settings, "FALCON_MCP_ALLOW_PRIVATE_URLS", None)
+    except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+        setting = None
+    if setting is not None:
+        return bool(setting)
+    raw = os.environ.get("FALCON_MCP_ALLOW_PRIVATE_URLS", "")
+    return raw.strip().lower() in _TRUTHY
+
+
 def _fallback_model_endpoint_policy() -> Any:
     if _is_hosted():
         return EndpointPolicy.PUBLIC_ONLY
     raw = os.environ.get(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "")
     if raw.strip().lower() in _TRUTHY:
         return EndpointPolicy.PUBLIC_ONLY
-    return EndpointPolicy.PRIVATE_ALLOWED
+    if _private_connectors_allowed():
+        return EndpointPolicy.PRIVATE_ALLOWED
+    return EndpointPolicy.PUBLIC_ONLY
 
 
 def model_endpoint_policy() -> Any:

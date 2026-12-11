@@ -100,18 +100,46 @@ def _stored_state(value):
     return CIPHERTEXT
 
 
+def _is_ephemeral_key() -> bool:
+    import os
+
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    return (
+        env_type == "local"
+        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    )
+
+
 def encrypt_connector_credentials(apps, schema_editor):
     try:
-        # Frozen migration-local preflight: run even on an empty table, before
-        # selecting or rewriting anything. Runtime has the same Falcon policy.
-        if getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False):
-            raise ValueError
-        CredentialManager._get_fernet()
         connector_model = apps.get_model("falcon_ai", "MCPConnector")
         alias = schema_editor.connection.alias
         # Historical base manager is unfiltered, including deleted rows. The
         # migration's connection is authoritative, never a read-router replica.
         rows = connector_model._base_manager.using(alias)
+        # Skip the key requirement when there are no stored credentials to convert,
+        # so keyless EE installations that have never configured connectors can migrate.
+        has_credentials = rows.exclude(
+            oauth_access_token="",
+            oauth_refresh_token="",
+            oauth_client_secret="",
+            auth_header_value="",
+        ).exists()
+        if not has_credentials:
+            return
+        # Frozen migration-local preflight before selecting or rewriting any row.
+        if _is_ephemeral_key():
+            raise ValueError
+        CredentialManager._get_fernet()
         kept = 0
         with transaction.atomic(using=alias):
             for connector in (

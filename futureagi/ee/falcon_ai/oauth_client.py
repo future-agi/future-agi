@@ -16,7 +16,6 @@ from urllib.parse import urlencode, urlsplit
 import structlog
 from django.utils import timezone
 
-from ee.falcon_ai._ssrf_compat import guarded_httpx_client
 from ee.falcon_ai.credentials import (
     FalconCredentialError,
     decrypt_falcon_token,
@@ -111,6 +110,27 @@ def _decode_token(value: str) -> str:
     return decrypt_falcon_token(value)
 
 
+def _read_bounded_json(response):
+    """Read an uncompressed HTTP response body up to outbound.MAX_RESPONSE_BYTES and parse JSON."""
+    import json
+
+    from ee.falcon_ai import outbound
+
+    body = outbound.read_body(response)
+    return json.loads(body.decode("utf-8"))
+
+
+def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
+    """Execute a guarded streaming HTTP request with bounded body reading."""
+    from ee.falcon_ai import outbound
+
+    req_headers = {"Accept-Encoding": "identity", **(headers or {})}
+    with outbound.client(HTTP_TIMEOUT) as client:
+        with client.stream(method, url, headers=req_headers, **kwargs) as response:
+            response.raise_for_status()
+            return _read_bounded_json(response)
+
+
 def discover_oauth_metadata(server_url: str) -> dict:
     """Fetch OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
@@ -134,18 +154,17 @@ def discover_oauth_metadata(server_url: str) -> dict:
 
     for path in well_known_paths:
         url = origin + path
+        metadata = None
         try:
+            from ee.falcon_ai import outbound
+
             check_connector_call_address(url)
-            with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-                response = client.get(url)
-            if response.status_code == 200:
-                metadata = response.json()
-                logger.info(
-                    "oauth_metadata_discovered",
-                    url=url,
-                    issuer=metadata.get("issuer"),
-                )
-                return metadata
+            with outbound.client(HTTP_TIMEOUT) as client:
+                with client.stream(
+                    "GET", url, headers={"Accept-Encoding": "identity"}
+                ) as response:
+                    if response.status_code == 200:
+                        metadata = _read_bounded_json(response)
         except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.debug("oauth_metadata_attempt_failed")
             continue
@@ -189,10 +208,9 @@ def register_client(metadata: dict, redirect_uri: str) -> dict:
     }
 
     check_connector_call_address(registration_endpoint)
-    with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-        response = client.post(registration_endpoint, json=registration_payload)
-    response.raise_for_status()
-    result = response.json()
+    result = _bounded_request_json(
+        "POST", registration_endpoint, json=registration_payload
+    )
 
     logger.info(
         "oauth_client_registered",
@@ -356,9 +374,9 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
 def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     """Exchange without a row lock; discard responses to superseded attempts."""
     metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
+    if not metadata or not metadata.get("token_endpoint"):
         raise RuntimeError("No token_endpoint in OAuth metadata")
+    token_endpoint = _endpoint(metadata, "token_endpoint")
 
     payload = {
         "grant_type": "authorization_code",
@@ -374,14 +392,12 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
         payload["client_secret"] = client_secret
 
     check_connector_call_address(token_endpoint)
-    with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-        response = client.post(
-            token_endpoint,
-            data=payload,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-    response.raise_for_status()
-    token_data = response.json()
+    token_data = _bounded_request_json(
+        "POST",
+        token_endpoint,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
     # A sign-in needs an answer that carries an access token.
     if not isinstance(token_data, dict) or not token_data.get("access_token"):
         raise RuntimeError("The token answer carries no access token")
@@ -437,9 +453,9 @@ def refresh_access_token(connector) -> dict:
 def _refresh_access_token(connector) -> dict:
     """No retries after a conflict: a provider may have consumed the old token."""
     metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
+    if not metadata or not metadata.get("token_endpoint"):
         raise RuntimeError("No token_endpoint in OAuth metadata")
+    token_endpoint = _endpoint(metadata, "token_endpoint")
 
     refresh_token = _decode_token(connector.oauth_refresh_token)
     if not refresh_token:
@@ -456,14 +472,12 @@ def _refresh_access_token(connector) -> dict:
         payload["client_secret"] = client_secret
 
     check_connector_call_address(token_endpoint)
-    with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-        response = client.post(
-            token_endpoint,
-            data=payload,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-    response.raise_for_status()
-    token_data = response.json()
+    token_data = _bounded_request_json(
+        "POST",
+        token_endpoint,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
 
     # Update stored tokens
     connector.oauth_access_token = _encode_token(token_data.get("access_token", ""))

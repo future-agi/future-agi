@@ -5838,7 +5838,7 @@ export interface MCPConnectorDetailApi {
   auth_header_name?: string;
   /** @maxLength 500 */
   oauth_client_id?: string;
-  readonly has_oauth_client_secret?: string;
+  readonly has_oauth_client_secret?: boolean;
   is_active?: boolean;
   is_verified?: boolean;
   discovered_tools?: MCPConnectorDetailApiDiscoveredTools;

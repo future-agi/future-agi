@@ -1,5 +1,7 @@
 """Falcon-only credential boundary; shared legacy readers remain unchanged."""
 
+import os
+
 from django.conf import settings
 
 from agentcc.services.credential_manager import (
@@ -16,10 +18,33 @@ class FalconCredentialError(RuntimeError):
     """A connector credential cannot be safely stored or read."""
 
 
+def is_ephemeral_encryption_key() -> bool:
+    """Detect whether the active encryption key is an ephemeral per-process key.
+
+    Checks both the explicit ``INTEGRATION_ENCRYPTION_KEY_EPHEMERAL`` flag and
+    the dev local fallback where ``settings.py`` generates a throwaway key when
+    ``ENV_TYPE=local`` and ``INTEGRATION_ENCRYPTION_KEY`` is unset in the env.
+    """
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    return (
+        env_type == "local"
+        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    )
+
+
 def require_persistent_key():
     """Validate Falcon's key policy without changing shared helper semantics."""
     try:
-        if getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False):
+        if is_ephemeral_encryption_key():
             raise ValueError
         # Constructing Fernet validates missing/malformed configured keys. Never
         # include the shared helper's exception text or the key in our error.

@@ -2,6 +2,7 @@ import uuid
 
 import structlog
 from django.db import models
+from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
 
@@ -361,6 +362,76 @@ class MCPConnector(BaseModel):
         from ee.falcon_ai.disconnect import disconnect_mcp
 
         return disconnect_mcp(self)
+
+    @staticmethod
+    def credentials_follow_url(old, new) -> bool:
+        """Whether moving from ``old`` to ``new`` drops the stored credentials.
+
+        ``old`` and ``new`` are ``(server_url, transport)`` pairs. Any change to
+        either counts, a change of path alone included: credentials are bound
+        to the exact configured URL.
+        """
+        return tuple(old) != tuple(new)
+
+    def clear_credentials(self, *, keep_header_value: bool = False) -> list[str]:
+        """Forget the credentials that belong to the current server.
+
+        Nothing is saved; returns the cleared field names for ``update_fields``.
+        """
+        self.oauth_access_token = ""
+        self.oauth_refresh_token = ""
+        self.oauth_token_expires_at = None
+        self.oauth_code_verifier = ""
+        self.oauth_state = ""
+        self.oauth_client_id = ""
+        self.oauth_client_secret = ""
+        self.oauth_server_metadata = {}
+        cleared = [
+            "oauth_access_token",
+            "oauth_refresh_token",
+            "oauth_token_expires_at",
+            "oauth_code_verifier",
+            "oauth_state",
+            "oauth_client_id",
+            "oauth_client_secret",
+            "oauth_server_metadata",
+        ]
+        if not keep_header_value:
+            self.auth_header_value = ""
+            cleared.append("auth_header_value")
+        return cleared
+
+    def reset_verification(self) -> list[str]:
+        """Forget what was learned from the current server.
+
+        Nothing is saved; returns the reset field names for ``update_fields``.
+        """
+        self.is_verified = False
+        self.discovered_tools = []
+        self.enabled_tool_names = []
+        self.last_discovery_at = None
+        return [
+            "is_verified",
+            "discovered_tools",
+            "enabled_tool_names",
+            "last_discovery_at",
+        ]
+
+    def save_if_target_unchanged(self, loaded_target, fields, expected=None) -> bool:
+        """Save ``fields`` only while the row still points at ``loaded_target``."""
+        server_url, transport = loaded_target
+        now = timezone.now()
+        values = {field: getattr(self, field) for field in fields}
+        values["updated_at"] = now
+        written = MCPConnector.no_workspace_objects.filter(
+            pk=self.pk, server_url=server_url, transport=transport, **(expected or {})
+        ).update(**values)
+        if written:
+            self.updated_at = now
+            return True
+        logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
+        self.clear_credentials()
+        return False
 
 
 class FalconFile(models.Model):

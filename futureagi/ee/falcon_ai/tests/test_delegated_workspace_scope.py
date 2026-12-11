@@ -9,8 +9,11 @@ from ai_tools.base import ToolContext
 from ee.agenthub.cluster_rca.falcon_bridge import run_cluster_rca
 from ee.falcon_ai.tests import test_mcp_workspace_scope as external_scope
 from ee.falcon_ai.tests import test_workspace_scope as native_scope
+from ee.falcon_ai.tests._test_compat import (
+    set_workspace_context_compat as set_workspace_context,
+)
 from ee.falcon_ai.tests.test_mcp_workspace_scope import SCHEMA, grant
-from tfc.middleware.workspace_context import set_workspace_context, workspace_context
+from tfc.middleware.workspace_context import workspace_context
 
 scope_state = native_scope.scope_state
 connector = external_scope.connector

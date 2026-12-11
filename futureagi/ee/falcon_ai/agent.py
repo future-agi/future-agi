@@ -256,6 +256,7 @@ class AgentLoop:
         )
         if (
             background_guard is None
+            and tools_override is None
             and skill is not None
             and getattr(skill, "slug", None) == "cluster-rca"
             and _is_first_turn
@@ -610,9 +611,20 @@ class AgentLoop:
                     args = {}
 
                 if tools_override is not None:
-                    # Strictly enforce tools_override: never fall back to global
-                    # tool_registry or deferred _all_tools when restricted.
+                    # With an override, both active and deferred tools come from
+                    # the caller's allowlist (never the global tool_registry).
                     tool = next((t for t in self.tools if t.name == tool_name), None)
+                    if (
+                        background_guard is None
+                        and not tool
+                        and hasattr(self, "_all_tools")
+                    ):
+                        tool = next(
+                            (t for t in self._all_tools if t.name == tool_name), None
+                        )
+                        if tool:
+                            self.tools.append(tool)
+                            self._cached_openai_tools = None
                 else:
                     tool = tool_registry.get(tool_name)
                     # Fall back to agent's own tool list (for MCP tools not in registry)
@@ -715,6 +727,12 @@ class AgentLoop:
                         result.content if result else "No result",
                         result.is_error if result else True,
                     )
+                elif tools_override is not None:
+                    name = exec_info["tool_name"]
+                    refusal = ToolResult.permission_denied(
+                        f"Tool '{name}' is not enabled for this run."
+                    )
+                    return refusal.content, refusal.is_error
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])

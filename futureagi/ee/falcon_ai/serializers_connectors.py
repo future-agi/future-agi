@@ -1,3 +1,4 @@
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from ee.falcon_ai.models import MCPConnector
@@ -52,7 +53,8 @@ class MCPConnectorDetailSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def get_has_oauth_client_secret(self, obj):
+    @swagger_serializer_method(serializer_or_field=serializers.BooleanField)
+    def get_has_oauth_client_secret(self, obj) -> bool:
         return bool(obj.oauth_client_secret)
 
 

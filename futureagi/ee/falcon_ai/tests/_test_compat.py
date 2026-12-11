@@ -48,6 +48,19 @@ PROXY_ENV_NAMES = (
 )
 
 
+def set_workspace_context_compat(**kwargs):
+    """Call ``tfc.middleware.workspace_context.set_workspace_context`` across dev and release signatures."""
+    import inspect
+
+    fn = _wc.set_workspace_context
+    params = inspect.signature(fn).parameters
+    if "require_workspace" in kwargs and "require_workspace" not in params:
+        req = kwargs.pop("require_workspace")
+        if "no_workspace_access" in params:
+            kwargs["no_workspace_access"] = req
+    return fn(**kwargs)
+
+
 def workspace_scope_is_empty() -> bool:
     fn = getattr(_wc, "workspace_scope_is_empty", None)
     if callable(fn):

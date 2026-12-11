@@ -100,6 +100,11 @@ def registration_operation(connector, *, match_registration=False):
     the snapshot lock across HTTP. Django's own TestCase isolation is supported.
     At persistence, save_connector compares the frozen generation again.
     """
+    from ee.falcon_ai.models import MCPConnector
+
+    if not isinstance(connector, MCPConnector):
+        yield connector
+        return
     alias = router.db_for_write(type(connector))
     if getattr(connector, "_credential_alias", alias) != alias:
         _refuse()
@@ -188,6 +193,13 @@ def save_connector(
 
 def save_registration(connector, *, update_fields):
     """Persist OAuth's prepared fields against its pre-I/O frozen snapshot."""
+    from ee.falcon_ai.models import MCPConnector
+
+    if not isinstance(connector, MCPConnector):
+        save_fn = getattr(connector, "save", None)
+        if callable(save_fn):
+            save_fn(update_fields=update_fields)
+        return True
     return save_connector(
         connector,
         {

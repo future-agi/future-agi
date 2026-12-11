@@ -154435,7 +154435,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         has_oauth_client_secret: {
           title: "Has oauth client secret",
-          type: "string",
+          type: "boolean",
           readOnly: true,
         },
         is_active: {
