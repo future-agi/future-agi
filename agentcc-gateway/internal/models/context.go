@@ -475,6 +475,41 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
+// CallerSecrets returns a detached copy of this request's provider credentials
+// recorded via AddLogSecrets. Safe on a nil receiver.
+func (rc *RequestContext) CallerSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
+// RedactForCaller applies caller-facing error redaction using both the
+// gateway's configured secrets and this request's provider credentials.
+// Safe on a nil receiver.
+func (rc *RequestContext) RedactForCaller(message string) string {
+	if rc == nil {
+		return RedactForCaller(message)
+	}
+	return RedactForCallerWithSecrets(message, rc.secretsForLog()...)
+}
+
+// RedactAPIErrorForCaller returns a copy of err with its message redacted for
+// the caller using this request's provider credentials and the gateway's
+// configured credentials. Safe on a nil receiver or nil error.
+func (rc *RequestContext) RedactAPIErrorForCaller(err *APIError) *APIError {
+	if err == nil {
+		return nil
+	}
+	redactedMsg := rc.RedactForCaller(err.Message)
+	if redactedMsg == err.Message {
+		return err
+	}
+	cp := *err
+	cp.Message = redactedMsg
+	return &cp
+}
+
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()

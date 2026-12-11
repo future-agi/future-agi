@@ -524,7 +524,7 @@ func writeAndFlush(w io.Writer, flusher http.Flusher, out []byte) {
 // answered 200, and records it, so the request is logged as the failure it was.
 func writeGenAIStreamError(w http.ResponseWriter, flusher http.Flusher, rc *models.RequestContext, apiErr *models.APIError) {
 	rc.AddError(apiErr)
-	if _, err := w.Write(genaifmt.StreamErrorEvent(apiErr)); err == nil {
+	if _, err := w.Write(genaifmt.StreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))); err == nil {
 		flusher.Flush()
 	}
 }
@@ -805,7 +805,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// Translate OpenAI chunks into Gemini SSE events.
 	// Gemini's translator uses blocking sends (cap 32); the consumer here drives
 	// the drain so backpressure is handled naturally.
-	eventCh, translatorErrCh := translator.StreamEventsFromCanonical(ctx, chunkCh)
+	eventCh, translatorErrCh := translator.StreamEventsFromCanonical(ctx, rc, chunkCh)
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "text/event-stream")

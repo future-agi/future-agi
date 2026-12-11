@@ -22,7 +22,7 @@ func drainStream(t *testing.T, chunks []models.StreamChunk) []string {
 	close(ch)
 
 	tr := translator()
-	outCh, errCh := tr.StreamEventsFromCanonical(context.Background(), ch)
+	outCh, errCh := tr.StreamEventsFromCanonical(context.Background(), nil, ch)
 
 	var events []string
 	for b := range outCh {
