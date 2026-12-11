@@ -6204,10 +6204,18 @@ class HostedHarnessProvider:
             HostedHarnessJob.State.CANCELED,
         }
         try:
+            try:
+                job_id = uuid.UUID(str(pk))
+            except (TypeError, ValueError) as exc:
+                raise HostedHarnessError(
+                    "job_not_found",
+                    "saved hosted harness job was not found",
+                    status_code=404,
+                ) from exc
             with transaction.atomic():
                 job = (
                     HostedHarnessJob.no_workspace_objects.select_for_update()
-                    .filter(id=str(pk), organization=organization, workspace=workspace)
+                    .filter(id=job_id, organization=organization, workspace=workspace)
                     .first()
                 )
                 if job is None:

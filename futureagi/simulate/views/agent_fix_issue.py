@@ -2,6 +2,8 @@
 traces to a running epoch, and each issue's newest job. The issue page and the `fi` CLI
 read the same routes."""
 
+from uuid import UUID
+
 from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -113,9 +115,13 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         return environment
 
     def _job(self, request, pk) -> AgentFixIssueJob | None:
+        try:
+            job_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         return (
             AgentFixIssueJob.no_workspace_objects.filter(
-                id=pk, environment__in=self._environments(request)
+                id=job_id, environment__in=self._environments(request)
             )
             .select_related(
                 "environment",
