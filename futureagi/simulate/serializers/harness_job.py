@@ -997,6 +997,28 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["max_duration_seconds"], execution_limit
         )
 
+    @staticmethod
+    def _reject_undersized_runtime(attrs) -> None:
+        """Refuse a runtime that cannot fit one world instead of failing at launch."""
+        from simulate.services.harness_capacity import (
+            InsufficientSandboxResourcesError,
+            configured_capacity,
+        )
+
+        try:
+            configured_capacity(attrs)
+        except InsufficientSandboxResourcesError as exc:
+            raise serializers.ValidationError(
+                {
+                    "runtime": (
+                        f"{exc}: cpu_units and memory_mb are too small to run one world"
+                    )
+                }
+            ) from exc
+        except ValueError:
+            # Other capacity problems are operator-side and surface at launch.
+            return
+
     def _apply_parallelism_belt(self, attrs, runtime):
         """Create-time W>1 admission belt (C4 §5 / §7 Channel 1, Track E).
 
@@ -1011,6 +1033,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         """
         requested = runtime.get("parallelism") or 1
         if requested <= 1:
+            self._reject_undersized_runtime(attrs)
             return
         # Lazy import keeps the serializer module import-cycle-free.
         from simulate.services.hosted_harness import (

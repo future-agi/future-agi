@@ -29,7 +29,7 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
-import RaiseBudgetBar from "./RaiseBudgetBar";
+import ExtendEpochBar from "./ExtendEpochBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import StaleRecheckBanner from "./StaleRecheckBanner";
@@ -46,6 +46,7 @@ import {
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
+  ranVariations,
   winnerOf,
 } from "./fixRunView";
 
@@ -238,8 +239,13 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
-  // Raise budget and continue lives in RaiseBudgetBar below the ending.
-  if (fix.state === "out_of_budget" && fix.continuable) return null;
+  // Extending budget or time to continue lives in ExtendEpochBar.
+  if (
+    (fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+    fix.continuable
+  ) {
+    return null;
+  }
   const again = {
     size: "small",
     variant: "contained",
@@ -275,12 +281,25 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
 
 function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
+  const showGuidance = ranVariations(fix) && Boolean(fix.failure?.message);
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
   const href = checkRunHref(fix, "variations");
-  if (!kept.length && !href) return null;
+  if (!showGuidance && !kept.length && !href) return null;
   return (
     <>
+      {showGuidance && (
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            mb: kept.length || href ? 1 : 0,
+          }}
+          data-testid="too-few-variations-guidance"
+        >
+          Add more failing scenarios to the environment or run again.
+        </Typography>
+      )}
       {kept.length > 0 && (
         <>
           <Typography component="h3" sx={{ typography: "s1", fontWeight: 500 }}>
@@ -369,9 +388,8 @@ export default function FixFinishedView({
       {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
-      {fix.state === "out_of_budget" && fix.continuable && (
-        <RaiseBudgetBar fix={fix} />
-      )}
+      {(fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+        fix.continuable && <ExtendEpochBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}

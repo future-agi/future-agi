@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix import (
     fix_lineages,
     fix_winner,
     fresh_draft_pieces,
+    is_continuable,
     is_retryable,
     launch_surfaces,
     limited_validation,
@@ -588,6 +589,7 @@ def _epoch_view(epoch: AgentFixRun) -> dict[str, Any]:
         else epoch.step or None,
         "failure_code": (epoch.failure or {}).get("code"),
         "retryable": is_retryable(epoch),
+        "continuable": is_continuable(epoch),
         "limited_validation": limited_validation(epoch),
         "pull_request_url": (winner.pull_request_url or None) if winner else None,
     }
