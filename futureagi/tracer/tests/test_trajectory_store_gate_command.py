@@ -27,7 +27,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     reset_read_state_cache,
 )
 from tracer.services.trajectory_gate import CONTRACT_KEY
-from tracer.services.trajectory_seen_contract import STORE_ID_KEY, STORE_LOCATION_KEY
+from tracer.services.trajectory_seen_contract import (
+    STORE_ID_KEY,
+    STORE_LAST_KEY,
+    STORE_LOCATION_KEY,
+)
 from tracer.tests.trajectory_ops_support import (
     FakeRedis,
     contract_field,
@@ -279,12 +283,14 @@ def test_open_with_scripted_ready_schema_sets_key(monkeypatch):
 # --------------------------------------------------------------------------- #
 def _locate(shared, store, *names, store_id="store-a", age_s=0):
     """``store`` holds ``store_id``; each of ``names`` is one collector's
-    location field on ``shared``, ``age_s`` old."""
+    location field on ``shared``, ``age_s`` old, and the last one is also
+    the last store a collector named, as the collectors write them."""
     if store_id is not None:
         store.set(STORE_ID_KEY, store_id)
     for n, name in enumerate(names):
         body = {"store": name, "written_at": int(time.time()) - age_s}
         shared.hset(STORE_LOCATION_KEY, f"collector-{n}", json.dumps(body))
+        shared.set(STORE_LAST_KEY, name)
 
 
 def test_open_with_a_separate_seen_redis_reads_the_contract_there(monkeypatch):
@@ -354,15 +360,42 @@ def test_open_refused_when_the_collectors_name_another_store(
     assert report["refusals"] == [refusal]
 
 
-def test_open_ignores_location_fields_of_stopped_collectors(monkeypatch):
+@pytest.mark.parametrize(("last", "opened"), [("store-a", True), ("store-b", False)])
+def test_open_with_stopped_collectors_compares_the_last_named_store(
+    monkeypatch, last, opened
+):
+    """Their fields are stale or removed; the last store they named stays."""
     shared, store = FakeRedis(), _redis_with_writers(("collector-0", {}))
-    _locate(shared, store, "store-b", age_s=6 * 60)
+    _locate(shared, store, last, age_s=6 * 60)
     monkeypatch.setattr(command, "open_separate_seen_redis", lambda: store)
-    report = _run(
-        monkeypatch, shared, SchemaProbe().probe, "--open", "--expect-collectors", "1"
-    )
-    assert report["status"] == "opened"
+    args = (SchemaProbe().probe, "--open", "--expect-collectors", "1")
+    if opened:
+        report = _run(monkeypatch, shared, *args)
+        assert report["status"] == "opened"
+    else:
+        report = _refused(monkeypatch, shared, *args)
+        assert report["refusals"] == ["seen_store_location_mismatch"]
+    assert report["detail"]["location_basis"] == "last"
     assert report["detail"]["fresh_location_writers"] == 0
+
+
+def test_open_closes_the_collectors_redis_when_the_store_cannot_be_opened(monkeypatch):
+    shared = FakeRedis()
+
+    def bad_url():
+        raise ValueError("unusable FI_TRAJECTORY_SEEN_REDIS_URL")
+
+    monkeypatch.setattr(command, "open_seen_redis", lambda: shared)
+    monkeypatch.setattr(command, "open_separate_seen_redis", bad_url)
+    with pytest.raises(ValueError):
+        call_command(
+            "trajectory_store_gate",
+            "--open",
+            "--expect-collectors",
+            "1",
+            stdout=io.StringIO(),
+        )
+    assert shared.closed and GATE_KEY not in shared.strings
 
 
 def test_close_never_opens_the_seen_stores_redis(monkeypatch):
@@ -397,7 +430,15 @@ def test_status_with_a_separate_seen_redis_reads_each_key_where_it_lives(monkeyp
     assert report["detail"]["gate_open"] is True
     assert writers == ["collector-0"]
     assert report["detail"]["legacy_seen_keys_present"] is False
-    assert report["detail"]["seen_store_location"] == "ok"
+    assert report["detail"]["seen_store_location"] == "verified"
+
+
+def test_status_says_unverified_when_no_collector_named_a_store(monkeypatch):
+    shared = _redis_with_writers(("collector-0", {}))
+    monkeypatch.setattr(command, "open_separate_seen_redis", lambda: None)
+    report = _run(monkeypatch, shared, SchemaProbe().probe, "--status")
+    assert report["detail"]["seen_store_location"] == "unverified"
+    assert report["detail"]["location_basis"] == "none"
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

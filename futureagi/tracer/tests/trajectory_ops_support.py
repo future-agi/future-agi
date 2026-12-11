@@ -101,6 +101,11 @@ class FakeRedis:
     def scan_iter(self, match="*", count=None):
         return iter([k for k in self._all_keys() if fnmatch.fnmatchcase(k, match)])
 
+    def time(self):
+        """Redis TIME: (seconds, microseconds). Not recorded in ``calls``."""
+        now = time.time()
+        return int(now), int((now % 1) * 1_000_000)
+
     def close(self):
         self.closed = True
 

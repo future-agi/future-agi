@@ -15,6 +15,7 @@ from django.core.management import CommandError, call_command
 from django.test import override_settings
 
 from tracer.management.commands import trajectory_seen_reset as reset_command
+from tracer.services.trajectory_gate import CONTRACT_KEY
 from tracer.services.trajectory_seen_contract import (
     BUDGET_LEDGER_KEY,
     BUDGET_WITNESS_KEY,
@@ -22,9 +23,10 @@ from tracer.services.trajectory_seen_contract import (
     EMPTY_BUDGET_WITNESS,
     EPOCH_KEY,
     STORE_ID_KEY,
+    STORE_LAST_KEY,
     STORE_LOCATION_KEY,
 )
-from tracer.tests.trajectory_ops_support import FakeRedis
+from tracer.tests.trajectory_ops_support import FakeRedis, contract_field
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Written by collectors that enforce the reuse bound; not a seen set.
@@ -81,9 +83,13 @@ def test_trajectory_seen_reset_changes_epoch_and_removes_only_traj_seen_keys(
     assert "traj:" not in out.getvalue() and epoch not in out.getvalue()
 
 
-def _collectors_name(shared, store_id):
-    body = {"store": store_id, "written_at": int(time.time())}
-    shared.hset(STORE_LOCATION_KEY, "collector-0", json.dumps(body))
+def _collectors_name(shared, store_id, *, running=True):
+    """The collectors named ``store_id``: a fresh field while they run, and
+    the last named store, which outlives their shutdown."""
+    if running:
+        body = {"store": store_id, "written_at": int(time.time())}
+        shared.hset(STORE_LOCATION_KEY, "collector-0", json.dumps(body))
+    shared.set(STORE_LAST_KEY, store_id)
 
 
 def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url, monkeypatch):
@@ -103,29 +109,31 @@ def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url, monkeypatch):
     assert not client.exists("traj:seen:own:1")
     assert client.get(EPOCH_KEY) not in (None, "old-epoch")
     assert client.get(STORE_ID_KEY) == "store-a"
-    assert shared.calls == ["hgetall"] and shared.closed
+    assert shared.calls == ["hgetall", "get"] and shared.closed
     assert "removed 1 seen-set keys" in out.getvalue()
-    assert "db=14" in out.getvalue()
+    assert "db=14 (verified)" in out.getvalue()
 
 
+@pytest.mark.parametrize("running", [True, False])
 @pytest.mark.parametrize("separate", [True, False])
 def test_reset_refuses_a_store_the_collectors_do_not_use(
-    reset_redis_url, monkeypatch, separate
+    reset_redis_url, monkeypatch, separate, running
 ):
-    """It changes nothing when the running collectors name another store:
-    their own Redis (no setting here) or another one (a setting here)."""
+    """It changes nothing when the collectors name another store: their own
+    Redis (no setting here) or another one (a setting here), whether they
+    run or are stopped, as the restore runbook has them."""
     url, client = reset_redis_url
     client.sadd("traj:seen:own:1", "h")
     client.set(EPOCH_KEY, "old-epoch")
     client.set(STORE_ID_KEY, "store-a")
     if separate:
         shared = FakeRedis()
-        _collectors_name(shared, "store-b")
+        _collectors_name(shared, "store-b", running=running)
         monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
         settings = {"FI_TRAJECTORY_SEEN_REDIS_URL": url}
     else:
         # The collectors' Redis is the one this backend would reset.
-        _collectors_name(client, "store-b")
+        _collectors_name(client, "store-b", running=running)
         settings = {
             "REDIS_URL": url,
             "FI_TRAJECTORY_SEEN_REDIS_DB": 14,
@@ -138,6 +146,29 @@ def test_reset_refuses_a_store_the_collectors_do_not_use(
         call_command("trajectory_seen_reset", stdout=io.StringIO())
     assert client.exists("traj:seen:own:1")
     assert client.get(EPOCH_KEY) == "old-epoch"
+
+
+@pytest.mark.parametrize("shared_in_use", [True, False])
+def test_reset_with_no_store_ever_named(reset_redis_url, monkeypatch, shared_in_use):
+    """Collectors of an earlier release name no store. A separate Redis is
+    then refused while the collectors' own Redis holds a live seen store
+    (here a fresh reuse contract writer); else the reset runs, unverified."""
+    url, client = reset_redis_url
+    client.sadd("traj:seen:own:1", "h")
+    shared = FakeRedis()
+    if shared_in_use:
+        shared.hset(CONTRACT_KEY, "collector-0", contract_field("collector-0"))
+    monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
+    out = io.StringIO()
+    with override_settings(FI_TRAJECTORY_SEEN_REDIS_URL=url):
+        if shared_in_use:
+            with pytest.raises(CommandError, match="seen_store_on_shared_redis"):
+                call_command("trajectory_seen_reset", stdout=out)
+        else:
+            call_command("trajectory_seen_reset", stdout=out)
+    assert bool(client.exists("traj:seen:own:1")) is shared_in_use
+    if not shared_in_use:
+        assert "(unverified: no collector named a store)" in out.getvalue()
 
 
 def _run_reset(url):

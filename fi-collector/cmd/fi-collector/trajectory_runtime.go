@@ -95,6 +95,22 @@ func seenRedisFrom(cfg trajectory.Config, getenv func(string) string) (*redis.Cl
 	return newRedisClientFrom(seenRedisEnv, addr, getenv(seenRedisEnv.password), getenv)
 }
 
+// newSeenStore builds the seen store on its own Redis (seenRdb) when it has
+// one, else on the collector's (rdb), and has it name that Redis, by its id
+// and with no address, on rdb next to the gate key, so the backend's reset
+// and gate commands refuse a seen store the collectors do not use.
+func newSeenStore(cfg trajectory.Config, rdb, seenRdb *redis.Client) *trajectory.SeenStore {
+	store := rdb
+	if seenRdb != nil {
+		store = seenRdb
+	}
+	seen := trajectory.NewSeenStoreFor(cfg, store)
+	if rdb != nil {
+		seen.PublishLocationTo(rdb)
+	}
+	return seen
+}
+
 // trajectoryOptions wires trajectory dedup only when it can run for some
 // project. With dedup off nothing is built: no seen store, no gate, no
 // metadata queries and no reads of the gate key, so the collector behaves
@@ -108,19 +124,11 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 	if !cfg.Active() {
 		return nil
 	}
-	store := rdb
 	if seenRdb != nil {
-		store = seenRdb
 		log.Info("trajectory seen store uses its own Redis (FI_TRAJECTORY_SEEN_REDIS_ADDR); the dedup gate key stays on FI_AUTH_REDIS_ADDR",
 			"event", "trajectory_seen_redis_separate")
 	}
-	seen := trajectory.NewSeenStoreFor(cfg, store)
-	if rdb != nil {
-		// Tells the backend which Redis holds the store (by its id, no
-		// address), next to the gate key, so its reset and gate commands
-		// refuse a seen store the collectors do not use.
-		seen.PublishLocationTo(rdb)
-	}
+	seen := newSeenStore(cfg, rdb, seenRdb)
 	if err := seen.CheckRedisBudgetAtStartup(ctx, log); err != nil {
 		log.Warn("trajectory Redis memory budget prevents dedup from starting",
 			"event", "trajectory_dedup_gate_closed", "reason", err.Error())

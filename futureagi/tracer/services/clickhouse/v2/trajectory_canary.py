@@ -1092,9 +1092,21 @@ def run(
     # The memory section watches the Redis the seen store fills: its own when
     # it has one. The scrape state stays on the collectors' Redis.
     store_client = None
+    store_error: Exception | None = None
     try:
-        store_client = open_separate_seen_redis()
+        try:
+            store_client = open_separate_seen_redis()
+        except ValueError as exc:
+            # An unusable FI_TRAJECTORY_SEEN_REDIS_URL marks the memory
+            # section unavailable; the rest of the report still runs.
+            store_error = exc
         memory_client = redis_client if store_client is None else store_client
+
+        def memory_info():
+            if store_error is not None:
+                raise store_error
+            return memory_client.info("memory")
+
         execute, close = open_readonly_executor()
         try:
             report, state = build_report(
@@ -1105,7 +1117,7 @@ def run(
                 cluster=configured_cluster() if cluster is None else cluster,
                 healthz_targets=targets,
                 previous_collectors=_load_state(redis_client) if keep_state else None,
-                redis_info=lambda: memory_client.info("memory"),
+                redis_info=memory_info,
                 min_pods=int(
                     getattr(settings, "FI_TRAJECTORY_COLLECTOR_MIN_PODS", 0) or 0
                 ),

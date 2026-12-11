@@ -469,6 +469,38 @@ func (h *keyCommands) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.
 	return next
 }
 
+// TestNewSeenStoreNamesItsRedisNextToTheGateKey: the store keeps its id on
+// the Redis it uses and names that id on the collector's Redis, so the
+// backend can tell which Redis to reset.
+func TestNewSeenStoreNamesItsRedisNextToTheGateKey(t *testing.T) {
+	cfg := dedupOn(t, nil)
+	for _, separate := range []bool{true, false} {
+		collector, own := miniredis.RunT(t), miniredis.RunT(t)
+		rdb := redis.NewClient(&redis.Options{Addr: collector.Addr()})
+		defer rdb.Close()
+		var seenRdb *redis.Client
+		storeMr := collector
+		if separate {
+			seenRdb = redis.NewClient(&redis.Options{Addr: own.Addr()})
+			defer seenRdb.Close()
+			storeMr = own
+		}
+		if err := newSeenStore(cfg, rdb, seenRdb).WriteLocation(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		id, err := storeMr.Get(trajectory.SeenStoreIDKey)
+		if err != nil || id == "" {
+			t.Fatalf("separate=%v: the store's Redis must hold its id: %v", separate, err)
+		}
+		if last, _ := collector.Get(trajectory.SeenStoreLastKey); last != id {
+			t.Fatalf("separate=%v: the collector's Redis must name the store id: %q, want %q", separate, last, id)
+		}
+		if separate && collector.Exists(trajectory.SeenStoreIDKey) {
+			t.Fatal("a separate store's id must not land on the collector's Redis")
+		}
+	}
+}
+
 // TestTrajectoryOptionsSeenStoreChecksItsOwnRedis: with a separate seen
 // Redis, the startup memory check reads that Redis and not the collector's,
 // and the gate still reads its key on the collector's Redis.

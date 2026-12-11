@@ -63,7 +63,10 @@ func TestWriteLocationNamesTheStoreRedisOnTheCollectorRedis(t *testing.T) {
 	if l, ok := readLocation(t, sharedMr, "pod-a"); !ok || l.Store != id {
 		t.Fatalf("location field = %+v, want store %s", l, id)
 	}
-	if sharedMr.Exists(SeenStoreIDKey) || storeMr.Exists(SeenStoreLocationKey) {
+	if last, err := sharedMr.Get(SeenStoreLastKey); err != nil || last != id || sharedMr.TTL(SeenStoreLastKey) != 0 {
+		t.Fatalf("the last named store must be %s with no TTL: %q %v", id, last, err)
+	}
+	if sharedMr.Exists(SeenStoreIDKey) || storeMr.Exists(SeenStoreLocationKey) || storeMr.Exists(SeenStoreLastKey) {
 		t.Fatal("the id belongs on the store's Redis and the location on the collector's")
 	}
 	// A second pod on the same store names the same id.
@@ -89,6 +92,31 @@ func TestWriteLocationNamesTheStoreRedisOnTheCollectorRedis(t *testing.T) {
 	}
 	if ttl := sharedMr.TTL(SeenStoreLocationKey); ttl != SeenContractTTL {
 		t.Fatalf("location key TTL = %v, want %v", ttl, SeenContractTTL)
+	}
+}
+
+// With the store's Redis unreadable, the field still goes out naming no
+// store (the backend refuses that), the last named store is kept, and the
+// error is returned.
+func TestWriteLocationNamesNoStoreWhenItsIDCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	storeMr, store := locationRedis(t)
+	sharedMr, shared := locationRedis(t)
+	pod := locationPod(store, "pod-a")
+	pod.PublishLocationTo(shared)
+	if err := pod.WriteLocation(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := storeMr.Get(SeenStoreIDKey)
+	storeMr.Close()
+	if err := pod.WriteLocation(ctx); err == nil {
+		t.Fatal("an unreadable store id must be returned as an error")
+	}
+	if l, ok := readLocation(t, sharedMr, "pod-a"); !ok || l.Store != "" {
+		t.Fatalf("the field must name no store: %+v", l)
+	}
+	if last, _ := sharedMr.Get(SeenStoreLastKey); last != id {
+		t.Fatalf("the last named store must stay %s, got %q", id, last)
 	}
 }
 
@@ -120,5 +148,10 @@ func TestSeenRunPublishesItsLocationAndRemovesItOnShutdown(t *testing.T) {
 	}
 	if _, ok := readLocation(t, sharedMr, "pod-a"); ok {
 		t.Fatal("Run must remove its location field on shutdown")
+	}
+	// The last named store outlives the shutdown, so a reset run while the
+	// collectors are down still knows which store they use.
+	if last, _ := sharedMr.Get(SeenStoreLastKey); last == "" {
+		t.Fatal("the last named store must survive the shutdown")
 	}
 }

@@ -323,7 +323,10 @@ def gate_status(
     detail["legacy_seen_keys_present"] = _legacy_keys_present(client, store)
     location, location_detail = check_seen_store_location(client, store)
     detail.update(location_detail)
-    detail["seen_store_location"] = location or "ok"
+    if not location:
+        unverified = location_detail["location_basis"] == "none"
+        location = "unverified" if unverified else "verified"
+    detail["seen_store_location"] = location
     if probe is not None:
         cluster = (cluster if cluster is not None else _probe_cluster()).strip()
         refusals, schema_detail = _schema_refusals(probe, cluster)

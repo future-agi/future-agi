@@ -25,10 +25,10 @@ Nothing here touches ClickHouse, and trajectory items are never deleted (see
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from collections.abc import Iterable
 from datetime import timedelta
+from typing import Any
 
 # Largest reuse age the collector accepts (Go: trajectory.SeenMaxReuseAge).
 MAX_REUSE_AGE_CAP = timedelta(hours=48)
@@ -55,6 +55,8 @@ EMPTY_BUDGET_WITNESS = "0"
 # its field of a hash on the collectors' own Redis (the gate key's Redis).
 STORE_ID_KEY = "traj:store:id"
 STORE_LOCATION_KEY = "traj:store:location"
+# The last store id any collector named (no TTL), kept through a shutdown.
+STORE_LAST_KEY = "traj:store:last"
 # A field older than this is a collector that stopped (Go refreshes each
 # minute: trajectory.SeenLocationRefresh).
 LOCATION_FRESHNESS = timedelta(minutes=5)
@@ -167,46 +169,60 @@ def open_separate_seen_redis():
 
 def check_seen_store_location(
     shared, store, *, now_s: float | None = None
-) -> tuple[str, dict[str, int]]:
-    """Whether ``store`` is the Redis the running collectors keep their seen
-    store on.
+) -> tuple[str, dict[str, Any]]:
+    """Whether ``store`` is the Redis the collectors keep their seen store on.
 
-    ``shared`` is the collectors' own Redis (``open_seen_redis``), where each
-    collector names its store's id in ``STORE_LOCATION_KEY``. Returns
-    ``(problem, detail)``. ``problem`` is "" when every fresh field names the
-    id ``store`` holds, or when no field is fresh (no collector runs the
-    store, so there is nothing to act against); else
-    ``seen_store_location_unreadable``, ``seen_store_location_split`` (the
-    collectors name different stores, as during a repoint) or
-    ``seen_store_location_mismatch``. ``detail`` holds counts only, never an
-    id or an address.
+    ``shared`` is the collectors' own Redis (``open_seen_redis``). There each
+    running collector names its store's id in its ``STORE_LOCATION_KEY``
+    field, stamped with that Redis's TIME (so ``now_s`` defaults to it, and
+    no clock skew moves the window), and ``STORE_LAST_KEY`` keeps the last
+    id any collector named, through a shutdown.
+
+    Returns ``(problem, detail)``; ``detail["location_basis"]`` says what
+    was compared: ``"fresh"`` (the running collectors' fields), ``"last"``
+    (no collector runs: the last store one named) or ``"none"`` (no
+    collector of this release ever named a store, so nothing could be
+    compared: unverified). ``problem`` is "" when they name the id ``store``
+    holds, or for ``"none"``; else ``seen_store_location_unreadable``,
+    ``seen_store_location_split`` (running collectors name different
+    stores, as during a repoint) or ``seen_store_location_mismatch`` (a
+    field naming no store, written when a collector could not read its
+    store's id, never matches). ``detail`` holds counts only, never an id or
+    an address.
     """
     from redis.exceptions import RedisError
 
-    now = time.time() if now_s is None else now_s
+    detail: dict[str, Any] = {"location_basis": "none", "fresh_location_writers": 0}
     try:
+        if now_s is None:
+            seconds, _micro = shared.time()
+            now_s = float(seconds)
         fields = shared.hgetall(STORE_LOCATION_KEY) or {}
+        last = shared.get(STORE_LAST_KEY)
         target = store.get(STORE_ID_KEY)
-    except (RedisError, OSError):
-        return "seen_store_location_unreadable", {}
+    except (RedisError, OSError, TypeError, ValueError):
+        return "seen_store_location_unreadable", detail
     named: set[str] = set()
-    fresh = 0
     for body in fields.values():
         try:
             value = json.loads(body)
             store_id = str(value["store"])
-            age = now - int(value["written_at"])
+            age = now_s - int(value["written_at"])
         except (KeyError, TypeError, ValueError):
             continue
         if age <= LOCATION_FRESHNESS.total_seconds():
-            fresh += 1
+            detail["fresh_location_writers"] += 1
             named.add(store_id)
-    detail = {"fresh_location_writers": fresh}
-    if not named:
+    if named:
+        detail["location_basis"] = "fresh"
+        if len(named) > 1:
+            return "seen_store_location_split", detail
+    elif last:
+        detail["location_basis"] = "last"
+        named = {str(last)}
+    else:
         return "", detail
-    if len(named) > 1:
-        return "seen_store_location_split", detail
-    if target not in named:
+    if target is None or str(target) not in named:
         return "seen_store_location_mismatch", detail
     return "", detail
 
@@ -237,6 +253,7 @@ __all__ = [
     "SEEN_KEY_PREFIX",
     "SEEN_V2_KEY_PREFIX",
     "STORE_ID_KEY",
+    "STORE_LAST_KEY",
     "STORE_LOCATION_KEY",
     "check_seen_store_location",
     "open_seen_redis",

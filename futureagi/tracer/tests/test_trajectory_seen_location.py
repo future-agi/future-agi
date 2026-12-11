@@ -1,5 +1,6 @@
 """Which Redis holds the seen store: the backend's check of the collectors'
-``traj:store:location`` fields (fi-collector ``SeenStore.WriteLocation``)."""
+``traj:store:location`` fields and ``traj:store:last`` (fi-collector
+``SeenStore.WriteLocation``)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from redis.exceptions import ConnectionError as RedisDown
 from tracer.services.trajectory_seen_contract import (
     LOCATION_FRESHNESS,
     STORE_ID_KEY,
+    STORE_LAST_KEY,
     STORE_LOCATION_KEY,
     check_seen_store_location,
 )
@@ -26,28 +28,60 @@ SPLIT = "seen_store_location_split"
 
 
 @pytest.mark.parametrize(
-    ("fields", "target", "problem"),
+    ("fields", "last", "target", "problem", "basis"),
     [
-        # No running collector names a store: nothing to compare.
-        ([], "store-a", ""),
-        ([("a", "store-a", 0), ("b", "store-a", 30)], "store-a", ""),
-        ([("a", "store-b", 0)], "store-a", MISMATCH),
-        ([("a", "store-b", 0)], None, MISMATCH),
-        ([("a", "store-a", 0), ("b", "store-b", 0)], "store-a", SPLIT),
-        # A stopped collector's field is ignored.
-        ([("a", "store-a", 0), ("b", "store-b", 6 * 60)], "store-a", ""),
+        # No collector of this release ever named a store: unverified.
+        ([], None, "store-a", "", "none"),
+        (
+            [("a", "store-a", 0), ("b", "store-a", 30)],
+            "store-a",
+            "store-a",
+            "",
+            "fresh",
+        ),
+        ([("a", "store-b", 0)], "store-b", "store-a", MISMATCH, "fresh"),
+        ([("a", "store-b", 0)], "store-b", None, MISMATCH, "fresh"),
+        (
+            [("a", "store-a", 0), ("b", "store-b", 0)],
+            "store-b",
+            "store-a",
+            SPLIT,
+            "fresh",
+        ),
+        # A collector that could not read its store's id names none.
+        ([("a", "", 0)], "store-a", "store-a", MISMATCH, "fresh"),
+        # Collectors stopped (their fields removed or stale): the last store
+        # one named decides.
+        ([], "store-a", "store-a", "", "last"),
+        ([], "store-b", "store-a", MISMATCH, "last"),
+        ([("a", "store-a", 6 * 60)], "store-b", "store-a", MISMATCH, "last"),
     ],
 )
-def test_check_seen_store_location(fields, target, problem):
+def test_check_seen_store_location(fields, last, target, problem, basis):
     shared, store = FakeRedis(), FakeRedis()
     for writer, store_id, age_s in fields:
         body = {"store": store_id, "written_at": NOW - age_s}
         shared.hset(STORE_LOCATION_KEY, writer, json.dumps(body))
+    if last is not None:
+        shared.set(STORE_LAST_KEY, last)
     if target is not None:
         store.set(STORE_ID_KEY, target)
     got, detail = check_seen_store_location(shared, store, now_s=NOW)
     assert got == problem
-    assert set(detail) == {"fresh_location_writers"}
+    assert detail["location_basis"] == basis
+    assert set(detail) == {"location_basis", "fresh_location_writers"}
+
+
+def test_freshness_is_read_on_the_collectors_redis_clock():
+    """Without ``now_s`` the window is measured with that Redis's TIME, the
+    clock the collectors stamp their fields with."""
+    shared, store = FakeRedis(), FakeRedis()
+    seconds, _micro = shared.time()
+    body = {"store": "store-b", "written_at": seconds - 60}
+    shared.hset(STORE_LOCATION_KEY, "a", json.dumps(body))
+    store.set(STORE_ID_KEY, "store-a")
+    problem, detail = check_seen_store_location(shared, store)
+    assert (problem, detail["location_basis"]) == (MISMATCH, "fresh")
 
 
 def test_unreadable_fields_are_skipped_and_redis_errors_refuse():
@@ -61,17 +95,18 @@ def test_unreadable_fields_are_skipped_and_redis_errors_refuse():
 
     problem, detail = check_seen_store_location(Down(), store, now_s=NOW)
     assert problem == "seen_store_location_unreadable"
-    assert detail == {}
+    assert detail["fresh_location_writers"] == 0
 
 
 def test_location_keys_match_the_collector():
     if not SEEN_GO.exists():
         pytest.skip("fi-collector source not present")
     source = SEEN_GO.read_text()
-    pattern = r'\b(SeenStoreIDKey|SeenStoreLocationKey)\s*=\s*"([^"]+)"'
+    pattern = r'\b(SeenStore(?:ID|Location|Last)Key)\s*=\s*"([^"]+)"'
     consts = dict(re.findall(pattern, source))
     assert consts["SeenStoreIDKey"] == STORE_ID_KEY
     assert consts["SeenStoreLocationKey"] == STORE_LOCATION_KEY
+    assert consts["SeenStoreLastKey"] == STORE_LAST_KEY
     # LOCATION_FRESHNESS allows a few missed refreshes of one minute each.
     assert re.search(r"\bSeenLocationRefresh\s*=\s*time\.Minute\b", source)
     assert LOCATION_FRESHNESS.total_seconds() >= 3 * 60

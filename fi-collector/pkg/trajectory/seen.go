@@ -142,13 +142,17 @@ const (
 	// SeenStoreIDKey holds a random id of the Redis the seen store lives on
 	// (SET NX, no TTL). SeenStoreLocationKey is a HASH on the collector's own
 	// Redis (FI_AUTH_REDIS_ADDR, SeenStore.PublishLocationTo): field = writer
-	// id, value = SeenLocation JSON naming that id, written every
-	// SeenLocationRefresh and removed on shutdown. The backend's
-	// trajectory_seen_reset and trajectory_store_gate compare it with the id
-	// on the Redis they act on, so neither acts on a seen store the
-	// collectors do not use. No address is written.
+	// id, value = SeenLocation JSON naming that id (or "" when the id could
+	// not be read), stamped with that Redis's TIME, written every
+	// SeenLocationRefresh and removed on shutdown. SeenStoreLastKey, on the
+	// same Redis with no TTL, keeps the last id a collector named, so it
+	// outlives a shutdown. The backend's trajectory_seen_reset and
+	// trajectory_store_gate compare them with the id on the Redis they act
+	// on, so neither acts on a seen store the collectors do not use, running
+	// or stopped. No address is written.
 	SeenStoreIDKey       = "traj:store:id"
 	SeenStoreLocationKey = "traj:store:location"
+	SeenStoreLastKey     = "traj:store:last"
 	SeenLocationRefresh  = time.Minute
 
 	// SeenDefaultRedisMaxFraction reserves at most this share of maxmemory
@@ -1488,28 +1492,26 @@ func (s *SeenStore) PublishLocationTo(shared *redis.Client) {
 	}
 }
 
-// WriteLocation makes sure the store's Redis holds a SeenStoreIDKey, then
-// writes this collector's SeenStoreLocationKey field naming it, refreshes the
-// key's TTL, and removes fields older than SeenContractTTL (collectors that
-// stopped without removing theirs). It does nothing without both clients.
+// WriteLocation writes this collector's SeenStoreLocationKey field naming the
+// store's SeenStoreIDKey (creating it once), with SeenStoreLastKey when the
+// id was read, refreshes the key's TTL, and removes fields older than
+// SeenContractTTL (collectors that stopped without removing theirs). When
+// the id cannot be read the field still goes out, naming no store, which the
+// backend refuses, and the read error is returned. It does nothing without
+// both clients.
 func (s *SeenStore) WriteLocation(ctx context.Context) error {
 	if s == nil || s.rdb == nil || s.location == nil {
 		return nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return err
-	}
-	if err := s.rdb.SetNX(rctx, SeenStoreIDKey, hex.EncodeToString(b[:]), 0).Err(); err != nil {
-		return err
-	}
-	id, err := s.rdb.Get(rctx, SeenStoreIDKey).Result()
+	id, storeErr := s.storeID(rctx)
+	// The collector's Redis clock, which the backend reads too, so pod and
+	// backend clock skew cannot make a field look fresh or stale.
+	now, err := s.location.Time(rctx).Result()
 	if err != nil {
 		return err
 	}
-	now := s.now()
 	body, err := json.Marshal(SeenLocation{Store: id, WrittenAt: now.Unix()})
 	if err != nil {
 		return err
@@ -1517,6 +1519,9 @@ func (s *SeenStore) WriteLocation(ctx context.Context) error {
 	pipe := s.location.TxPipeline()
 	pipe.HSet(rctx, SeenStoreLocationKey, s.writerID, string(body))
 	pipe.Expire(rctx, SeenStoreLocationKey, SeenContractTTL)
+	if id != "" {
+		pipe.Set(rctx, SeenStoreLastKey, id, 0)
+	}
 	all := pipe.HGetAll(rctx, SeenStoreLocationKey)
 	if _, err := pipe.Exec(rctx); err != nil {
 		return err
@@ -1529,9 +1534,35 @@ func (s *SeenStore) WriteLocation(ctx context.Context) error {
 		}
 	}
 	if len(stale) > 0 {
-		return s.location.HDel(rctx, SeenStoreLocationKey, stale...).Err()
+		if err := s.location.HDel(rctx, SeenStoreLocationKey, stale...).Err(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return storeErr
+}
+
+// storeID returns the store Redis's SeenStoreIDKey, creating it the first
+// time, or "" with the error when it cannot be read. It reads before it
+// writes, so a store at its memory limit (noeviction) still names its id.
+func (s *SeenStore) storeID(ctx context.Context) (string, error) {
+	id, err := s.rdb.Get(ctx, SeenStoreIDKey).Result()
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, redis.Nil) {
+		return "", err
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	if err := s.rdb.SetNX(ctx, SeenStoreIDKey, hex.EncodeToString(b[:]), 0).Err(); err != nil {
+		return "", err
+	}
+	if id, err = s.rdb.Get(ctx, SeenStoreIDKey).Result(); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // WriteContract writes this collector's field of SeenContractKey with the
