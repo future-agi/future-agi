@@ -14,6 +14,7 @@ from agentcc.serializers.api_key import (
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -27,10 +28,20 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
+    viewer_denied_action = "manage gateway API keys"
     _gm = GeneralMethods()
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+            "sync",
+        ):
+            permission_classes.append(IsNotViewer)
         if self.action == "create":
             # A session support started for the user may not mint a gateway key.
             permission_classes.append(RefusesSupportSession)

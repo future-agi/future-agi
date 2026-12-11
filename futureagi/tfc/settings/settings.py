@@ -2231,9 +2231,14 @@ GRPC_FRAMEWORK = {
 }
 
 # WebAuthn / Passkeys
-WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID", "localhost")
+WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID") or None
 WEBAUTHN_RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "FutureAGI")
-WEBAUTHN_ORIGIN = os.getenv("WEBAUTHN_ORIGIN", "http://localhost:3031")
+WEBAUTHN_ORIGIN = (
+    os.getenv("WEBAUTHN_ORIGIN")
+    or os.getenv("FRONTEND_BASE_URL")
+    or os.getenv("APP_URL")
+    or "http://localhost:3000"
+)
 
 # 2FA challenge token TTLs (seconds)
 TWO_FACTOR_CHALLENGE_TTL = 300  # 5 minutes

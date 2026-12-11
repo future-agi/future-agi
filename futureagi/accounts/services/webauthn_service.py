@@ -1,4 +1,5 @@
 import json
+from urllib.parse import urlparse
 
 import structlog
 from django.conf import settings
@@ -18,24 +19,45 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from accounts.models.user import User
 from accounts.models.webauthn_credential import WebAuthnCredential
 
 logger = structlog.get_logger(__name__)
 
 WEBAUTHN_CHALLENGE_TTL = getattr(settings, "WEBAUTHN_CHALLENGE_TTL", 120)
+_DEFAULT_WEBAUTHN_ORIGIN = "http://localhost:3000"
+
+
+def _normalize_origin(raw):
+    if not raw or not isinstance(raw, str):
+        return None
+    parsed = urlparse(raw.strip())
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return None
+
+
+def _get_origin():
+    for candidate in (
+        getattr(settings, "WEBAUTHN_ORIGIN", None),
+        getattr(settings, "FRONTEND_BASE_URL", None),
+        getattr(settings, "APP_URL", None),
+    ):
+        origin = _normalize_origin(candidate)
+        if origin:
+            return origin
+    return _DEFAULT_WEBAUTHN_ORIGIN
 
 
 def _get_rp_id():
-    return getattr(settings, "WEBAUTHN_RP_ID", "localhost")
+    configured = getattr(settings, "WEBAUTHN_RP_ID", None)
+    if configured:
+        return configured
+    parsed = urlparse(_get_origin())
+    return parsed.hostname or "localhost"
 
 
 def _get_rp_name():
     return getattr(settings, "WEBAUTHN_RP_NAME", "FutureAGI")
-
-
-def _get_origin():
-    return getattr(settings, "WEBAUTHN_ORIGIN", "http://localhost:3031")
 
 
 def get_registration_options(user):
