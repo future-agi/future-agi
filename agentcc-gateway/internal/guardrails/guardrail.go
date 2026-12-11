@@ -28,6 +28,8 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionRedact replaces matched spans in the request before continuing.
+	ActionRedact
 )
 
 // TrajectoryContext is the request-scoped correlation snapshot available to
@@ -109,6 +111,11 @@ type CheckInput struct {
 	Request  *models.ChatCompletionRequest
 	Response *models.ChatCompletionResponse // nil for pre-stage
 	Metadata map[string]string
+
+	// Action is the effective rule action for this invocation. Remediating
+	// guardrails (InputRemediator) redact matched request spans when Action is
+	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
+	Action Action `json:"-"`
 
 	// InspectionOnly marks a projection of bytes forwarded unchanged by the
 	// handler. Remediation may be observed, but must never alter the content
