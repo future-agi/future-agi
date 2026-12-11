@@ -107,7 +107,7 @@ export const LIVE_SOCKET_STATUS = Object.freeze({
   AUTH_ERROR: "auth_error",
 });
 
-export const LIVE_WS_AUTH_CLOSE_CODES = new Set([4001, 4401, 4403, 1008]);
+export const LIVE_WS_AUTH_CLOSE_CODES = new Set([4001, 4002, 4401, 4403, 1008]);
 
 export const LIVE_POLL_INTERVAL_MS = 3000;
 export const LIVE_EVENTS_DEFAULT_LIMIT = 200;

@@ -54,7 +54,7 @@ export function buildLiveRunSocketUrl(executionId, hostApi = HOST_API) {
  * Manages the server-to-client WebSocket lifecycle for `/ws/simulate/runs/{executionId}/`.
  * Authenticates via WebSocket subprotocol (`fi.auth.v1` + `bearer.<token>`), refreshes
  * rejected tokens on 4401, keeps REST fallback polling active while disconnected or on
- * 4401/4403, and stops permanently without polling on 4001/1008 policy/revocation closes.
+ * 4401/4403, and stops permanently without polling on 4001/4002/1008 policy/revocation closes.
  *
  * @param {?string} executionId
  * @param {{

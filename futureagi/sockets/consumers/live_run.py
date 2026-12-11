@@ -29,6 +29,7 @@ from sockets.membership import (
     MembershipSocketGuard,
     user_socket_group,
 )
+from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from tfc.constants.levels import Level
@@ -338,6 +339,10 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         if organization_id is None:
             await self._refuse_connect(LiveRunCloseCode.FORBIDDEN)
             return
+        if await refuse_marked_socket(self):
+            self._closed = True
+            self._membership.stop()
+            return
         self.organization_id = str(organization_id)
 
         if not live_view_enabled(org=self.organization_id):
@@ -555,7 +560,10 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         await self._leave_run_group()
 
     async def _get_organization_id(self) -> Any:
-        return await resolve_socket_organization(self.scope, self.scope.get("user"))
+        user = self.scope.get("user")
+        organization_id = await resolve_socket_organization(self.scope, user)
+        await mark_socket(self.scope, user, organization_id)
+        return organization_id
 
     async def _check_run_access(self) -> bool:
         if (

@@ -427,7 +427,7 @@ describe("useLiveRunSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
-  it.each([1008, 4001])(
+  it.each([1008, 4001, 4002])(
     "does not retry or activate polling fallback on policy/revocation close code %i",
     (closeCode) => {
       const onAuthError = vi.fn();
