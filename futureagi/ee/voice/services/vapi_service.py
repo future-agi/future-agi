@@ -7,7 +7,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 import requests  # type: ignore[import-not-found]
 import structlog

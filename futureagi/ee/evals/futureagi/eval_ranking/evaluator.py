@@ -97,8 +97,8 @@ class RankingEvaluator(LLM):
             # Handle different context formats
             try:
                 kwargs["context"] = json.loads(kwargs["context"])
-            except Exception:
-                pass
+            except (TypeError, ValueError):
+                pass  # not JSON: keep the context as given
             if isinstance(kwargs["context"], str):
                 context_str = kwargs["context"].strip()
 

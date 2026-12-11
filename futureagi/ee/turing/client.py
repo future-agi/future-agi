@@ -161,7 +161,6 @@ class TuringClient:
         usage = response.get("usage") or {}
         prompt = usage.get("prompt_tokens", 0)
         completion = usage.get("completion_tokens", 0)
-        total = usage.get("total_tokens") or (prompt + completion)
         self._usage = {
             "prompt_tokens": self._usage["prompt_tokens"]
             + usage.get("prompt_tokens", 0),

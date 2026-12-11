@@ -1443,7 +1443,7 @@ class EnhancedScenariosAgent:
         for c in cases:
             name = str(c.get("name", "Case")).strip() or "Case"
             persona_raw = c.get("persona", "")
-            persona: Union[dict, str]
+            persona: dict | str
             if isinstance(persona_raw, dict):
                 persona = persona_raw
             else:

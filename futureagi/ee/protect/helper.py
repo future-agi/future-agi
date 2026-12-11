@@ -176,7 +176,7 @@ class ProtectHelper:
             # request as safe.
             line_starts = (match.start(0), match.end(1) + 1, match.end(2) + 1)
             for index, (start, field) in enumerate(
-                zip(line_starts, _FLASH_FIELDS), start=1
+                zip(line_starts, _FLASH_FIELDS, strict=False), start=1
             ):
                 name = match.string[start : match.start(index) - 1]
                 if " ".join(name.split()).lower() != field:

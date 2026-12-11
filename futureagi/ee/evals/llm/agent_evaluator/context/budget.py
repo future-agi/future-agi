@@ -9,7 +9,7 @@ Thresholds are calibrated to the evaluator's Turing models
 """
 
 import json
-from typing import Iterable
+from collections.abc import Iterable
 
 from ee.falcon_ai.context_manager import ContextManager
 
