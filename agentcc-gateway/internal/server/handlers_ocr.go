@@ -67,6 +67,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider from model.
@@ -103,13 +104,33 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := op.OCR(ctx, rc.OCRRequest)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.OCRRequest.Model
+	callOCR := func(ctx context.Context, rc *models.RequestContext, target providers.OCRProvider) error {
+		resp, err := target.OCR(ctx, rc.OCRRequest)
 		if err != nil {
 			return err
 		}
 		rc.OCRResponse = resp
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbOP, ok := p.(providers.OCRProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.OCRRequest.Model = upstreamModel
+				return callOCR(ctx, rc, fbOP)
+			})
+			if err != nil {
+				rc.OCRRequest.Model = originalModel
+			}
+			return err
+		}
+		return callOCR(ctx, rc, op)
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {

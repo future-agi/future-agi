@@ -63,6 +63,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -108,20 +109,40 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.GuardrailOutputUnsupported = "embedding output is a vector, not inspectable text"
 	rc.UserID = req.User
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := ep.CreateEmbedding(ctx, rc.EmbeddingRequest)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.EmbeddingRequest.Model
+	callEmbedding := func(ctx context.Context, rc *models.RequestContext, p providers.Provider, target providers.EmbeddingProvider) error {
+		resp, err := target.CreateEmbedding(ctx, rc.EmbeddingRequest)
 		if err != nil {
 			return err
 		}
 		// The cost plugin reads both from the instance that served: the
 		// model it sent upstream, and its price table (see pinPriceTable).
-		rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, rc.EmbeddingRequest.Model)
-		if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingServedModel = providers.EmbeddingModelName(target, rc.EmbeddingRequest.Model)
+		if n, ok := target.(interface{ EmbeddingPriceTableName() string }); ok {
 			rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 		}
-		pinPriceTable(rc, provider)
+		pinPriceTable(rc, p)
 		rc.EmbeddingResponse = resp
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbEP, ok := p.(providers.EmbeddingProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.EmbeddingRequest.Model = upstreamModel
+				return callEmbedding(ctx, rc, p, fbEP)
+			})
+			if err != nil {
+				rc.EmbeddingRequest.Model = originalModel
+			}
+			return err
+		}
+		return callEmbedding(ctx, rc, provider, ep)
 	}
 
 	if err := h.processInputInspection(ctx, rc, "embeddings.create", providerCall); err != nil {

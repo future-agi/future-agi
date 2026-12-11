@@ -226,22 +226,24 @@ func isLegacyCompletionModel(model string) bool {
 // completion vs chat format. The legacy response contains choice zero only;
 // selected policies receive every choice through their separate output view.
 func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider nativeTextCompletionProvider, req *models.CompletionRequest) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var nativeResp *models.CompletionResponse
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		lease, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
+	callNative := func(ctx context.Context, rc *models.RequestContext, target nativeTextCompletionProvider, callReq *models.CompletionRequest) error {
+		lease, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, target)
 		if err != nil {
 			return err
 		}
 		defer lease.Abandon()
 		start := time.Now()
-		resp, err := provider.TextCompletion(ctx, req)
+		resp, err := target.TextCompletion(ctx, callReq)
 		lease.Complete(ctx, err)
-		h.recordProviderOutcome(ctx, provider, time.Since(start), err)
+		h.recordProviderOutcome(ctx, target, time.Since(start), err)
 		if err != nil {
 			return err
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, target)
 		nativeResp = resp
 		text, finish := "", ""
 		if len(resp.Choices) > 0 {
@@ -271,6 +273,34 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		return nil
 	}
 
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if np, ok := p.(nativeTextCompletionProvider); ok {
+					fbReq := *req
+					fbReq.Model = upstreamModel
+					return callNative(ctx, rc, np, &fbReq)
+				}
+				lease, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, p)
+				if err != nil {
+					return err
+				}
+				defer lease.Abandon()
+				resp, err := h.callChatProvider(ctx, p, rc.Request)
+				lease.Complete(ctx, err)
+				if err != nil {
+					return err
+				}
+				recordServedBy(rc, p)
+				rc.Response = resp
+				rc.ResolvedModel = resp.Model
+				nativeResp = models.CompletionResponseFromChat(resp)
+				return nil
+			})
+		}
+		return callNative(ctx, rc, provider, req)
+	}
+
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -288,21 +318,31 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 }
 
 func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		lease, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	call := func(ctx context.Context, rc *models.RequestContext, target providers.Provider) error {
+		lease, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, target)
 		if err != nil {
 			return err
 		}
 		defer lease.Abandon()
-		resp, err := h.callChatProvider(ctx, provider, rc.Request)
+		resp, err := h.callChatProvider(ctx, target, rc.Request)
 		lease.Complete(ctx, err)
 		if err != nil {
 			return err
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, target)
 		rc.Response = resp
 		rc.ResolvedModel = resp.Model
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, _ string) error {
+				return call(ctx, rc, p)
+			})
+		}
+		return call(ctx, rc, provider)
 	}
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
@@ -331,7 +371,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return
 	}
 
-	h.setAgentccHeaders(w, rc)
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	servingProvider := provider
 
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
@@ -344,6 +386,28 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}()
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if isLegacyCompletionModel(upstreamModel) {
+					return errFallbackProviderUnsupported
+				}
+				admitted, err := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, p)
+				if err != nil {
+					return err
+				}
+				start := time.Now()
+				c, e := p.StreamChatCompletion(streamCtx, rc.Request)
+				if c == nil {
+					err := models.ErrInternal("no stream from provider")
+					admitted.Complete(ctx, err)
+					h.recordProviderOutcome(ctx, p, time.Since(start), err)
+					return err
+				}
+				lease, upstreamStart, chunks, errCh, servingProvider = admitted, start, c, e, p
+				recordServedBy(rc, p)
+				return nil
+			})
+		}
 		var err error
 		lease, err = h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
 		if err != nil {
@@ -371,6 +435,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		completionResp := models.CompletionResponseFromChat(rc.Response)
+		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(completionResp)
@@ -447,7 +512,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	first, startErr := waitForFirstStreamChunk(ctx, chunks, errCh)
 	if startErr != nil {
 		lease.Complete(ctx, startErr)
-		h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), startErr)
+		h.recordProviderOutcome(ctx, servingProvider, time.Since(upstreamStart), startErr)
 		if apiErr := streamEndError(ctx, startErr); apiErr != nil {
 			rc.AddError(apiErr)
 			models.WriteError(w, apiErr)
@@ -458,6 +523,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// Routing latency is time to first chunk, not the whole stream's length,
 	// for the outcome recorded below whether the stream succeeds or fails.
 	firstChunkLatency := time.Since(upstreamStart)
+	h.setAgentccHeaders(w, rc)
 	sseWriter.WriteHeaders()
 	if !relay(*first) {
 		return
@@ -469,7 +535,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			if !ok {
 				outcome := closedStreamOutcome(ctx, errCh)
 				lease.Complete(ctx, outcome.err)
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+				h.recordProviderOutcome(ctx, servingProvider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
@@ -504,7 +570,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			}
 			if err != nil {
 				lease.Complete(ctx, err)
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
+				h.recordProviderOutcome(ctx, servingProvider, firstChunkLatency, err)
 				apiErr, isAPI := err.(*models.APIError)
 				if !isAPI {
 					apiErr = models.ErrInternal(err.Error())
@@ -521,7 +587,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.
 			if apiErr := outcome.apiError(ctx); apiErr != nil {
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+				h.recordProviderOutcome(ctx, servingProvider, firstChunkLatency, outcome.err)
 				rc.AddError(apiErr)
 				sseWriter.WriteError(apiErr)
 			}

@@ -74,6 +74,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -110,13 +111,33 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := rp.Rerank(ctx, rc.RerankRequest)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.RerankRequest.Model
+	callRerank := func(ctx context.Context, rc *models.RequestContext, target providers.RerankProvider) error {
+		resp, err := target.Rerank(ctx, rc.RerankRequest)
 		if err != nil {
 			return err
 		}
 		rc.RerankResponse = resp
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbRP, ok := p.(providers.RerankProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.RerankRequest.Model = upstreamModel
+				return callRerank(ctx, rc, fbRP)
+			})
+			if err != nil {
+				rc.RerankRequest.Model = originalModel
+			}
+			return err
+		}
+		return callRerank(ctx, rc, rp)
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
