@@ -61,15 +61,21 @@ def _without_file_evidence(attributes, prefix=""):
 
     A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
     is everywhere else; text that does not decode to an object cannot be shown
-    free of evidence and is dropped."""
+    free of evidence and is dropped. Text that repeats a key is written again
+    from what it reads as, so no earlier copy of a value stays."""
     result = attributes
     for key, value in attributes.items():
         path = f"{prefix}{key}"
         if path in CONTAINER_KEYS and isinstance(value, str):
-            decoded = _json_object(value)
+            decoded, repeated = _read_flagged(value)
             cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
-            if cleaned is decoded:
+            if cleaned is decoded and not repeated:
                 # No evidence in it: the text stays as it was stored.
+                continue
+            if cleaned and repeated:
+                if result is attributes:
+                    result = attributes.copy()
+                result[key] = _json_text(cleaned)
                 continue
         elif path in CONTAINER_KEYS and isinstance(value, dict):
             cleaned = _without_file_evidence(value, f"{path}.")

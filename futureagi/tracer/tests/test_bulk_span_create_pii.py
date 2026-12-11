@@ -1837,6 +1837,61 @@ def test_a_doubly_escaped_file_evidence_key_is_not_stored_when_redacting(
     assert FILE_PATH not in _stored_text(span)
 
 
+# A ``fi`` container held as text that repeats a key: the first copy holds the
+# evidence, and the last value, which is what the text reads as, hides it.
+HIDDEN_FI_TEXT = (
+    '{"skill": {"files_read": {"path": "' + FILE_PATH + '"}}, "skill": {"n": 1}}'
+)
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_bulk_container_text_repeating_a_key_is_written_again(
+    auth_client, project, trace, redaction
+):
+    """A ``fi`` value held as text that repeats a key is stored as what it
+    reads as, in attributes and in events, so the hidden copy is not kept."""
+    _redaction(project, redaction)
+    sent = {
+        **_span(project, trace, "bulk-pii-hidden-fi"),
+        "span_attributes": {"fi": HIDDEN_FI_TEXT, "llm.model_name": "gpt-4o"},
+        "span_events": [{"name": "read", "attributes": {"fi": HIDDEN_FI_TEXT}}],
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-hidden-fi")
+    assert FILE_PATH not in _stored_text(span)
+    assert json.loads(span.span_attributes["fi"]) == {"skill": {"n": 1}}
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+    event_fi = span.span_events[0]["attributes"]["fi"]
+    assert json.loads(event_fi) == {"skill": {"n": 1}}
+
+
+def test_rest_container_text_repeating_a_key_is_written_again(
+    trace_write_client, project, trace
+):
+    """The single-span create writes a repeating ``fi`` text again as bulk
+    does, on a project that keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        "id": "rest-hidden-fi",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": [{"name": "read", "attributes": {"fi": HIDDEN_FI_TEXT}}],
+    }
+
+    response = trace_write_client.post("/tracer/observation-span/", sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-hidden-fi")
+    assert FILE_PATH not in _stored_text(span)
+    event_fi = span.span_events[0]["attributes"]["fi"]
+    assert json.loads(event_fi) == {"skill": {"n": 1}}
+
+
 def test_a_text_eval_attributes_in_span_attributes_is_cleaned_then_redacted(
     auth_client, project, trace
 ):

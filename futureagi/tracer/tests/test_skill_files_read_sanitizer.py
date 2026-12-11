@@ -810,6 +810,15 @@ def test_replay_session_span_dict_does_not_carry_file_evidence():
 LOAD = {"load": {"root_file": True}}
 SKILL_TEXT = json.dumps({"files_read": {"name": PATHS[0]}, **LOAD})
 FI_TEXT = json.dumps({"skill": {"files_read": {"name": PATHS[0]}, **LOAD}, "x": 1})
+# Text that repeats a key: the first copy holds the evidence, and the last
+# value, which is what the text reads as, hides it.
+HIDDEN_FI_TEXT = (
+    '{"skill": {"files_read": {"name": '
+    + json.dumps(PATHS[0])
+    + '}}, "skill": '
+    + json.dumps(LOAD)
+    + "}"
+)
 NESTED_FORMS = {
     "nested-dict": (
         {"fi": {"skill": {"files_read": {"name": PATHS[0]}, **LOAD}, "x": 1}},
@@ -838,6 +847,15 @@ NESTED_FORMS = {
     "doubly-quoted-text": (
         {"fi": json.dumps(FI_TEXT)},
         {"fi": {"skill": LOAD, "x": 1}},
+    ),
+    # Text that repeats a key is written again from what it reads as.
+    "text-repeating-a-key": (
+        {"fi": HIDDEN_FI_TEXT},
+        {"fi": json.dumps({"skill": LOAD})},
+    ),
+    "quoted-text-repeating-a-key": (
+        {"fi": json.dumps(HIDDEN_FI_TEXT)},
+        {"fi": json.dumps({"skill": LOAD})},
     ),
     # Text that does not decode to an object cannot be shown free of evidence.
     "array-text": ({"fi": json.dumps([{"skill": {"files_read": PATHS[0]}}])}, {}),
