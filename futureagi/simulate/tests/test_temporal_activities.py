@@ -3781,6 +3781,10 @@ class TestVerifiedClientCallData:
         from simulate.temporal.types.activities import CalculateVoiceCSATInput
 
         primary = _vapi_call("vapi-call")
+        primary["customer"] = {"number": "+15550002222"}
+        primary["artifact"]["variableValues"] = {
+            "phoneNumber": {"number": "+15550001111"}
+        }
         del primary["artifact"]["recording"]
         if primary_recording:
             primary["recording"] = primary_recording
@@ -3790,6 +3794,12 @@ class TestVerifiedClientCallData:
             "id": "leg",
             "type": "inboundPhoneCall",
             "startedAt": primary["startedAt"],
+            "endedAt": primary["endedAt"],
+            "customer": {"number": "+15550001111"},
+            "artifact": {
+                "variableValues": {"phoneNumber": {"number": "+15550002222"}},
+                "messages": primary["artifact"]["messages"],
+            },
         }
         http = _VapiHttp(_vapi_response(200, _customer_leg()))
         with (
@@ -3798,7 +3808,12 @@ class TestVerifiedClientCallData:
             patch.object(VapiService, "list_calls", return_value=[candidate]),
         ):
             result = await _result_read_env().run(
-                fetch_verified_client_call_data, _enrichment_input(call_execution)
+                fetch_verified_client_call_data,
+                _enrichment_input(
+                    call_execution,
+                    system_phone_number="+15550001111",
+                    customer_phone_number="+15550002222",
+                ),
             )
             csat = await _result_read_env().run(
                 calculate_voice_csat_score,

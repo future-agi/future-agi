@@ -27,6 +27,11 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.customer_call_claim import (
+    claimed_customer_call_ids,
+    is_customer_call_id_claimed,
+    persist_claimed_customer_call,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -3423,19 +3428,36 @@ class TestExecutor:
                                 FindClientCallInput,
                             )
 
-                            customer_call_id = self.voice_service_manager.find_client_call(
-                                FindClientCallInput(
-                                    customer_api_key=customer_api_key,
-                                    customer_assistant_id=customer_assistant_id,
-                                    our_call_data=call_data,
-                                    customer_voice_service_provider=configuration_snapshot.get(
-                                        "provider"
-                                    ),
-                                    time_window_seconds=10,
+                            claimed_lookup = partial(
+                                claimed_customer_call_ids,
+                                exclude_call_execution_id=call_execution.id,
+                            )
+                            provider_name = configuration_snapshot.get("provider")
+                            customer_call_id = (
+                                self.voice_service_manager.find_client_call(
+                                    FindClientCallInput(
+                                        customer_api_key=customer_api_key,
+                                        customer_assistant_id=customer_assistant_id,
+                                        our_call_data=call_data,
+                                        customer_voice_service_provider=provider_name,
+                                        time_window_seconds=10,
+                                        claimed_call_ids_lookup=claimed_lookup,
+                                    )
                                 )
                             )
                         except Exception:
                             logger.warning("Unable to locate matching customer call ID")
+
+                    if customer_call_id and is_customer_call_id_claimed(
+                        customer_call_id,
+                        exclude_call_execution_id=call_execution.id,
+                    ):
+                        logger.warning(
+                            "duplicate_customer_call_id_refused",
+                            call_execution_id=str(call_execution.id),
+                            customer_call_id=customer_call_id,
+                        )
+                        customer_call_id = None
 
                     if customer_call_id:
                         try:
@@ -3862,7 +3884,6 @@ class TestExecutor:
             if not call_data:
                 return
 
-            update_fields: set[str] = set()
             agent_version = (
                 call_execution.agent_version
                 or call_execution.test_execution.agent_definition.latest_version
@@ -3871,35 +3892,6 @@ class TestExecutor:
             provider = snapshot.get("provider", ProviderChoices.VAPI)
             log_url = call_data.log_url
 
-            if customer_call_id:
-                call_execution.customer_call_id = customer_call_id
-                update_fields.add("customer_call_id")
-
-            if log_url:
-                call_execution.customer_log_url = log_url
-                update_fields.add("customer_log_url")
-                call_execution.logs_ingested_at = timezone.now()
-                update_fields.add("logs_ingested_at")
-                try:
-                    from ee.voice.tasks.call_log_tasks import ingest_call_logs_task
-                except ImportError:
-                    call_execution.customer_logs_summary = _empty_call_log_summary(
-                        "ee_voice_not_available"
-                    )
-                    update_fields.add("customer_logs_summary")
-                    logger.info(
-                        "call_log_ingestion_task_unavailable",
-                        call_execution_id=str(call_execution.id),
-                    )
-                else:
-                    ingest_call_logs_task.apply_async(
-                        args=(str(call_execution.id), log_url),
-                        kwargs={
-                            "verify_ssl": False,
-                            "source": CallLogEntry.LogSource.CUSTOMER,
-                        },
-                    )
-
             performance_metrics = call_data.performance_metrics.get(provider, {})
             customer_metrics_result = self.voice_service_manager.get_customer_metrics(
                 call_data
@@ -3907,30 +3899,92 @@ class TestExecutor:
             normalized_metrics = customer_metrics_result.system_metrics
             cost_breakdown = customer_metrics_result.cost_breakdown
             total_cost = customer_metrics_result.total_cost
-            if normalized_metrics:
-                if provider == ProviderChoices.VAPI:
-                    call_execution.customer_latency_metrics = {
-                        "systemMetrics": normalized_metrics,
-                        "turnLatencies": performance_metrics.get("turnLatencies", []),
-                    }
-                update_fields.add("customer_latency_metrics")
-
-            if cost_breakdown:
-                call_execution.customer_cost_breakdown = cost_breakdown
-                update_fields.add("customer_cost_breakdown")
-
             if total_cost == 0 and call_data.cost is not None:
                 try:
                     total_cost = float(call_data.cost)
                 except (TypeError, ValueError):
                     total_cost = 0.0
 
-            if total_cost:
-                call_execution.customer_cost_cents = int(round(total_cost * 100))
-                update_fields.add("customer_cost_cents")
+            ingest_task: Any = None
+            ingest_unavailable = False
+            if log_url:
+                try:
+                    from ee.voice.tasks.call_log_tasks import ingest_call_logs_task
+                except ImportError:
+                    ingest_unavailable = True
+                else:
+                    ingest_task = ingest_call_logs_task
 
-            if update_fields:
-                call_execution.save(update_fields=list(update_fields))
+            def _apply_artifact_updates(target_call: CallExecution) -> list[str]:
+                fields: set[str] = set()
+                if customer_call_id:
+                    target_call.customer_call_id = customer_call_id
+                    fields.add("customer_call_id")
+                if log_url:
+                    target_call.customer_log_url = log_url
+                    fields.add("customer_log_url")
+                    target_call.logs_ingested_at = timezone.now()
+                    fields.add("logs_ingested_at")
+                    if ingest_unavailable:
+                        target_call.customer_logs_summary = _empty_call_log_summary(
+                            "ee_voice_not_available"
+                        )
+                        fields.add("customer_logs_summary")
+                if normalized_metrics:
+                    if provider == ProviderChoices.VAPI:
+                        target_call.customer_latency_metrics = {
+                            "systemMetrics": normalized_metrics,
+                            "turnLatencies": performance_metrics.get(
+                                "turnLatencies", []
+                            ),
+                        }
+                    fields.add("customer_latency_metrics")
+                if cost_breakdown:
+                    target_call.customer_cost_breakdown = cost_breakdown
+                    fields.add("customer_cost_breakdown")
+                if total_cost:
+                    target_call.customer_cost_cents = int(round(total_cost * 100))
+                    fields.add("customer_cost_cents")
+                return list(fields)
+
+            if customer_call_id:
+                synced_fields: list[str] = []
+
+                def _apply_and_record(target_call: CallExecution) -> list[str]:
+                    fields = _apply_artifact_updates(target_call)
+                    synced_fields[:] = fields
+                    return fields
+
+                saved_call = persist_claimed_customer_call(
+                    call_execution.id, customer_call_id, _apply_and_record
+                )
+                if saved_call is None:
+                    logger.warning(
+                        "duplicate_customer_call_id_refused",
+                        call_execution_id=str(call_execution.id),
+                        customer_call_id=customer_call_id,
+                    )
+                    return
+                for field in synced_fields:
+                    setattr(call_execution, field, getattr(saved_call, field))
+            else:
+                artifact_fields = _apply_artifact_updates(call_execution)
+                if artifact_fields:
+                    call_execution.save(update_fields=artifact_fields)
+
+            if ingest_unavailable:
+                logger.info(
+                    "call_log_ingestion_task_unavailable",
+                    call_execution_id=str(call_execution.id),
+                )
+            elif ingest_task is not None:
+                ingest_task.apply_async(
+                    args=(str(call_execution.id), log_url),
+                    kwargs={
+                        "verify_ssl": False,
+                        "source": CallLogEntry.LogSource.CUSTOMER,
+                    },
+                )
         except Exception as e:
             logger.exception(f"Error storing customer call artifacts.{e}")
 
@@ -6162,6 +6216,10 @@ class TestExecutor:
                                 FindClientCallInput,
                             )
 
+                            claimed_lookup = partial(
+                                claimed_customer_call_ids,
+                                exclude_call_execution_id=call_execution.id,
+                            )
                             customer_call_id = (
                                 self.voice_service_manager.find_client_call(
                                     FindClientCallInput(
@@ -6172,6 +6230,7 @@ class TestExecutor:
                                             "provider", ProviderChoices.VAPI
                                         ),
                                         time_window_seconds=10,
+                                        claimed_call_ids_lookup=claimed_lookup,
                                     )
                                 )
                             )
@@ -6179,6 +6238,16 @@ class TestExecutor:
                         except Exception as e:
                             logger.error(f"Error finding customer call ID: {str(e)}")
                             return
+                    if customer_call_id and is_customer_call_id_claimed(
+                        customer_call_id,
+                        exclude_call_execution_id=call_execution.id,
+                    ):
+                        logger.warning(
+                            "duplicate_customer_call_id_refused",
+                            call_execution_id=str(call_execution.id),
+                            customer_call_id=customer_call_id,
+                        )
+                        return
                     if customer_call_id:
                         logger.info(f"Found customer call ID: {customer_call_id}")
                         call_id_to_evaluate = customer_call_id
