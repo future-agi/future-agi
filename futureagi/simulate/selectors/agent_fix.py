@@ -145,6 +145,7 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_ingestion import (
     SUB_GOAL_PASSED,
     UNVERIFIED_KEY,
+    UNVERIFIED_REASON,
     graded_call_receipt,
     sub_goal_result,
 )
@@ -952,6 +953,51 @@ def _run_has_errored_executions(source_run: HostedHarnessJob) -> bool:
     )
 
 
+def _unverified_check_names(metadata: Any) -> Collection[str]:
+    if not isinstance(metadata, Mapping):
+        return ()
+    raw = metadata.get(UNVERIFIED_KEY)
+    return raw if isinstance(raw, (list, tuple, set, frozenset)) else ()
+
+
+def _trial_passed_with_excused_checks(
+    receipt: Mapping[str, Any] | None,
+    judged: Mapping[str, bool | None],
+    receipt_status: str,
+    unverified_names: Collection[str],
+) -> bool:
+    """Whether a trial whose graded receipt read ``no_score`` solely because the
+    suite proof excused some checks still passed on every verified check."""
+    if (
+        receipt is None
+        or receipt_status != "no_score"
+        or receipt.get("failure")
+        or not any(held is True for held in judged.values())
+    ):
+        return False
+    if not all(
+        isinstance(ev, Mapping)
+        and ev.get("passed") is True
+        and not ev.get("grading_error")
+        for ev in receipt.get("evaluations") or ()
+    ):
+        return False
+    unverified_set = {str(name) for name in unverified_names if name}
+    excused = {
+        str(one["name"])
+        for one in receipt.get("sub_goals") or ()
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and str(one["name"]) in unverified_set
+        and not is_worker_subject(one.get("subject"))
+        and sub_goal_result(dict(one)) == "unmeasured"
+        and one.get("reason") == UNVERIFIED_REASON
+    }
+    return bool(excused) and all(
+        name in excused for name, held in judged.items() if held is None
+    )
+
+
 def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     """Each scenario of a finished run with its failing sub-goals and overall verdict
     (incorporating governing platform evals and unmeasured/errored trials), in the
@@ -985,7 +1031,10 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
             ),
         )
         receipt = graded_call_receipt(execution.call_execution.call_metadata)
-        judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
+        receipt_map: Mapping[str, Any] | None = (
+            receipt if isinstance(receipt, Mapping) else None
+        )
+        judged = judged_sub_goals(receipt_map) if receipt_map is not None else {}
         for name, held in judged.items():
             if held is False and name not in result.failing_sub_goals:
                 result.failing_sub_goals.append(name)
@@ -1006,10 +1055,18 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
         elif (
             errored
             or not judged
-            or None in judged.values()
-            or receipt_status in HARNESS_NO_SCORE
             or receipt_status in HARNESS_INCONCLUSIVE
             or eval_outcome == "error"
+        ):
+            trial_outcome = None
+        elif (None in judged.values() or receipt_status in HARNESS_NO_SCORE) and (
+            use_required_evals
+            or not _trial_passed_with_excused_checks(
+                receipt_map,
+                judged,
+                receipt_status,
+                _unverified_check_names(execution.call_execution.call_metadata),
+            )
         ):
             trial_outcome = None
         else:
