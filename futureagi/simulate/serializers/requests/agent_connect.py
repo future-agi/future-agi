@@ -122,7 +122,8 @@ class AgentConnectRequestSerializer(
 
     def validate_required_env_names(self, value):
         usable = [
-            name for name in filter_user_environment_names(value)
+            name
+            for name in filter_user_environment_names(value)
             if not check_credential_values({name: ""})
         ]
         return list(dict.fromkeys(usable))
