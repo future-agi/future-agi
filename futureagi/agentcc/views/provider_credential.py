@@ -531,8 +531,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         """Fetch available models from a provider's API.
 
         Two modes:
-        - provider_name: look up the saved credential of that name that this
-          request reads (see ``get_queryset``).
+        - provider_name: look up stored credential by provider name for this org.
         - api_key + base_url + api_format: use raw values (for create-mode).
         """
         provider_name = request.data.get("provider_name")
